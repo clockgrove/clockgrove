@@ -21,6 +21,7 @@ import * as deploy from "../../../scripts/ci/deploy.mjs";
 import { applyMigrations, databaseCreateOptions, psql, psqlQuery, withDisposableDatabase, worldDatabaseSettings } from "../../../scripts/database/lib.mjs";
 import { hostedGuestDefinition, literal, provisionHostedWorld } from "../local/hosted-fixture.js";
 import { bundleLocalWorker, HOSTED_ENTRY, type LocalDatabaseFixture } from "../local/world.js";
+import { poster } from "./guest-shared-world.js";
 import { guestTool } from "./guest-world-probe.js";
 import { connectionString } from "./world-fixture.js";
 
@@ -51,7 +52,7 @@ it.each(["rollback", "failed disposable deploy"])(
         const admin = new URL(connection("clockgrove_admin"));
         admin.searchParams.set("options", "-c role=clockgrove_migrator");
         const secret = randomBytes(32).toString("hex");
-        const options = (digest: string) =>
+        const options = (digest: string, origin = "https://rollback.example") =>
           convertV4MiniflareOptions({
             name: "guest-rollback",
             host: "127.0.0.1",
@@ -74,7 +75,7 @@ it.each(["rollback", "failed disposable deploy"])(
             r2Buckets: ["ASSETS_BUCKET"],
             bindings: deploy.guestVariables(
               {
-                RUNTIME_ORIGIN: "https://rollback.example",
+                RUNTIME_ORIGIN: origin,
                 RUNTIME_SIGNING_SECRET: secret,
                 PROVIDER_ENVIRONMENT: "local",
                 TRUSTED_ISSUERS: "[]",
@@ -104,7 +105,7 @@ it.each(["rollback", "failed disposable deploy"])(
             const { bytes, digest } = (await hostedGuestDefinition(pack))!;
             const bucket = await worker.getR2Bucket("ASSETS_BUCKET");
             await bucket.put(deploy.guestDefinitionKey(digest), bytes);
-            return options(digest);
+            return digest;
           }
           async function play(name: string, args: Record<string, unknown>) {
             const result = await guestTool((await worker.ready).origin, name, args);
@@ -125,7 +126,8 @@ it.each(["rollback", "failed disposable deploy"])(
             ).toBe(version);
             return started;
           }
-          const earlier = await publish("8.0.0");
+          const digest = await publish("8.0.0");
+          const earlier = options(digest);
           await worker.setOptions(earlier);
           const { token, world, personaId } = await start("8.0.0");
           const instruction = { kind: "wait", perception: "arrival" };
@@ -141,8 +143,18 @@ it.each(["rollback", "failed disposable deploy"])(
             );
           }
           if (scenario === "rollback") {
-            await worker.setOptions(await publish("9.0.0"));
-            await start("9.0.0");
+            const look = async (scope: object) =>
+              poster((await worker.ready).origin)(
+                "/v1/runtime/visitors/look",
+                { version: 1, ...scope },
+                token,
+              );
+            expect((await look(world)).status).toBe(200);
+            await worker.setOptions(options(digest, "https://other.example"));
+            expect((await look(world)).status).toBe(401);
+            await worker.setOptions(options(await publish("9.0.0")));
+            const other = await start("9.0.0");
+            expect((await look(other.world)).status).toBe(403);
             await resume();
             await worker.setOptions(earlier);
           } else {
@@ -337,7 +349,7 @@ it.each(["rollback", "failed disposable deploy"])(
                 await prepare(change);
                 await applyMigrations(tools, migrationEnv);
                 database = destination;
-                const next = await publish("9.0.0");
+                const next = options(await publish("9.0.0"));
                 // Prove the new definition can start a game before testing its publication fence.
                 await worker.setOptions(next);
                 await start("9.0.0");

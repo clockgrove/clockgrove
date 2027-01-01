@@ -3967,21 +3967,20 @@ export function visitPlace(
 }
 
 export function answerPlaceTurn(
-  environment: RuntimeEnvironment,
+  env: RuntimeEnvironment,
   place: SpaceDO,
   turn: PlaceTurn,
   changes: NonNullable<GuestToolContext["changes"]>,
   consume: <T>(read: () => Promise<T>) => Promise<T>,
 ) {
-  // Hosted guest credentials name the configured issuer even behind a different request origin.
-  const env = { ...environment, RUNTIME_ORIGIN: environment.RUNTIME_ORIGIN ?? turn.origin };
+  // The serving address builds play URLs. Only the configured origin identifies the guest issuer.
   return withPlayAdmission(turn.admission, () =>
     runWithGuestCitations(env, async () => {
       const { args, meta }: Pick<PlayVisit, "args" | "meta"> = JSON.parse(turn.input);
       const games = internalGuests(env, !!turn.member);
       const retrySecret = env.RUNTIME_SIGNING_SECRET;
       if (!games || !retrySecret) throw new WorldOwnerUnavailableError();
-      const worker = runtimeWorker(env, composeRuntime(env), place, consume);
+      const worker = runtimeWorker(env, composeRuntime(env), { place, home: turn.home, consume });
       const port = { games, retrySecret, operation: worker.playOperation.bind(worker) };
       const player = turn.member
         ? memberPlay(port, turn.context.principalId, turn.member.credential, turn.origin, {
@@ -4015,9 +4014,13 @@ export function answerPlaceTurn(
 function runtimeWorker(
   env: RuntimeEnvironment,
   dependencies = composeRuntime(env),
-  place?: SpaceDO,
-  consume?: <T>(read: () => Promise<T>) => Promise<T>,
+  visit?: {
+    place: SpaceDO;
+    home: RuntimeScope;
+    consume: <T>(read: () => Promise<T>) => Promise<T>;
+  },
 ) {
+  const { place, consume } = visit ?? {};
   const connection = env.HYPERDRIVE?.connectionString ?? "";
   const rules = safetyRules(env.SAFETY_RULES);
   const bringCap = bringingCap(env.BRING_MEDIA);
@@ -4692,7 +4695,10 @@ function runtimeWorker(
           ),
         look: async (asked, caller, remember) => {
           const { scope, context } = await atHome(env, asked, caller);
-          if (!scope.timelineId.startsWith("branch:")) {
+          // A crossing keeps the turn at its departure place. Read the destination
+          // from PostgreSQL without asking the departure owner or visiting a second owner.
+          const crossing = visit && visit.home.spaceId !== scope.spaceId;
+          if (!scope.timelineId.startsWith("branch:") && !crossing) {
             const look = () =>
               place
                 ? place

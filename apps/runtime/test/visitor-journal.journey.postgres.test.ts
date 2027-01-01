@@ -35,7 +35,7 @@ import {
   visitorHeard,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/winnability.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import startServer from "../../../packages/testkit/src/postgres.mjs";
@@ -596,16 +596,19 @@ it("settles private hearings with the act and replays each listener at the reque
     const alice = await addAlice(world);
     await submit("join");
     await submit("alice-join", undefined, null, alice);
+    // Joining warmed the installed pack. Start a fresh runtime and share it across both looks.
+    vi.resetModules();
+    const { PostgreSqlCommandOwner: LookOwner } = await import("../src/world-commands.js");
     const replayRanges: unknown[] = [];
     const projectionReads: string[] = [];
     const guestLook = () =>
       withClient(fixture.environment, (client) => {
         const { tenantId, worldId, timelineId } = target;
         const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
-        return new PostgreSqlCommandOwner({
+        return new LookOwner({
           query(text, values) {
-            if (text.includes("resource.resource_kind = ANY($2::text[])"))
-              projectionReads.push("pack");
+            if (text.includes("pack_artifact_resources")) projectionReads.push("resources");
+            if (text.includes("authoring_declarations")) projectionReads.push("facts");
             if (text.includes("event_type='visitor.hearing'")) projectionReads.push("hearings");
             if (text.includes("SELECT partition_sequence, NULL, NULL, event_bytes"))
               replayRanges.push(values?.slice(3));
@@ -630,12 +633,11 @@ it("settles private hearings with the act and replays each listener at the reque
       });
     expect(await guestLook()).toMatchObject({ exits: [], enterable: [] });
     expect(replayRanges.length).toBeGreaterThan(0);
-    const coldReads = projectionReads.splice(0);
+    expect(projectionReads.splice(0)).toEqual(["resources", "facts", "hearings"]);
     replayRanges.length = 0;
     expect(await guestLook()).toMatchObject({ exits: [], enterable: [] });
     expect(replayRanges).toEqual([]);
-    expect(projectionReads).toEqual(["pack", "hearings"]);
-    expect(coldReads).toEqual(projectionReads);
+    expect(projectionReads).toEqual(["hearings"]);
     expect((await submit("lost", "north")).value).toMatchObject({
       refusal: { code: "too-dark", reason: "It is too dark to find that way." },
     });

@@ -149,11 +149,15 @@ it("keeps refusals across places at rest and on either side of a crossing", asyn
           expect(await talk(call, token, "What about the bell?")).toBe("It rang.");
           expect(await talk(call, token, "It was silent.")).toBe("No more about that.");
         }
-        const moved = (
-          await call("play_act", { token: friend.token, action: { kind: "go", exit: "north" } })
-        ).value;
+        const move = {
+          token: friend.token,
+          key: "go-north",
+          action: { kind: "go", exit: "north" },
+        };
+        const moved = (await call("play_act", move)).value;
         expect(moved.outcome).toMatchObject({ crossing: { spaceId: upper } });
         expect(moved.may?.undo).toBe(false);
+        expect.soft(moved.time).toEqual({ moves: "play", running: true });
         const away = { token: moved.token };
         expect((await call("play_undo", away)).value.outcome).toMatchObject({
           status: "refused",
@@ -163,7 +167,12 @@ it("keeps refusals across places at rest and on either side of a crossing", asyn
           `SELECT command_id FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='place.departed'`,
         );
         await deliver(scope.tenantId!, dispatch);
-        expect((await call("play_look", away)).value.may.undo).toBe(true);
+        const arrived = (await call("play_look", away)).value;
+        expect(arrived.may.undo).toBe(true);
+        expect(arrived.may.act.length).toBeGreaterThan(0);
+        const repeated = (await call("play_act", move)).value;
+        expect(repeated.may).toEqual(arrived.may);
+        expect(repeated.time).toEqual(arrived.time);
         if (when !== "at home") {
           const revision = await sql(
             `SELECT revision FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND space_id='${scope.spaceId}'`,
