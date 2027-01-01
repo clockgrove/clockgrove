@@ -16,7 +16,7 @@ import { CONDITION_STEPS } from "../breakage.js";
 import { worldContinuousAt } from "../world/continuous.js";
 import { visitorCondition } from "./condition.js";
 import { useConditions } from "./effects.js";
-import { conditionWords, thingFasteningHold } from "./fastenings.js";
+import { conditionWords, thingFasteningHold, withFastenings } from "./fastenings.js";
 import type { VisitorObserver } from "./knowledge.js";
 import type { LivingScene } from "./living-look.js";
 import { type CarryingMap, VISITOR_BODY_KIND, visitorFactRecord } from "./loads.js";
@@ -317,6 +317,7 @@ export function visibleThings(
   scene: LivingScene,
   observer: VisitorObserver,
 ): Reading[] {
+  policy = withFastenings(policy, state);
   const result: Reading[] = [];
   for (const [id, shown] of scene.shown) {
     const item = visitorItemById(policy, id);
@@ -331,6 +332,7 @@ export function visibleThings(
 
 /** The pack uses authored ids even for objects whose visitor handles are opaque. */
 export function thingVocabulary(policy: Policy, state: WorldState): Record<string, Vocabulary> {
+  policy = withFastenings(policy, state);
   const contents = ["nothing", ...Object.keys(pourRules(state.elements))];
   return Object.fromEntries(
     policy.entities.map((item) => {

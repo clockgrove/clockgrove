@@ -193,30 +193,39 @@ it("shows the lamp but keeps a stranger's supplies, hidden things and secrets pr
     ).visibleFacts,
   ).toBeUndefined();
   const shelf = decodeOpaqueId("cave.shelf", "ObjectId");
-  const latched = look(
+  const latch = { id: "catch", kind: "latch" as const, on: { entityId: shelf }, withstands: 1 };
+  const latched = (fastened: boolean) =>
+    look({ state, policy: { ...policy, fastenings: [{ ...latch, fastened }] } }, place);
+  const lid = (value: string) => ({
+    subject: shelf,
+    fact: "lid",
+    value,
+    words: `It is ${value}.`,
+    senses: ["sight"],
+  });
+  expect(latched(false).visibleFacts).toContainEqual(lid("open"));
+  expect(latched(true).visibleFacts).toContainEqual(lid("closed"));
+  const barred = look(
     {
-      state,
-      policy: {
-        ...policy,
-        fastenings: [
-          { id: "catch", kind: "latch", on: { entityId: shelf }, withstands: 1, fastened: false },
-        ],
+      policy,
+      state: {
+        ...state,
+        fastenings: {
+          latches: {},
+          braces: [],
+          bars: [{ targetId: shelf, objectId: id, spaceId: decodeOpaqueId(place, "SpaceId") }],
+        },
       },
     },
     place,
   );
-  expect(latched.visibleFacts).toContainEqual({
-    subject: shelf,
-    fact: "lid",
-    value: "open",
-    words: "It is open.",
-    senses: ["sight"],
-  });
+  expect(barred.visibleFacts).toContainEqual(lid("closed"));
   const dark = look(
     { state, policy: { ...policy, spaces: policy.spaces.map((s) => ({ ...s, dark: true })) } },
     place,
   );
   expect(dark.visibleFacts).toBeUndefined();
+  expect(altText(buildView(seen, dark)!)).toContain("you are no longer in the dark");
   expect(altText(buildView(dark)!)).toContain(", in the dark.");
   const commands = livingCommands(new Map(), async () => {
     throw Error("unexpected walkthrough");

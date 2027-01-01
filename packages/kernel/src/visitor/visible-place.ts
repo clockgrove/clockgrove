@@ -34,7 +34,7 @@ function conditions(
   id: string,
   environment?: EnvironmentPolicy,
 ) {
-  const { sky, light, phaseLight, words } = exposure(policy, state, id);
+  const { sky, light, open, phaseLight, words } = exposure(policy, state, id);
   const conditions: { fact: string; value: string; words: string; values: readonly string[] }[] =
     [];
   if (!light?.secret && typeof light?.value === "string") {
@@ -93,12 +93,12 @@ function conditions(
   )) {
     if (typeof value === "string") conditions.push({ fact, value, words, values: [value] });
   }
-  return conditions;
+  return { readings: conditions, sky, open };
 }
 
 /** Conditions for an observer who can see the current place. */
 export function visiblePlace(policy: VisitorMap, state: WorldState, spaceId: SpaceId) {
-  return conditions(policy, state, spaceId).map(({ fact, value, words }) => ({
+  return conditions(policy, state, spaceId).readings.map(({ fact, value, words }) => ({
     subject: "here",
     fact,
     value,
@@ -116,10 +116,9 @@ export function placeVocabulary(
   const rainy = environment?.weatherSegments?.some((segment) => (segment.rainIntensity ?? 0) > 0);
   return Object.fromEntries(
     policy.spaces.map(({ id }) => {
-      const readings = conditions(policy, state, id, environment);
+      const { readings, sky, open } = conditions(policy, state, id, environment);
       const vocabulary = Object.fromEntries(readings.map(({ fact, values }) => [fact, values]));
       // An exposed place can get rain later even when there is no sky reading now.
-      const { sky, open } = exposure(policy, state, id);
       if (
         open &&
         (sky?.value === undefined || sky.value === "clear") &&
