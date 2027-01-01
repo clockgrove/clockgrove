@@ -65,10 +65,10 @@ export interface WordHistory {
   question?: { command_id: string; names: string[]; words: string | null };
 }
 
-// Both the initial route and a standalone referee read under the visitor's own role.
-// Only the latest ask can supply words, and a retry skips its own earlier asks.
+// Normalize the id inside the limited event read. Under RLS a regexp in
+// the join condition prevents a plain (tenant_id, command_id) index probe.
 const previousSql = `WITH last_act AS (
-       SELECT command_id, event_type, payload
+       SELECT regexp_replace(command_id, ':act$', '') AS command_id, event_type, payload
        FROM clockgrove.journal_events events
        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
          AND partition_id=visit.partition AND space_id=visit.space
@@ -95,24 +95,21 @@ const previousSql = `WITH last_act AS (
        coalesce(a.words, CASE WHEN e.event_type='VisitorSpeech' AND d.command_id IS NULL
                               THEN e.payload->>'text' END) AS words
      FROM last_act e
-     LEFT JOIN clockgrove.authority_decisions d ON d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
-       AND d.command_id=regexp_replace(e.command_id, ':act$', '')
-       AND d.inputs ? 'referee' AND d.inputs->>'principalId'=clockgrove.runtime_principal_id()
+     LEFT JOIN LATERAL (
+       SELECT tenant_id, command_id, inputs FROM clockgrove.authority_decisions
+       WHERE tenant_id=$1 AND command_id=e.command_id
+         AND world_id=$2 AND timeline_id=$3 AND inputs ? 'referee'
+         AND inputs->>'principalId'=clockgrove.runtime_principal_id()
+       LIMIT 1
+     ) d ON true
      LEFT JOIN clockgrove.player_attempt_words a ON a.tenant_id=d.tenant_id AND a.command_id=d.command_id
        AND a.principal_id=clockgrove.runtime_principal_id()`;
-const questionSql = `WITH latest AS (
-        SELECT d.command_id, d.inputs#>'{referee,clarification}' AS names, r.committed_at
-        FROM clockgrove.command_receipts r
-        JOIN clockgrove.authority_decisions d USING (tenant_id, command_id, authority_decision_id)
-        WHERE d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
-          AND r.referee_dispatch#>>'{route,partitionId}'=visit.partition AND r.routed_space_id=visit.space
-          AND r.attribution->>'worldMembershipId'=visit.membership AND r.attribution->>'personaId'=visit.persona
-          AND r.attribution->>'principalId'=clockgrove.runtime_principal_id()
-          AND d.inputs ? 'referee'
-          AND d.command_id <> ALL(visit.earlier::text[])
-        ORDER BY r.committed_at DESC, r.command_id DESC LIMIT 1
-      )
-      SELECT l.command_id, l.names, a.words FROM latest l
+
+// Check names and undo only after choosing the latest ask, never falling
+// back to an older question. A retry excludes its own earlier asks.
+const questionSql = `SELECT l.command_id, l.names, a.words
+      FROM clockgrove.latest_referee_command(
+        $1,$2,$3,visit.partition,visit.space,visit.membership,visit.persona,visit.earlier) l
       LEFT JOIN clockgrove.player_attempt_words a ON a.tenant_id=$1 AND a.command_id=l.command_id
         AND a.principal_id=clockgrove.runtime_principal_id()
       WHERE l.names IS NOT NULL AND NOT EXISTS (
