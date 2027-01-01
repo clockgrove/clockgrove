@@ -589,14 +589,6 @@ export class TurnFibers {
         const current: TurnFiber = fiber;
         let next: TurnFiber | undefined;
         switch (current.phase) {
-          case "context_pending":
-            next = await this.store((store) => store.assembleTurn(participant, current));
-            break;
-          case "context_ready":
-            next = await this.store((store) =>
-              store.advanceTurn(participant, current, "model_running"),
-            );
-            break;
           case "model_running": {
             const { session, caretakerMessages, input, prompt, said } = await this.store((store) =>
               store.turnInput(participant, current),
