@@ -170,7 +170,6 @@ import {
   readMemberships,
   readTimelineClockPolicy,
   rememberVisitorLook,
-  requireVisitor,
   visitorsWhoMay,
   type WorldActAnswer,
   type WorldActResource,
@@ -1286,39 +1285,43 @@ export class PostgreSqlCommandOwner {
     play = true,
     onSeen?: (partitionId: string, through: bigint) => Promise<void>,
   ): Promise<VisitorLook> {
-    const glanced = kept && (await this.glancedLook(scope, context, kept));
-    if (kept) KeptLooks.used(!!glanced);
-    if (glanced) return this.projectLook(glanced.read, context, glanced.sight, play, onSeen);
+    if (kept) {
+      // Skip the probe on a cold owner. Only a failed fence warrants a second snapshot.
+      const first = await this.glancedLook(scope, context, kept, !kept.holds(scope));
+      const glanced =
+        first === "stale" ? await this.glancedLook(scope, context, kept, true) : first;
+      if (glanced === "stale") throw new Error("Missing loaded place");
+      KeptLooks.used(!!glanced && !glanced.loaded);
+      if (glanced) return this.projectLook(glanced.read, context, glanced.sight, play, onSeen);
+    }
+    // A branch or an unmaterialized route still needs the lineage-aware reader.
     const read = await this.visitorRead(scope, context, "look", undefined, !!kept, KeptLooks.pack);
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
     return this.projectLook(read, context, sight, play, onSeen);
   }
 
-  /**
-   * What a look reads, from the place its owner keeps: PostgreSQL says only who may look. Acts the
-   * place shows but has not written are waited for, so nobody is shown what could still fail.
-   * `undefined` when the memory does not hold the committed place: the look then reads it whole.
-   */
   private async glancedLook(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     kept: KeptLooks,
+    load: boolean,
   ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
-    const head = await this.reader.head(authorization, scope);
-    if (head === undefined) return undefined;
-    const { installed: resources, facts } = await this.reader.visitorContent(
+    const head = await this.reader.lookSnapshot(
       authorization,
       scope,
-      ["policies", "spaces"],
+      { worldMembershipId, personaId },
+      watching,
+      load,
       KeptLooks.pack,
     );
-    if (resources.contentHash !== head.packContentHash) return undefined;
+    if (!head) return undefined;
+    const { installed: resources, facts } = head;
     const { installed, named } = KeptLooks.forGlance(resources, facts);
     const { partitionId } = head;
     const visitor = {
@@ -1328,8 +1331,24 @@ export class PostgreSqlCommandOwner {
       personaId,
       ...watchingFrom(watching, installed.policy),
     };
-    await requireVisitor(this.client, authorization, visitor);
     const self = { ...visitor, principalId: authorization.principalId };
+    if (head.stored) {
+      const state = head.stored;
+      const view = kept.loaded(scope, state, head.brought, self);
+      return {
+        loaded: true,
+        read: {
+          requests: head.requests,
+          authorization,
+          reader: this.reader,
+          state,
+          resources,
+          visitor,
+          watching,
+        },
+        sight: sightOf(installed, state.document.state, view, self, head.brought),
+      };
+    }
     const glance = kept.glance(scope, self, (visitors) => {
       const standing = standingOf(visitorStanding(visitors, self), personaId);
       return {
@@ -1355,24 +1374,37 @@ export class PostgreSqlCommandOwner {
       glance.fence.routingEpoch !== head.routingEpoch ||
       glance.packContentHash !== installed.contentHash ||
       glance.headSequence < head.headSequence ||
-      (glance.headSequence === head.headSequence && glance.revision !== head.revision)
+      (glance.headSequence === head.headSequence && glance.revision !== head.revision) ||
+      !(await kept.committed(glance))
     )
-      return undefined;
-    // Asked even of a glance at PostgreSQL's own head: another writer's act may have taken the
-    // sequence and revision an act in memory expected, whose write will then fail.
-    if (!(await kept.committed(glance))) return undefined;
-    const { state, brought, headSequence, clockPolicy } = glance;
+      return "stale" as const;
+    const { state, headSequence } = glance;
+    const { clockPolicy } = head;
+    const brought = headSequence === head.headSequence ? head.brought : glance.brought;
+    // Withdrawal can remove a brought possession without changing this place's head.
+    const available = new Set(brought.map((item) => item.objectId));
+    const withdrawn = new Set(
+      glance.brought.filter((item) => !available.has(item.objectId)).map((item) => item.objectId),
+    );
+    const view = withdrawn.size
+      ? {
+          ...glance.view,
+          possessions: glance.view.possessions.filter((item) => !withdrawn.has(item.objectId)),
+        }
+      : glance.view;
     return {
+      loaded: false,
       read: {
         authorization,
         reader: this.reader,
+        requests: head.requests,
         playerNames: glance.playerNames,
         state: { document: { state }, coveredHeadSequence: headSequence, clockPolicy },
         resources,
         visitor,
         watching,
       },
-      sight: sightOf(installed, state, glance.view, self, brought),
+      sight: sightOf(installed, state, view, self, brought),
     };
   }
 
@@ -1417,6 +1449,7 @@ export class PostgreSqlCommandOwner {
       Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
       "reader" | "authorization" | "resources" | "visitor" | "watching"
     > & {
+      readonly requests?: NonNullable<Parameters<typeof lookFields>[0]["requests"]>;
       readonly playerNames?: ReadonlyMap<string, string> | undefined;
       readonly state:
         | Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>["state"]
@@ -1446,6 +1479,7 @@ export class PostgreSqlCommandOwner {
 
     const fields = await lookFields({
       waits: this,
+      ...(read.requests && { requests: read.requests }),
       play,
       client: this.client,
       authorization,

@@ -29,8 +29,9 @@ export const undoingLookFamily: LookFamily<"undoing"> = {
   looks: [
     {
       order: 900,
-      async show({ client, authorization, visitor, person }) {
-        const { undo, restart } = await readQuestions(client, authorization, visitor);
+      async show({ requests, client, authorization, visitor, person }) {
+        const { undo, restart } =
+          requests?.questions ?? (await readQuestions(client, authorization, visitor));
         const by = (asked: { readonly askedBy?: string }) =>
           asked.askedBy === undefined ? {} : { askedBy: person(asked.askedBy).name };
         return {

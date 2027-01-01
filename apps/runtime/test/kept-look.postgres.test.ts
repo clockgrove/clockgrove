@@ -60,8 +60,10 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       });
     await withClient(fixture.environment, async (raw: PostgreSqlClient) => {
       let whole = 0;
+      const sent: string[] = [];
       const client: PostgreSqlClient = {
         query: (text, values) => {
+          sent.push(text);
           if (text.includes("read_partition_rows")) whole += 1;
           return raw.query(text, values);
         },
@@ -127,7 +129,13 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         measuredOwner(true, () => owner.look(scope, contextOf(identity), kept));
       expect((await measured()).playMetrics?.placeInMemory).toBe(false);
       expect(whole).toBe(1);
+      // No joined body yet, so the place snapshot is the entire read.
+      expect(sent.splice(0)).toEqual([expect.stringContaining("read_partition_rows")]);
       await looks();
+      expect(sent.splice(0)).toEqual([
+        expect.stringContaining("visitor_authorized"),
+        expect.stringContaining("visitor_authorized"),
+      ]);
       await act("join");
       expect((await measured()).playMetrics).toMatchObject({
         placeInMemory: true,
@@ -338,7 +346,20 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       await submit("elsewhere", sense("light", "beacon.hammer"), null, alice, "visitor.sense");
       const before = whole;
       const context = contextOf(alice);
+      sent.length = 0;
       const again = await owner.look(scope, context, kept);
+      expect(
+        sent
+          .slice(0, 2)
+          .map((query) => [
+            query.includes("read_partition_rows"),
+            query.includes("asked_undo"),
+            query.includes("waiting_acts"),
+          ]),
+      ).toEqual([
+        [false, true, true],
+        [true, true, true],
+      ]);
       expect(whole - before).toBe(1);
       expect(again).not.toMatchObject({ name: "Darkness" });
       await looks();

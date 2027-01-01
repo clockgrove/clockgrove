@@ -356,8 +356,12 @@ export async function readQuestions(
       (await client.query("SELECT asked_by FROM clockgrove.asked_restart($1, $2, $3)", at)).rows,
     ],
   );
-  const restart = restarts?.[0] as { asked_by: string | null } | undefined;
-  const row = undos?.[0] as
+  return decodeQuestions(undos?.[0], restarts?.[0]);
+}
+
+export function decodeQuestions(undo: unknown, askedRestart: unknown) {
+  const restart = askedRestart as { asked_by: string | null } | undefined;
+  const row = undo as
     | { undo_id: string; asked_by: string | null; saved: boolean; needs_you: boolean }
     | undefined;
   return {

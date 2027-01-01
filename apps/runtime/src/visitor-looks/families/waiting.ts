@@ -123,7 +123,17 @@ export const waitingLookFamily: LookFamily<"waiting"> = {
     {
       order: 76,
       playerOnly: true,
-      async show({ client, authorization, visitor, state, clockPolicy, head, view, waits }) {
+      async show({
+        requests,
+        client,
+        authorization,
+        visitor,
+        state,
+        clockPolicy,
+        head,
+        view,
+        waits,
+      }) {
         // Where time moves with play nobody is ever still busy.
         if (clockPolicy?.time === "play") {
           const player = visitorKey({ ...visitor, principalId: authorization.principalId });
@@ -134,7 +144,7 @@ export const waitingLookFamily: LookFamily<"waiting"> = {
             ? { acts: [{ commandId, value, act: "wait", status: "committed", events: [] }] }
             : {};
         }
-        const waited = await readWaitedActs(client, authorization, visitor);
+        const waited = requests?.waited ?? (await readWaitedActs(client, authorization, visitor));
         const position = waited.some((one) => one.commandBytes)
           ? await guestScenePosition(client, authorization, visitor)
           : undefined;

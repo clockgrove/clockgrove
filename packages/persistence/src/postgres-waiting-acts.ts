@@ -162,17 +162,11 @@ export class PostgreSqlWaitingActs {
   }
 }
 
-/** A player's own acts that wait, and what came of those that waited, in the order given. */
-export async function readWaitedActs(
-  client: PostgreSqlClient,
-  authorization: RuntimeAuthorizationContext,
-  scope: Pick<RuntimeAuthorizationScope, "tenantId" | "worldId" | "timelineId"> & {
-    readonly personaId: string;
-  },
-): Promise<readonly WaitedAct[]> {
-  const { rows } = await withClientTransaction(client, { authorization }, () =>
-    client.query(
-      `SELECT command_id, act, takes, refusal, status, result, attribution, command_bytes FROM (
+export const waitedActsSql = (
+  tenant: string,
+  persona: string,
+  bytes: string,
+) => `SELECT command_id, act, takes, refusal, status, result, attribution, ${bytes} FROM (
          SELECT waited.command_id, waited.act, waited.takes::text AS takes, waited.refusal,
                 waited.place, receipt.command_bytes, receipt.status, receipt.result, receipt.attribution,
                 row_number() OVER (PARTITION BY receipt.status = 'committed'
@@ -186,15 +180,37 @@ export async function readWaitedActs(
             AND receipt.target_address->>'timelineId' = waited.timeline_id
             AND receipt.routed_space_id = waited.space_id
             AND receipt.status IN ('committed', 'rejected')
-          WHERE waited.tenant_id = $1 AND waited.world_id = $2 AND waited.timeline_id = $3
-            AND waited.persona_id = $4) AS known
+          WHERE waited.tenant_id = ${tenant} AND waited.world_id = $2 AND waited.timeline_id = $3
+            AND waited.persona_id = ${persona}) AS known
         WHERE status IS DISTINCT FROM 'committed' OR nth <= ${SHOWN_DONE}
-        ORDER BY place`,
-      [scope.tenantId, scope.worldId, scope.timelineId, scope.personaId],
-    ),
+        ORDER BY place`;
+
+/** A player's own acts that wait, and what came of those that waited, in the order given. */
+export async function readWaitedActs(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<RuntimeAuthorizationScope, "tenantId" | "worldId" | "timelineId"> & {
+    readonly personaId: string;
+  },
+): Promise<readonly WaitedAct[]> {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query(waitedActsSql("$1", "$4", "command_bytes"), [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.personaId,
+    ]),
   );
+  return decodeWaitedActs(rows);
+}
+
+export function decodeWaitedActs(rows: readonly unknown[]): readonly WaitedAct[] {
   return rows.map((value) => {
     const row = record(value, "waited act");
+    const bytes =
+      typeof row.encoded_bytes === "string"
+        ? Buffer.from(row.encoded_bytes, "base64")
+        : row.command_bytes;
     const settled =
       row.refusal !== null
         ? { refusal: refusalOf(row.refusal) }
@@ -206,8 +222,7 @@ export async function readWaitedActs(
       act: text(row, "act"),
       takes: BigInt(text(row, "takes")),
       ...(settled && { settled }),
-      ...(row.status === "committed" &&
-        row.command_bytes instanceof Uint8Array && { commandBytes: row.command_bytes }),
+      ...(row.status === "committed" && bytes instanceof Uint8Array && { commandBytes: bytes }),
     };
   });
 }
