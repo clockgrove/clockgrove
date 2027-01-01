@@ -1729,6 +1729,8 @@ export class SpaceDO extends OwnerAdapter {
   async reconcileAlarm(scope: RuntimeScope): Promise<void> {
     const entry = { kind: "reconcile-alarm", clockKey: clockKey(scope) } as const;
     return this.admit(entry, scope, async () => {
+      // Explicit reconciliation starts the next activation from the durable clock and admission.
+      this.place?.journal.forget();
       await this.assertAlarmRoute(scope);
       const generation = await this.claimAlarmGeneration(scope);
       await this.retainAlarm(scope, generation);
@@ -3124,7 +3126,7 @@ export class SpaceDO extends OwnerAdapter {
     let recovered: bigint | undefined;
     for (;;) {
       await this.settledRules();
-      const run = async (journal?: PostgreSqlPlaceJournal) => {
+      const run = async (place?: OwnedPlace) => {
         const generation = await this.claimAlarmGeneration(scope);
         await this.retainAlarm(scope, generation);
         const [step, plan] = await this.withOwner(async (owner) => {
@@ -3133,7 +3135,7 @@ export class SpaceDO extends OwnerAdapter {
             generation,
             { executionEnabled: ruleExecutionEnabled(this.environment), given: recovered },
             (commands) => this.hydrated(commands),
-            journal,
+            place,
           );
           return [
             step,
@@ -3148,8 +3150,10 @@ export class SpaceDO extends OwnerAdapter {
         scope,
         () => run(),
         false,
-        async (_, journal) =>
-          journal.idle && journal.clockFacts(scope) ? { value: await run(journal) } : undefined,
+        async (activation, journal) =>
+          journal.idle && journal.clockFacts(scope)
+            ? { value: await run({ journal, meter: (client) => activation.counted(client) }) }
+            : undefined,
       );
       if (lived) {
         this.playedKnown = true;

@@ -3084,7 +3084,7 @@ export class PostgreSqlCommandOwner {
     /** `given`: the partition head whose rules have had their second pass; time goes on past it. */
     rules: { readonly executionEnabled: boolean; readonly given: bigint | undefined },
     onStep: (commands: readonly WorldCommandResult[]) => void,
-    journal?: PostgreSqlPlaceJournal,
+    place?: OwnedPlace,
   ): Promise<{ readonly owner: ClockOwnerState; readonly lived: boolean }> {
     const read = async () => {
       const owner = await this.reader.clockOwner(scope, ownerGeneration, rules);
@@ -3104,17 +3104,18 @@ export class PostgreSqlCommandOwner {
       try {
         // Keep the rule-head read above. A move's final clock step can use the same live
         // partition as the move, with the usual batch fence and one deadline per commit.
+        const journal = place?.journal;
         const facts = journal?.clockFacts(scope);
         const lone = () => this.dueWorkStep(owner, scope, ownerGeneration, through, !due);
         const step =
-          journal &&
+          place &&
           facts &&
           facts.revision === owner.revision &&
           facts.routingEpoch === owner.routingEpoch &&
           facts.policy.version === policy.version &&
           facts.continuation === owner.continuation &&
           facts.simulationTime === simulationTime
-            ? await (await this.dueWorkInPlace({ journal }, scope, facts, through, undefined, !due))
+            ? await (await this.dueWorkInPlace(place, scope, facts, through, undefined, !due))
                 .answer
             : await (journal ? journal.exclusive(lone) : lone());
         onStep(step.commands);

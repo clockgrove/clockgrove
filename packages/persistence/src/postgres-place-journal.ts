@@ -84,7 +84,11 @@ import {
   unshownCommit,
   writesVisitorEvidence,
 } from "./postgres-place-visitors.js";
-import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
+import {
+  decodeContinuationRow,
+  encodeSchedules,
+  readPendingSchedules,
+} from "./postgres-schedules.js";
 import { queryInParts, statementInParts } from "./postgres-statement-parts.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
@@ -95,6 +99,8 @@ import {
 import { talkTakenBack } from "./postgres-undo.js";
 import { namedMediaItem, placeBrought, readBringingItem } from "./postgres-visitors.js";
 import {
+  CLOCK_POLICY_COLUMNS,
+  clockPolicyOf,
   DecisionRead,
   decodeLockedPartitionState,
   dueLearners,
@@ -107,7 +113,6 @@ import {
   proposedEvaluation,
   readHeldGuards,
   readHeldLearnedCognition,
-  readTimelineClockPolicy,
   readWitnessedLead,
   record,
   restoring,
@@ -1332,9 +1337,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
                     'documentHash', state.document_hash,
                     'stateHash', state.state_hash,
                     'packContentHash', installation.content_hash) AS aggregate,
+                  ${CLOCK_POLICY_COLUMNS},
+                  state.continuation, state.continuation_hash, state.continuation_command_id,
                   installation.pack_id, installation.pack_version, installation.content_hash,
                   state.clock_owner_generation::text AS generation,
-                  state.clock_policy::text AS clock_policy,
+                  state.clock_policy::text AS clock_policy_text,
                   greatest(state.clock_admitted_horizon, state.simulation_time)::text AS horizon,
                   head.head_sequence::text AS head_sequence, head.routing_epoch::text AS routing_epoch,
                   stream.current_sequence::text AS stream_sequence,
@@ -1347,6 +1354,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
                USING (tenant_id, world_id, timeline_id, partition_id, space_id)
              JOIN clockgrove.worlds AS world USING (tenant_id, world_id)
              JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id, timeline_id)
+             LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
              LEFT JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
             WHERE state.tenant_id = $1 AND state.world_id = $2 AND state.timeline_id = $3
               AND state.partition_id = $4 AND state.space_id = $5 AND stream.stream_id = $6
@@ -1377,11 +1385,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             if (supplied !== routingEpoch)
               throw new JournalRevisionConflictError("routing-epoch", supplied, routingEpoch);
           const schedules: readonly EncodedScheduleItem[] = await readPendingSchedules(client, key);
-          const continuation: EncodedWorldContinuation | undefined = await readContinuation(
-            client,
-            key,
-          );
-          const clockPolicy = await readTimelineClockPolicy(client, key);
+          const continuation = decodeContinuationRow(row);
+          const clockPolicy = clockPolicyOf(row);
           const place = {
             ...key,
             worldId: request.command.target.worldId,
@@ -1427,7 +1432,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             streamSequence: BigInt(row.stream_sequence as string),
             routingEpoch,
             clockPolicy,
-            clockPolicyText: (row.clock_policy as string | null) ?? null,
+            clockPolicyText: (row.clock_policy_text as string | null) ?? null,
             cognition,
             // A whole-state append (including a resident turn) replaces the live partition.
             visitors: new PlaceVisitors(
@@ -1450,7 +1455,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               headSequence,
               continuation: continuationOf(continuation),
               clock: clockStateOf(locked, live, simulationTime),
-              clockPolicyText: (row.clock_policy as string | null) ?? null,
+              clockPolicyText: (row.clock_policy_text as string | null) ?? null,
               clockPolicy,
             },
           };
@@ -1826,8 +1831,19 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       try {
         result = await followingCaptures(this.#captures, operation);
       } catch (error) {
-        // A proven rollback left the place alone. A lost commit reply is ambiguous.
+        // A rollback rules out our own write, not a departure committed by another writer.
+        // Re-earn the act's time on fresh rows only when its transaction provably rolled back.
         if (!keepOnThrow?.()) this.forget();
+        else if (this.#memory) {
+          const current = await this.#current(this.#memory).catch((failure: unknown) => {
+            this.forget();
+            throw failure;
+          });
+          if (!current) {
+            this.forget();
+            if (basis !== undefined) throw new PlaceTimeStaleError(false);
+          }
+        }
         throw error;
       }
       // A failed cache check must never turn an already committed operation into a failure.

@@ -2273,6 +2273,14 @@ export async function readLearnedCognition(
   }
 }
 
+/** Clock columns checked against the latest journal event, with state and birth in scope. */
+export const CLOCK_POLICY_COLUMNS = `state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
+            state.simulation_time::text AS simulation_time,
+            (SELECT event.payload FROM clockgrove.events AS event
+              WHERE event.tenant_id = state.tenant_id AND event.timeline_id = state.timeline_id
+                AND event.partition_id = state.partition_id AND event.event_type = 'ClockPolicyChanged'
+              ORDER BY event.partition_sequence DESC LIMIT 1) AS journal_clock_event`;
+
 /**
  * Reads the committed policy under the caller's authorized transaction and existing state lock. The
  * fork barrier reads the same row inside `clockgrove.fork_barrier`; keep the two in step.
@@ -2282,12 +2290,7 @@ export async function readTimelineClockPolicy(
   key: Pick<WorldPartitionScope, "tenantId" | "timelineId" | "partitionId">,
 ): Promise<TimelineClockPolicy> {
   const result = await client.query(
-    `SELECT state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
-            state.simulation_time::text AS simulation_time,
-            (SELECT event.payload FROM clockgrove.events AS event
-              WHERE event.tenant_id = state.tenant_id AND event.timeline_id = state.timeline_id
-                AND event.partition_id = state.partition_id AND event.event_type = 'ClockPolicyChanged'
-              ORDER BY event.partition_sequence DESC LIMIT 1) AS journal_clock_event
+    `SELECT ${CLOCK_POLICY_COLUMNS}
        FROM clockgrove.partition_states AS state
        LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
       WHERE state.tenant_id = $1 AND state.timeline_id = $2 AND state.partition_id = $3`,

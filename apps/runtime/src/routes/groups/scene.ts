@@ -22,6 +22,7 @@ import {
   authenticationRefusalStatus,
 } from "../../trusted-composition.js";
 import { RuntimeRouteNotFoundError } from "../../types.js";
+import { runtimeFailureClass } from "../../world-commands.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
 import {
   jsonResponse,
@@ -191,6 +192,8 @@ async function joinScene(
       return jsonResponse({ error: "invalid_scene_scope" }, 400);
     if (error instanceof RuntimeRouteNotFoundError)
       return jsonResponse({ error: "space_not_found" }, 404);
+    if (runtimeFailureClass(error) === "database_unavailable")
+      return jsonResponse({ error: "scene_unavailable" }, 503);
     return jsonResponse({ error: "scene_admission_failed" }, 500);
   }
 }
