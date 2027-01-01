@@ -34,6 +34,7 @@ import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { type GuestTurn, guestTurns } from "../turn-radio.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, ClaimCheckFailed, parsed, requestRefused, SharedRefusal } from "./accepted.js";
+import { continueCatchUp } from "./catch-up.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
 import type { GuestCommand, GuestLook } from "./family.js";
 import {
@@ -193,6 +194,7 @@ function commandRefusal(body: unknown): Fields | undefined {
 const COMMAND_ATTEMPTS = 3;
 /** How long an act waits for a world that is catching up before it answers `pending`. Decision: well inside a client's usual minute. */
 const CATCH_UP_WAIT_MS = 20_000;
+
 export const RETRY_TYPE = "clockgrove-guest-retry+jwt";
 // Five minutes for the client to recover a timed-out answer, without an indefinite replay window.
 const RETRY_SECONDS = GUEST_RETRY_MS / 1000;
@@ -365,10 +367,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         if (
           !(error instanceof SharedRefusal) ||
           error.body.error !== "world_catching_up" ||
-          nowDate().getTime() >= deadline
+          !(await continueCatchUp(deadline))
         )
           throw error;
-        // Each awaited owner pass drains another bounded batch of due work.
       }
     }
   }
@@ -469,8 +470,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       if (status < 500 || message(body)?.error === "place_overloaded") break;
       // The world is living through the time since anyone was last there, or the time this act took.
       if (message(body)?.error === "world_catching_up") {
-        if (nowDate().getTime() >= deadline) break;
-        // Each awaited owner pass drains another bounded batch of due work.
+        if (!(await continueCatchUp(deadline))) break;
         attempt = -1;
       }
     }
