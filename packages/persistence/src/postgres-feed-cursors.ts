@@ -246,12 +246,21 @@ export function claimGuestOpening(
 
 // Look and independent replay use exactly the same seat and membership checks.
 export const gameEndingsSql = (
+  tenant: string,
   world: string,
   timeline: string,
   partition: string,
   membership: string,
   persona: string,
 ) => `CROSS JOIN LATERAL (
+           -- Apply each partition's unread bounds before joining players.
+           SELECT tenant_id, partition_id, space_id, event_id, journal_position, payload
+             FROM clockgrove.events
+            WHERE tenant_id=${tenant} AND world_id=${world} AND timeline_id=${timeline}
+              AND partition_id=b.partition_id AND partition_sequence>b.prior AND partition_sequence<=b.head
+              AND event_type='visitor.commons' AND payload#>>'{fact,action}'='game-ended'
+            OFFSET 0
+         ) e CROSS JOIN LATERAL (
            SELECT ${membership}::text AS membership_id, ${persona}::text AS persona_id WHERE e.partition_id=${partition}
            UNION ALL
            SELECT DISTINCT m.membership_id, m.persona_id
@@ -259,13 +268,17 @@ export const gameEndingsSql = (
             WHERE e.partition_id<>${partition} AND (m.space_id=e.space_id OR
               clockgrove.home_of_space(e.tenant_id,${world},m.space_id)=e.space_id)
          ) who
-        WHERE e.tenant_id=clockgrove.runtime_tenant_id() AND e.world_id=${world} AND e.timeline_id=${timeline}
-          AND e.partition_sequence>b.prior AND e.partition_sequence<=b.head
-          AND e.event_type='visitor.commons' AND e.payload#>>'{fact,action}'='game-ended'
-          AND e.payload#>'{fact,players}' @> jsonb_build_array(jsonb_build_object(
+        WHERE e.payload#>'{fact,players}' @> jsonb_build_array(jsonb_build_object(
             'principalId',clockgrove.runtime_principal_id(),'worldMembershipId',who.membership_id,'personaId',who.persona_id))`;
 
-const personalEndings = gameEndingsSql("$1", "$2", "$3", "$5", "$6");
+const personalEndings = gameEndingsSql(
+  "clockgrove.runtime_tenant_id()",
+  "$1",
+  "$2",
+  "$3",
+  "$5",
+  "$6",
+);
 
 /** Merge the player's game notices, even those from places they left, into their
  * own ordered items. Journal positions never become visitor cursors. */
@@ -291,7 +304,7 @@ export function replayGuestEndings(
        )
        SELECT e.event_id, who.membership_id, who.persona_id, e.payload->'fact' AS fact,
               (SELECT count(*)::int FROM seen WHERE journal_position < e.journal_position) AS preceding
-         FROM bounds b JOIN clockgrove.events e USING (partition_id)
+         FROM bounds b
          ${personalEndings}
         ORDER BY e.journal_position`,
       [
@@ -361,7 +374,7 @@ export async function advanceGuestScenePosition(
             AND principal_id=clockgrove.runtime_principal_id() AND EXISTS (SELECT FROM bounds WHERE head>prior)
        )
        SELECT e.event_id, who.membership_id, who.persona_id, e.payload->'fact' AS fact
-         FROM bounds b JOIN clockgrove.events e USING (partition_id)
+         FROM bounds b
          ${personalEndings}
         ORDER BY e.journal_position`,
       [

@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 40
-// test-claim: A queued drop in darkness sounds on the gallery floor once, on the next look.
+// test-claim: A queued drop in darkness sounds on the gallery floor once, on the next look. A replayed sleep adds no spoken line.
 // test-reason: The running clock, guest cursor and radio mix share a committed PostgreSQL receipt.
 import { expect, it } from "vitest";
 import { decodeWorldLook, worldTurnRecord } from "../../../packages/client/src/index.js";
@@ -16,7 +16,7 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
   const hammer = "beacon.hammer";
   const gallery = "beacon.gallery";
   const minute = 60_000;
-  const { factory, mixes } = recordedFactory({
+  const { factory, inputs, mixes } = recordedFactory({
     radio: {
       ...RADIO,
       places: { [gallery]: { floor: "stone" } },
@@ -156,6 +156,13 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
 
   // In a private world on play time the same impact belongs to the drop itself.
   const player = (await call("play_start", { time: "play" })).value.token;
+  const nap = { token: player, key: "nap", action: { kind: "sleep", minutes: 1 } };
+  const slept = (await call("play_act", nap)).value;
+  expect(slept.outcome).toMatchObject({ status: "committed", text: "You waited." });
+  const clipIndex = inputs.length;
+  const replay = (await call("play_act", { ...nap, turnMedia: "radio", presents: "sound" })).value;
+  expect(replay.outcome).toEqual(slept.outcome);
+  expect(inputs[clipIndex]!.world.lines).toEqual([]);
   for (const action of [
     { kind: "carry", act: "pickup", thingId: hammer },
     { kind: "go", exit: "north" },

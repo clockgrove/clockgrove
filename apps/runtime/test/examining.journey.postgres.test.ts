@@ -405,9 +405,11 @@ it.concurrent("names what was divided off alike, one or two, to a body that cann
     const logs = "beacon.axe-01";
     await call("carry", { token: cutter.token, act: "pickup", thingId: logs });
     const told = [];
+    const chosen = [];
     for (const quantity of [1, 2]) {
       const cut = { kind: "amount-divide", objectId: logs, quantity };
       const { outcome } = (await call("action", { token: cutter.token, ...cut })).value;
+      chosen.push(outcome.text);
       const { thingId } = outcome;
       await call("carry", { token: cutter.token, act: "drop", thingId });
       const { outcome: near, look } = (
@@ -425,7 +427,7 @@ it.concurrent("names what was divided off alike, one or two, to a body that cann
       await call("go", { token: cutter.token, exit: "south" });
     }
     const said = (await call("attempt", { token: cutter.token, text: CUT })).value;
-    return { told, said: said.outcome.text };
+    return { told, chosen, said: said.outcome.text };
   };
   const [unseen, seen] = await Promise.all(
     [hears, FACTS].map(async (facts) => play(await world(facts))),
@@ -433,9 +435,13 @@ it.concurrent("names what was divided off alike, one or two, to a body that cann
   const alike = { look: "logs", examined: "logs", log: "unknown-target" };
   expect(unseen!.told).toEqual([1, 2].map(() => ({ ...alike, look: undefined })));
   expect(seen!.told).toEqual([{ look: "log", examined: "log", log: "log" }, alike]);
-  expect(seen!.said).toMatch(/17 log/u);
-  expect(unseen!.said).toMatch(/divide/u);
-  expect(unseen!.said).not.toMatch(/17/u);
+  expect(seen!.chosen).toEqual([
+    "You split off 1 log, leaving 19 logs.",
+    "You split off 2 logs, leaving 17 logs.",
+  ]);
+  expect(seen!.said).toBe("You split off 4 logs, leaving 13 logs.");
+  expect(unseen!.chosen).toEqual(["You divide some off.", "You divide some off."]);
+  expect(unseen!.said).toBe("You divide some off.");
 });
 
 it.concurrent("keeps counting a pile found by touch under its own handle in the light", {

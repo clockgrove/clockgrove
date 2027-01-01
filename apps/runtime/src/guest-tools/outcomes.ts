@@ -19,18 +19,28 @@ export function plain(code: unknown, reason: unknown) {
 }
 
 // Keep receipt facts off the guest answer while a command awaits its matching look.
-const receipts = new WeakMap<Fields, { value: Fields; commandId: unknown }>();
+const receipts = new WeakMap<Fields, { value: Fields; commandId: unknown; actSentence: boolean }>();
 
-export function withReceipt(outcome: Fields, value: Fields, commandId: unknown) {
-  receipts.set(outcome, { value, commandId });
+export function withReceipt(
+  outcome: Fields,
+  value: Fields,
+  commandId: unknown,
+  actSentence = false,
+) {
+  receipts.set(outcome, { value, commandId, actSentence });
   return outcome;
 }
 
 export function enrichOutcome(outcome: Fields, fields: Fields) {
   const enriched = { ...outcome, ...fields };
   const receipt = receipts.get(outcome);
-  if (receipt) receipts.set(enriched, receipt);
+  if (receipt)
+    receipts.set(enriched, "text" in fields ? { ...receipt, actSentence: false } : receipt);
   return enriched;
+}
+
+export function isActSentence(outcome: Fields) {
+  return receipts.get(outcome)?.actSentence === true;
 }
 
 export function receiptValue(outcome: Fields): Fields {
@@ -65,7 +75,7 @@ export function committedOutcome(
   events: readonly Fields[],
   commandId: unknown,
 ): Fields {
-  const said: Fields = Object.assign(
+  const { actText = value.actText, ...said }: Fields = Object.assign(
     {
       ...(value.others !== undefined && {
         others: value.others,
@@ -76,19 +86,20 @@ export function committedOutcome(
     ...guestFamilies.map((family) => family.answered?.({ value, events, plain })),
   );
   if (said.status === "refused") return withReceipt(said, value, commandId);
+  const after = typeof value.after === "string";
+  const actSentence = after || (typeof actText === "string" && !("text" in said));
   const outcome = {
     status: "committed",
     changeNumber: value.changeNumber,
     revision: value.revision,
     placeId: value.visitorSpaceId,
     ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
-    ...(typeof value.actText === "string" && { text: value.actText }),
     ...said,
-    ...(typeof value.after === "string" && { text: value.after }),
+    ...(actSentence && { text: after ? value.after : actText }),
     ...(value.endings !== undefined && { endings: value.endings }),
     ...(value.scoreChanges !== undefined && { scoreChanges: value.scoreChanges }),
   };
-  return withReceipt(outcome, value, commandId);
+  return withReceipt(outcome, value, commandId, actSentence);
 }
 
 /** An act that waits for an earlier one of the player's, in words and as data. */
