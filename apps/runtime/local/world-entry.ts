@@ -142,80 +142,88 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
   };
   installLocalReferee({
     alias,
-    words: decisionWords(wordsAlias, ({ action, proposal, partial, questions: askedQuestions }) => {
-      const ruled = ruling(action, true);
-      if (!ruled || "code" in ruled) return ruled;
-      // A recorded act names its kind and operands; a strike or find is written as it is proposed.
-      const { during, ...written } = ruled.proposal as {
-        during?: string;
-        kind?: unknown;
-        act?: unknown;
-        answers?: Readonly<Record<string, string>>;
-      };
-      const reply = (label: string | undefined) =>
-        // A ruling the menu never offered is a label no option has.
-        ({ type: "choice", label: label ?? "not-offered", confidence: null }) as const;
-      return {
-        scripted: true,
-        async decide({ question, questions = {} }) {
-          if (during) await fetch(during);
-          if ("refused" in ruled.proposal) throw new Error("Scripted referee failure");
-          const usage = {
-            inputTokens: 0,
-            outputTokens: 0,
-            reportedCostUsd: 0,
-            responseModel: null,
-          };
-          // Mirror the provider rejection from #3486 independently of the alias.
-          for (const choice of [question, ...Object.values(questions)]) {
-            if (choice.type === "choice" && Object.keys(choice.options).length > 255)
-              throw new Error("Too many Choice options");
-          }
-          // What the act takes from the words is recorded beside it, by question; the gateway
-          // passes the first question apart from the others.
-          if (!proposal) {
-            const { first, ...others } = written.answers ?? {};
-            const label = others[Object.keys(askedQuestions)[0]!] ?? first;
-            return {
-              answer: reply(
-                partial &&
-                  label &&
-                  question.type === "choice" &&
-                  !Object.hasOwn(question.options, label)
-                  ? "none"
-                  : label,
-              ),
-              answers: Object.fromEntries(
-                Object.keys(questions).map((name) => [name, reply(others[name])]),
-              ),
-              ...usage,
+    words: decisionWords(
+      wordsAlias,
+      ({ action, proposal, partial, state, questions: askedQuestions }) => {
+        const ruled = ruling(action, true);
+        if (!ruled || "code" in ruled) return ruled;
+        // A recorded act names its kind and operands; a strike or find is written as it is proposed.
+        const { during, previous, absent, ...written } = ruled.proposal as {
+          previous?: object;
+          absent?: string;
+          during?: string;
+          kind?: unknown;
+          act?: unknown;
+          answers?: Readonly<Record<string, string>>;
+        };
+        const reply = (label: string | undefined) =>
+          // A ruling the menu never offered is a label no option has.
+          ({ type: "choice", label: label ?? "not-offered", confidence: null }) as const;
+        return {
+          scripted: true,
+          async decide({ question, questions = {} }) {
+            if (proposal && previous && !isDeepStrictEqual(JSON.parse(state).previous, previous))
+              throw new Error("Unexpected previous act");
+            if (absent && state.includes(absent)) throw new Error("Unexpected private words");
+            if (during) await fetch(during);
+            if ("refused" in ruled.proposal) throw new Error("Scripted referee failure");
+            const usage = {
+              inputTokens: 0,
+              outputTokens: 0,
+              reportedCostUsd: 0,
+              responseModel: null,
             };
-          }
-          const labels = question.type === "choice" ? Object.keys(question.options) : [];
-          const label = labels.find((label) => {
-            const offered = proposal(label);
-            const listed = offered?.kind === "act" ? offered.act : offered;
-            const wanted = (written.kind === "act" ? written.act : written) as object;
-            // An operand recorded as `*`, such as a guest's own id, is whichever is listed first.
-            return (
-              listed !== undefined &&
-              isDeepStrictEqual(
-                listed,
-                Object.fromEntries(
-                  Object.entries(wanted).map(([field, value]) => [
-                    field,
-                    value === "*"
-                      ? Object.entries(listed).find(([name]) => name === field)?.[1]
-                      : value,
-                  ]),
+            // Mirror the provider rejection from #3486 independently of the alias.
+            for (const choice of [question, ...Object.values(questions)]) {
+              if (choice.type === "choice" && Object.keys(choice.options).length > 255)
+                throw new Error("Too many Choice options");
+            }
+            // What the act takes from the words is recorded beside it, by question; the gateway
+            // passes the first question apart from the others.
+            if (!proposal) {
+              const { first, ...others } = written.answers ?? {};
+              const label = others[Object.keys(askedQuestions)[0]!] ?? first;
+              return {
+                answer: reply(
+                  partial &&
+                    label &&
+                    question.type === "choice" &&
+                    !Object.hasOwn(question.options, label)
+                    ? "none"
+                    : label,
                 ),
-              )
-            );
-          });
-          return { answer: reply(label ?? (partial ? "none" : undefined)), ...usage };
-        },
-      };
-    }),
+                answers: Object.fromEntries(
+                  Object.keys(questions).map((name) => [name, reply(others[name])]),
+                ),
+                ...usage,
+              };
+            }
+            const labels = question.type === "choice" ? Object.keys(question.options) : [];
+            const label = labels.find((label) => {
+              const offered = proposal(label);
+              const listed = offered?.kind === "act" ? offered.act : offered;
+              const wanted = (written.kind === "act" ? written.act : written) as object;
+              // An operand recorded as `*`, such as a guest's own id, is whichever is listed first.
+              return (
+                listed !== undefined &&
+                isDeepStrictEqual(
+                  listed,
+                  Object.fromEntries(
+                    Object.entries(wanted).map(([field, value]) => [
+                      field,
+                      value === "*"
+                        ? Object.entries(listed).find(([name]) => name === field)?.[1]
+                        : value,
+                    ]),
+                  ),
+                )
+              );
+            });
+            return { answer: reply(label ?? (partial ? "none" : undefined)), ...usage };
+          },
+        };
+      },
+    ),
     gateway(action) {
       const ruled = ruling(action);
       if (!ruled || "code" in ruled) return ruled;

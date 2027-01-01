@@ -211,6 +211,9 @@ Kernel checks `value.proposal` against pack policy. Destroy/kill require visitor
 Explain refusals. Retain failure receipts/nullable costs.
 
 `visitorRefereeDecision(menu)` fits one Choice with an option per offer plus `none`.
+Typed play reserves another label, `which`, for ambiguous requests. It carries the
+previous act and words in masked state. For clarification, a nomination question
+picks a remaining match or `none` without offering `which` again.
 `proposal(label)` maps back (else `undefined`). Player text stays in `state`.
 `visitorRefereePages(menu, alias)` partitions in order under the alias's `maxOptions`
 and `maxInputBytes`. It shortens descriptions before splitting for size and yields
