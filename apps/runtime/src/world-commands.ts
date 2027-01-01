@@ -181,6 +181,7 @@ import {
   visitorsWhoMay,
   type WorldActAnswer,
   type WorldActResource,
+  WorldModeRefusedError,
   withAtomicWorldCommands,
   withClientTransaction,
   worldMode,
@@ -2091,12 +2092,30 @@ export class PostgreSqlCommandOwner {
       checks.picked?.commandId === commandId &&
       door &&
       commandId === `${door.commandId}:act`;
-    // Only a freshly allocated talk can use admission for both of its saves.
-    // Supplied ids still need their sealed inputs rebuilt from PostgreSQL.
-    const freshTalk =
-      door && options.talkMessage === door.commandId && options.talkMessage !== undefined;
-    if (picked || freshTalk) checks!.used = true;
+    // A 5xx can restart the talk inside this exchange. Repeating the player's
+    // line consumes any outstanding answer slot and reads receipts for both sides.
+    let freshTalk = false;
+    if (
+      checks &&
+      door &&
+      options.talkMessage === door.commandId &&
+      options.talkMessage !== undefined
+    ) {
+      if (!checks.used && commandId.endsWith(":said")) {
+        freshTalk = true;
+        checks.answerFor = commandId.slice(0, -":said".length);
+      } else {
+        freshTalk =
+          checks.answerFor !== undefined &&
+          (commandId === `${checks.answerFor}:answer-0` ||
+            commandId === `${checks.answerFor}:plain`);
+        delete checks.answerFor;
+      }
+      checks.used = true;
+    }
+    if (picked) checks.used = true;
     const prior =
+      door &&
       (picked || freshTalk) &&
       !needs &&
       !options.priorPrincipal &&
@@ -2437,7 +2456,8 @@ export class PostgreSqlCommandOwner {
         });
       return await (place ? place.journal.exclusive(save) : save());
     } catch (error) {
-      if (!(error instanceof PlaceAnswerRefusedError)) throw error;
+      if (!(error instanceof PlaceAnswerRefusedError || error instanceof WorldModeRefusedError))
+        throw error;
       return {
         commandId: first.command.commandId,
         outcome: "rejected",

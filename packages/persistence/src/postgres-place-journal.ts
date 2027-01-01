@@ -2913,6 +2913,7 @@ function answerOf(act: QueuedAct, stored: JournalExecuteResult): JournalExecuteR
 
 function placeFailure(error: unknown, request: JournalExecuteRequest): unknown {
   const code = (error as { code?: unknown } | null)?.code;
+  if (code === "CG042") return new PlaceAnswerRefusedError();
   if (code === "CG040") {
     const detail = (error as { detail?: unknown }).detail;
     const revision =

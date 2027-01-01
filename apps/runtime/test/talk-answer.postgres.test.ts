@@ -1,13 +1,14 @@
 // test-tier: 1 (30s)
 // test-reason: Uses the PostgreSQL journal of a private world.
 // test-seconds: 5
-// test-claim: All lines of a character's answer commit in one batch with their citations, or none if a later line is refused or the player's words were taken back.
+// test-claim: All lines of a character's answer commit in one batch with their citations, or none if a later line is refused, the space stops or the player's words were taken back. A retry in the same exchange reads the sealed lines.
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { PostgreSqlPlaceJournal, residentLinesBefore } from "@clockgrove/persistence";
+import { checkCaller, PostgreSqlPlaceJournal, residentLinesBefore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import type { LocalDatabaseFixture } from "../local/world.js";
+import { withPlayAdmission } from "../src/play-caller.js";
 import { PostgreSqlCommandOwner, type WorldCommandInput } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
@@ -54,6 +55,7 @@ it("saves a whole answer or leaves no line behind", async () => {
         type: string,
         payload: object,
         answerLines?: WorldCommandInput["answerLines"],
+        alone = false,
       ) =>
         owner.submit(
           {
@@ -69,7 +71,7 @@ it("saves a whole answer or leaves no line behind", async () => {
           context,
           () => 1700000000000n,
           0n,
-          { journal },
+          alone ? undefined : { journal },
         );
       const actorId = "beacon.master";
       const ask = async (digit: string) => {
@@ -99,17 +101,57 @@ it("saves a whole answer or leaves no line behind", async () => {
           ),
         );
 
-      const said = await ask("1");
-      const before = journal.batches.length;
-      expect((await answer(said)).outcome).toBe("committed");
-      expect(journal.batches.slice(before)).toEqual([2]);
-      expect(
-        await sql(
-          `SELECT payload #>> '{sources,0,saidIn,0}' FROM clockgrove.events WHERE command_id='${said}:answer-1' AND event_type='VisitorSpeech'`,
-        ),
-      ).toBe(`${said}:answer-0:event:0`);
-      expect((await answer(said)).outcome).toBe("committed");
-      expect(await written(said)).toEqual([2, 2]);
+      const talkMessage = "first-turn";
+      await sql(`INSERT INTO clockgrove_management.principals VALUES ('reader',NULL);
+        INSERT INTO clockgrove_management.identity_links (issuer,subject,external_identity_id,principal_id)
+        VALUES ('https://accounts.example','speaker','linked-reader','reader')`);
+      const caller = await checkCaller(client, "https://accounts.example", "speaker", {
+        scope,
+        activity: "play",
+        play: { app: true, work: 1, commandId: talkMessage },
+      });
+      expect(caller?.play?.preparation).toBeDefined();
+      const said = `guest-talk:${"1".repeat(64)}`;
+      await withPlayAdmission({ token: [], caller: [["speaker", caller]] }, async () => {
+        const prepare = (suffix: string, type: string, text: string) => {
+          const command = advanceCommand(provisioned.world, said + suffix, 0n, null);
+          return owner.prepareBuilt(
+            scope,
+            identity.principalId,
+            command.commandId,
+            ({ epochs, issuedAt }) => ({
+              scope,
+              epochs,
+              command: {
+                ...command,
+                type,
+                payload: { schemaVersion: 1, actorId, text },
+                issuedAt: issuedAt ?? command.issuedAt,
+              },
+            }),
+            { talkMessage },
+          );
+        };
+        const player = () => prepare(":said", "visitor.say", "Where is it?");
+        const resident = () => prepare(":answer-0", "visitor.answer", claim);
+        expect((await player()).stored).toBeUndefined();
+        await ask("1");
+        expect((await resident()).stored).toBeUndefined();
+        const before = journal.batches.length;
+        expect((await answer(said)).outcome).toBe("committed");
+        expect(journal.batches.slice(before)).toEqual([2]);
+        expect(
+          await sql(
+            `SELECT payload #>> '{sources,0,saidIn,0}' FROM clockgrove.events WHERE command_id='${said}:answer-1' AND event_type='VisitorSpeech'`,
+          ),
+        ).toBe(`${said}:answer-0:event:0`);
+        expect((await answer(said)).outcome).toBe("committed");
+        expect(await written(said)).toEqual([2, 2]);
+
+        // The first request lost its response. Both sides must now use their sealed fields.
+        expect.soft((await player()).stored?.outcome).toBe("committed");
+        expect.soft((await resident()).stored?.outcome).toBe("committed");
+      });
 
       const refused = await ask("2");
       // Ask for both the exact words and the previous attribution, on the real wire.
@@ -150,6 +192,19 @@ it("saves a whole answer or leaves no line behind", async () => {
       });
       expect((await answer(refused, "beacon.absent")).outcome).toBe("rejected");
       expect(await written(refused)).toEqual([0, 0]);
+
+      const stopped = await ask("4");
+      await sql(`INSERT INTO clockgrove.world_modes (tenant_id,world_id,timeline_id,space_id,mode,principal_id)
+        VALUES ('${tenantId}','${worldId}','${timelineId}','${route.spaceId}','paused','reader')`);
+      expect.soft((await answer(stopped)).outcome).toBe("rejected");
+      expect.soft(await written(stopped)).toEqual([0, 0]);
+      await sql("UPDATE clockgrove.world_modes SET mode='read_only'");
+      expect(
+        (await send(`${stopped}:answer-0`, "visitor.answer", { actorId, text: claim }, [], true))
+          .outcome,
+      ).toBe("rejected");
+      expect(await written(stopped)).toEqual([0, 0]);
+      await sql("UPDATE clockgrove.world_modes SET mode='active'");
 
       const undone = await ask("3");
       expect((await send("undo", "visitor.commons", { action: { kind: "undo" } })).outcome).toBe(
