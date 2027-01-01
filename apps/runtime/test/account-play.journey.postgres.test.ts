@@ -87,10 +87,16 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
   await guest("play_act", { action: { kind: "say", text: "Hello Ada." } });
   const response = await post(
     "/v1/runtime/visitors/state",
-    { news: true, version: 1, ...world.scope },
+    { consume: true, version: 1, ...world.scope },
     world.player.credential,
   );
-  const heard = (await response.json()) as Body;
+  const state = (await response.json()) as Body;
+  expect(state).toMatchObject({
+    ok: true,
+    command: { personaId: a.personaId },
+    news: { items: expect.any(Array) },
+  });
+  const heard = state.news;
   expect(heard.speech).toMatchObject([{ speaker: { name: "Ben" }, text: "Hello Ada." }]);
   const eventIds = heard.items.at(-1).eventIds;
   expect((await play("play_why", { eventIds })).events).toMatchObject([{ eventId: eventIds[0] }]);
@@ -101,9 +107,9 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
   const asOwner = (path: string, body: object) =>
     post("/v1/runtime/" + path, body, world.owner.credential);
   const scope = { version: 1, ...world.scope };
-  const context = await (await asOwner("visitors/state", { ...scope, command: true })).json();
+  const context = await (await asOwner("visitors/state", { ...scope, remember: false })).json();
   const { version: _version, ...place } = decodeObservationRequest(scope);
-  const { body } = visitorRequest(place, context, {
+  const { body } = visitorRequest(place, (context as { command: unknown }).command, {
     kind: "join",
     name: "Ora",
   });

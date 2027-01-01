@@ -137,14 +137,14 @@ it("keeps what a player perceived and was told, and by whom", {
       const here = { version: 1, ...scope };
       const context = await post(
         "/v1/runtime/visitors/state",
-        { ...here, command: true },
+        { ...here, remember: false },
         friend.token,
       );
       const recipient = { kind: "character", characterId: bettany.id };
       const whisper: object = { kind: "whisper", text: NEWS, recipient };
       const { body } = visitorRequest(
         scope as never,
-        await context.json(),
+        ((await context.json()) as { command: unknown }).command,
         whisper as VisitorAction,
       );
       // The world may be busy with its own work and say so; the same command again is the same act.

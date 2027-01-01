@@ -212,10 +212,10 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   const owner = async (type: string, payload: object) => {
     const ctx = await post(
       "/v1/runtime/visitors/state",
-      { command: true, version: 1, ...world.scope },
+      { remember: false, version: 1, ...world.scope },
       world.owner.credential,
     );
-    const member = (await ctx.json()) as Record<string, string>;
+    const member = ((await ctx.json()) as { command: Record<string, string> }).command;
     const commandId = crypto.randomUUID();
     const result = await post(
       "/v1/runtime/commands",

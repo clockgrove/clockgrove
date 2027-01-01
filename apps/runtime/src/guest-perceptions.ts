@@ -158,6 +158,7 @@ function openEvents(
 
 /** Entry consumes unread perceptions. Other selectors only reread them. */
 export type GuestPerceptionQuery =
+  | { readonly peek: true; readonly stored: boolean }
   | { readonly entering: true }
   | { readonly after: number }
   | { readonly changedThings: readonly string[] }
@@ -198,7 +199,8 @@ export async function readGuestPerceptions(
   },
   claimed?: ClaimedLook,
 ) {
-  const again = query && !("entering" in query) ? query : undefined;
+  const peek = query && "peek" in query;
+  const again = query && !("entering" in query) && !("peek" in query) ? query : undefined;
   const follow = again && "after" in again ? again : undefined;
   const eventIds = again && "eventIds" in again ? again.eventIds : undefined;
   const { personaId, worldMembershipId } = context;
@@ -223,7 +225,8 @@ export async function readGuestPerceptions(
     throw new AuthorizationRefusedError("only players may revisit a look");
   // A watcher never joins: they perceive from their first look on.
   if (!claimed && consumed === null && isWorldWatcher(context)) {
-    await advanceGuestScenePosition(client, authorization, place, head, true);
+    if (!peek || !query.stored)
+      await advanceGuestScenePosition(client, authorization, place, head, true);
     consumed = head;
     watchedFrom = head;
   }
@@ -250,6 +253,7 @@ export async function readGuestPerceptions(
       pageable = await keepsNotebook(client, authorization, scope, entryPolicy.notebook);
   }
   if (
+    !peek &&
     !again &&
     consumed !== null &&
     position.atJoin &&
@@ -571,6 +575,7 @@ export async function readGuestPerceptions(
   }
   // A player coming back to a quiet room still visited. A watcher has no player history.
   if (
+    !peek &&
     !again &&
     consumed !== null &&
     (consumed < head || (consumed === head && !isWorldWatcher(context)))

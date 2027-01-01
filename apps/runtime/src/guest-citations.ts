@@ -29,10 +29,10 @@ export function citationOf(id: string) {
   return /^perceived:[a-f0-9]{64}$/u.test(id) ? id : guestCitation(id);
 }
 
-// Keep journal keys through internal turn rendering so media withdrawal can find its sources.
-export const turnReads = new WeakSet<Request>();
+// Only in-process calls can dispatch a place read or receive uncited journal keys.
+export const placeReads = new WeakMap<Request, "sceneView" | "perceptions" | "commandContext">();
 
-// Like turnReads, only an in-process request can collect attribution. Principal
+// Like placeReads, only an in-process request can collect attribution. Principal
 // ids stay off the HTTP and tool surfaces, even when a guest retries a key.
 export interface WritingSources {
   place?: string;

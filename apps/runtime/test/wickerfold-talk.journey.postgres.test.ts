@@ -90,10 +90,10 @@ it("answers a guest who asks a grower about the well from what that grower has h
         const seen = { version: 1, ...scope };
         const context = await post(
           "/v1/runtime/visitors/state",
-          { ...seen, command: true },
+          { ...seen, remember: false },
           credential,
         );
-        const identity = await context.json();
+        const identity = ((await context.json()) as { command: unknown }).command;
         const { body } = visitorRequest(scope as never, identity, action as VisitorAction);
         return post("/v1/runtime/commands", body, credential);
       };

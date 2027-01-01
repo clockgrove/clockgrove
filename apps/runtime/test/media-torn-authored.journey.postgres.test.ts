@@ -50,11 +50,15 @@ it("tears up a hidden picture of the author's by the pack's own rules, and tells
   const send = async (kind: string, payload: Body) => {
     const context = await post(
       "/v1/runtime/visitors/state",
-      { command: true, version: 1, ...scope },
+      { remember: false, version: 1, ...scope },
       token,
     );
     const act = { kind, ...payload } as never;
-    const { body } = visitorRequest(scope as never, (await context.json()) as never, act);
+    const { body } = visitorRequest(
+      scope as never,
+      ((await context.json()) as { command: unknown }).command,
+      act,
+    );
     const response = await post("/v1/runtime/commands", body, token);
     const answer = decodeCanonicalNode(await response.json()) as Body;
     const { commandId } = decodeCanonicalNode(body.command) as Body;

@@ -22,8 +22,8 @@ import {
   guestCitation,
   type LookNews,
   type PrivateRead,
+  placeReads,
   privateReads,
-  turnReads,
   type WritingSources,
   writingSources,
 } from "../guest-citations.js";
@@ -296,12 +296,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     beforePick?: (type: string, payload: Fields) => Promise<void>,
     speech?: { text?: string },
   ): Promise<Response> {
-    const news = path === PERCEPTIONS;
-    const view = path === "sceneView";
-    if (news || view || path === "commandContext") {
-      if (!view) body = { ...(body as Fields), ...(news ? { news: true } : { command: true }) };
-      path = "/v1/runtime/visitors/state";
-    }
+    const read =
+      path === PERCEPTIONS || path === "sceneView" || path === "commandContext" ? path : undefined;
     const file = body instanceof ReadableStream;
     const headers = new Headers({
       "content-type": file ? "application/octet-stream" : "application/json",
@@ -309,7 +305,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (guest.member && serve === "runtime")
       headers.set("authorization", `Bearer ${guest.member.credential}`);
     else if (token !== undefined && !guest.member) headers.set("authorization", `Bearer ${token}`);
-    if (view) headers.set("clockgrove-defer-opening", "1");
+
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const operation = serve === "runtime" && guest.operation;
     const handler =
@@ -319,7 +315,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           ? (input: Request) => operation(path, input)
           : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
-    const request = new Request(operation ? new URL("/mcp", origin) : `${origin}${path}`, {
+    const request = new Request(operation || read ? new URL("/mcp", origin) : `${origin}${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers,
       ...(body !== undefined && {
@@ -328,7 +324,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       ...(file && { duplex: "half" }),
     } as RequestInit);
     if (internal) privateReads.set(request, internal);
-    if (news) turnReads.add(request);
+    if (read && !operation) placeReads.set(request, read);
     if (history === deletionReceipt) deletionReads.add(request);
     else if (history) historyRequests.set(request, history);
     if (turn) guestTurns.set(request, turn);

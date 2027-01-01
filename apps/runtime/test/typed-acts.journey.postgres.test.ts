@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 65
-// test-claim: Guest and member MCP looks and acts use one door check, one place read and only the act save,
+// test-claim: Guest, operator and member MCP looks and acts use one door check, one place read and only the act save,
 //   model reservations and settlements, and cold loads they need. Compare every wire execution and startup.
 //   Exact phrases and unmatched words add only the model statements and any standalone ask save.
 //   Typed acts report speech, arrival, listening and pickup.
@@ -343,6 +343,23 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
           compare(words, await measure({ words }), observed);
           check("save");
         }
+        const operator = await member(world.origin, world.owner.credential);
+        const ora = await operator("play_join", { name: "Ora" });
+        expect(ora.token).toBeTypeOf("string");
+        const access = { token: ora.token, credential: async () => world.owner.credential };
+        for (const input of [
+          undefined,
+          { action: { kind: "say" as const, text: say } },
+          { words: say },
+        ]) {
+          executions.length = 0;
+          const result = await operator(input ? "play_act" : "play_look", {
+            token: ora.token,
+            ...input,
+          });
+          if (input) expect(result.outcome.status).toBe("committed");
+          await app(access, result.look.place.id, input);
+        }
         const account = await member(world.origin, world.player.credential);
         const { pass } = (await call("make_pass", { token })).value;
         const signed = await account("use_pass", { pass });
@@ -371,6 +388,14 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
               value.look.place.id,
               args,
             );
+        }
+        if (mode === "one") {
+          const { invitation } = (await call("play_invite", { token, kind: "watch" })).value;
+          const watcher = (await call("play_join", { invitation })).value;
+          expect(watcher.as).toBe("watch");
+          executions.length = 0;
+          const { value } = await call("play_look", { token: watcher.token });
+          await app({ token: watcher.token }, value.look.place.id);
         }
       } finally {
         await close();

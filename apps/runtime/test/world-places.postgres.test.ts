@@ -491,9 +491,9 @@ it("lets whoever may act in a room that is not its place's first do so there alo
 
     // They may look into the place, told of the room they asked of, but have no body there: a player
     // is let in by the first room, where the body would stand.
-    expect(await ask("visitors/state", { command: true })).toMatchObject([
+    expect(await ask("visitors/state", { remember: false })).toMatchObject([
       200,
-      { spaceId: room(1), partitionRevision: (await revisionOf(0)).toString() },
+      { command: { spaceId: room(1), partitionRevision: (await revisionOf(0)).toString() } },
     ]);
     const join = (index: number, key: string) => live.submit(room(index), key, "visitor.join", {});
     expect((await join(1, "join")).value).toMatchObject({ refusal: { code: "other-room" } });

@@ -4881,12 +4881,12 @@ function runtimeWorker(
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             claimGuestOpening(client, worldAuthorization(context), scope, premise),
           ),
-        look: async (asked, caller, remember, onWorld, onLeader, news, targets) => {
+        look: async (asked, caller, remember, onWorld, onLeader, news, targets, stored) => {
           const { scope, context } = await atHome(env, asked, caller);
           // A crossing keeps the turn at its departure place. Read the destination
           // from PostgreSQL without asking the departure owner or visiting a second owner.
           const crossing = visit && visit.home.spaceId !== scope.spaceId;
-          if (!scope.timelineId.startsWith("branch:") && !crossing) {
+          if (!stored && !scope.timelineId.startsWith("branch:") && !crossing) {
             const read = () =>
               place
                 ? place
@@ -5128,7 +5128,7 @@ function runtimeWorker(
         // A shared guest plays only the live timeline it was admitted to.
         guestPerceptions: async (asked, caller, again, history) => {
           const { scope, context } = await atHome(env, asked, caller);
-          await livedThrough(scope, context);
+          if (!again || !("peek" in again && again.stored)) await livedThrough(scope, context);
           const read = () =>
             withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
               readGuestPerceptions(

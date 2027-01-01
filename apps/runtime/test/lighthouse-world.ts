@@ -319,9 +319,11 @@ async function opened(live: LocalWorldReady) {
   /** A visitor's own command over HTTP, as the client builds it, and the same bytes again. */
   const send = async (token: string, action: Body, scope: Body = live.scope) => {
     const context = { version: 1, ...scope };
-    const known = (await (
-      await post("/v1/runtime/visitors/state", { ...context, command: true }, token)
-    ).json()) as Body;
+    const known = (
+      (await (
+        await post("/v1/runtime/visitors/state", { ...context, remember: false }, token)
+      ).json()) as Body
+    ).command;
     const { body } = visitorRequest(scope as never, known as never, action as never);
     const command = decodeCanonicalNode(body.command) as Body;
     // The client's own commands leave nothing down yet, so the revision a move needs is added here.

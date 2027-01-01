@@ -210,7 +210,7 @@ const perception = lenient(
 /** One thing the visitor perceived: speech with who spoke, or the words that tell it. */
 export type WorldPerception = ReturnType<typeof perception>;
 
-/** `POST /v1/runtime/visitors/state`: its `items`, oldest first. */
+/** `POST /v1/runtime/visitors/state`: its `news.items`, oldest first. */
 export function decodeWorldPerceptions(value: unknown): readonly WorldPerception[] {
   return list(perception)(record(value, "perceptions").items, "perceptions.items");
 }

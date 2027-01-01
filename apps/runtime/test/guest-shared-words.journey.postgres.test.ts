@@ -297,13 +297,17 @@ it("turns a guest's own words into one act of every family, or none", {
   const post = poster(world.world.origin);
   const context = await post(
     "/v1/runtime/visitors/state",
-    { command: true, version: 1, ...scope },
+    { remember: false, version: 1, ...scope },
     token,
   );
-  const { body } = visitorRequest(scope as never, (await context.json()) as never, {
-    kind: "referee",
-    action: ONCE,
-  });
+  const { body } = visitorRequest(
+    scope as never,
+    ((await context.json()) as { command: unknown }).command,
+    {
+      kind: "referee",
+      action: ONCE,
+    },
+  );
   const [first, again] = [
     await post("/v1/runtime/commands", body, token),
     await post("/v1/runtime/commands", body, token),

@@ -140,10 +140,14 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
     const perform = async (action: VisitorAction) => {
       const context = await post(
         "/v1/runtime/visitors/state",
-        { command: true, version: 1, ...scope },
+        { remember: false, version: 1, ...scope },
         token,
       );
-      const { body, commandId } = visitorRequest(scope, await context.json(), action);
+      const { body, commandId } = visitorRequest(
+        scope,
+        ((await context.json()) as { command: unknown }).command,
+        action,
+      );
       const response = await post("/v1/runtime/commands", body, token);
       const result = decodeVisitorCommandResult(
         await response.json(),

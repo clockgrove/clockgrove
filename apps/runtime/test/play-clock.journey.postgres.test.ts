@@ -123,10 +123,14 @@ it("moves time by each act's length and by nothing else", {
   const send = async (attempt: Parameters<typeof visitorRequest>[2]) => {
     const seen = await post(
       "/v1/runtime/visitors/state",
-      { command: true, version: 1, ...scope },
+      { remember: false, version: 1, ...scope },
       token,
     );
-    const { body } = visitorRequest(scope as never, (await seen.json()) as never, attempt);
+    const { body } = visitorRequest(
+      scope as never,
+      ((await seen.json()) as { command: unknown }).command,
+      attempt,
+    );
     return decodeCanonicalNode(await (await post("/v1/runtime/commands", body, token)).json());
   };
   const done = { status: "committed" };

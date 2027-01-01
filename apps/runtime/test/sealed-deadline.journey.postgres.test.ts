@@ -121,12 +121,12 @@ it("settles before the first read when the alarm misses both reminder and deadli
         if (delivery === "perceptions") {
           // play_why asks for already consumed history. It must wake the round
           // without consuming the new closing notice or the player's report.
-          const history = await world.post("visitors/state", { news: true, latest: 1 }, PERSON);
+          const history = await world.post("visitors/state", { latest: 1 }, PERSON);
           expect(history.status).toBe(200);
           expect(await news()).toBe("opened,reminder,opened");
-          const feed = await world.post("visitors/state", { news: true }, PERSON);
+          const feed = await world.post("visitors/state", { consume: true }, PERSON);
           expect(feed.status).toBe(200);
-          expect(feed.body).toMatchObject({
+          expect(feed.body).toHaveProperty("news", {
             items: expect.arrayContaining([
               expect.objectContaining({ text: "Round 1 of Valleys closed: its time was up." }),
               expect.objectContaining({

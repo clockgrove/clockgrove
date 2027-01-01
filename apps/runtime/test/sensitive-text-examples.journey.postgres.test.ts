@@ -34,10 +34,14 @@ it("reports which made-up sensitive and ordinary lines a private world's say cat
   const say = async (text: string) => {
     const context = await post(
       "/v1/runtime/visitors/state",
-      { command: true, version: 1, ...scope },
+      { remember: false, version: 1, ...scope },
       token,
     );
-    const command = visitorRequest(scope as never, await context.json(), { kind: "say", text });
+    const command = visitorRequest(
+      scope as never,
+      ((await context.json()) as { command: unknown }).command,
+      { kind: "say", text },
+    );
     const response = await post("/v1/runtime/commands", command.body, token);
     const body = (await response.json()) as { error?: string; category?: string };
     if (response.status === 422 && body.error === "sensitive-text")

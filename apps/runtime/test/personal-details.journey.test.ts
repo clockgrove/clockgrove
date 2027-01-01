@@ -5,8 +5,6 @@
 //   refused in an open space or for a password or id, and a correction ticket from its own sender
 //   lets it through. Held keys can be reused, private words do not wait and directions screen secrets.
 
-// Issue 1889: heard text waits for the personal-details judge at the runtime's doors; text only its
-// sender sees does not. Through the runtime's HTTP surface with a scripted judge.
 import {
   AuthorizationRefusedError,
   checkSpeechAudience,
@@ -16,8 +14,10 @@ import { decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
-
 import { guestDefinition } from "../local/world-pack.js";
+// Issue 1889: heard text waits for the personal-details judge at the runtime's doors; text only its
+// sender sees does not. Through the runtime's HTTP surface with a scripted judge.
+import { placeReads } from "../src/guest-citations.js";
 import { GUEST_PATH } from "../src/guest-shared.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
 import { sharedRetry } from "../src/guest-tools/shared-retry.js";
@@ -207,11 +207,8 @@ function guestPlay(
           const answer = commands();
           return Response.json(answer.body, { status: answer.status });
         }
-        const state =
-          path === "/v1/runtime/visitors/state"
-            ? ((await request.json()) as { command?: true; news?: true })
-            : undefined;
-        if (state?.command)
+        const state = placeReads.get(request);
+        if (state === "commandContext")
           return Response.json({
             personaId: "persona-1",
             worldMembershipId: "membership-1",
@@ -219,7 +216,7 @@ function guestPlay(
             authorityEpoch: "1",
             partitionRevision: "1",
           });
-        if (state && !state.news)
+        if (state === "sceneView")
           return Response.json({ spaceId: "space-runtime", name: "The Hall", exits: [] });
         return Response.json({ perceived: [], speech: [] });
       },

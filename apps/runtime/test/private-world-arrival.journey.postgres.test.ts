@@ -44,7 +44,7 @@ it("lives through a private world's rest before anything is read there", async (
       ["visitors/state", {}],
       ["visitors/map", {}],
       ["visitors/state", {}],
-      ["visitors/state", { command: true }],
+      ["visitors/state", { remember: false }],
     ] as const;
     for (const [index, [path, fields]] of reads.entries()) {
       // Nobody has been there for an hour, so the alarm that falls due next rests.
@@ -60,9 +60,10 @@ it("lives through a private world's rest before anything is read there", async (
       if (index === 0) expect((await town.request("/advance-clock", scope)).status).toBe(200);
       expect(await simulated()).toBe(before);
       // Who they are there, which an act that needs no revision asks first, is no part of that time.
-      const who = await post("visitors/state", { command: true, revision: false }, PERSON);
+      const who = await post("visitors/state", { remember: false, revision: false }, PERSON);
       expect(who.status, JSON.stringify(who.body)).toBe(200);
-      expect(who.body).not.toHaveProperty("partitionRevision");
+      expect(who.body).toHaveProperty("command");
+      expect(who.body).not.toHaveProperty("command.partitionRevision");
       expect(await simulated()).toBe(before);
       const pending: unknown[] = [];
       const read = async () => {

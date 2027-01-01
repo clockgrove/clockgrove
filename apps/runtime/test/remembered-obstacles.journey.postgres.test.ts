@@ -38,14 +38,13 @@ it("explains a refusal after looking and after the last light goes out", async (
   const response = await poster(world.origin)(
     "/v1/runtime/visitors/state",
     {
-      news: true,
       version: 1,
       ...(await guestScope(world.origin, friend.token)),
       changedThings: [hammer],
     },
     friend.token,
   );
-  expect(await response.json()).toMatchObject({ change: who + " takes Hammer." });
+  expect(await response.json()).toMatchObject({ news: { change: who + " takes Hammer." } });
   await play(actor.token, { kind: "extinguish", target: hammer });
   expect(await look()).toContain(who + " puts out Hammer. It is dark here now.");
   const go = { kind: "go", exit: "north" };

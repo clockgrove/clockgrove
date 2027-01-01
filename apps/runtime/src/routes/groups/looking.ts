@@ -1,11 +1,15 @@
 import { ContractDecodeError, decodeOpaqueId, record } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
-import { citeItems, type PrivateRead, privateReads, turnReads } from "../../guest-citations.js";
+import { citeItems, type PrivateRead, privateReads } from "../../guest-citations.js";
 import type { GuestPerceptionQuery } from "../../guest-perceptions.js";
 import { decodeHistoryRequest, historyRequests } from "../../player-history.js";
 import { displayLeader, type Leader } from "../../private-worlds.js";
 import type { RuntimeScope } from "../../types.js";
-import type { PostgreSqlCommandOwner, VisitorLook } from "../../world-commands.js";
+import {
+  isWorldWatcher,
+  type PostgreSqlCommandOwner,
+  type VisitorLook,
+} from "../../world-commands.js";
 import { type RouteGroup, type RouteServer, route } from "../group.js";
 import { playOperation } from "../play.js";
 import { requiredRead, scopedRead, visitorRead } from "../visitor-read.js";
@@ -27,6 +31,7 @@ declare module "../visitor-read.js" {
       onLeader?: (leader: Leader | null) => void,
       news?: PrivateRead["news"],
       targets?: true,
+      stored?: boolean,
     ): Promise<VisitorLook>;
     visitorContext?(
       scope: RuntimeScope,
@@ -48,43 +53,44 @@ declare module "../visitor-read.js" {
 
 const COMMAND = { grant: "runtime:world-command", access: "command" } as const;
 
-function stateQuery(request: Request, body: unknown) {
-  const { command, news, view, ...fields } = record(body, "state");
-  for (const flag of [command, news, view])
-    if (flag !== undefined && flag !== true)
-      throw new ContractDecodeError("state", "expected true");
-  const look = view === true || (!command && !news);
-  const { scope: raw, query: feed } = news
-    ? splitPerceptions(fields)
-    : { scope: fields, query: undefined };
-  let scope = raw;
-  let revision: boolean | "stored" = true;
-  if (command) {
-    const {
-      revision: given,
-      assists,
-      recent,
-      beforeAct,
-      refusalId,
-      ...rest
-    } = record(raw, "state");
-    const history = decodeHistoryRequest({ assists, recent, beforeAct, refusalId });
-    if (history) historyRequests.set(request, history);
-    if (given !== undefined && given !== false && given !== "stored")
-      throw new ContractDecodeError("revision", "expected false or stored");
-    revision = given === undefined ? !history : given;
-    scope = rest;
-  }
-  return { scope, query: { look, command: command === true, news: news === true, feed, revision } };
+function identityQuery(request: Request, body: unknown) {
+  const { revision, assists, recent, beforeAct, refusalId, ...scope } = record(body, "state");
+  const history = decodeHistoryRequest({ assists, recent, beforeAct, refusalId });
+  if (history) historyRequests.set(request, history);
+  if (revision !== undefined && revision !== false && revision !== "stored")
+    throw new ContractDecodeError("revision", "expected false or stored");
+  return {
+    scope,
+    query: revision === "stored" ? ("stored" as const) : revision === undefined && !history,
+  };
 }
 
-/** A scene can request several projections under one authorization. Read the
- * location before advancing unread items so a refused view never loses news. */
+function stateQuery(request: Request, body: unknown) {
+  const { consume, remember, ...fields } = record(body, "state");
+  if (remember !== undefined && remember !== false)
+    throw new ContractDecodeError("remember", "expected false");
+  const { scope: raw, query: feed } = splitPerceptions(fields);
+  const { scope, query: revision } = identityQuery(request, raw);
+  if (
+    consume !== undefined &&
+    (consume !== true || feed || remember === false || revision !== true)
+  )
+    throw new ContractDecodeError("consume", "expected true on a current visit");
+  if (feed && (remember === false || revision !== true))
+    throw new ContractDecodeError("state", "history requires a current visit");
+  return {
+    scope,
+    query: { revision, remember: remember !== false && revision === true, feed, consume },
+  };
+}
+
 async function stateView(
   server: RouteServer,
   request: Request,
   scope: RuntimeScope,
   context: TrustedContext,
+  remember: boolean,
+  stored = false,
 ) {
   const read = requiredRead(server, "look");
   const internal = privateReads.get(request);
@@ -92,13 +98,14 @@ async function stateView(
   const { premise, introductions, writers, ...answer } = await read(
     scope,
     context,
-    !request.headers.has("clockgrove-defer-opening"),
+    remember,
     internal?.onWorld,
     (value) => {
       snapshotLeader = value;
     },
     internal?.news,
     internal?.targets,
+    stored,
   );
   if (!answer.ok) return { answer, ok: false };
   if (internal && writers) internal.writers = writers;
@@ -109,7 +116,7 @@ async function stateView(
   // MCP claims the opening with unread perceptions.
   const opening =
     premise &&
-    !request.headers.has("clockgrove-defer-opening") &&
+    remember &&
     (await server.bindings.worldCommands?.claimOpening?.(scope, context, premise));
   const look = opening ? { opening: premise, ...answer } : answer;
   if (!leader || (!leader.self && introductions && !introductions.includes(leader.id)))
@@ -122,35 +129,84 @@ async function stateView(
   };
 }
 
-/** What a visitor sees where they stand, and the map and context they act on. */
+// These operation names are registered only for play dispatch. They are absent
+// from the HTTP route table. The place can combine sight and news in one snapshot.
+playOperation({
+  path: "sceneView",
+  logs: "scene_observation_answered",
+  right: { ...COMMAND, watchers: true },
+  handle: (server, request, note, right) =>
+    scopedRead(server, request, note, right, {
+      ask: (scope, context) => stateView(server, request, scope, context, false),
+    }),
+});
+playOperation({
+  path: "perceptions",
+  logs: "scene_observation_answered",
+  right: { ...COMMAND, watchers: true },
+  handle: (server, request, note, right) =>
+    visitorRead(server, request, note, right, {
+      name: "guestPerceptions",
+      split: splitPerceptions,
+      ask: async (read, scope, context, query) => ({
+        ok: true,
+        answer: await read(scope, context, query, historyRequests.get(request)),
+      }),
+    }),
+});
+playOperation({
+  path: "commandContext",
+  logs: "scene_observation_answered",
+  right: COMMAND,
+  handle: (server, request, note, right) =>
+    scopedRead(server, request, note, right, {
+      split: (body) => identityQuery(request, body),
+      remember: (revision) => revision === true,
+      ask: async (scope, context, revision) => ({
+        ok: true,
+        answer: await requiredRead(server, "visitorContext")(
+          scope,
+          context,
+          revision,
+          historyRequests.get(request),
+        ),
+      }),
+    }),
+});
+
+/** One public scene response. Preparing a command must not claim an opening or move the feed. */
 export const lookingRoutes: RouteGroup<"looking"> = {
   id: "looking",
   routes: [
-    playOperation({
+    route({
       path: "/v1/runtime/visitors/state",
       logs: "scene_observation_answered",
       right: { ...COMMAND, watchers: true },
       handle: (server, request, note, right) =>
         scopedRead(server, request, note, right, {
           split: (body) => stateQuery(request, body),
-          commandOnly: (q) => q.command,
-          remember: (q) => q.look || q.news || q.revision === true,
+          commandOnly: () => historyRequests.has(request),
+          remember: (q) => q.remember,
           ask: async (scope, context, q) => {
-            const history = historyRequests.get(request);
-            const command = q.command
-              ? await requiredRead(server, "visitorContext")(scope, context, q.revision, history)
-              : undefined;
-            const view = q.look ? await stateView(server, request, scope, context) : undefined;
-            if (view && !view.ok) return view;
-            const feed = q.news
-              ? await requiredRead(server, "guestPerceptions")(scope, context, q.feed, history)
-              : undefined;
-            const news =
-              feed && !turnReads.has(request) ? { ...feed, items: citeItems(feed.items) } : feed;
-            const parts = [command, view?.answer, news].filter((part) => part !== undefined);
+            const stored = q.revision !== true;
+            const command = isWorldWatcher(context)
+              ? undefined
+              : await requiredRead(server, "visitorContext")(
+                  scope,
+                  context,
+                  q.revision,
+                  historyRequests.get(request),
+                );
+            const view = await stateView(server, request, scope, context, q.remember, stored);
+            if (!view.ok && q.remember) return view;
+            const feed = await requiredRead(server, "guestPerceptions")(
+              scope,
+              context,
+              q.feed ?? (q.consume ? undefined : { peek: true, stored }),
+            );
             return {
               ok: true,
-              answer: parts.length === 1 ? parts[0] : { command, view: view?.answer, news },
+              answer: { ...view.answer, command, news: { ...feed, items: citeItems(feed.items) } },
             };
           },
         }),

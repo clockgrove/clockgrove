@@ -157,9 +157,9 @@ it("keeps the account shut through play and opens it only to the players on surr
     );
   expect((await review(a.token, 0, 5000)).content).toEqual([]);
   const context = await (
-    await post("/v1/runtime/visitors/state", { command: true, version: 1, ...scope }, a.token)
+    await post("/v1/runtime/visitors/state", { remember: false, version: 1, ...scope }, a.token)
   ).json();
-  const { body } = visitorRequest(scope as never, context as never, {
+  const { body } = visitorRequest(scope as never, (context as { command: unknown }).command, {
     kind: "sound",
     action: { kind: "clap" },
   });

@@ -129,10 +129,10 @@ FROM clockgrove.partition_states s WHERE world_id='${scope.worldId}') row`,
   const post = poster(world.origin);
   const context = await post(
     "/v1/runtime/visitors/state",
-    { command: true, version: 1, ...scope, revision: "stored" },
+    { remember: false, version: 1, ...scope, revision: "stored" },
     token,
   );
-  const seen = await context.json();
+  const seen = ((await context.json()) as { command: unknown }).command;
   const warning = visitorRequest(scope, seen, desk);
   const check = await post("/v1/runtime/visitors/preview", warning.body, token);
   expect(await check.json()).toEqual({

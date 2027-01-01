@@ -107,9 +107,11 @@ it("moves a guest between shared places only as itself, telling those it leaves 
   const checkSpoof = async () => {
     // The shared space's scope the guest token was issued for, as the world's guest route names it.
     const scope = await guestScope(world.origin, a.token);
-    const context = (await (
-      await post("/v1/runtime/visitors/state", { command: true, version: 1, ...scope }, a.token)
-    ).json()) as Record<string, string>;
+    const context = (
+      (await (
+        await post("/v1/runtime/visitors/state", { remember: false, version: 1, ...scope }, a.token)
+      ).json()) as { command: Record<string, string> }
+    ).command;
     const { tenantId, worldId, timelineId } = scope;
     const commandId = crypto.randomUUID();
     const spoofed = await post(

@@ -55,6 +55,7 @@ import {
   type InfluenceReceipt,
   type LivingPose,
   livingAnswers,
+  livingContent,
   type NotebookPage,
   nonNegativeInteger,
   type ObjectId,
@@ -439,6 +440,11 @@ function tryDecode<T>(decode: (value: unknown) => T, value: unknown): T | undefi
   }
 }
 
+function appAnswer<T>(value: unknown, name: string, decode: (value: unknown, name: string) => T) {
+  const { content, ...answer } = decodeRecord(value, name);
+  return { ...decode(answer, name), content: livingContent(content, name + ".content") };
+}
+
 /** The player-facing HTTP reads and commands of one runtime origin. */
 export class WorldClient {
   constructor(
@@ -750,7 +756,7 @@ export class WorldClient {
         access.credential ?? (async () => access.token),
         { ...input, token: access.credential ? access.token : undefined },
         signal,
-        (value) => livingAnswers.play_act(value, "turn"),
+        (value) => appAnswer(value, "turn", livingAnswers.play_act),
         trace,
       ),
     );
@@ -768,28 +774,53 @@ export class WorldClient {
         access.credential ?? (async () => access.token),
         access.credential ? { token: access.token } : {},
         signal,
-        (value) => livingAnswers.play_look(value, "look"),
+        (value) => appAnswer(value, "look", livingAnswers.play_look),
         trace,
       ),
     );
   }
 
-  /** What the visitor perceives where they are in the shared world. */
+  /** One scene read. Advance the unread cursor only when delivering the items. */
+  readVisitorState(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    signal: AbortSignal,
+    options?: TraceOptions & { consume?: true },
+  ) {
+    return traceCall(options, (trace) =>
+      this.sceneState(credential, scope, signal, trace, options?.consume),
+    );
+  }
+
+  private sceneState(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    signal: AbortSignal,
+    trace: CallTrace,
+    consume?: true,
+  ) {
+    return this.read(
+      "/v1/runtime/visitors/state",
+      credential,
+      { version: 1, ...scope, consume },
+      signal,
+      (value) => ({
+        look: decodeWorldLook(value),
+        items: decodeWorldPerceptions(decodeRecord(value, "state").news),
+      }),
+      trace,
+    );
+  }
+
   readVisitorLook(
     credential: CredentialProvider,
     scope: BrowserScope,
     signal: AbortSignal,
     options?: TraceOptions,
   ): Traced<WorldLook> {
-    return traceCall(options, (trace) =>
-      this.read(
-        "/v1/runtime/visitors/state",
-        credential,
-        { version: 1, ...scope },
-        signal,
-        decodeWorldLook,
-        trace,
-      ),
+    return traceCall(
+      options,
+      async (trace) => (await this.sceneState(credential, scope, signal, trace)).look,
     );
   }
 
@@ -857,15 +888,9 @@ export class WorldClient {
     signal: AbortSignal,
     options?: TraceOptions,
   ): Traced<readonly WorldPerception[]> {
-    return traceCall(options, (trace) =>
-      this.read(
-        "/v1/runtime/visitors/state",
-        credential,
-        { version: 1, ...scope, news: true },
-        signal,
-        decodeWorldPerceptions,
-        trace,
-      ),
+    return traceCall(
+      options,
+      async (trace) => (await this.sceneState(credential, scope, signal, trace, true)).items,
     );
   }
 
@@ -1394,7 +1419,7 @@ export class WorldClient {
       {
         version: 1,
         ...access.scope,
-        command: true,
+        remember: false,
         ...(path === "/v1/runtime/visitors/preview" && { revision: "stored" }),
       },
       trace,
@@ -1402,7 +1427,10 @@ export class WorldClient {
     );
     const request =
       context.status === 200
-        ? tryDecode((body) => visitorRequest(access.scope, body, action), context.body)
+        ? tryDecode(
+            (body) => visitorRequest(access.scope, decodeRecord(body, "state").command, action),
+            context.body,
+          )
         : undefined;
     const answer = request
       ? await this.postInteraction(access, path, request.body, trace, signal, ticket)

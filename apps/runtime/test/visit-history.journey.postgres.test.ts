@@ -97,14 +97,18 @@ it("pages back through the hall, upper room and hall after undo and changing app
       const page = async (before?: string) => {
         const response = await poster(origin)(
           "/v1/runtime/visitors/state",
-          { news: true, version: 1, ...scope, latest: 1, before },
+          { version: 1, ...scope, latest: 1, before },
           listener,
         );
         expect(response.status).toBe(200);
-        return (await response.json()) as {
-          items: { speech?: { text: string }; eventIds: string[] }[];
-          earlier?: string;
-        };
+        return (
+          (await response.json()) as {
+            news: {
+              items: { speech?: { text: string }; eventIds: string[] }[];
+              earlier?: string;
+            };
+          }
+        ).news;
       };
       let current = await page();
       expect(current.earlier).toBeDefined();

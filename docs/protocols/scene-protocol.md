@@ -366,7 +366,7 @@ their authorized view. Controls lack projection revisions.
 Returning acknowledges a perception. Any exception (including `SceneCompatibilityError`) resumes
 replay after the previous acknowledgement on reconnect. `describeSpace()` reports request
 transmission. Native delivery uses the [persona feed](perception-feed.md). Loopback lacks personas.
-Over HTTP, use [`readVisitorLook` and `readGuestPerceptions`](visitor-anchors.md) for the visitor's view.
+Over HTTP, use [`readVisitorState`](visitor-anchors.md) for the visitor's view.
 [`readNotebook`](notebook.md#damage-and-the-history-of-a-thing) accepts `{thing: idOrName}` for
 handling entries, ordered `changes` and the last known condition (`shows`, when known).
 Pass `{damage: true}` alone for all damage the visitor may read. Only handling entries paginate.
@@ -549,7 +549,7 @@ An Influence or gift `403` or `409` that decodes as a rejected receipt is a rece
 ### Preview a visitor action
 
 `WorldClient.previewVisitor(access, action)` requests the stored revision from
-`POST /v1/runtime/visitors/state` with `command: true`, then [checks the action](runtime-world-commands.md#preview-a-visitor-act)
+`POST /v1/runtime/visitors/state` with `remember: false`, then [checks the action](runtime-world-commands.md#preview-a-visitor-act)
 at `POST /v1/runtime/visitors/preview` without advancing time. For a skill test,
 `accepted` means the player can attempt the act even if the attempt misses.
 
@@ -651,7 +651,7 @@ Bodies: `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Validate sc
 Why/flashback accept journal identifiers without a shorter byte limit.
 
 `WorldClient.readVisitorMap` (`POST /v1/runtime/visitors/map`) lists [entered places and perceived exits](visitor-anchors.md#visitor-map).
-[Visitor commands](visitor-anchors.md) bind identity from `POST /v1/runtime/visitors/state` with `command: true`.
+[Visitor commands](visitor-anchors.md) bind identity from `POST /v1/runtime/visitors/state` with `remember: false`.
 
 Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and `utility`. [Validated policy proposals](learning.md) cite private evaluation evidence without a model attempt.
 

@@ -181,13 +181,15 @@ it("distinguishes proxy pages from a newer preview refusal without a reason", as
     if (request.url === "/v1/runtime/visitors/state") {
       response.end(
         JSON.stringify({
-          version: 1,
-          ...scope,
-          worldMembershipId: "membership-1",
-          personaId: "persona-1",
-          partitionRevision: "3",
-          routingEpoch: "1",
-          authorityEpoch: "1",
+          command: {
+            version: 1,
+            ...scope,
+            worldMembershipId: "membership-1",
+            personaId: "persona-1",
+            partitionRevision: "3",
+            routingEpoch: "1",
+            authorityEpoch: "1",
+          },
         }),
       );
       return;
@@ -221,13 +223,15 @@ it("keeps a newer refusal with its reason on visitor and living answers", async 
   const refusal = { code: "newer-than-client", reason: "Wait until the tide turns." };
   const { client } = world(
     Response.json({
-      version: 1,
-      ...scope,
-      worldMembershipId: "membership-1",
-      personaId: "persona-1",
-      partitionRevision: "3",
-      routingEpoch: "1",
-      authorityEpoch: "1",
+      command: {
+        version: 1,
+        ...scope,
+        worldMembershipId: "membership-1",
+        personaId: "persona-1",
+        partitionRevision: "3",
+        routingEpoch: "1",
+        authorityEpoch: "1",
+      },
     }),
     Response.json({ status: "refused", refusal }),
   );
@@ -259,13 +263,15 @@ it("a visitor's speech held for personal details returns its tickets and resends
   };
   const context = () =>
     Response.json({
-      version: 1,
-      ...scope,
-      worldMembershipId: "membership-1",
-      personaId: "persona-1",
-      partitionRevision: "3",
-      routingEpoch: "1",
-      authorityEpoch: "1",
+      command: {
+        version: 1,
+        ...scope,
+        worldMembershipId: "membership-1",
+        personaId: "persona-1",
+        partitionRevision: "3",
+        routingEpoch: "1",
+        authorityEpoch: "1",
+      },
     });
   const held = () => Response.json({ error: "personal-details", ...challenge }, { status: 422 });
   const { client, sent } = world(context(), held(), context(), held(), context(), held());

@@ -329,12 +329,12 @@ it("marks player names as quoted words for guest and author models", async ({ on
   const submit = async (action: Parameters<typeof visitorRequest>[2]) => {
     const context = await poster(world.origin)(
       "/v1/runtime/visitors/state",
-      { command: true, version: 1, ...scope },
+      { remember: false, version: 1, ...scope },
       credential,
     );
     const {
       body: { requireVisitorIdentity: _browserOnly, ...body },
-    } = visitorRequest(scope, await context.json(), action);
+    } = visitorRequest(scope, ((await context.json()) as { command: unknown }).command, action);
     const result = await client.callTool({ name: "command_submit", arguments: body });
     const answer = JSON.parse((result.content as { text: string }[])[0]!.text);
     expect(answer).toMatchObject({ ok: true, status: 200 });

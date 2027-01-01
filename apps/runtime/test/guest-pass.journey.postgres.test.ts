@@ -89,10 +89,10 @@ it("carries a guest into another app as the same player", {
   const say = async () => {
     const seen = await post(
       "/v1/runtime/visitors/state",
-      { command: true, version: 1, ...scope },
+      { remember: false, version: 1, ...scope },
       ada.token,
     );
-    if (seen.ok) known = (await seen.json()) as Record<string, string>;
+    if (seen.ok) known = ((await seen.json()) as { command: Record<string, string> }).command;
     const action = { kind: "say", text: "Hello." } as const;
     const { body } = visitorRequest(scope as never, known as never, action);
     return (await post("/v1/runtime/commands", body, ada.token)).status;

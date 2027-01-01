@@ -208,7 +208,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         body: JSON.stringify({
           version: 1,
           ...world.scope,
-          command: true,
+          remember: false,
           principalId: "principal-player",
           grants: ["runtime:world-command"],
         }),

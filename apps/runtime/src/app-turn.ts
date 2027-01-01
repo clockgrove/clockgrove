@@ -66,7 +66,8 @@ export async function appTurn(
     const result = await visit!(name, args);
     if (result.isError && result.content[0]?.type === "text")
       return refusal(JSON.parse(result.content[0].text));
-    if (result.structuredContent) return Response.json(result.structuredContent);
+    if (result.structuredContent)
+      return Response.json({ ...result.structuredContent, content: result.content.slice(1) });
   } catch (error) {
     if (error instanceof SharedRefusal) return refusal(error.body);
     if (error instanceof AuthenticationRefusedError)

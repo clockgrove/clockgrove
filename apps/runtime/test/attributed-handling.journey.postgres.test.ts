@@ -90,14 +90,18 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
   const smash = async (confirmCommandId?: string) => {
     const context = await post(
       "/v1/runtime/visitors/state",
-      { command: true, version: 1, ...scope },
+      { remember: false, version: 1, ...scope },
       actor.token,
     );
-    const { body, commandId } = visitorRequest(scope as never, await context.json(), {
-      kind: "referee",
-      action: words,
-      ...(confirmCommandId && { confirmCommandId }),
-    });
+    const { body, commandId } = visitorRequest(
+      scope as never,
+      ((await context.json()) as { command: unknown }).command,
+      {
+        kind: "referee",
+        action: words,
+        ...(confirmCommandId && { confirmCommandId }),
+      },
+    );
     const response = await post("/v1/runtime/commands", body, actor.token);
     return { commandId, result: decodeVisitorCommandResult(await response.json(), commandId) };
   };

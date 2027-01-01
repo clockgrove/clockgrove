@@ -176,6 +176,7 @@ import type { CostTotals } from "./cost-totals.js";
 import type { DeliveryStores } from "./delivery-routes.js";
 import type { FlashbackInput } from "./flashback.js";
 import type { GraphTraversalInput } from "./graph-inspector.js";
+import { placeReads } from "./guest-citations.js";
 import { isGuestCredentialPrincipal } from "./guest-shared.js";
 import {
   DECLINED_LINE,
@@ -763,6 +764,8 @@ export class RuntimeWorker {
 
   private async route(request: Request): Promise<Response> {
     countPlay("runtimeRequests");
+    const read = placeReads.get(request);
+    if (read) return this.playOperation(read, request);
     const route = routeFor(request.method, new URL(request.url).pathname);
     if (route === undefined) return jsonResponse({ error: "not_found" }, 404);
     return this.dispatch(route, request);

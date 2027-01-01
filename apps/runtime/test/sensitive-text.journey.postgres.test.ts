@@ -141,12 +141,14 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
 
   const contextOf = async (credential: string, place: object) =>
     (
-      await send("/v1/runtime/visitors/state", {
-        method: "POST",
-        headers: bearer(credential),
-        body: JSON.stringify({ command: true, version: 1, ...place }),
-      })
-    ).body as Record<string, string>;
+      (
+        await send("/v1/runtime/visitors/state", {
+          method: "POST",
+          headers: bearer(credential),
+          body: JSON.stringify({ remember: false, version: 1, ...place }),
+        })
+      ).body as { command: Record<string, string> }
+    ).command;
 
   // A private world over both doors. A refused act leaves the player's revision and look intact.
   const started = (await tool("play_start", { time: "play" })).value;

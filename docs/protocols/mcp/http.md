@@ -63,16 +63,16 @@ their play destination as `token` in the body. Send an empty object (plus any me
 token) for `play_look`, or include `action`, `words` or `retry` for `play_act`.
 The answer is the tool's structured result including the look, new items, open
 acts in `may` and, when acting, the outcome. Check that outcome before acting again.
-A pending act may have committed.
+A pending act may have committed. The `content` array carries accompanying text, pictures and sound in delivery order.
 
 ## POST /v1/runtime/visitors/state
 
-For raw scenes and command envelopes, select any of `view: true`, `news: true` and
-`command: true` alongside scope. One projection returns its fields directly.
-Several return an object keyed by the selected names. Command data requires the
-command grant even when combined with a watcher view.
+The scene includes the view fields, a `news` object and, for players, a `command`
+object under one authorization. Watchers receive no command identity. Use
+`remember: false` when preparing a command to leave the opening unclaimed.
+Before joining, that response may include a refused view alongside the identity needed to join.
 
-### View (default)
+### View
 
 Send scope. **Watchers** can read it. Returns `ok, spaceId, name, description, exits,
 entities` and any visible details, `leader` and first `opening`. Show that opening
@@ -80,8 +80,8 @@ first. An inaccessible location gives 409. Use exit names as shown.
 
 ### Perceptions
 
-Add `news: true` to scope to read and advance through unread perceptions. **Watchers** start at their
-first look. Add `entering: true` alone on entry. For a separate read add just one selector.
+By default `news` shows unread perceptions without advancing. Add `consume: true` to advance. **Watchers** start at their
+first look. Add `entering: true` alone on entry. To revisit history, give just one selector instead of consuming.
 
 - `eventIds` is a nonempty list of citations to open. Check `unknownEventIndexes`.
 - `changedThings` is a nonempty list of thing IDs. Check `change`.
@@ -95,7 +95,7 @@ that player. Invalid combinations give 400. [Perception reads](../../../apps/run
 
 ### Command identity
 
-Send scope with `command: true`. Returns it with `worldMembershipId, personaId, routingEpoch, authorityEpoch,
+The `command` object contains scope with `worldMembershipId, personaId, routingEpoch, authorityEpoch,
 partitionRevision`. Epochs and revision are decimal strings. Add `revision: "stored"`
 for preview without catch-up or `revision: false` to omit the revision. Refresh before
 acting after a conflict.
