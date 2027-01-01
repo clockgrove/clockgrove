@@ -2756,9 +2756,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
       // A retained manifest remains inspectable even when policy withholds an admitted input.
       const tokens = estimateTokens(input);
       if (
-        memoryDecisions(inputs, tokens).some(
-          ({ memory, rule }) => rule === null && !memories.has(memoryKey(memory)),
-        ) ||
+        memoryDecisions(inputs, tokens).some(({ memory, rule }) => {
+          if (rule !== null) return false;
+          const text = memories.get(memoryKey(memory));
+          return text === undefined || estimateTokens(text) !== memory.tokens;
+        }) ||
         documentDecisions(inputs, tokens).some(
           ({ document, rule }) =>
             rule === null && !texts.has(`${document.documentId}@${document.version}`),

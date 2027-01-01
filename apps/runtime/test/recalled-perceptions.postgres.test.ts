@@ -31,7 +31,14 @@ it("recalls what each character itself perceived of a recording, a visitor's act
     const sql = truthOf(fixture);
     const { tenantId, worldId, timelineId } = provisioned.partition.target;
     // One journal event, the episodes of the actors that perceived it, and their search rows.
-    const seed = async (id: string, type: string, payload: string, seen: Seen[], about = "") => {
+    const seed = async (
+      id: string,
+      type: string,
+      payload: string,
+      seen: Seen[],
+      about = "",
+      participants = about ? ["beacon.pilot", "beacon.chest"] : [],
+    ) => {
       await sql(`INSERT INTO clockgrove.events
         (event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,stream_sequence,
          partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,
@@ -54,7 +61,7 @@ it("recalls what each character itself perceived of a recording, a visitor's act
           'perceptionIds',jsonb_build_array('PerceptionRecorded${actor}'||event_id),
           'detailLevel','${detail}','modality','${modality}','perceived',jsonb_build_object(
             'simulationTime',simulation_time,'spaceId',space_id,'regionIds','[]'::jsonb${about}),
-          'participants',jsonb_build_array(${about ? "'beacon.pilot','beacon.chest'" : ""}),
+          'participants','${JSON.stringify(participants)}'::jsonb,
           'provenance',jsonb_build_object('epistemic','direct','ownerActorId','${actor}',
             'acquisition','direct-perception','policyVersion','fixture','modelVersion','none',
             'sources',jsonb_build_array(jsonb_build_object('kind','event','id',event_id,'revision',1)))),
@@ -323,6 +330,49 @@ it("recalls what each character itself perceived of a recording, a visitor's act
     expect(await lantern()).toEqual([{ event_id: "EpisodeRecordedbeacon.larderending" }]);
     await hears(516, 516);
     expect(await lantern()).toEqual([]);
+    const visitor = "persona-guest-abcdef123";
+    await seed(
+      "hit",
+      "visitor.mobility",
+      "'kind','strike'",
+      [["beacon.master", 14, "full", "sight"]],
+      `,'actorId','${visitor}','targetId','beacon.master','injury','blow'`,
+      [visitor, "beacon.master"],
+    );
+    await seed(
+      "clash",
+      "visitor.commons",
+      "'fact',jsonb_build_object('action','amounts')",
+      [["beacon.master", 16, "full", "sight"]],
+      ",'targetId','beacon.chest'",
+      ["beacon.chest"],
+    );
+    await seed(
+      "carry",
+      "lift.carried",
+      "'kind','carry'",
+      [["beacon.master", 18, "full", "sight"]],
+      ",'actorId','beacon.pilot','actorIds',jsonb_build_array('beacon.pilot','beacon.master'),'targetId','beacon.chest'",
+      ["beacon.pilot", "beacon.master", "beacon.chest"],
+    );
+    await withClient(fixture.environment, (client) =>
+      withClientTransaction(client, { authorization: participant }, async () => {
+        const found = await new PostgreSqlActorDocuments(client).retrieve(
+          tenantId,
+          "session-a",
+          "episode",
+          (all) => all,
+        );
+        if (found === "unavailable") throw new Error("retrieval unavailable");
+        expect([...found.texts.values()]).toEqual(
+          expect.arrayContaining([
+            "Guest abcdef struck me.",
+            "Something happened involving Chest in Chart gallery",
+            "Pilot and Keeper carry Chest together.",
+          ]),
+        );
+      }),
+    );
     // Once the character is dead, an evidence reader recalls only what a readable manifest cites.
     await seed("death", "lifecycle.died", "'lifecycleActorId','beacon.master'", []);
     await sql(`UPDATE clockgrove.world_memberships SET grants=grants||'runtime:world-inspect'::text,

@@ -261,6 +261,8 @@ thing or local space, then other episodes. Current perceptions precede stored on
 each tier. The decision keeps its existing entry and byte limits. Recall adds no evidence.
 
 Recall renders the episode or belief from its scoped facts and visible pack names.
+An identified visitor uses their player name as quoted data or their guest label.
+Talk links a speaker to the admitted deed by its recorded doer and memory key.
 The index supplies search, disclosure selectors and hashes only.
 `clockgrove.actor_memory_recall` supplies the witness's perceptions: media words or
 speech (with speaker), player names and ways JSON-quoted after a no-authority marker, and act descriptions.

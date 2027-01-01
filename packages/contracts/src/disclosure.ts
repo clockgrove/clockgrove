@@ -291,9 +291,15 @@ export type BeliefFacts = Pick<
 >;
 export type EpisodeFacts = { participants: readonly string[]; spaceId: string };
 
+export function guestLabel(personaId: string) {
+  const guest = /^persona-guest-([0-9a-f]{6})/u.exec(personaId)?.[1];
+  return guest && `Guest ${guest}`;
+}
+
 export function recalledBeliefText(
   belief: BeliefFacts,
   names: ReadonlyMap<string, string>,
+  visitors?: ReadonlyMap<string, string>,
 ): string {
   const { proposition, status, confidence } = belief;
   // The subject identifies a report by hash. Only the plan answer reads the reported words.
@@ -305,7 +311,7 @@ export function recalledBeliefText(
       ...(belief.deed && { deed: belief.deed }),
       proposition: { ...proposition, relation: proposition.relation.replace(/[._-]+/gu, " ") },
     },
-    (id) => names.get(id) ?? id,
+    (id) => names.get(id) ?? visitors?.get(id) ?? guestLabel(id) ?? id,
   );
   return `I believe ${words} (${status}, confidence ${confidence})`;
 }

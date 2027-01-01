@@ -247,6 +247,8 @@ export interface PromptPart {
 
 /** How an actor knows one of its memories, and the record that says so (`answer-grounding.md`). */
 export interface MemorySource extends KnownFrom {
+  /** Identified doer of this admitted deed belief. */
+  readonly doerId?: string;
   /** The actor remembers hearing its own spoken answer. */
   readonly ownAnswer?: true;
   /** A speaker can recall answering without citing the answer as evidence for its claim. */

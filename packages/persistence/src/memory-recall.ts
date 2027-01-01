@@ -27,6 +27,8 @@ export interface RecallRow {
   readonly policy: unknown;
 }
 
+import { guestLabel } from "@clockgrove/contracts";
+
 type Json = Record<string, unknown>;
 type Thing = { id: string; name: string; description?: string };
 
@@ -72,22 +74,37 @@ export function recallNames(value: unknown) {
   return new Map([...policy.entities, ...policy.spaces].map(({ id, name }) => [id, name]));
 }
 
+export function visitorNames(facts: unknown) {
+  const names = new Map<string, string>();
+  for (const [id, name] of Object.entries(object(object(facts)?.visitors) ?? {})) {
+    if (text(name)) names.set(id, `(player name, ${QUOTED_WORDS_MARKER} ${JSON.stringify(name)})`);
+  }
+  return names;
+}
+
 const unclear = "I could not make out the details";
 
 /** Describe only the witness's own experience. Brought words may be cut to one perception. */
 export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut = false): string {
   const perception = object(recall.perception);
   const policy = descriptionPolicy(recall.policy);
+  const visitors = visitorNames(facts);
   const named = (id: string) =>
     policy.entities.find((thing) => thing.id === id)?.name ??
     policy.spaces.find((space) => space.id === id)?.name ??
+    visitors.get(id) ??
+    guestLabel(id) ??
     id;
   const type = recall.source_event_type;
   const experience = object(perception?.perceived);
   const handling = object(experience?.handling);
   // Oversized authored captions can fall back to a diagnostic event label.
-  const describe = (event: Parameters<typeof describePerception>[1]) => {
-    const line = describePerception(policy, event, true);
+  const describe = (event: Parameters<typeof describePerception>[1], actors: Thing[] = []) => {
+    const line = describePerception(
+      actors.length ? { ...policy, entities: [...policy.entities, ...actors] } : policy,
+      event,
+      true,
+    );
     return line === `${type}.` || line.startsWith(`${type}: `) ? "Something happened." : line;
   };
   if (
@@ -182,13 +199,22 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
     const line = text(object(perception?.perceived)?.standingSound);
     return line ?? unclear;
   }
+  if (perception?.detailLevel === "full" && experience?.injury && text(experience.actorId)) {
+    const who = named(String(experience.actorId));
+    return experience.injury === "blow"
+      ? `${who} struck me.`
+      : `${who} caused a ${experience.injury} that hurt me.`;
+  }
   if (type === "visitor.commons") {
     // The ending of a game is told in its pack's words, and a piece played by its name; a change of
     // amounts has none.
     const source = object(recall.source);
     if (source?.action === "game-try") return `I saw a visitor try and fail.`;
     const told = text(source?.text);
-    if (told === undefined) return unclear;
+    if (told === undefined)
+      return perception?.detailLevel === "full" && facts
+        ? episodeWords(type, facts, named)
+        : unclear;
     return source?.action === "play" ? told : `A game here ended: ${told}`;
   }
   if (
@@ -206,15 +232,30 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
       (type === "social.told" || type === "social.taught" || type === "resource.consumed")
     )
       return episodeWords(type, facts, named);
-    if (perception?.detailLevel === "full" && experience)
-      return describe({
-        type: String(type),
-        modality: perception.modality as PerceptionModality,
-        detailLevel: "full",
-        spaceId: String(experience.spaceId),
-        actorId: text(experience.actorId) ?? null,
-        targetId: text(experience.targetId) ?? null,
-      });
+    if (perception?.detailLevel === "full" && experience) {
+      const actorIds = Array.isArray(experience.actorIds)
+        ? experience.actorIds.filter((id): id is string => !!text(id))
+        : [];
+      const actors = [...actorIds, text(experience.actorId)].flatMap((id) =>
+        id &&
+        !policy.entities.some((thing) => thing.id === id) &&
+        (visitors.has(id) || guestLabel(id))
+          ? [{ id, name: named(id) }]
+          : [],
+      );
+      return describe(
+        {
+          ...(actorIds.length && { actorIds }),
+          type: String(type),
+          modality: perception.modality as PerceptionModality,
+          detailLevel: "full",
+          spaceId: String(experience.spaceId),
+          actorId: text(experience.actorId) ?? null,
+          targetId: text(experience.targetId) ?? null,
+        },
+        actors,
+      );
+    }
     return facts ? episodeWords(String(type), facts, named) : unclear;
   }
   const detailLevel = perception?.detailLevel;

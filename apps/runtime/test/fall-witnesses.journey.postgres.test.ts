@@ -109,7 +109,7 @@ it.for(["visible", "covered", "remote visible", "remote covered"])(
         JOIN clockgrove.cognitive_events p ON p.event_id=e.payload#>>'{perceptionIds,0}' AND p.actor_id=e.actor_id
         WHERE e.command_id='${id}' AND e.event_type='EpisodeRecorded' AND e.payload->>'sourceEventType'='visitor.care'`),
       );
-      expect(recalledEpisodeText(row)).toBe(`I saw visitor ${personaId} fall.`);
+      expect(recalledEpisodeText(row)).toBe(`I saw visitor Guest ${personaId.slice(14, 20)} fall.`);
     }
   },
 );

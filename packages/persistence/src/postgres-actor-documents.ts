@@ -37,6 +37,7 @@ import {
   type EpisodeFacts,
   episodeWords,
   guessGround,
+  guestLabel,
   type HowKnown,
   type KnownFrom,
   MAX_CHANGE_SET_OPERATIONS,
@@ -58,6 +59,7 @@ import {
   recalledEpisodeHow,
   recalledEpisodeText,
   recallNames,
+  visitorNames,
 } from "./memory-recall.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
@@ -1250,7 +1252,7 @@ export class PostgreSqlActorDocuments {
       cited.filter((memory) => memory.kind === kind);
     const [beliefs, episodes] = [ofKind("belief"), ofKind("episode")];
     type Ground = KnownFrom &
-      Pick<MemorySource, "recallOnly" | "ownAnswer"> & {
+      Pick<MemorySource, "recallOnly" | "ownAnswer" | "doerId"> & {
         transfer?: {
           action: NonNullable<MemorySource["transfer"]>["action"];
           thingId: string;
@@ -1307,12 +1309,11 @@ export class PostgreSqlActorDocuments {
             : undefined;
         known.set(
           `belief:${key}`,
-          ground && received
-            ? {
-                ...ground,
-                transfer: received,
-              }
-            : ground,
+          ground && {
+            ...ground,
+            ...(deed?.doer?.personId && { doerId: deed.doer.personId }),
+            ...(received && { transfer: received }),
+          },
         );
       }
     }
@@ -1669,14 +1670,26 @@ export class PostgreSqlActorDocuments {
       indexed?.set(key, String(row.content));
       if (row.source_kind === "source") result.set(key, [String(row.content)]);
       else if (row.source_kind === "belief") {
-        if (row.facts) result.set(key, [recalledBeliefText(row.facts as BeliefFacts, names)]);
+        if (row.facts) {
+          const belief = row.facts as BeliefFacts;
+          const labels = visitorNames(belief);
+          result.set(key, [recalledBeliefText(belief, names, labels)]);
+        }
       } else {
         const recall = recalled.get(String(row.source_id));
         const facts = row.facts as (EpisodeFacts & { type: string }) | null;
         // An archival read can still see the recorded facts of a faded episode, never its words.
         if (!recall) {
-          if (facts)
-            result.set(key, [episodeWords(facts.type, facts, (id) => names.get(id) ?? id)]);
+          if (facts) {
+            const labels = visitorNames(facts);
+            result.set(key, [
+              episodeWords(
+                facts.type,
+                facts,
+                (id) => names.get(id) ?? labels.get(id) ?? guestLabel(id) ?? id,
+              ),
+            ]);
+          }
           continue;
         }
         const whole = recalledEpisodeText(recall, facts ?? undefined);
