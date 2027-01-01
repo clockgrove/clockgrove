@@ -437,7 +437,13 @@ export interface RuntimeOwnerBindings extends RouteBindings {
         readonly placed?: true;
       } & Pick<
         PreparedBuiltCommand,
-        "passed" | "resumeWords" | "installation" | "authored" | "branchMember" | "judgement"
+        | "introductions"
+        | "passed"
+        | "resumeWords"
+        | "installation"
+        | "authored"
+        | "branchMember"
+        | "judgement"
       >
     >;
     submit(
