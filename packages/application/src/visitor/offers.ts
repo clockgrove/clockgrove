@@ -50,6 +50,8 @@ export interface VisitorOffer {
   readonly whole?: "text";
   /** Where in their sentence the words this act writes on a thing stand: they are in no record. */
   readonly writes?: WordsRange;
+  /** The range refers to the sentence held across a clarification. */
+  readonly clarifiedWriting?: true;
   /** The player's words this act shows others, beside a line of speech. */
   readonly heard?: readonly string[];
   /** The invitations the act rewrites, as it was listed: it is refused once they have changed. */
@@ -58,6 +60,10 @@ export interface VisitorOffer {
   readonly unseen?: true;
   /** It is open wherever anyone stands, so it is no answer to someone looking for what to do here. */
   readonly everywhere?: true;
+  /** What ending play this way means. Only an inferred choice needs confirmation. */
+  readonly ending?: string;
+  /** A words-only choice settled by the referee without sending a command. */
+  readonly refusal?: { readonly code: string; readonly reason: string };
 }
 
 /** Who was invited into a room when an act was listed. */

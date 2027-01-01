@@ -720,6 +720,21 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
 
 import { InspectionOutcome } from "./inspection-outcomes.js";
 
+// Writing cannot be recovered from receipts. Hold only the immediately pending sentence
+// per visit, with a worker-wide ceiling of 512 KiB of UTF-16 text (512 characters each).
+const pendingQuestions = new Map<string, { commandId: string; words: string }>();
+function questionKey(scope: RuntimeScope, context: TrustedContext) {
+  return JSON.stringify([
+    scope.tenantId,
+    scope.worldId,
+    scope.timelineId,
+    scope.spaceId,
+    context.principalId,
+    context.worldMembershipId,
+    context.personaId,
+  ]);
+}
+
 export class RuntimeWorker {
   constructor(
     readonly authenticator: TrustedRuntimeRequestAuthenticator,
@@ -810,6 +825,7 @@ export class RuntimeWorker {
     let ruled: Ruled | undefined;
     let trusted: TrustedContext | undefined;
     let said: string | undefined;
+    let pending: WorldCommandInput["pendingClarification"];
     let body: unknown;
     let envelope: string | undefined;
     const answer = await this.submitWorldCommand(
@@ -907,10 +923,11 @@ export class RuntimeWorker {
           ...(attempt === undefined ? {} : { attempt }),
         };
       },
-      (result, replayed, _personaId, context) => {
+      (result, replayed, _personaId, context, question) => {
         if (visitor?.type === VISITOR_REFEREE && !preview) {
           ruled = result;
           trusted = context;
+          pending = question;
         }
         return worldResult(note, result, replayed, visitor);
       },
@@ -943,6 +960,7 @@ export class RuntimeWorker {
       context: trusted,
       payload,
       ...(said !== undefined && { said }),
+      ...(pending !== undefined && { pending }),
       ...(mcpClientId !== undefined && { mcpClientId }),
     });
   }
@@ -959,6 +977,7 @@ export class RuntimeWorker {
     answer: Response,
     attempt: Attempt,
   ): Promise<Response> {
+    const earlierAsks: CommandId[] = [];
     for (let ask = 1; ; ask++) {
       const { commandId, value } = ruled;
       let unless: string | undefined;
@@ -975,7 +994,10 @@ export class RuntimeWorker {
       } else if (value.status !== "refused" || value.refusal.code !== "scene-changed")
         return answer;
       if (ask === REFEREE_ASKS) return answer;
-      const next = await this.askAgain(request, note, attempt, `${commandId}:again`, unless);
+      earlierAsks.push(commandId);
+      const next = await this.askAgain(request, note, attempt, `${commandId}:again`, unless, [
+        ...earlierAsks,
+      ]);
       if (!next.ruled) return next.answer;
       if (
         next.ruled.value.status === "refused" &&
@@ -989,9 +1011,10 @@ export class RuntimeWorker {
   private async askAgain(
     request: Request,
     note: RequestNote,
-    { scope, context, payload, said, mcpClientId }: Attempt,
+    { scope, context, payload, said, pending, mcpClientId }: Attempt,
     id: string,
     unless: string | undefined,
+    earlierAsks: readonly CommandId[],
   ): Promise<{ readonly ruled?: Ruled | undefined; readonly answer: Response }> {
     const { personaId, worldMembershipId, correlationId } = context;
     if (personaId === undefined || worldMembershipId === undefined)
@@ -1010,6 +1033,7 @@ export class RuntimeWorker {
       },
       revision: true,
       mcpClientId,
+      retry: { earlierAsks, ...(pending && { pendingClarification: pending }) },
       attempt,
     });
   }
@@ -1047,15 +1071,16 @@ export class RuntimeWorker {
   private async playChosen(
     request: Request,
     note: RequestNote,
-    { scope, context, said, mcpClientId }: Attempt,
+    { scope, context, said, pending, mcpClientId }: Attempt,
     { attemptId, offer, spaceId }: ChosenAct,
   ): Promise<{ readonly answer: Response; readonly refused?: boolean }> {
     const { act, says, type, resident, heard: composed, invited, writes } = offer;
     const id = `${attemptId}:act`;
     // The choice says where in the player's words the writing stands: they themselves are in no record.
+    const source = offer.clarifiedWriting ? pending?.words : said;
     const writing =
-      writes && said !== undefined
-        ? await this.holdWords("writing", id, said.slice(writes.from, writes.to))
+      writes && source !== undefined
+        ? await this.holdWords("writing", id, source.slice(writes.from, writes.to))
         : undefined;
     const payload = writing ? { ...offer.payload, writing: writing.id } : offer.payload;
     const { personaId, worldMembershipId } = context;
@@ -1178,6 +1203,7 @@ export class RuntimeWorker {
       replayed: "replayed" | undefined,
       personaId?: WorldPersonaId,
       context?: TrustedContext,
+      question?: WorldCommandInput["pendingClarification"],
     ) => Response,
     options: {
       /** The grant the command needs instead of `worldCommandGrant`'s. */
@@ -1453,7 +1479,16 @@ export class RuntimeWorker {
         afterwards.push(() => personalDetailsSeen({ port: personalDetails, ...seen }));
       }
       const held = decoded.writing ?? decoded.attempt;
-      const submission = held === undefined ? input : { ...input, held };
+      const key = decoded.attempt && questionKey(input.scope, context);
+      const question = key
+        ? input.earlierAsks
+          ? input.pendingClarification
+          : pendingQuestions.get(key)
+        : undefined;
+      const submission =
+        held === undefined
+          ? input
+          : { ...input, held, ...(question && { pendingClarification: question }) };
       const placed =
         prepared.placed ??
         (prepared.branchMember && mayWriteBranch(input, context, prepared.branchMember));
@@ -1471,7 +1506,19 @@ export class RuntimeWorker {
       );
       if (submission.command.type === VISITOR_TEAR && result.outcome === "committed")
         await this.eraseTorn(result);
-      return answer(result, undefined, context.personaId, context);
+      // The question can be issued on any fresh ask. Replays return before submission.
+      if (key && decoded.attempt) {
+        if (pendingQuestions.get(key) === question) pendingQuestions.delete(key);
+        if (
+          result.value.status === "refused" &&
+          result.value.refusal.reason?.startsWith("Which do you mean: ")
+        ) {
+          if (pendingQuestions.size >= 512)
+            pendingQuestions.delete(pendingQuestions.keys().next().value!);
+          pendingQuestions.set(key, { commandId: result.commandId, words: decoded.attempt.words });
+        }
+      }
+      return answer(result, undefined, context.personaId, context, question);
     } catch (error) {
       return this.worldCommandFailure(
         note,
@@ -1999,7 +2046,7 @@ export class RuntimeWorker {
         if (prepared.input === undefined)
           throw new AuthorizationRefusedError("tenant membership required");
         return {
-          input: prepared.input,
+          input: { ...prepared.input, ...built.retry },
           prepared,
           ...texts,
           ...(built.writing && { writing: built.writing }),
@@ -2347,6 +2394,7 @@ interface Attempt {
   /** Its payload, without the words when they are held apart. */
   readonly payload: object;
   readonly said?: string;
+  readonly pending?: WorldCommandInput["pendingClarification"];
   readonly mcpClientId?: string;
 }
 
@@ -2378,6 +2426,7 @@ interface BuiltVisitorCommand {
   readonly writing?: HeldWords | undefined;
   /** The words of an attempt, kept apart likewise. */
   readonly attempt?: HeldWords | undefined;
+  readonly retry?: Pick<WorldCommandInput, "earlierAsks" | "pendingClarification">;
 }
 
 /** What visitors hear, sense and hold unseen, and who goes after them: no answer to a command carries it. */

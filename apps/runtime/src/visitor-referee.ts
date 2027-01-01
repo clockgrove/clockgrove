@@ -30,6 +30,7 @@ import {
 import {
   type PostgreSqlClient,
   playerMentions,
+  previousVisitorAct,
   type RefereeVisitor,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -323,7 +324,12 @@ function hostedWords(
   return decisionWords(alias, () => adapter, modelSafetyIdentifier(signingSecret));
 }
 
-type WordsRequest = VisitorRefereeRequest & { readonly menu: VisitorWordsMenu };
+type WordsRequest = VisitorRefereeRequest & {
+  readonly strikes?: Readonly<Record<number, string>>;
+  readonly original?: string;
+  readonly menu: VisitorWordsMenu;
+  readonly previous?: Awaited<ReturnType<typeof previousVisitorAct>>;
+};
 
 /** Who asks, for the records of the calls their words take. */
 const attributionOf = (request: VisitorRefereeRequest): ModelAttribution => ({
@@ -340,19 +346,22 @@ function listMenu(request: WordsRequest) {
   const { acts, ...scene } = menu;
   return {
     action,
+    selection: "resolve" as const,
+    ...(request.previous && { previous: request.previous }),
     conditions,
     scene,
     offers: [
-      ...offers.map((offer) =>
+      ...offers.map((offer, index) =>
         offer.kind === "found" || offer.kind === "mark"
           ? offer
           : ({
               kind: "act",
               act: offer,
               says:
-                offer.kind === "kill"
+                request.strikes?.[index] ??
+                (offer.kind === "kill"
                   ? `try to end the life of ${offer.targetId} with ${offer.toolId}, only when that is plainly meant and plausible`
-                  : `try to break ${offer.targetId} with ${offer.toolId}, only when that is plainly meant and plausible`,
+                  : `try to break ${offer.targetId} with ${offer.toolId}, only when that is plainly meant and plausible`),
             } as const),
       ),
       ...acts.map(({ act, says, hint }, index) => ({
@@ -479,7 +488,7 @@ async function answerWords(
   visit: Consultation,
   signal?: AbortSignal,
 ): Promise<RefereeAnswer> {
-  const { action, callId, menu } = request;
+  const { callId, menu } = request;
   async function ask(asked: Asked): Promise<Labels | Refusal> {
     const call = model.plan(asked);
     if (!call) return UNAVAILABLE;
@@ -534,13 +543,33 @@ async function answerWords(
   let firstRecord: CallRecord | undefined;
   let calls = 0;
   let picked: ReturnType<MenuDecision["proposal"]>;
-  for (;;) {
+  // A choice left open is an ordinary pick. Only a request for clarification
+  // needs the model to enumerate alternatives, each from the remaining menu.
+  // Named acts use their menu index. Strikes come from the separate effect list.
+  const strikes = new Map<Offer, { name: string; index: number }>();
+  for (const [index, name] of Object.entries(request.strikes ?? {}))
+    strikes.set(list.offers[Number(index)]!, { name, index: -1 - Number(index) });
+  function nomination(offer: Offer) {
+    if ("offer" in offer && offer.offer !== undefined) {
+      const act = menu.acts[offer.offer]!;
+      return { name: act.says, index: offer.offer, unseen: act.unseen };
+    }
+    return strikes.get(offer);
+  }
+  const matches = new Map<string, number>();
+  let nominating = false;
+  rounds: for (;;) {
     const winners: Offer[] = [];
-    for (const page of visitorRefereePages({ ...list, offers }, model.limits, {
-      mask,
-      json,
-      ...(model.inputBytes && { inputBytes: model.inputBytes }),
-    })) {
+    let skipped = 0;
+    for (const page of visitorRefereePages(
+      { ...list, offers, selection: nominating ? "nominate" : "resolve" },
+      model.limits,
+      {
+        mask,
+        json,
+        ...(model.inputBytes && { inputBytes: model.inputBytes }),
+      },
+    )) {
       if (!page) return UNAVAILABLE;
       calls++;
       const id = calls === 1 ? callId : `${callId}:menu:${calls}`;
@@ -553,6 +582,37 @@ async function answerWords(
       const label = listed.labels.q!;
       const proposal = page.proposal(label)!;
       const winner = page.choice(label);
+      const pending =
+        proposal.kind === "act" && "offer" in proposal
+          ? { kind: "act", offer: proposal.offer }
+          : proposal;
+      if (proposal.kind === "which") {
+        offers = list.offers.filter((offer) => nomination(offer));
+        if (!offers.length) return completed(firstRecord, { kind: "which", offers: [] });
+        await saveChoice(completed(listed.record, proposal));
+        nominating = true;
+        continue rounds;
+      }
+      if (nominating) {
+        if (winner) {
+          const match = nomination(winner)!;
+          // A hidden thing can be acted on by name but never suggested to the player.
+          const hidden = "unseen" in match && match.unseen;
+          if (!hidden) matches.set(match.name, match.index);
+          offers = offers.slice(skipped).filter((offer) => {
+            const other = nomination(offer)!;
+            return !(hidden && "unseen" in other && other.unseen) && other.name !== match.name;
+          });
+        } else {
+          skipped += page.count;
+        }
+        // The play refusal can name at most four alternatives (#3487).
+        if (matches.size === 4 || !offers.length || (!winner && !page.more))
+          return completed(firstRecord, { kind: "which", offers: [...matches.values()] });
+        await saveChoice(completed(listed.record, pending));
+        if (winner) continue rounds;
+        continue;
+      }
       if (winner) {
         winners.push(winner);
         picked = proposal;
@@ -560,10 +620,6 @@ async function answerWords(
       // Only the last call can settle with the final answer. Earlier replies
       // leave a pending receipt, just like an act still waiting for operands.
       if (page.more || winners.length > 1) {
-        const pending =
-          proposal.kind === "act" && "offer" in proposal
-            ? { kind: "act", offer: proposal.offer }
-            : proposal;
         await saveChoice(completed(listed.record, pending));
       }
     }
@@ -579,6 +635,8 @@ async function answerWords(
   const index = Number(picked.offer);
   const offer = menu.acts[index]!;
   if (!offer.asks) return completed(record, { kind: "act", offer: index });
+  const action =
+    offer.says === request.action ? (request.original ?? request.action) : request.action;
   // Keep the original word numbers and offsets even for a multiword name or hyphenated id.
   const spans: { from: number; to: number; label: string }[] = [];
   mask(action, (from, to, label) => spans.push({ from, to, label }));
@@ -649,7 +707,10 @@ export async function dispatchVisitorReferee(
   authorization: RuntimeAuthorizationContext,
   visitor: RefereeVisitor & { readonly anchor?: string },
   prepared: {
-    readonly request: VisitorRefereeRequest & { readonly menu?: VisitorWordsMenu };
+    readonly request: VisitorRefereeRequest & {
+      readonly menu?: VisitorWordsMenu;
+      readonly original?: string;
+    };
     readonly timelineId: string;
     readonly partitionId: string;
   },
@@ -695,17 +756,28 @@ async function decide(
   const { client, authorization, visitor } = visit;
   // Settle a failed dispatch once, even if admission or the provider threw.
   try {
-    const identities = await withClientTransaction(
+    const [identities, previous] = await withClientTransaction(
       client,
       { authorization, begin: "BEGIN READ ONLY" },
-      () => playerMentions(client, { ...request, timelineId: visitor.timelineId }),
+      () =>
+        Promise.all([
+          playerMentions(client, { ...request, timelineId: visitor.timelineId }),
+          request.menu ? previousVisitorAct(client, request.tenantId, visitor) : undefined,
+        ]),
     );
     const players = modelPlayers([
       { ...request, worldMembershipId: visitor.worldMembershipId },
       ...identities,
     ]);
     const { menu } = request;
-    if (menu) return await answerWords(model.words!, { ...request, menu }, players, visit, signal);
+    if (menu)
+      return await answerWords(
+        model.words!,
+        { ...request, menu, previous },
+        players,
+        visit,
+        signal,
+      );
     const call = strikeCall(model, {
       ...request,
       action: players.mask(request.action),

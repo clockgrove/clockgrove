@@ -285,7 +285,7 @@ export class PlaceTimeStaleError extends Error {
   }
 }
 
-/** A client act and the due steps its caller stepped before it, which its batch carries too. */
+/** A client act and the due steps its caller stepped before it. */
 export interface PlaceActGroup {
   /**
    * An environment boundary is among the steps, stepped before anybody looked for the act's receipt:
@@ -467,6 +467,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
    * place holds a bounded history; `batchesWritten` and `actsWritten` count every batch.
    */
   readonly batches: number[] = [];
+  readonly #saved = new Set<CommandId>();
+
+  /** Only a hint to read the receipt. PostgreSQL checks the caller and bytes. */
+  saved(id: CommandId): boolean {
+    return this.#saved.has(id);
+  }
+
   batchesWritten = 0;
   actsWritten = 0;
   /** How many times this journal read the place from PostgreSQL. */
@@ -871,7 +878,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         // on top of it. If any of it is out of date, their write fails and both are stepped again.
         // Nor is a step that meets what ends a player's wait: the owner steps to that moment instead.
         // Nor is a control asking for the world's games: its caller steps it again with them.
-        // Nor is an act whose player is still busy: it waits, and its turn is judged afresh.
+        // A busy act has no batch to check the caller. Require admission before queueing it.
+        if (error instanceof VisitorBusyError && !memory.visitors.holds(asked, true)) {
+          await this.#lookUp(memory, act, request, asked, [], true);
+          continue;
+        }
         if (
           error instanceof VisitorBusyError ||
           error instanceof WorldTimeWorkPendingError ||
@@ -943,7 +954,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         own.pending = { bytes, answer: promise, resolve, reject };
         this.#pending.set(request.command.commandId, own.pending);
       }
-      this.#pump();
+      // Let simultaneous visitor submissions already stepping on this turn join the write.
+      if (group && !act.followed && isVisitorCommand(request.command.type))
+        queueMicrotask(() => this.#pump());
+      else this.#pump();
       act.stepped?.(performance.now() - stepStarted);
       try {
         return await queued;
@@ -1018,8 +1032,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     request: JournalExecuteRequest,
     asked: ReturnType<typeof PlaceVisitors.asked>,
     learners: readonly string[],
+    checkCaller = false,
   ): Promise<boolean> {
-    if (learners.length === 0 && memory.visitors.holds(asked)) return Promise.resolve(true);
+    if (learners.length === 0 && memory.visitors.holds(asked, checkCaller))
+      return Promise.resolve(true);
     const { authorization } = request;
     const route = {
       tenantId: authorization.tenantId,
@@ -1646,7 +1662,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
    */
   async #write(connect: PlaceConnection): Promise<(() => Promise<void>) | undefined> {
     const memory = this.#memory;
-    // The steps due before an act are of its batch; whatever follows it waits for the next.
+    // In a world with undo, end the batch with its first visitor act.
     const act = memory?.takesBack
       ? this.#queue.findIndex(({ request }) => isVisitorCommand(request.command.type)) + 1
       : 0;
@@ -1723,6 +1739,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     // Acts queued meanwhile stepped on top of this batch: the next write starts just after it.
     memory.written = live.at(-1)!.after;
     this.#settle();
+    for (const { request, fences } of live) {
+      if (!fences.caller) continue;
+      memory.visitors.admitted(fences.caller);
+      this.#saved.add(request.command.commandId);
+      // Keep as many recent visitor keys as the existing history keeps batches.
+      if (this.#saved.size > BATCH_HISTORY) this.#saved.delete(this.#saved.values().next().value!);
+    }
     this.batches.push(live.length);
     if (this.batches.length > BATCH_HISTORY) this.batches.shift();
     this.batchesWritten += 1;
