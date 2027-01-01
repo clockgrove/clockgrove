@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { ProviderOutputError } from "../diagnostics.js";
 import { type Describer, MAX_INSTRUCTION_BYTES } from "../ports.js";
 
 /**
@@ -72,7 +73,10 @@ export function anthropicDescriber(options: {
         (message.stop_reason !== "end_turn" && message.stop_reason !== "stop_sequence") ||
         text.trim() === ""
       )
-        throw new Error(`The describer gave no finished description (${message.stop_reason})`);
+        throw new ProviderOutputError(
+          `The describer gave no finished description (${message.stop_reason})`,
+          message.stop_reason === "refusal",
+        );
       const { input_tokens, output_tokens } = message.usage;
       return {
         text,

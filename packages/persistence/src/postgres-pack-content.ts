@@ -1,5 +1,5 @@
-import type { InstalledVisitorPolicy } from "@clockgrove/application";
-import type { PostgreSqlClient } from "./postgres-transaction.js";
+import type { InstalledVisitorPolicy, RuntimeAuthorizationContext } from "@clockgrove/application";
+import { authorizedRead, type PostgreSqlClient } from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
 import type { InstalledWorldResources } from "./postgres-world-owner.js";
 
@@ -21,13 +21,18 @@ export function heldContent(hash: string) {
   return packs.get(hash);
 }
 
-/** Inside the caller's transaction, with a pack identity read under its row security.
+/** With a pack identity read under row security. Supply authorization for a standalone read.
  * Never expose the retained byte arrays or fact objects to consumers. */
-export async function contentFor(client: PostgreSqlClient, tenantId: string, pack: PackIdentity) {
+export async function contentFor(
+  client: PostgreSqlClient,
+  tenantId: string,
+  pack: PackIdentity,
+  authorization?: RuntimeAuthorizationContext,
+) {
   const hash = pack.contentHash;
   const held = packs.get(hash);
   if (held) return held;
-  const content = await loadContent(client, tenantId, pack);
+  const content = await loadContent(client, tenantId, pack, authorization);
   // Another request may have filled the slot while this one read from its own connection.
   const existing = packs.get(hash);
   if (existing) return existing;
@@ -40,14 +45,27 @@ async function loadContent(
   client: PostgreSqlClient,
   tenantId: string,
   pack: PackIdentity,
+  authorization?: RuntimeAuthorizationContext,
 ): Promise<PackContent> {
   const key = [tenantId, pack.packId, pack.packVersion];
-  const result = await client.query(
-    `SELECT resource_kind, resource_id, resource_version, path, sha256, content
+  const resourcesSql = `SELECT resource_kind, resource_id, resource_version, path, sha256, content
        FROM clockgrove_birth.pack_artifact_resources
-      WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 ORDER BY path`,
-    key,
-  );
+      WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 ORDER BY path`;
+  const factsSql = `SELECT authoring_declarations->'facts' AS facts FROM clockgrove_birth.pack_artifacts
+      WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 AND content_hash=$4`;
+  // Keep bytea on the native wire and send the declarations only once.
+  const result = authorization
+    ? await authorizedRead(
+        client,
+        authorization,
+        `
+      SELECT resource.*, CASE WHEN row_number() OVER (ORDER BY path)=1 THEN artifact.facts END AS facts
+      FROM (${factsSql} AND tenant_id=caller.tenant) artifact
+      CROSS JOIN (${resourcesSql}) resource ORDER BY path`,
+        [...key, pack.contentHash],
+      )
+    : await client.query(resourcesSql, key);
+  if (authorization && !result.rows.length) throw new Error("Missing installed pack resources");
   const resources = result.rows.map((value) => {
     const stored = record(value, "installed resource");
     const content = stored.content;
@@ -63,11 +81,9 @@ async function loadContent(
       content: new Uint8Array(content),
     };
   });
-  const declarations = await client.query(
-    `SELECT authoring_declarations->'facts' AS facts FROM clockgrove_birth.pack_artifacts
-      WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 AND content_hash=$4`,
-    [...key, pack.contentHash],
-  );
+  const declarations = authorization
+    ? result
+    : await client.query(factsSql, [...key, pack.contentHash]);
   const facts = (declarations.rows[0] as { facts?: unknown } | undefined)?.facts;
   return {
     resources,

@@ -233,6 +233,30 @@ export async function installAuthorization(
   await client.query(text, values);
 }
 
+/** Correlate the protected scan with the materialized caller so row security sees
+ * the transaction-local settings even on a newly opened connection. The first
+ * output of authorizationStatement is the tenant installed by set_config. */
+export function authorizedRead(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  select: string,
+  values: readonly unknown[],
+) {
+  const setup = authorizationStatement(authorization);
+  const settings = setup.text.replace(
+    /\$(\d+)/gu,
+    (_, index: string) => "$" + (values.length + Number(index)),
+  );
+  return withClientStatement(
+    client,
+    `WITH caller(tenant) AS MATERIALIZED (${settings})
+ SELECT protected.* FROM caller CROSS JOIN LATERAL (
+   ${select} OFFSET 0
+ ) AS protected`,
+    [...values, ...setup.values],
+  );
+}
+
 function authorizationStatement(authorization: RuntimeAuthorizationContext) {
   const authority = [
     authorization.tenantId,

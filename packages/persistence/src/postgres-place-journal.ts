@@ -1147,6 +1147,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     return factsOf(memory, clockStateOf(memory.locked, memory.live, memory.simulationTime));
   }
 
+  holds(scope: Parameters<PostgreSqlPlaceJournal["clockFacts"]>[0]) {
+    return this.clockFacts(scope) !== undefined;
+  }
+
   /**
    * What a look reads of the place as the memory holds it, every stepped act applied; `undefined` as
    * for `clockFacts`, or before the first act has made its world live.

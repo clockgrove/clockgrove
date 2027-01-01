@@ -77,6 +77,7 @@ export type LookSeeds = (visitors: WorldVisitors) => PlaceSeeds;
 
 /** A place an owner keeps in memory, for the looks between its acts (issue 1964). */
 export interface GlancedPlace {
+  holds?(scope: RuntimeAuthorizationScope): boolean;
   /** `undefined` when the memory does not hold the place now. Reads no row of PostgreSQL. */
   glance(
     scope: RuntimeAuthorizationScope,
@@ -138,6 +139,10 @@ export class LookedPlace implements GlancedPlace {
     const rows = physical.get(read);
     if (rows) physical.set(this, rows);
     this.#state = new KeptState(read.document.state);
+  }
+
+  holds(scope: RuntimeAuthorizationScope) {
+    return keyOf(scope) === this.#key;
   }
 
   glance(

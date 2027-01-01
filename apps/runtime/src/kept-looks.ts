@@ -1,4 +1,8 @@
-import type { RuntimeAuthorizationScope, VisitorLooker } from "@clockgrove/application";
+import {
+  type RuntimeAuthorizationScope,
+  type VisitorLooker,
+  visitorView,
+} from "@clockgrove/application";
 import {
   type GlancedPlace,
   type HydratedWorldOwner,
@@ -6,7 +10,7 @@ import {
   type LookSeeds,
   type PlaceGlance,
 } from "@clockgrove/persistence";
-import { lookMemory } from "./play-metrics.js";
+import { lookMemory, placeLoaded } from "./play-metrics.js";
 import { installedVisitors } from "./visitors.js";
 
 /**
@@ -49,6 +53,10 @@ export class KeptLooks implements GlancedPlace {
     return { installed, named };
   }
 
+  holds(scope: RuntimeAuthorizationScope) {
+    return !!(this.#looked?.holds(scope) || this.acts()?.holds?.(scope));
+  }
+
   glance(
     scope: RuntimeAuthorizationScope,
     visitor: VisitorLooker,
@@ -78,6 +86,19 @@ export class KeptLooks implements GlancedPlace {
 
   async committed(glance: PlaceGlance): Promise<boolean> {
     return (await this.#sources.get(glance)?.committed(glance)) === true;
+  }
+
+  /** Seed the next glance and build this visitor's view from the same loaded rows. */
+  loaded(
+    scope: RuntimeAuthorizationScope,
+    read: HydratedWorldOwner,
+    brought: PlaceGlance["brought"],
+    visitor: VisitorLooker,
+  ) {
+    placeLoaded();
+    const view = visitorView(read.document.state, visitor, brought);
+    this.looked(scope, read, brought);
+    return view;
   }
 
   /** Keeps the place a look read whole, until the acts' memory has caught up with it. */

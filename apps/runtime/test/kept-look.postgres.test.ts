@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 12
-// test-claim: A visitor's look answered from the place its owner keeps is the look of the whole partition read from PostgreSQL, in the dark and the light, after every kind of visitor act and for each visitor and a watcher, who sees who is there, what they hold and the light they made, and reads no partition row, with one physical load across the first look, act and look; it waits for the write of the acts it shows and of no later one, never shows one whose write failed, and reads the place whole once when another writer moved it
+// test-claim: A visitor's look answered from the place its owner keeps is the look of the whole partition read from PostgreSQL, in the dark and the light, after every kind of visitor act and for each visitor and a watcher, who sees who is there, what they hold and the light they made, and reads no partition row, with one physical load across the first look, act and look; it shows the committed receipt of a queued act, waits for the write of the acts it shows and of no later one, never shows one whose write failed, and reads the place whole once when another writer moved it
 import { KeptState, LivePartition } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -60,8 +60,10 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       });
     await withClient(fixture.environment, async (raw: PostgreSqlClient) => {
       let whole = 0;
+      const sent: string[] = [];
       const client: PostgreSqlClient = {
         query: (text, values) => {
+          sent.push(text);
           if (text.includes("read_partition_rows")) whole += 1;
           return raw.query(text, values);
         },
@@ -127,7 +129,13 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         measuredOwner(true, () => owner.look(scope, contextOf(identity), kept));
       expect((await measured()).playMetrics?.placeInMemory).toBe(false);
       expect(whole).toBe(1);
+      // No joined body yet, so the place snapshot is the entire read.
+      expect(sent.splice(0)).toEqual([expect.stringContaining("read_partition_rows")]);
       await looks();
+      expect(sent.splice(0)).toEqual([
+        expect.stringContaining("visitor_authorized"),
+        expect.stringContaining("visitor_authorized"),
+      ]);
       await act("join");
       expect((await measured()).playMetrics).toMatchObject({
         placeInMemory: true,
@@ -217,6 +225,10 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       glanced.mockRestore();
 
       // An act in memory whose write is held is shown only once it is committed.
+      await sql(`INSERT INTO clockgrove.waiting_acts
+        (tenant_id, world_id, timeline_id, space_id, command_id, principal_id, persona_id, act, takes, request_hash, request)
+        VALUES ('${tenantId}', '${worldId}', '${timelineId}', '${scope.spaceId}', 'snuff',
+          'alice', 'alice-persona', 'extinguish', 0, repeat('0',64), '{}')`);
       const gate = Promise.withResolvers<void>();
       hold = gate.promise;
       const stepped = Promise.withResolvers<void>();
@@ -228,16 +240,26 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         journal.forAct({ stepped: () => stepped.resolve() }),
       );
       await stepped.promise;
+      sent.length = 0;
+      const committing = vi.spyOn(kept, "committed");
       let answered = false;
-      const waiting = owner.look(scope, contextOf(alice), kept).finally(() => {
-        answered = true;
-      });
-      await sql("SELECT pg_sleep(0.3)");
+      const waiting = owner
+        .look(scope, contextOf(alice), kept, true, owner.lookCheckpoint(scope, contextOf(alice)))
+        .finally(() => {
+          answered = true;
+        });
+      await vi.waitFor(() => expect(committing).toHaveBeenCalledOnce());
+      committing.mockRestore();
       expect(answered).toBe(false);
       hold = undefined;
       gate.resolve();
       expect((await snuffing).outcome).toBe("committed");
-      expect(await waiting).toMatchObject({ name: "Darkness" });
+      expect(await waiting).toMatchObject({
+        name: "Darkness",
+        acts: [{ commandId: "snuff", status: "committed", value: { lightChanged: true } }],
+      });
+      expect(sent.filter((query) => query.includes("waiting_acts"))).toHaveLength(2);
+      await sql("DELETE FROM clockgrove.waiting_acts WHERE command_id='snuff'");
 
       // Later acts written on the same connection do not keep a look waiting for them.
       const [first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
@@ -338,7 +360,20 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       await submit("elsewhere", sense("light", "beacon.hammer"), null, alice, "visitor.sense");
       const before = whole;
       const context = contextOf(alice);
+      sent.length = 0;
       const again = await owner.look(scope, context, kept);
+      expect(
+        sent
+          .slice(0, 2)
+          .map((query) => [
+            query.includes("read_partition_rows"),
+            query.includes("asked_undo"),
+            query.includes("waiting_acts"),
+          ]),
+      ).toEqual([
+        [false, true, true],
+        [true, true, true],
+      ]);
       expect(whole - before).toBe(1);
       expect(again).not.toMatchObject({ name: "Darkness" });
       await looks();

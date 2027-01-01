@@ -10,6 +10,7 @@ import {
   STOCK_VOICES,
   type StockVoice,
 } from "../radio/voices.js";
+import { ConfigError } from "../settings.js";
 
 export type LookKind = "board" | "map" | "card";
 export type Point = readonly [number, number];
@@ -129,7 +130,21 @@ export const EFFECT_SOUNDS = ["person.visitor", "person.inhabitant", "new"] as c
 /** Decision: ten seconds of 24 kHz sound is far under 2 MiB in any format the mixer reads. */
 export const MAX_SOUND_BYTES = 2 * 1024 * 1024;
 
-export class LookError extends Error {}
+// Free-form keys can contain player text. Use the reader's sorted position for those.
+export function pieceField(key: string, index?: number) {
+  return REQUIRED_PIECES.some((piece) => piece === key)
+    ? `pieces.${key}`
+    : index === undefined
+      ? "pieces"
+      : `pieces[${index}]`;
+}
+export function soundField(key: string, index: number) {
+  return [...BED_SOUNDS, ...EFFECT_SOUNDS].some((sound) => sound === key)
+    ? `sounds.${key}`
+    : `sounds[${index}]`;
+}
+
+export class LookError extends ConfigError {}
 
 const fail = (path: string, problem: string): never => {
   throw new LookError(`look.json ${path}: ${problem}`);
@@ -166,7 +181,11 @@ function points(value: unknown, path: string, min: number, max: number): readonl
 
 function exact(value: Record<string, unknown>, path: string, keys: readonly string[]): void {
   for (const key of Object.keys(value))
-    if (!keys.includes(key)) fail(`${path}.${key}`, "is not a look file field");
+    if (!keys.includes(key))
+      throw new LookError(
+        `look.json ${path}.${key}: is not a look file field`,
+        `look.json ${path || "root"}: unexpected field`,
+      );
 }
 
 function inside(value: unknown, path: string): { path: string; clean: string } {
@@ -177,14 +196,14 @@ function inside(value: unknown, path: string): { path: string; clean: string } {
   return { path: file, clean };
 }
 
-function pieceType(path: string, bytes: Uint8Array): Piece["type"] {
+function pieceType(path: string, bytes: Uint8Array, field: string): Piece["type"] {
   const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   if (path.endsWith(".png") && png.every((byte, index) => bytes[index] === byte))
     return "image/png";
   const head = new TextDecoder().decode(bytes.subarray(0, 256)).trimStart();
   if (path.endsWith(".svg") && (head.startsWith("<svg") || head.startsWith("<?xml")))
     return "image/svg+xml";
-  return fail(`pieces ${path}`, "must be a PNG or SVG file named for its type");
+  return fail(field, "must be a PNG or SVG file named for its type");
 }
 
 /**
@@ -234,7 +253,12 @@ export async function parseLook(
     "radio",
   ]);
   const rules = pictureRules.safeParse(root);
-  if (!rules.success) throw new LookError("look.json " + rules.error.message);
+  if (!rules.success) {
+    const field = rules.error.issues[0]?.path[0];
+    const path =
+      typeof field === "string" && Object.hasOwn(pictureRules.shape, field) ? field : "rules";
+    throw new LookError(`look.json ${path}: invalid picture rule`);
+  }
   const { captions, facts, families, spots, backdropLettering, backdropLight } = rules.data;
   const kind = root.kind;
   if (kind !== "board" && kind !== "map" && kind !== "card")
@@ -252,14 +276,16 @@ export async function parseLook(
   const pieces = new Map<string, Piece>();
   for (const [key, path] of Object.entries(pieceSource).sort(([a], [b]) => (a < b ? -1 : 1))) {
     text(key, `pieces key`, 128);
-    const { path: file, clean } = inside(path, `pieces.${key}`);
-    const bytes = new Uint8Array(await read(clean));
+    const field = pieceField(key, pieces.size);
+    const { path: file, clean } = inside(path, field);
+    const bytes = new Uint8Array(
+      await read(clean).catch(() => fail(field, "cannot read picture file")),
+    );
     const limit = /^place[:@]|^place\.(daylight|illuminated|dark)$/.test(key)
       ? MAX_BACKDROP_BYTES
       : MAX_PIECE_BYTES;
-    if (bytes.length === 0 || bytes.length > limit)
-      fail(`pieces.${key}`, `must be 1 byte to ${limit} bytes`);
-    pieces.set(key, { key, path: file, type: pieceType(file, bytes), bytes });
+    if (bytes.length === 0 || bytes.length > limit) fail(field, `must be 1 byte to ${limit} bytes`);
+    pieces.set(key, { key, path: file, type: pieceType(file, bytes, field), bytes });
   }
   for (const key of REQUIRED_PIECES) if (!pieces.has(key)) fail(`pieces.${key}`, "is missing");
 
@@ -270,11 +296,14 @@ export async function parseLook(
       (BED_SOUNDS as readonly string[]).includes(key) ||
       (EFFECT_SOUNDS as readonly string[]).includes(key) ||
       (key.startsWith("thing:") && key.length > 6 && key.length <= 256);
-    if (!known) fail(`sounds.${key}`, "is not a fact a sound can stand for");
-    const file = inside(path, `sounds.${key}`);
-    const bytes = new Uint8Array(await read(file.clean));
+    const field = soundField(key, sounds.size);
+    if (!known) fail(field, "is not a fact a sound can stand for");
+    const file = inside(path, field);
+    const bytes = new Uint8Array(
+      await read(file.clean).catch(() => fail(field, "cannot read sound file")),
+    );
     if (bytes.length === 0 || bytes.length > MAX_SOUND_BYTES)
-      fail(`sounds.${key}`, `must be 1 byte to ${MAX_SOUND_BYTES} bytes`);
+      fail(field, `must be 1 byte to ${MAX_SOUND_BYTES} bytes`);
     sounds.set(key, { key, path: file.path, bytes });
   }
   if (sounds.size > 0)
@@ -283,7 +312,7 @@ export async function parseLook(
   const placeSource = object(root.places, "places");
   const places = new Map<string, LookPlace>();
   for (const [name, entry] of Object.entries(placeSource)) {
-    const path = `places.${name}`;
+    const path = `places[${places.size}]`;
     const place = object(entry, path);
     exact(place, path, ["at", "short", "sign"]);
     const signKey = text(place.sign, `${path}.sign`, 128);
@@ -302,7 +331,7 @@ export async function parseLook(
 
   for (const [field, rule] of Object.entries({ backdropLettering, backdropLight }))
     for (const key of Object.keys(rule ?? {}))
-      if (!pieces.has(key)) fail(field, "names no backdrop " + key);
+      if (!pieces.has(key)) fail(field, "names no backdrop");
   const slotSource = object(root.slots, "slots");
   exact(slotSource, "slots", ["you", "things", "people", "carried"]);
   return {
@@ -400,9 +429,9 @@ function entries<T>(
 ): ReadonlyMap<string, T> {
   const source = value === undefined ? {} : object(value, path);
   return new Map(
-    Object.entries(source).map(([name, entry]) => {
+    Object.entries(source).map(([name, entry], index) => {
       text(name, `${path} key`, 256);
-      return [name, read(entry, `${path}.${name}`)];
+      return [name, read(entry, `${path}[${index}]`)];
     }),
   );
 }

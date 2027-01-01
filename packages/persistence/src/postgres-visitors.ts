@@ -198,6 +198,10 @@ async function readBrought(
       through?.toString() ?? null,
     ],
   );
+  return decodeBrought(rows);
+}
+
+export function decodeBrought(rows: readonly unknown[]): BroughtThing[] {
   return (
     rows as { objectId: string; mediaId: string; mediaKind: string; personaId: string }[]
   ).map((row) => ({
@@ -630,6 +634,14 @@ export function authorizeReader(
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
 ) {
+  assertReader(authorization, scope);
+  return authorizeVisitor(client, scope);
+}
+
+export function assertReader(
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<VisitorScope, "tenantId">,
+) {
   if (
     authorization.tenantId !== scope.tenantId ||
     authorization.callerKind !== "person" ||
@@ -637,7 +649,6 @@ export function authorizeReader(
     !authorization.privacyCeiling.allowedCategories.some((category) => category === "public_scene")
   )
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
-  return authorizeVisitor(client, scope);
 }
 
 /**

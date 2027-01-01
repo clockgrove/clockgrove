@@ -14,6 +14,7 @@ import {
 } from "@clockgrove/assetgrove-make";
 import type { MediaProviderRefusal } from "@clockgrove/contracts";
 import wavefile from "wavefile";
+import type { ProviderStep } from "../diagnostics.js";
 import {
   DEFAULT_READER,
   type MakeCost,
@@ -39,6 +40,7 @@ export interface GatewayBill {
 }
 
 export interface AssetgroveMakerConfig {
+  readonly failure?: (step: ProviderStep, error: unknown) => void;
   /** Shared only by the submissions of a single factory command. */
   readonly bill?: GatewayBill;
   readonly painter: AssetgroveRoute;
@@ -92,6 +94,7 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
   });
   // Assetgrove allows one submission POST per operation and hides its status on failure.
   async function submit<T extends { costUsd: Cost }>(
+    step: ProviderStep,
     maxCostMicrousd: number,
     signal: AbortSignal,
     work: (context: Context) => Promise<T>,
@@ -105,7 +108,9 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
       }
       if (bill) bill.calls++;
     }
-    function observe({ status }: Response) {
+    function observe(response: Response) {
+      if (!response.ok) config.failure?.(step, response);
+      const { status } = response;
       const reason =
         status === 402
           ? "credit"
@@ -142,7 +147,10 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
         const method = init?.method ?? (input instanceof Request ? input.method : "GET");
         if (method.toUpperCase() !== "POST") return fetch(input, init);
         beforeSubmission();
-        const response = await fetch(input, init);
+        const response = await fetch(input, init).catch((error: unknown) => {
+          config.failure?.(step, error);
+          throw error;
+        });
         observe(response);
         return response;
       },
@@ -167,7 +175,7 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
               .maxCostMicrousd,
     async make(request, { signal }) {
       const chosen = request.kind === "image" ? config.painter : config.sound;
-      const result = await submit(chosen.maxCostMicrousd, signal, (context) =>
+      const result = await submit(request.kind, chosen.maxCostMicrousd, signal, (context) =>
         make({ ...request, route: route(chosen.model, chosen.maxCostMicrousd) }, context),
       );
       // The provenance holds the prompt: it never leaves the adapter.
@@ -197,7 +205,7 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
     },
     async read(request, { signal }) {
       const { maxCostMicrousd } = config.reader;
-      const result = await submit(maxCostMicrousd, signal, (context) =>
+      const result = await submit("read", maxCostMicrousd, signal, (context) =>
         readPicture(
           {
             picture: request.picture,
@@ -234,7 +242,7 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
         async (call) => {
           const answers = [];
           for (const { speaker, words, voice, delivery } of call) {
-            const result = await submit(speech.maxCostMicrousd, signal, (context) =>
+            const result = await submit("speech", speech.maxCostMicrousd, signal, (context) =>
               speakConversation(
                 [
                   {
@@ -281,7 +289,7 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
     },
     async checkLine(line, { signal }) {
       if (check === undefined) return { ok: false, error: "invalid", costMicrousd: 0 };
-      const result = await submit(check.maxCostMicrousd, signal, (context) =>
+      const result = await submit("check", check.maxCostMicrousd, signal, (context) =>
         checkSpeech({ wav: line.bytes, script: line.words }, context),
       );
       if (!result.ok)

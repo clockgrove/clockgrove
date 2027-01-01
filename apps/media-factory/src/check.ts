@@ -3,6 +3,7 @@ import { rekognitionClassifier } from "./adapters/rekognition.js";
 import { gatewayTranscriber } from "./adapters/transcription.js";
 import { uploadJudge } from "./checks.js";
 import { CleanError, EditedError } from "./clean.js";
+import type { providerReporter } from "./diagnostics.js";
 import { filterReport } from "./filter-examples.js";
 import type { Header } from "./jobs.js";
 import { refusal } from "./refusals.js";
@@ -20,7 +21,7 @@ function model(value: unknown, name: string) {
   if (typeof value !== "string" || !value.trim()) throw new ConfigError(name);
   return value;
 }
-function providers(body: Header) {
+function providers(body: Header, failure: ReturnType<typeof providerReporter>) {
   const judge = exactKeys(body.judge, ["model", "input", "output"], "judge");
   const decider = uploadJudge(
     {
@@ -32,6 +33,7 @@ function providers(body: Header) {
       },
     },
     "factory",
+    (error) => failure("judge", error),
   );
   const unused = async (): Promise<never> => {
     throw new Error("Unused provider");
@@ -82,7 +84,12 @@ function providers(body: Header) {
   return { classifier, describer, transcriber, decider };
 }
 
-export async function check(body: Header, file: Uint8Array, paid: Paid) {
+export async function check(
+  body: Header,
+  file: Uint8Array,
+  paid: Paid,
+  failure: ReturnType<typeof providerReporter>,
+) {
   const { kind, mode, keep } = body;
   if (kind !== "photo" && kind !== "sound" && kind !== "filters") throw new ConfigError("kind");
   if (kind === "photo" && body.allowUnmatchedPhotos !== true) return refusal("photos-off");
@@ -91,7 +98,7 @@ export async function check(body: Header, file: Uint8Array, paid: Paid) {
   try {
     if (kind === "filters") {
       if (file.length) throw new ConfigError("file");
-      const { judge } = checksFor(providers(body), paid, () => {}, true).budgeted(item);
+      const { judge } = checksFor(providers(body, failure), paid, () => {}, true).budgeted(item);
       const report = await filterReport(judge);
       if (item.stopped) throw item.stopped;
       return { report };
@@ -117,7 +124,7 @@ export async function check(body: Header, file: Uint8Array, paid: Paid) {
     if (file.length > MAX_BYTES[kind]) return refusal("too-large");
     validateType(kind, file);
     if (body.preview === true && body.limitMicrousd === 0) return refusal("budget");
-    const checks = checksFor(providers(body), paid, () => {}, true);
+    const checks = checksFor(providers(body, failure), paid, () => {}, true);
     const { bytes, ...result } = await checks[kind](
       { mode, filters: { violence, hate, words } },
       file,

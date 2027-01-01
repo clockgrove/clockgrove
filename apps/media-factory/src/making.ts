@@ -49,7 +49,8 @@ export interface MakingJobs {
   countPainting(world: string, model: string, passed: boolean): void;
 }
 
-type Call = MakeKind | "read" | "speech" | "check" | "reread";
+type Reread = { current: "speech" | "check" };
+type Call = MakeKind | "read" | "speech" | "check" | Reread;
 
 export function makingJobs(
   maker: Maker | undefined,
@@ -83,15 +84,15 @@ export function makingJobs(
     calls: number,
   ): Promise<Making<T>> {
     if (maker === undefined || closing()) return { ok: false, error: "off", costMicrousd: 0 };
-    if ((call === "speech" || call === "check" || call === "reread") && !maker.speaks)
+    if ((call === "speech" || call === "check" || typeof call !== "string") && !maker.speaks)
       return { ok: false, error: "off", costMicrousd: 0 };
     if (signal.aborted) return { ok: false, error: "cancelled", costMicrousd: 0 };
     if (media.some(playerMedia)) return { ok: false, error: "player-media", costMicrousd: 0 };
     const ceiling: CostCeiling = {
-      calls: call === "reread" ? 2 : calls,
+      calls: typeof call !== "string" ? 2 : calls,
       billed: true,
       maxCostMicrousd: () =>
-        call === "reread"
+        typeof call !== "string"
           ? maker.maxCostMicrousd("speech") + maker.maxCostMicrousd("check")
           : maker.maxCostMicrousd(call) * calls,
     };
@@ -106,6 +107,8 @@ export function makingJobs(
           if (signal.aborted && late.ok) drop(late.value);
           return typeof late.costMicrousd === "number" ? late.costMicrousd : null;
         },
+        call,
+        (result) => (result.ok || result.error === "cap" ? undefined : result.error),
       );
       // The library's own forecast passed the route's most: no call went out.
       if (!signal.aborted)
@@ -167,8 +170,10 @@ export function makingJobs(
     },
 
     reread(line, { signal }) {
+      // Both operations share one reservation. Attribute failures to the active one.
+      const step: Reread = { current: "speech" };
       return making<SpokenLine | null>(
-        "reread",
+        step,
         [],
         signal,
         async (chosen) => {
@@ -181,6 +186,7 @@ export function makingJobs(
               error: signal.aborted ? "aborted" : "output",
               costMicrousd: speech.costMicrousd,
             };
+          step.current = "check";
           const check = await chosen.checkLine(replacement, { signal });
           const costMicrousd =
             typeof speech.costMicrousd === "number" && typeof check.costMicrousd === "number"
