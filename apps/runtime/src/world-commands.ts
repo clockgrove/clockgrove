@@ -1312,14 +1312,16 @@ export class PostgreSqlCommandOwner {
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
-    const head = await this.reader.lookSnapshot(
-      authorization,
-      scope,
-      { worldMembershipId, personaId },
-      watching,
-      load,
-      KeptLooks.pack,
-    );
+    const snapshot = () =>
+      this.reader.lookSnapshot(
+        authorization,
+        scope,
+        { worldMembershipId, personaId },
+        watching,
+        load,
+        KeptLooks.pack,
+      );
+    const head = await snapshot();
     if (!head) return undefined;
     const { installed: resources, facts } = head;
     const { installed, named } = KeptLooks.forGlance(resources, facts);
@@ -1366,21 +1368,29 @@ export class PostgreSqlCommandOwner {
         flames: true,
       };
     });
+    if (!glance?.fence) return "stale" as const;
+    const { fence, state, headSequence } = glance;
+    const samePlace = (at: typeof head) =>
+      fence.ownerGeneration === at.ownerGeneration &&
+      fence.partitionId === at.partitionId &&
+      fence.streamId === at.streamId &&
+      fence.routingEpoch === at.routingEpoch &&
+      glance.packContentHash === at.installed.contentHash &&
+      resources.shopQuoteSalt === at.installed.shopQuoteSalt;
+    if (!samePlace(head) || headSequence < head.headSequence || !(await kept.committed(glance)))
+      return "stale" as const;
+
+    // A buffered act can change the clock and settle a waiting request. After its save,
+    // fence the original glance again without waiting for any later buffered acts.
+    const current = headSequence === head.headSequence ? head : await snapshot();
     if (
-      glance === undefined ||
-      glance.fence?.ownerGeneration !== head.ownerGeneration ||
-      glance.fence.partitionId !== head.partitionId ||
-      glance.fence.streamId !== head.streamId ||
-      glance.fence.routingEpoch !== head.routingEpoch ||
-      glance.packContentHash !== installed.contentHash ||
-      glance.headSequence < head.headSequence ||
-      (glance.headSequence === head.headSequence && glance.revision !== head.revision) ||
-      !(await kept.committed(glance))
+      !current ||
+      !samePlace(current) ||
+      current.headSequence !== headSequence ||
+      current.revision !== glance.revision
     )
       return "stale" as const;
-    const { state, headSequence } = glance;
-    const { clockPolicy } = head;
-    const brought = headSequence === head.headSequence ? head.brought : glance.brought;
+    const { clockPolicy, brought, requests } = current;
     // Withdrawal can remove a brought possession without changing this place's head.
     const available = new Set(brought.map((item) => item.objectId));
     const withdrawn = new Set(
@@ -1397,7 +1407,7 @@ export class PostgreSqlCommandOwner {
       read: {
         authorization,
         reader: this.reader,
-        requests: head.requests,
+        requests,
         playerNames: glance.playerNames,
         state: { document: { state }, coveredHeadSequence: headSequence, clockPolicy },
         resources,
