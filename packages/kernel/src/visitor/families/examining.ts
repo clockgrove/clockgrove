@@ -147,7 +147,12 @@ function surroundings(
   heard?: (id: string) => void,
 ) {
   const { spaceId, personaId } = visitor;
-  const { visible, unseenName } = visitorRoomSight(policy, spaceId, current.state, visitor.senses);
+  const { visible, unseenName, dark, sightless } = visitorRoomSight(
+    policy,
+    spaceId,
+    current.state,
+    visitor.senses,
+  );
   const bodySenses = visitorBodySenses(policy);
 
   const available = selected(
@@ -171,6 +176,7 @@ function surroundings(
       facts,
       text:
         [
+          ...(dark && !sightless ? ["It is too dark to see."] : []),
           ...((!sense || sense === "look") && description ? [description] : []),
           ...(!sense || sense === "listen" ? sounds : []),
           ...facts.map(({ words }) => words),
