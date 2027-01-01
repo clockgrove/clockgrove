@@ -7,6 +7,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { guestWorlds } from "./guest-shared-world.js";
 import type { Body } from "./lighthouse-world.js";
+import { playOverHttp } from "./play-over-http.js";
 
 it("opens on retry after the original join replies are lost", async () => {
   const opening = "The lamp is out.";
@@ -33,7 +34,9 @@ it("opens on retry after the original join replies are lost", async () => {
       retrySecret,
       games: (r) => fetch(new Request(world.origin + new URL(r.url).pathname, r)),
       runtime: async (r) => {
-        const result = await fetch(new Request(world.origin + new URL(r.url).pathname, r));
+        const result = await playOverHttp(r, (sent) =>
+          fetch(new Request(world.origin + new URL(sent.url).pathname, sent)),
+        );
         if (name === "play_join" && r.url.endsWith("/commands") && result.ok) {
           await result.text();
           throw new Error("reply lost");

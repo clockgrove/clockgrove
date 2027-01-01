@@ -7,6 +7,7 @@ import { sharedRun } from "../src/guest-tools/played-acts.js";
 import "../src/guest-tools/index.js";
 import type { GuestToolContext } from "../src/guest-tools/index.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
+import { playOverHttp } from "./play-over-http.js";
 import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
 import { recordedResponse } from "./referee-scenarios.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
@@ -43,7 +44,7 @@ it("refers a player in crisis whatever the town's allowance says", async ({ onTe
       await act("visitor.join", { name: "Ada" }, PERSON);
       const destination = async () => ({ ...scope });
       const member = { credential: await town.token(PERSON), subject: PERSON, destination };
-      const runtime = (request: Request) => town.fetch(request);
+      const runtime = (request: Request) => playOverHttp(request, (sent) => town.fetch(sent));
       const shared = sharedPlay({ retrySecret: "retry", member, runtime }, await town.origin(), 0);
       const say = async (text: string) => {
         asked.length = 0;

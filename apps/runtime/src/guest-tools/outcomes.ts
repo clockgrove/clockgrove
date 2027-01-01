@@ -99,7 +99,8 @@ export function committedOutcome(
     ...(value.endings !== undefined && { endings: value.endings }),
     ...(value.scoreChanges !== undefined && { scoreChanges: value.scoreChanges }),
   };
-  return withReceipt(outcome, value, commandId, actSentence);
+  // A typed act is answered in words: its sentence is a line of a clip, a chosen act's is not.
+  return withReceipt(outcome, value, commandId, actSentence && said.ruling === undefined);
 }
 
 /** An act that waits for an earlier one of the player's, in words and as data. */
