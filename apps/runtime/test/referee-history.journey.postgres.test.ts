@@ -2,9 +2,11 @@
 // test-seconds: 40
 // test-claim: Typed acts read bounded visitor history for a returning player and a newcomer. Undo hides prior words and questions.
 // test-reason: Count shared blocks in the Worker's actual PostgreSQL statement.
-import { mkdtemp, rm } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import { assert, expect, it } from "vitest";
 import { wordHistorySql } from "../../../packages/persistence/src/postgres-referee.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
@@ -15,7 +17,27 @@ import { act } from "./guest-word-case.js";
 import { HAWTHORN, STILE, wickerfold } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
 
-database.needsOwnDatabaseServer("preload pg_stat_statements for typed words");
+database.needsOwnDatabaseServer("preload auto_explain and pg_stat_statements for typed words");
+
+interface Plan {
+  Output?: string[];
+  Plans?: Plan[];
+  "Actual Loops": number;
+  "Shared Hit Blocks": number;
+  "Shared Read Blocks": number;
+}
+
+// The caller now also admits the account and prepares the place. Count the whole
+// history subplan (including its children), independently of those other reads.
+function histories(plan: Plan): Plan[] {
+  if (
+    plan.Output?.some((field) =>
+      /jsonb_build_object\('warning'.*'previous'.*'question'/u.test(field),
+    )
+  )
+    return [plan];
+  return plan.Plans?.flatMap(histories) ?? [];
+}
 
 // Copy one other visitor's real speech, dispatch and ruling. Leave a gap for live appends.
 const busy = `SET session_replication_role = replica;
@@ -54,6 +76,8 @@ it("bounds word history reads regardless of other visitors' acts", async ({ onTe
 
       try {
         await sql("CREATE EXTENSION pg_stat_statements");
+        await sql("ALTER ROLE clockgrove_runtime SET auto_explain.log_min_duration=0");
+        const log = join(work, "plans.json");
         const joinPlayer = async () => (await call("play_join")).value.token;
         const say = async (token: string) =>
           expect((await call("play_act", { token, words })).value.outcome).toMatchObject({
@@ -64,11 +88,35 @@ it("bounds word history reads regardless of other visitors' acts", async ({ onTe
         await say(regular);
         const measure = async (token: string) => {
           await sql("SELECT pg_stat_statements_reset()");
+          const offset = (await stat(log)).size;
           await say(token);
-          return JSON.parse(
-            await sql(`SELECT json_build_array(sum(calls),sum(shared_blks_hit+shared_blks_read))
-               FROM pg_stat_statements WHERE userid='clockgrove_runtime'::regrole AND query LIKE '%AS word_history%'`),
-          ) as [number, number];
+          const calls = Number(
+            await sql(`SELECT sum(calls) FROM pg_stat_statements
+            WHERE userid='clockgrove_runtime'::regrole AND query LIKE '%AS word_history%'`),
+          );
+          expect(calls).toBe(1);
+          // The collector can still be flushing a JSON record when the act returns.
+          let plans: Plan[] = [];
+          await expect
+            .poll(async () => {
+              const chunk = await text(createReadStream(log, { start: offset }));
+              plans = chunk
+                .split("\n")
+                .slice(0, -1)
+                .filter((line) => line.includes("AS word_history"))
+                .flatMap((line) => {
+                  const { message } = JSON.parse(line);
+                  return histories(JSON.parse(message.split("plan:")[1]).Plan);
+                });
+              return plans;
+            })
+            .toHaveLength(1);
+          const [history] = plans;
+          assert.isDefined(history);
+          return [
+            history["Actual Loops"],
+            history["Shared Hit Blocks"] + history["Shared Read Blocks"],
+          ] as const;
         };
         const reads = async () => {
           await sql("ANALYZE");
@@ -89,9 +137,9 @@ it("bounds word history reads regardless of other visitors' acts", async ({ onTe
         ).toBeGreaterThan(10000);
         const old = await reads();
         process.stdout.write(JSON.stringify({ young, old }) + "\n");
-        // The young route uses up to 902 blocks. Allow room for index height and catalog variation, far below a scan of 10,000 rows.
-        for (const [calls, blocks] of [...young, ...old]) {
-          expect(calls).toBe(1);
+        // Keep the original route budget. Allow room for index height and catalog variation, far below a scan of 10,000 rows.
+        for (const [loops, blocks] of [...young, ...old]) {
+          expect(loops).toBe(1);
           expect(blocks).toBeGreaterThan(0);
           expect(blocks).toBeLessThan(1200);
         }
@@ -99,7 +147,20 @@ it("bounds word history reads regardless of other visitors' acts", async ({ onTe
         await close();
       }
     },
-    { settings: ["shared_preload_libraries=pg_stat_statements"] },
+    {
+      settings: [
+        "shared_preload_libraries=pg_stat_statements,auto_explain",
+        "logging_collector=on",
+        "log_destination=jsonlog",
+        `log_directory=${work}`,
+        "log_filename=plans.log",
+        "auto_explain.log_analyze=on",
+        "auto_explain.log_verbose=on",
+        "auto_explain.log_buffers=on",
+        "auto_explain.log_timing=off",
+        "auto_explain.log_format=json",
+      ],
+    },
   );
 });
 

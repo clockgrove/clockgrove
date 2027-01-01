@@ -1,12 +1,13 @@
 import { visitorMatches } from "@clockgrove/kernel";
 import type { GuestLook } from "./family.js";
-import { type Fields, message } from "./schema.js";
+import { type Fields, list, message } from "./schema.js";
 
 /** A player alias cannot redirect an exact handle from this look. */
 export function namedPersona(look: GuestLook, word: string) {
   if (
     look.things.some(({ id }) => id === word) ||
     look.inventory?.includes(word) ||
+    list(look.carried).some(({ id }) => id === word) ||
     look.place.id === word
   )
     return;

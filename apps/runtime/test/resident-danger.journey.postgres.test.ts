@@ -63,6 +63,7 @@ it("warns residents and animals in their own rooms and harms those who stay", as
         await sql(`SELECT coalesce(json_agg(json_build_object('actor_id',actor_id,'warning',payload#>>'{perceived,dangerWarning}') ORDER BY actor_id,actor_sequence),'[]')
  FROM clockgrove.cognitive_events WHERE world_id='${worldId}' AND payload#>'{perceived,dangerWarning}' IS NOT NULL`),
       );
+    const pendingWarnings = (worldId?: string) => expect.poll(() => warnings(worldId));
     const exposures = async () =>
       (await journal.events())
         .filter((e) => e.type === "wellbeing.integrated")
@@ -80,7 +81,7 @@ it("warns residents and animals in their own rooms and harms those who stay", as
     expect((await exposures()).filter((e) => e.dangerWarning).map((e) => e.dangerWarning)).toEqual(
       residents ? ["Fog.", "Smoke."] : [],
     );
-    expect(await warnings()).toEqual(
+    await pendingWarnings().toEqual(
       residents
         ? [
             { actor_id: "beacon.master", warning: "Fog." },
@@ -90,7 +91,7 @@ it("warns residents and animals in their own rooms and harms those who stay", as
     );
     expect(await harm()).toEqual([]);
     await advance(4000);
-    expect(await warnings()).toEqual(
+    await pendingWarnings().toEqual(
       residents
         ? [
             { actor_id: "beacon.master", warning: "Fog." },
@@ -112,7 +113,7 @@ it("warns residents and animals in their own rooms and harms those who stay", as
       while (reply.outcome?.status === "pending")
         reply = (await call("play_act", { token, retry: reply.outcome.retry })).value;
       expect(reply.outcome?.status, reply.error ?? reply.outcome?.code).toBe("committed");
-      expect(await warnings(mine.worldId)).toEqual(await warnings());
+      await pendingWarnings(mine.worldId).toEqual(await warnings());
       const { state } = decodeStored(
         JSON.parse(
           await sql(

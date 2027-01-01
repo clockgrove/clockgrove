@@ -104,7 +104,10 @@ it.each([false, true])(
                     ),
                   );
                 expect(menus).toHaveLength(1);
-                expect(menus[0]!.statement).toContain("words_revision");
+                expect(menus[0]!.statement).toContain("AS word_history");
+                expect(menus[0]!.statement).toContain(
+                  "state.covered_head_sequence::text AS covered",
+                );
               }
               expect(value.outcome).toMatchObject({
                 status: "committed",

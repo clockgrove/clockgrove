@@ -3967,18 +3967,20 @@ export class SpaceDO extends OwnerAdapter {
               const history =
                 checks && playDestination(scope, context.principalId) && checks.history;
               const checkpoint = remember ? owner.lookCheckpoint(scope, context) : undefined;
-              const collect =
-                request !== undefined &&
+              const canObserve =
                 context.callerKind === "person" &&
                 context.grants.some((grant) => grant === "runtime:world-observe") &&
                 context.privacyCeiling.allowedCategories.includes("public_scene");
+              const collect = request !== undefined && canObserve;
               return owner.look<"due" | "rested">(
                 scope,
                 context,
                 this.looks,
                 hasMemberPlay(this.environment),
                 checkpoint,
-                ({ unattended, sealedDeadline }) => {
+                ({ unattended, sealedDeadline, inTransit }) => {
+                  // Let the bounded play read wait for arrival outside the owner's lane.
+                  if (canObserve && inTransit) throw new WorldCatchingUpError();
                   if (checkDeadline && sealedDeadline !== undefined && sealedDeadline <= through)
                     return "due";
                   if (ready === "none") return "rested";
