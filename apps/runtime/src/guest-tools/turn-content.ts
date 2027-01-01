@@ -1,6 +1,7 @@
 import { type TurnChoices, type TurnSnapshot, turnSnapshot } from "../turn-radio.js";
 import type { JoinedTurn } from "../visitor-turn.js";
 import type { ShownFile } from "./opened-file.js";
+import { actCaption } from "./outcomes.js";
 import { type Fields, message } from "./schema.js";
 import type { SharedPlay } from "./shared-play.js";
 
@@ -82,7 +83,20 @@ export async function visitorTurn(
       undefined,
       snapshot,
     );
-    return await turnResult(response);
+    const turn = await turnResult(response);
+    // Keep the player's sentence beside their picture, outside shared painting assets.
+    const outcome = message(result.outcome);
+    const caption = outcome && actCaption(outcome);
+    if (
+      caption &&
+      turn.content.some(
+        (part) =>
+          part.type === "image" ||
+          (part.type === "text" && part.text.startsWith("Picture description: ")),
+      )
+    )
+      turn.content.unshift({ type: "text", text: caption });
+    return turn;
   } catch {}
   return missing;
 }

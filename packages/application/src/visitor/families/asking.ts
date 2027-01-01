@@ -369,9 +369,12 @@ export const askingFamily: VisitorFamily<"asking"> = {
       const denial = guardedPickup(act, decided.transition.targetId, characterId);
       if (denial) return denial;
     }
-    const who = actThing(act, characterId);
+    const who = actThing(act, characterId, true);
     if (decided.outcome === "switch") {
-      if (asked.act.kind !== "light" && asked.act.kind !== "extinguish")
+      if (
+        (asked.act.kind !== "light" && asked.act.kind !== "extinguish") ||
+        named.asked.kind !== asked.act.kind
+      )
         throw new Error("Only a light request can produce a switch");
       // Settlement resolves the asker’s public operand again against the locked state.
       return act.append(VISITOR_SENSE, null, {
@@ -382,7 +385,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
           processes: act.behavior.policy.processes,
         },
         receipt: {
-          actText: `${who} ${asked.act.kind === "light" ? "lit" : "extinguished"} the light for you.`,
+          actText: `${who} ${asked.act.kind === "light" ? "lit" : "put out"} ${actThing(act, named.asked.objectId)} for you.`,
           answer: { characterId: asked.characterId, outcome: "done" },
         },
       });
