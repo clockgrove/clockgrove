@@ -42,8 +42,9 @@ import { isRecord } from "./visitor/reading.js";
 import { visitorReceipt } from "./visitor/registered.js";
 import { answersAnotherPlace, rejoinCause, type WorldPartitionScope } from "./world-command.js";
 
-/** The receipt without its event IDs; `result` only when the ceiling admits `public_scene`. */
-export type CommandReceiptView = Omit<CommandReceipt, "committedEventIds">;
+/** Inherited branch views withhold attribution. Only a public_scene ceiling admits the result. */
+export type CommandReceiptView = Omit<CommandReceipt, "committedEventIds" | "attribution"> &
+  Partial<Pick<CommandReceipt, "attribution">>;
 
 /** One command on its causal chain. Walk it by inspecting `links.parents` and `links.children`. */
 export interface CausalCommandView {

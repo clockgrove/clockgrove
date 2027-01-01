@@ -133,7 +133,12 @@ export async function prepare(scene: string, action: string, index: number) {
                 presentPersonas: [],
               },
             });
-            return { value: append.stableResult, events: [], projectionDelta: null };
+            return {
+              receiptVersion: 2,
+              value: append.stableResult,
+              events: [],
+              projectionDelta: null,
+            };
           },
         },
       },
