@@ -565,11 +565,15 @@ world command route. Include `expected.partitionRevision` and a payload such as
 Under lock, each [family of act](../../packages/kernel/docs/visitor-families.md) lists the
 acts open to the player where they stand. To resolve references, the model also sees the
 player's last act and available words from their own journal in this visit, excluding
-taken-back events. If any match will do, the model picks one. If the player means a
+taken-back events and resident replies. Speech includes the addressee when known. If any match will do, the model picks one. If the player means a
 particular act but leaves the choice unclear, the model asks which and nominates
 matching acts by closed choices. The `no-effect` refusal quotes up to four distinct
-visible menu names. It takes no time and changes no scene. A name sent in reply goes
-through the current menu and rules as usual. No word is matched in code. The pick becomes
+visible menu names, including strikes. A single distinct name can be confirmed.
+With no safe name, the ordinary no-match refusal applies. The question takes no time
+and changes no scene. The model picks from the current menu as usual. When its pick
+matches an exact label from the last question, speech and operands use the original
+sentence. A possible writing stays out of history. The worker holds it only for the
+next attempt in this visit. If that copy is lost the player must repeat the words. The pick becomes
 the player's own named command, with the ID `<attempt>:act`, authorized, screened and
 refused as if they had named it. The answer is that command's, with the act in
 `value.ruling`. Words said to a resident take their Talk turn. The attempt records the

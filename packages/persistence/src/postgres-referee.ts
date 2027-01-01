@@ -68,13 +68,16 @@ export async function previousVisitorAct(
        ${lineage}
          AND principal_id=clockgrove.runtime_principal_id()
          AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
-         AND (event_type LIKE 'visitor.%' OR event_type='VisitorSpeech'
+         AND (event_type LIKE 'visitor.%' OR (event_type='VisitorSpeech' AND NOT payload ? 'speakerActorId')
            OR (event_type='VisitorTransition' AND payload->>'kind'='moved'))
        ORDER BY partition_sequence DESC LIMIT 1
      )
      SELECT coalesce(d.inputs#>'{referee,chosen}', d.inputs#>'{referee,interpreted}',
        jsonb_strip_nulls(jsonb_build_object(
-         'kind', coalesce(e.payload#>>'{action,kind}', e.payload#>>'{fact,action}', e.payload->>'kind', e.event_type),
+         'to', coalesce(e.payload->>'recipientActorId', e.payload#>>'{dialogue,residentId}', e.payload->>'recipientPersonaId'),
+         'kind', CASE WHEN e.event_type='VisitorSpeech' AND e.payload->>'kind'='say'
+                       AND e.payload#>>'{dialogue,residentId}' IS NOT NULL THEN 'talk'
+                 ELSE coalesce(e.payload#>>'{action,kind}', e.payload#>>'{fact,action}', e.payload->>'kind', e.event_type) END,
          'objectId', coalesce(e.payload#>>'{action,objectId}',e.payload#>>'{fact,objectId}',e.payload->>'objectId'),
          'plotId', e.payload#>>'{fact,plotId}', 'target', e.payload#>>'{action,target}',
          'targetId', e.payload->>'targetId', 'toolId', e.payload->>'toolId',
@@ -100,6 +103,54 @@ export async function previousVisitorAct(
     ],
   );
   return rows[0] as { act: Readonly<Record<string, unknown>>; words: string | null } | undefined;
+}
+
+/** An exact menu reply may supply a missing choice, never replace the words to speak or divide.
+ * Only the latest attempt in this visit can still be waiting for an answer. */
+export async function clarificationWords(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  visitor: RefereeVisitor,
+  label: string,
+  pending?: { commandId: string; words: string },
+) {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
+    const { rows } = await client.query(
+      `WITH latest AS (
+        SELECT d.command_id, d.inputs#>'{referee,clarification}' AS names, r.committed_at
+        FROM clockgrove.command_receipts r
+        JOIN clockgrove.authority_decisions d USING (tenant_id, command_id, authority_decision_id)
+        WHERE d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
+          AND r.referee_dispatch#>>'{route,partitionId}'=$4 AND r.routed_space_id=$5
+          AND r.attribution->>'worldMembershipId'=$6 AND r.attribution->>'personaId'=$7
+          AND r.attribution->>'principalId'=clockgrove.runtime_principal_id()
+          AND d.inputs ? 'referee'
+        ORDER BY r.committed_at DESC, r.command_id DESC LIMIT 1
+      )
+      SELECT l.command_id, a.words FROM latest l
+      LEFT JOIN clockgrove.player_attempt_words a ON a.tenant_id=$1 AND a.command_id=l.command_id
+        AND a.principal_id=clockgrove.runtime_principal_id()
+      WHERE l.names ? $8 AND NOT EXISTS (
+        SELECT FROM clockgrove.undo_lines u WHERE u.tenant_id=$1 AND u.timeline_id=$3 AND u.line>0
+        AND EXISTS (SELECT FROM generate_series(1, cardinality(u.out_of_play), 2) AS bounds(i)
+          WHERE tstzrange(u.out_of_play[i],u.out_of_play[i+1], '[)') @> l.committed_at)
+      )`,
+      [
+        authorization.tenantId,
+        visitor.worldId,
+        visitor.timelineId,
+        visitor.partitionId,
+        visitor.spaceId,
+        visitor.worldMembershipId,
+        visitor.personaId,
+        label,
+      ],
+    );
+    const row = rows[0] as { command_id: string; words: string | null } | undefined;
+    if (!row) return undefined;
+    // A withheld sentence lost with its worker must be asked for again.
+    return row.words ?? (pending?.commandId === row.command_id ? pending.words : null);
+  });
 }
 
 /** Commit the gateway ceiling before dispatch. Even an interrupted call consumes its ceiling. */

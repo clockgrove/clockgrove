@@ -569,6 +569,7 @@ export interface WorldCommandPorts {
     readonly words?: {
       readonly alias: string;
       readonly around: VisitorSurroundings;
+      readonly original?: string | null | undefined;
       /** The words, when the command names them by an id: nothing recorded of it may hold them. */
       readonly held?: string;
     };

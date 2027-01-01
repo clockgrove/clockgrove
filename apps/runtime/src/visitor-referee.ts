@@ -325,6 +325,8 @@ function hostedWords(
 }
 
 type WordsRequest = VisitorRefereeRequest & {
+  readonly strikes?: Readonly<Record<number, string>>;
+  readonly original?: string;
   readonly menu: VisitorWordsMenu;
   readonly previous?: Awaited<ReturnType<typeof previousVisitorAct>>;
 };
@@ -349,16 +351,17 @@ function listMenu(request: WordsRequest) {
     conditions,
     scene,
     offers: [
-      ...offers.map((offer) =>
+      ...offers.map((offer, index) =>
         offer.kind === "found" || offer.kind === "mark"
           ? offer
           : ({
               kind: "act",
               act: offer,
               says:
-                offer.kind === "kill"
+                request.strikes?.[index] ??
+                (offer.kind === "kill"
                   ? `try to end the life of ${offer.targetId} with ${offer.toolId}, only when that is plainly meant and plausible`
-                  : `try to break ${offer.targetId} with ${offer.toolId}, only when that is plainly meant and plausible`,
+                  : `try to break ${offer.targetId} with ${offer.toolId}, only when that is plainly meant and plausible`),
             } as const),
       ),
       ...acts.map(({ act, says, hint }, index) => ({
@@ -485,7 +488,7 @@ async function answerWords(
   visit: Consultation,
   signal?: AbortSignal,
 ): Promise<RefereeAnswer> {
-  const { action, callId, menu } = request;
+  const { callId, menu } = request;
   async function ask(asked: Asked): Promise<Labels | Refusal> {
     const call = model.plan(asked);
     if (!call) return UNAVAILABLE;
@@ -542,6 +545,17 @@ async function answerWords(
   let picked: ReturnType<MenuDecision["proposal"]>;
   // A choice left open is an ordinary pick. Only a request for clarification
   // needs the model to enumerate alternatives, each from the remaining menu.
+  // Named acts use their menu index. Strikes come from the separate effect list.
+  const strikes = new Map<Offer, { name: string; index: number }>();
+  for (const [index, name] of Object.entries(request.strikes ?? {}))
+    strikes.set(list.offers[Number(index)]!, { name, index: -1 - Number(index) });
+  function nomination(offer: Offer) {
+    if ("offer" in offer && offer.offer !== undefined) {
+      const act = menu.acts[offer.offer]!;
+      return { name: act.says, index: offer.offer, unseen: act.unseen };
+    }
+    return strikes.get(offer);
+  }
   const matches = new Map<string, number>();
   let nominating = false;
   rounds: for (;;) {
@@ -573,26 +587,28 @@ async function answerWords(
           ? { kind: "act", offer: proposal.offer }
           : proposal;
       if (proposal.kind === "which") {
+        offers = list.offers.filter((offer) => nomination(offer));
+        if (!offers.length) return completed(firstRecord, { kind: "which", offers: [] });
         await saveChoice(completed(listed.record, proposal));
-        offers = list.offers.filter((offer) => "offer" in offer && !menu.acts[offer.offer]!.unseen);
         nominating = true;
         continue rounds;
       }
       if (nominating) {
         if (winner) {
-          if (!("offer" in winner)) return UNAVAILABLE;
-          matches.set(menu.acts[winner.offer]!.says, winner.offer);
-          offers = offers
-            .slice(skipped)
-            .filter((offer) => "offer" in offer && !matches.has(menu.acts[offer.offer]!.says));
+          const match = nomination(winner)!;
+          // A hidden thing can be acted on by name but never suggested to the player.
+          const hidden = "unseen" in match && match.unseen;
+          if (!hidden) matches.set(match.name, match.index);
+          offers = offers.slice(skipped).filter((offer) => {
+            const other = nomination(offer)!;
+            return !(hidden && "unseen" in other && other.unseen) && other.name !== match.name;
+          });
         } else {
           skipped += page.count;
         }
         // The play refusal can name at most four alternatives (#3487).
         if (matches.size === 4 || !offers.length || (!winner && !page.more))
-          return matches.size >= 2
-            ? completed(firstRecord, { kind: "which", offers: [...matches.values()] })
-            : UNAVAILABLE;
+          return completed(firstRecord, { kind: "which", offers: [...matches.values()] });
         await saveChoice(completed(listed.record, pending));
         if (winner) continue rounds;
         continue;
@@ -619,6 +635,8 @@ async function answerWords(
   const index = Number(picked.offer);
   const offer = menu.acts[index]!;
   if (!offer.asks) return completed(record, { kind: "act", offer: index });
+  const action =
+    offer.says === request.action ? (request.original ?? request.action) : request.action;
   // Keep the original word numbers and offsets even for a multiword name or hyphenated id.
   const spans: { from: number; to: number; label: string }[] = [];
   mask(action, (from, to, label) => spans.push({ from, to, label }));
@@ -689,7 +707,10 @@ export async function dispatchVisitorReferee(
   authorization: RuntimeAuthorizationContext,
   visitor: RefereeVisitor & { readonly anchor?: string },
   prepared: {
-    readonly request: VisitorRefereeRequest & { readonly menu?: VisitorWordsMenu };
+    readonly request: VisitorRefereeRequest & {
+      readonly menu?: VisitorWordsMenu;
+      readonly original?: string;
+    };
     readonly timelineId: string;
     readonly partitionId: string;
   },

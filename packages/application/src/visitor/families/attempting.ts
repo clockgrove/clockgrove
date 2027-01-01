@@ -145,6 +145,7 @@ function selectionMenu(context: Context, hints: Hints) {
     : visitorRefereeDiscoveryChoices(policy, current, visitor);
   const offers: Offer[] = [...discoveries];
   const items = candidates(context);
+  const strikes: Record<number, string> = {};
   const tools = items.filter(
     ({ item, objectId }) =>
       usableProperty(current.state, item, "toolUses")?.includes("strike") &&
@@ -170,12 +171,17 @@ function selectionMenu(context: Context, hints: Hints) {
       objects.set(tool.id, tool.description);
       objects.set(target.id, target.description);
       for (const effect of choices.offers)
-        if (effect.kind !== "found")
+        if (effect.kind !== "found") {
+          if (effect.kind === "kill" || effect.kind === "destroy")
+            strikes[offers.length] =
+              `try to ${effect.kind === "kill" ? "end the life of" : "break"} ${target.id} with ${tool.id}, only when that is plainly meant and plausible`;
           offers.push({ ...effect, toolId: tool.id, targetId: target.id });
+        }
     }
   }
   return {
     offers,
+    ...(Object.keys(strikes).length && { strikes }),
     conditions,
     objects: Array.from(objects, ([id, description]) => ({ id, description })),
   };
@@ -317,6 +323,7 @@ export interface RefereeEvidence {
   /** Absent when picked for writing: nothing but the thing keeps the writing. */
   readonly action?: string;
   pair?: VisitorRefereePair;
+  readonly clarification?: readonly string[];
   /** The act the model picked from the list. */
   readonly chosen?: VisitorOffer["act"];
   /** A ruling made directly, with only the handles its author learned. */
@@ -339,13 +346,20 @@ function pickedOf(menu: VisitorWordsMenu | undefined, reply: Reply): VisitorOffe
     : undefined;
 }
 
+function isClarification(proposal: unknown) {
+  return (
+    !!proposal && typeof proposal === "object" && "kind" in proposal && proposal.kind === "which"
+  );
+}
+
 /** What the evidence keeps of the words and of the calls they took. */
 function askedOf({ request: { action, menu } }: Prepared, reply: Reply): RefereeEvidence {
   const { record, operandsRecord } = reply;
   const picked = pickedOf(menu, reply);
   const apart = picked
     ? takesApart(picked)
-    : reply.status === "failed" && menu?.acts.some(takesApart);
+    : (reply.status === "failed" || isClarification(reply.value.proposal)) &&
+      menu?.acts.some(takesApart);
   return {
     ...(!apart && { action }),
     modelStatus:
@@ -408,9 +422,11 @@ interface Unfit {
 
 /** What the model chose of a words menu: an act of the list, or none. A strike or find is neither. */
 function chosenOf(
-  { request: { action, menu } }: Prepared,
+  { request }: Prepared,
   reply: Reply,
+  original?: string | null,
 ): VisitorOffer | Unfit | "none" | { alternatives: string[] } | undefined {
+  const { menu } = request;
   if (!menu || reply.status !== "completed") return undefined;
   const { proposal } = reply.value;
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
@@ -418,20 +434,34 @@ function chosenOf(
   if (proposal.kind === "which" && "offers" in proposal && Array.isArray(proposal.offers)) {
     const names = new Set<string>();
     for (const index of proposal.offers.slice(0, SUGGESTED)) {
-      const offer = Number.isSafeInteger(index) && menu.acts[index];
+      if (!Number.isSafeInteger(index)) return undefined;
+      if (index < 0) {
+        const strike = "strikes" in request && request.strikes?.[-1 - index];
+        if (!strike) return undefined;
+        names.add(strike);
+        continue;
+      }
+      const offer = menu.acts[index];
       if (!offer || offer.unseen) return undefined;
       names.add(offer.says);
     }
-    return names.size >= 2 ? { alternatives: [...names] } : undefined;
+    return names.size ? { alternatives: [...names] } : "none";
   }
   const listed = pickedOf(menu, reply);
   if (!listed) return undefined;
+  if (listed.says === request.action && original === null && (listed.whole || listed.asks))
+    return { offer: listed, operands: { missing: ["the original words"] } };
+  const action = listed.says === request.action ? (original ?? request.action) : request.action;
   const { whole, ...rest } = listed;
   const offer = whole ? { ...rest, payload: { ...rest.payload, [whole]: action } } : listed;
   if (!offer.asks) return offer;
   const operands = "operands" in proposal ? (proposal.operands as VisitorOperands) : undefined;
   if (!operands) return undefined;
-  return "given" in operands ? withOperands(offer, operands, action) : { offer, operands };
+  if (!("given" in operands)) return { offer, operands };
+  const filled = withOperands(offer, operands, action);
+  return filled.writes && action !== request.action
+    ? { ...filled, clarifiedWriting: true }
+    : filled;
 }
 
 const inWords = (parts: readonly string[], joint: string) =>
@@ -1042,7 +1072,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const { reply } = answer;
     const { request } = decision.prepared;
     const prepared = { ...decision.prepared, request: { ...request, action } };
-    const chosen = chosenOf(prepared, reply);
+    const chosen = chosenOf(prepared, reply, act.referee?.words?.original);
     const askAgain = (): WorldCommandAppend => {
       const picked = pickedOf(prepared.request.menu, reply);
       return {
@@ -1075,7 +1105,11 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
                 reason: `Which do you mean: ${inWords(chosen.alternatives, "or")}?`,
               })),
           visitorDenial: "policy-denied",
-          referee: { ...evidence, interpreted: { kind: chosen === "none" ? "none" : "undecided" } },
+          referee: {
+            ...evidence,
+            ...(chosen !== "none" && { clarification: chosen.alternatives }),
+            interpreted: { kind: chosen === "none" ? "none" : "undecided" },
+          },
         };
       if ("operands" in chosen)
         return {

@@ -140,6 +140,7 @@ import {
   askForWorldAct,
   type BranchMember,
   type ClockOwnerState,
+  clarificationWords,
   databaseFailureClass,
   guestScenePosition,
   type HydratedWorldOwner,
@@ -269,6 +270,7 @@ export interface WorldCommandInput {
    * They are no part of the command: the owner keeps a writing's as it commits, and reads an attempt's.
    */
   readonly held?: HeldWords;
+  readonly pendingClarification?: { commandId: string; words: string };
   readonly clockCommand?: ClockCommand;
   /**
    * The room the request named and its caller was checked for, set only by the worker when `scope`
@@ -2697,6 +2699,22 @@ export class PostgreSqlCommandOwner {
         ? {
             alias: this.model.words.alias,
             around: await this.surroundings(input.scope, context, place?.looks),
+            ...(input.held &&
+              context.worldMembershipId &&
+              context.personaId && {
+                original: await clarificationWords(
+                  this.client,
+                  authorization,
+                  {
+                    ...input.scope,
+                    partitionId: canonical.partitionId,
+                    worldMembershipId: context.worldMembershipId,
+                    personaId: context.personaId,
+                  },
+                  input.held.words,
+                  input.pendingClarification,
+                ),
+              }),
             ...(input.held && { held: input.held.words }),
           }
         : undefined;
@@ -2806,7 +2824,9 @@ export class PostgreSqlCommandOwner {
                       worldMembershipId: context.worldMembershipId!,
                       personaId: context.personaId!,
                     },
-                    prepared,
+                    words?.original
+                      ? { ...prepared, request: { ...prepared.request, original: words.original } }
+                      : prepared,
                     this.model,
                     undefined,
                     receipt,
