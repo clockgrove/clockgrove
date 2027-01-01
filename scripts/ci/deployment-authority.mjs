@@ -179,7 +179,7 @@ export function resourceAddresses(config) {
     "cloudflare_workers_route.runtime[0]",
     "cloudflare_ruleset.rate_limit[0]",
     "cloudflare_ruleset.waf[0]",
-    retiredGuestPassword,
+    ...retiredPasswords,
     ...retiredResources,
   ]);
 }
@@ -193,7 +193,9 @@ export const retiredMediaService = [
 ];
 // Excluding a database password also excludes dependent Hyperdrive bindings.
 // Forgetting the generated value does not change the login in PostgreSQL.
-const retiredGuestPassword = 'random_password.database["guestAdmission"]';
+const retiredPasswords = ["guestAdmission", "worldAuthorization"].map(
+  (key) => `random_password.database["${key}"]`,
+);
 const retiredResources = [
   ...retiredMediaService,
   'cloudflare_r2_bucket_lifecycle.retention["mediaDesk"]',
@@ -274,7 +276,7 @@ export function verifyPlan(plan, config, stage, preservePublic) {
     const rulesetDeletion =
       ruleset && stage === "routing" && change.change.actions.join() === "delete";
     if (rulesetDeletion) assertOwnZoneRules(change, config);
-    const password = change.address === retiredGuestPassword;
+    const password = retiredPasswords.includes(change.address);
     const retired = password || retiredResources.includes(change.address);
     const deletable =
       rulesetDeletion ||

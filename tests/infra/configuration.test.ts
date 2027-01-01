@@ -963,7 +963,7 @@ describe("restricted database roles", () => {
     ).resolves.toMatch(/^restored/u);
   });
 
-  it("forgets the guest password at provision and omits it from Worker secrets", async () => {
+  it("forgets retired login passwords at provision and omits it from Worker secrets", async () => {
     for (const environment of ["development", "staging"]) {
       const config = await readJson(root, hosted(environment));
       expect(config.resources.database.roles).not.toHaveProperty("guestAdmission");
@@ -972,17 +972,19 @@ describe("restricted database roles", () => {
       expect(fixtureSchema.parse(prior).resources.database.roles).toEqual(
         config.resources.database.roles,
       );
-      const address = 'random_password.database["guestAdmission"]';
-      const review = (stage: string, actions: string[]) =>
-        verifyPlan({ resource_changes: [{ address, change: { actions } }] }, config, stage, true);
-      for (const stage of ["provision", "bindings", "routing"]) {
-        expect(retainRetiredResources([{ address }], stage)).toEqual([]);
-        expect(() => review(stage, ["create"])).toThrow();
-        expect(() => review(stage, ["delete", "create"])).toThrow();
+      for (const key of ["guestAdmission", "worldAuthorization"]) {
+        const address = `random_password.database["${key}"]`;
+        const review = (stage: string, actions: string[]) =>
+          verifyPlan({ resource_changes: [{ address, change: { actions } }] }, config, stage, true);
+        for (const stage of ["provision", "bindings", "routing"]) {
+          expect(retainRetiredResources([{ address }], stage)).toEqual([]);
+          expect(() => review(stage, ["create"])).toThrow();
+          expect(() => review(stage, ["delete", "create"])).toThrow();
+        }
+        expect(() => review("provision", ["delete"])).not.toThrow();
+        expect(() => review("bindings", ["delete"])).toThrow();
+        expect(() => review("routing", ["delete"])).toThrow();
       }
-      expect(() => review("provision", ["delete"])).not.toThrow();
-      expect(() => review("bindings", ["delete"])).toThrow();
-      expect(() => review("routing", ["delete"])).toThrow();
       const connections = roleConnections(
         {
           ...credentials(config),

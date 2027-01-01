@@ -328,7 +328,7 @@ Preflight checks five required secrets, routing metadata, both readiness variabl
 - Fixture staging alone publishes nonblank `VERCEL_AI_GATEWAY_API_KEY` as `QUALIFICATION_DEMO_GATEWAY_KEY` (Wave 8) and `RUBRIC_PILOT_GATEWAY_KEY` (conversation pilot). To preserve scripted probes, omit Worker-wide `VERCEL_AI_GATEWAY_API_KEY` and `ANTHROPIC_API_KEY` bindings.
 - `RUNTIME_ORIGIN` is `https://` plus `domains.runtime`. `PROVIDER_ENVIRONMENT` matches the manifest environment.
 
-Each OpenTofu stage (provision, bindings, routing) applies its saved, reviewed plan unchanged. Review permits only declared resources and create/read/update/no-op actions. Provision may drop the obsolete guest password from state. The shared login remains valid until activation succeeds, when the migrator clears its password and disables login. Routing may also delete old `cloudflare_ruleset`s. Routing requires role checks, migrations and Worker publication.
+Each OpenTofu stage (provision, bindings, routing) applies its saved, reviewed plan unchanged. Review permits only declared resources and create/read/update/no-op actions. Provision may drop the passwords of retired logins from state. The shared login remains valid until activation succeeds, when the migrator clears its password and disables login. Routing may also delete old `cloudflare_ruleset`s. Routing requires role checks, migrations and Worker publication.
 
 Provision uses `-parallelism=1` because Neon rejects concurrency (HTTP 423). Retry Neon-only apply failures after 15, 30 and 60 seconds (four runs maximum, `provisionRetry` in `scripts/ci/evidence.mjs`). Never retry failed Neon project creation.
 
