@@ -39,6 +39,9 @@ const tokens = (text: string) => Math.ceil(Buffer.byteLength(text) / 4);
 const BELIEF = "belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500)";
 const EPISODE =
   "episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood";
+const meal = "fixture.keeper used some of fixture.snack-dish in fixture.neighborhood";
+const belief =
+  "I believe fixture.snack-dish relieves hunger fixture.keeper (active, confidence 7500)";
 const FOOD = "Is the snack dish still full?";
 // 2,048 tokens of protected policy and 985 of identity: beside the input (8), one 21-token memory
 // fits the 3,072 a turn with history leaves before its quarter for history (4,096 less 1,024), and
@@ -185,7 +188,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         sessionId: null,
         state: "active",
         sourceHash: sha(text),
-        tokens: tokens(text),
+        tokens: tokens(kind === "episode" ? meal : belief),
         trust: "untrusted",
         rank: { score: expect.any(Number), relationship: 0, position },
       });
@@ -250,7 +253,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
       for (const entry of retrieved(first)) {
         if (entry.source !== "retrieval") expect(entry.rank?.score).toBeGreaterThan(0);
       }
-      expect(first.tokensUsed).toBe(tokens(FOOD) + 2_048 + tokens(IDENTITY) + 49);
+      expect(first.tokensUsed).toBe(
+        tokens(FOOD) + 2_048 + tokens(IDENTITY) + tokens(meal) + tokens(belief),
+      );
       // The prompt holds the actor's cognition, so it is stored as private cognition.
       const walk = (await post("/v1/runtime/runs/inspect", { runId: first.runId })).body as RunWalk;
       expect(walk.runs[0]?.prompt?.privacyClass).toBe("private_cognition");
@@ -519,7 +524,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(beforeFade).not.toBe("unavailable");
       if (beforeFade === "unavailable") throw new Error("continuation unavailable");
       expect(beforeFade.candidates.map((candidate) => candidate.sourceId)).toEqual([ids.episode]);
-      expect([...beforeFade.texts.values()]).toEqual([EPISODE]);
+      expect([...beforeFade.texts.values()]).toEqual([meal]);
       expect(accessibilityReads).toEqual([
         { requested: [ids.episode], rows: [{ source_id: ids.episode }] },
       ]);
@@ -605,7 +610,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ),
         ),
       );
-      expect([...archival.values()]).toEqual([EPISODE]);
+      expect([...archival.values()]).toEqual([meal]);
       const afterFade = await open();
       await talk(afterFade, "faded", FOOD);
       expect(

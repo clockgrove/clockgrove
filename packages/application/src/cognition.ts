@@ -640,8 +640,8 @@ export async function assembleContext(
       const text = await readMemory(memory);
       if (
         estimateTokens(text) !== memory.tokens ||
-        // An episode's keyed read binds its indexed hash; its text is the recalled rendering.
-        (memory.kind !== "episode" && sourceHash(text) !== memory.sourceHash)
+        // Keyed belief and episode reads bind the index hash before rendering.
+        (memory.kind === "source" && sourceHash(text) !== memory.sourceHash)
       )
         throw new Error("retrieved memory differs from its candidate metadata");
       used += memory.tokens;

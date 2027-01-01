@@ -1,5 +1,7 @@
 import { perceivedWords, soundDoing } from "@clockgrove/application";
 import {
+  type BeliefRevisedPayload,
+  beliefWords,
   describePerception,
   PERCEPTION_MODALITIES,
   type PerceptionDescriptionPolicy,
@@ -65,14 +67,42 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
   };
 }
 
-/**
- * An episode's memory text with what the actor itself perceived: the words of found media it
- * perceived in full, the words of visitor speech it heard (only when the database returned them), or
- * who looked closely at what, or the description of a visitor's act by the sense it was perceived
- * with. Any other episode, or any missing field, keeps the indexed text. A brought thing's words are
- * quoted whole, or with `cut` only to what one perception carries.
- */
-export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
+export type BeliefFacts = Pick<
+  BeliefRevisedPayload,
+  "proposition" | "confidence" | "status" | "deed"
+>;
+export type EpisodeFacts = { participants: string[]; spaceId: string };
+
+export function recalledBeliefText(
+  belief: BeliefFacts,
+  names: ReadonlyMap<string, string>,
+): string {
+  const { proposition, status, confidence } = belief;
+  const words = beliefWords(
+    {
+      ...belief,
+      proposition: { ...proposition, relation: proposition.relation.replace(/[._-]+/gu, " ") },
+    },
+    (id) => names.get(id) ?? id,
+  );
+  return `I believe ${words} (${status}, confidence ${confidence})`;
+}
+
+export function recallNames(value: unknown) {
+  const policy = descriptionPolicy(value);
+  return new Map([...policy.entities, ...policy.spaces].map(({ id, name }) => [id, name]));
+}
+
+const unclear = "I could not make out the details";
+
+/** Describe only the witness's own experience. Brought words may be cut to one perception. */
+export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut = false): string {
+  const perception = object(recall.perception);
+  const policy = descriptionPolicy(recall.policy);
+  const named = (id: string) =>
+    policy.entities.find((thing) => thing.id === id)?.name ??
+    policy.spaces.find((space) => space.id === id)?.name ??
+    id;
   const type = recall.source_event_type;
   const experience = object(object(recall.perception)?.perceived);
   const handling = object(experience?.handling);
@@ -91,7 +121,7 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     const act = text(handling.act);
     const hidden = act === "showed" || act === "passed";
     if (hidden && object(recall.perception)?.modality === "sound")
-      return `${indexed}. I heard someone ${act === "showed" ? "show" : "pass"} a hidden piece to someone else.`;
+      return `I heard someone ${act === "showed" ? "show" : "pass"} a hidden piece to someone else.`;
     const verb = hidden
       ? `${act} a hidden piece to someone else`
       : act === "put into"
@@ -107,8 +137,7 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
                 : act === "tried to force"
                   ? "tried to force something but it held"
                   : `${act} something`;
-    const heard = object(recall.perception)?.modality === "sound" ? " I heard it." : "";
-    const description = `${indexed}.${heard} I saw someone who ${verb}.`;
+    const description = `I ${perception?.modality === "sound" ? "heard" : "saw"} someone who ${verb}.`;
     if (!handling.name) return description;
     const quote = (value: unknown) => `${QUOTED_WORDS_MARKER} ${JSON.stringify(text(value))}`;
     const other = handling.tool
@@ -120,27 +149,30 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
           : "";
     return `${description} Person, ${quote(handling.name)} Thing, ${quote(handling.thing)}${other}`;
   }
+  const lines: string[] = [];
   const passage = object(experience?.passage);
   if (type === "VisitorTransition" && passage) {
     const sight = object(recall.perception)?.modality === "sight";
     const name = sight && text(passage.name);
     const way = text(passage.way);
     const act = passage.direction === "arrival" ? "arrive" : "leave";
-    indexed += `. I ${sight ? "saw a visitor" : "heard someone"} ${act}.`;
-    if (name) indexed += ` Player name, ${QUOTED_WORDS_MARKER} ${JSON.stringify(name)}`;
-    if (way) indexed += ` Way, ${QUOTED_WORDS_MARKER} ${JSON.stringify(way)}`;
+    let line = `I ${sight ? "saw a visitor" : "heard someone"} ${act}.`;
+    if (name) line += ` Player name, ${QUOTED_WORDS_MARKER} ${JSON.stringify(name)}`;
+    if (way) line += ` Way, ${QUOTED_WORDS_MARKER} ${JSON.stringify(way)}`;
+    lines.push(line);
   }
   if (Array.isArray(experience?.wayHelp)) {
     return [
-      indexed,
+      ...lines,
       ...experience.wayHelp.map((item) => {
         const way = object(item);
-        return `I ${way?.state === "helping" ? "began" : "stopped"} helping ${text(way?.beneficiary)} at ${text(way?.exit)} (${text(way?.help)})`;
+        return `I ${way?.state === "helping" ? "began" : "stopped"} helping ${named(String(way?.beneficiary))} at ${named(String(way?.exit))} (${text(way?.help)})`;
       }),
     ].join(". ");
   }
+  if (lines.length) return lines[0]!;
   if (type === "way.released" && Array.isArray(experience?.releasedWays))
-    return `${indexed}. I saw ${text(experience.actorId)} let go of ${experience.releasedWays.join(", ")}`;
+    return `I saw ${named(String(experience.actorId))} let go of ${experience.releasedWays.map((id) => named(String(id))).join(", ")}`;
   if (type === "visitor.care") {
     const sight = object(recall.perception);
     const actor = text(experience?.actorId);
@@ -148,35 +180,32 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
       sight?.resolverVersion === "visitor-fall@1" &&
       sight.modality === "sight" &&
       sight.detailLevel === "full"
-      ? `${indexed}. I saw visitor ${actor} fall.`
-      : indexed;
+      ? `I saw visitor ${named(actor)} fall.`
+      : unclear;
   }
   if (type === "visitor.sense") {
     const seen = object(object(recall.perception)?.perceived);
     const actor = text(seen?.actorId);
     const target = text(seen?.targetId);
     const action = text(seen?.lightAction);
-    if (!target || !action) return indexed;
+    if (!target || !action) return unclear;
     if (actor)
-      return `${indexed}. I saw ${seen?.lightActor === "resident" ? "resident" : "visitor"} ${actor} ${action} ${target}`;
-    if (action === "run low" || action === "go out")
-      return `${indexed}. I saw ${target} ${action}.`;
-    return action === "cover" ? `${indexed}. I saw ${target} being covered` : indexed;
+      return `I saw ${seen?.lightActor === "resident" ? "resident" : "visitor"} ${named(actor)} ${action} ${named(target)}`;
+    if (action === "run low" || action === "go out") return `I saw ${named(target)} ${action}.`;
+    return action === "cover" ? `I saw ${named(target)} being covered` : unclear;
   }
   if (type === "visitor.hearing") {
     const line = text(object(object(recall.perception)?.perceived)?.standingSound);
-    return line ? `${indexed}. ${line}` : indexed;
+    return line ? `${line}` : unclear;
   }
   if (type === "visitor.commons") {
     // The ending of a game is told in its pack's words, and a piece played by its name; a change of
     // amounts has none.
     const source = object(recall.source);
-    if (source?.action === "game-try") return `${indexed}. I saw a visitor try and fail.`;
+    if (source?.action === "game-try") return `I saw a visitor try and fail.`;
     const told = text(source?.text);
-    if (told === undefined) return indexed;
-    return source?.action === "play"
-      ? `${indexed}. ${told}`
-      : `${indexed}. A game here ended: ${told}`;
+    if (told === undefined) return unclear;
+    return source?.action === "play" ? `${told}` : `A game here ended: ${told}`;
   }
   if (
     type !== "visitor.media" &&
@@ -186,9 +215,29 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     type !== "visitor.quiet" &&
     type !== "VisitorSpeech" &&
     type !== "order.told"
-  )
-    return indexed;
-  const perception = object(recall.perception);
+  ) {
+    if (perception?.detailLevel === "reduced") return unclear;
+    const people = facts?.participants.map(named) ?? [];
+    const where = facts?.spaceId ? ` in ${named(facts.spaceId)}` : "";
+    if (type === "social.told" || type === "social.taught")
+      return `There was a conversation${people.length ? " involving " + people.join(", ") : ""}${where}`;
+    if (type === "resource.consumed" && people.length === 2)
+      return `${people[0]} used some of ${people[1]}${where}`;
+    if (perception?.detailLevel === "full" && experience)
+      return describePerception(
+        policy,
+        {
+          type: String(type),
+          modality: perception.modality as PerceptionModality,
+          detailLevel: "full",
+          spaceId: String(experience.spaceId),
+          actorId: text(experience.actorId) ?? null,
+          targetId: text(experience.targetId) ?? null,
+        },
+        true,
+      );
+    return people.length ? `Something happened involving ${people.join(", ")}${where}` : unclear;
+  }
   const detailLevel = perception?.detailLevel;
   const modality = perception?.modality;
   const perceived = object(perception?.perceived);
@@ -198,8 +247,7 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     !PERCEPTION_MODALITIES.includes(modality as PerceptionModality) ||
     !spaceId
   )
-    return indexed;
-  const policy = descriptionPolicy(recall.policy);
+    return unclear;
   const event = {
     type,
     modality: modality as PerceptionModality,
@@ -210,41 +258,39 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
   } as const;
   if (type === "visitor.sound")
     return soundText(
-      indexed,
+      named,
       object(recall.source),
       detailLevel === "reduced",
       text(recall.actor_id),
       soundBearing(text(object(perceived?.sound)?.bearing)),
     );
   if (detailLevel === "reduced")
-    return `${indexed}. I perceived it only unclearly and caught no words: ${describePerception(policy, event)}`;
+    return `I perceived it only unclearly and caught no words: ${describePerception(policy, event, true)}`;
   if (type === "visitor.use")
-    return `${indexed}. I ${modality === "sound" ? "heard" : "saw"}: ${describePerception(policy, event)}`;
+    return `I ${modality === "sound" ? "heard" : "saw"}: ${describePerception(policy, event, true)}`;
   const source = object(recall.source);
-  const named = (actorId: string) =>
-    policy.entities.find(({ id }) => id === actorId)?.name ?? actorId;
   if (type === "visitor.examined") {
     const looker = text(source?.speakerPersonaId);
     const thing = policy.entities.find(({ id }) => id === event.targetId)?.name ?? "something";
-    return looker ? `${indexed}. I saw visitor ${looker} look closely at ${thing}` : indexed;
+    return looker ? `I saw visitor ${named(looker)} look closely at ${thing}` : unclear;
   }
-  if (type === "VisitorSpeech" || type === "visitor.quiet") return speechText(indexed, source);
+  if (type === "VisitorSpeech" || type === "visitor.quiet") return speechText(source);
   if (type === "order.told") {
     const [carrier, words] = [text(source?.speakerActorId), text(source?.text)];
     return carrier === undefined || words === undefined
-      ? indexed
-      : `${indexed}. ${named(carrier)} was sent to tell me; the words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
+      ? unclear
+      : `${named(carrier)} was sent to tell me; the words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
   }
   const kind = text(source?.kind);
   const said = typeof source?.text === "string" ? source.text : undefined;
   const objectId = text(source?.objectId);
-  // A brought thing whose words were erased leaves only the indexed text.
-  if (!kind || said === undefined || !objectId) return indexed;
+  // Erased words must not be recovered from the perception or the journal.
+  if (!kind || said === undefined || !objectId) return unclear;
   const brought = text(source?.mediaId) !== undefined;
   const words = brought && cut ? perceivedWords(said) : said;
   const holder = policy.entities.find(({ id }) => id === objectId)?.name ?? "something";
   const from = brought ? "a visitor brought" : `at ${holder}`;
-  return `${indexed}. I ${modality === "sound" ? "heard" : "saw"} a ${kind} ${from}; its words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
+  return `I ${modality === "sound" ? "heard" : "saw"} a ${kind} ${from}; its words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
 }
 
 /** How an episode's owner knows of it, by the same record its memory text is written from. */
@@ -274,50 +320,50 @@ export function recalledEpisodeHow(recall: RecallRow): Sensed | Told | undefined
 
 // The database returns the maker only to an actor who saw them.
 function soundText(
-  indexed: string,
+  named: (id: string) => string,
   source: Json | undefined,
   faint: boolean,
   actorId: string | undefined,
   bearing: string | undefined,
 ): string {
   const doing = soundDoing(source?.kind);
-  if (doing === undefined) return indexed;
+  if (doing === undefined) return unclear;
   const maker = text(source?.speakerPersonaId);
   if (faint)
-    return `${indexed}. I heard someone ${doing}, faintly, and could not tell who${bearing ? `. It came from ${bearing}` : ""}`;
-  if (!maker) return `${indexed}. I heard someone ${doing} and did not see who`;
+    return `I heard someone ${doing}, faintly, and could not tell who${bearing ? `. It came from ${bearing}` : ""}`;
+  if (!maker) return `I heard someone ${doing} and did not see who`;
   const toMe = actorId !== undefined && object(source?.at)?.characterId === actorId;
-  return `${indexed}. I heard visitor ${maker} ${doing}${toMe ? " toward me" : ""}`;
+  return `I heard visitor ${named(maker)} ${doing}${toMe ? " toward me" : ""}`;
 }
 
 // Speech, names and gestures stay out of stored search text. The actor-scoped
 // database projection supplies only the words and appearances this witness knew.
-function speechText(indexed: string, source: Json | undefined): string {
-  if (!source) return indexed;
+function speechText(source: Json | undefined): string {
+  if (!source) return unclear;
   const name = text(source.visitor);
   const visitor =
     name && name !== "a visitor"
       ? `visitor ${QUOTED_WORDS_MARKER} ${JSON.stringify(name)}`
       : "a visitor";
   const resident = source.participant ? "me" : (text(source.resident) ?? "someone");
-  if (source.kind === "quiet") return `${indexed}. I saw ${visitor} ask ${resident} to keep quiet`;
+  if (source.kind === "quiet") return `I saw ${visitor} ask ${resident} to keep quiet`;
   if (typeof source.text !== "string")
     return source.kind === "whisper"
-      ? `${indexed}. I saw ${visitor} whisper to ${resident} and caught no words`
-      : indexed;
+      ? `I saw ${visitor} whisper to ${resident} and caught no words`
+      : unclear;
   const words = `${QUOTED_WORDS_MARKER} ${JSON.stringify(source.text)}`;
   switch (source.kind) {
     case "address":
-      return `${indexed}. I heard ${visitor} speak to ${resident}; their words, ${words}`;
+      return `I heard ${visitor} speak to ${resident}; their words, ${words}`;
     case "answer":
-      return `${indexed}. ${source.participant ? "I answered" : `I heard ${resident} answer`} ${visitor}; the answer, ${words}`;
+      return `${source.participant ? "I answered" : `I heard ${resident} answer`} ${visitor}; the answer, ${words}`;
     case "say":
-      return `${indexed}. I heard ${visitor} say; their words, ${words}`;
+      return `I heard ${visitor} say; their words, ${words}`;
     case "emote":
-      return `${indexed}. I saw ${visitor} emote; their words, ${words}`;
+      return `I saw ${visitor} emote; their words, ${words}`;
     case "whisper":
-      return `${indexed}. I heard ${visitor} whisper to me; their words, ${words}`;
+      return `I heard ${visitor} whisper to me; their words, ${words}`;
     default:
-      return indexed;
+      return unclear;
   }
 }
