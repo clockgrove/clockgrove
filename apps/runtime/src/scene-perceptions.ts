@@ -726,6 +726,8 @@ export interface TransitionSubject {
 
 /** The event a perception is of; what a listener alone heard names no more of its own. */
 export type PerceivedSource = {
+  readonly crossingMovementId?: string;
+  readonly repeatedCrossing?: boolean;
   readonly hearing?: ReturnType<ReturnType<typeof describeHearing>>;
   readonly outcome?: "won" | "ended";
   readonly eventId: string;
@@ -919,6 +921,7 @@ export async function readScenePerceptions(
       ): void;
     };
     readonly guestEvidence?: {
+      readonly countRepeats?: boolean;
       /** The player look has already loaded the policies for this cut. */
       readonly claimed?: import("./guest-perceptions.js").ClaimedLook;
       readonly lookResources?: InstalledWorldResources;
@@ -1260,6 +1263,8 @@ export async function readScenePerceptions(
   }
   let secretElements: ReadonlySet<string> | undefined;
   // Only the guest read needs journal references. Keep them out of the scene wire format.
+  let crossing =
+    request.start && request.start.cursor === request.cursor ? request.start.crossing : undefined;
   async function emit(
     sequence: bigint,
     source: PerceivedSource,
@@ -1270,6 +1275,26 @@ export async function readScenePerceptions(
     people?: readonly Holder[],
   ) {
     if (frame.modality === "sight" && !(await sees())) return;
+    // Compare only adjacent lines this reader actually received, after cues and visibility.
+    const { description, detailLevel, modality } = frame;
+    const movementId = source.crossingMovementId;
+    if (
+      crossing &&
+      movementId === crossing.movementId &&
+      description === crossing.description &&
+      detailLevel === crossing.detailLevel &&
+      modality === crossing.modality
+    ) {
+      if (request.guestEvidence?.countRepeats)
+        request.guestEvidence.perceived(
+          frame,
+          sequence,
+          { ...source, repeatedCrossing: true },
+          category,
+        );
+      return;
+    }
+    crossing = movementId ? { movementId, description, detailLevel, modality } : undefined;
     if (!request.guestEvidence?.page && !request.mediaHistory) frames.push(frame);
     request.guestEvidence?.perceived(frame, sequence, source, category, subject, said, people);
   }
@@ -1277,7 +1302,9 @@ export async function readScenePerceptions(
   let resumeState = glance ? undefined : state;
   const finish = () => ({
     cursor,
-    ...(resumeState && { start: { cursor, state: resumeState, sequence: head } }),
+    ...(resumeState && {
+      start: { cursor, state: resumeState, sequence: head, ...(crossing && { crossing }) },
+    }),
     frames,
   });
   if (
@@ -1299,6 +1326,7 @@ export async function readScenePerceptions(
   let after = previous;
   if (request.after === undefined && resume !== undefined && resume < floor) {
     frames.push(gap);
+    crossing = undefined;
     after = positions?.sequence(floor) ?? floor;
   }
   const page = request.guestEvidence?.page;
@@ -3743,6 +3771,13 @@ export async function readScenePerceptions(
       resolverVersion,
       reasonCode: inclusion,
     } as const;
+    const player = request.guestEvidence !== undefined || watching || placeIn(at) != null;
+    const perceived =
+      player &&
+      (kernelEvent.type === "movement.region-entered" ||
+        kernelEvent.type === "movement.region-exited")
+        ? { ...event, crossingMovementId: kernelEvent.payload.movementId }
+        : event;
     const labels = visitor ? publicLabels(visitor, !dark) : visitors;
     const descriptionLabels =
       labels?.eventPhrasing?.length && !(await sees())
@@ -3755,13 +3790,14 @@ export async function readScenePerceptions(
             })),
           }
         : labels;
+    // Keep the existing public wording for observers with a limited sensory view.
     let description = describePerception(
       descriptionLabels,
       { ...sensed, type: kernelEvent.type },
-      visitor !== undefined,
+      player || visitor !== undefined,
     );
     if (sensed.detailLevel === "reduced") {
-      await emit(event.partitionSequence, event, modality, {
+      await emit(event.partitionSequence, perceived, modality, {
         ...common,
         detailLevel: "reduced",
         description,
@@ -3783,7 +3819,7 @@ export async function readScenePerceptions(
           .trimEnd()}…`;
       description += suffix;
     }
-    await emit(event.partitionSequence, event, modality, {
+    await emit(event.partitionSequence, perceived, modality, {
       ...common,
       detailLevel: "full",
       description,

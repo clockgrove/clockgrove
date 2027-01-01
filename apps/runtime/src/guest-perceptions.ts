@@ -265,10 +265,14 @@ export async function readGuestPerceptions(
   const items: (Perception & { eventIds: string[] })[] = [];
   // Count only the player's own items from the start. New arrivals cannot shift an older page.
   let count = 0;
+  // A grouped crossing still occupies its original position, including when seat notices
+  // are interleaved after replay. Only presentation skips it.
+  const repeats = new Set<(typeof items)[number]>();
+  let delivered: number | undefined;
   const full = () =>
     (pageable && page?.before !== undefined && count >= page.before) ||
     (subscription && !subscription.live && !mergePlaces && follow
-      ? count > follow.after + 1
+      ? delivered !== undefined && count > delivered
       : false);
   const evidence = new Map<string, Evidence>();
   const own = new Map<string, OwnCause>();
@@ -317,6 +321,7 @@ export async function readGuestPerceptions(
         ...(artifacts && { artifacts }),
         worldMedia,
         guestEvidence: {
+          countRepeats: !!follow,
           ...(claimed && {
             claimed,
             lookResources: claimed.resources,
@@ -360,7 +365,7 @@ export async function readGuestPerceptions(
             if (follow && !mergePlaces) {
               count++;
               if (count <= follow.after || subscription?.live) return;
-              if (subscription && count > follow.after + 1) return;
+              if (source.repeatedCrossing || delivered !== undefined) return;
             }
             if (complete()) return;
             const seat = category === "game" && frame.reasonCode === "direct-target";
@@ -421,10 +426,13 @@ export async function readGuestPerceptions(
             const citation = eventIds || subscription ? guestCitation(eventId) : eventId;
             if (mergePlaces) {
               positions.push({ partition: stored.partitionId, sequence: String(sequence) });
-              items.push({ ...item, eventIds: [citation] });
+              const entry = { ...item, eventIds: [citation] };
+              items.push(entry);
+              if (source.repeatedCrossing) repeats.add(entry);
               return;
             }
             if (subscription) {
+              delivered = count;
               subscription.received({ ...item, eventIds: [citation] }, count, source.outcome);
               return;
             }
@@ -536,23 +544,30 @@ export async function readGuestPerceptions(
   if (mergePlaces) {
     const notices = await replayGuestEndings(client, authorization, place, head, positions);
     let inserted = 0;
-    let outcome: string | undefined;
+    const outcomes = new Map<number, string>();
     for (const row of notices) {
       const result = notice(row);
       if (!result) continue;
       const index = row.preceding + inserted++;
-      if (index === follow.after) outcome = result.outcome;
+      outcomes.set(index, result.outcome);
       items.splice(index, 0, result.item);
     }
     count = items.length;
-    items.splice(0, follow.after);
-    if (subscription) {
-      if (items[0]) subscription.received(items[0], follow.after + 1, outcome);
-    } else
-      for (const item of items) {
-        if ("speech" in item) heard.push(item.speech);
-        else if (!item.private) perceived.push(item.text);
+    let kept = 0;
+    for (let index = follow.after; index < count; index++) {
+      const item = items[index]!;
+      if (repeats.has(item)) continue;
+      if (subscription) {
+        subscription.received(item, index + 1, outcomes.get(index));
+        break;
       }
+      items[kept++] = item;
+    }
+    items.length = kept;
+    for (const item of items) {
+      if ("speech" in item) heard.push(item.speech);
+      else if (!item.private) perceived.push(item.text);
+    }
   }
   // A player coming back to a quiet room still visited. A watcher has no player history.
   if (
@@ -687,6 +702,7 @@ export async function readVisitorPage(
     // Give each item its own checkpoint, including siblings of one journal event.
     const events: { eventId: string; timestamp: string; data: Record<string, unknown> }[] = [];
     const after = Number(previous?.scene ?? 0);
+    let receivedPosition: number | undefined;
     const read = await readGuestPerceptions(
       client,
       reader,
@@ -702,6 +718,7 @@ export async function readVisitorPage(
         live: !previous,
         received(item, position, outcome) {
           if (!previous || events.length) return;
+          receivedPosition = position;
           events.push({
             eventId: digest([subject, position, item.eventIds]),
             timestamp: nowDate().toISOString(),
@@ -710,7 +727,7 @@ export async function readVisitorPage(
         },
       },
     );
-    const scene = previous ? after + events.length : read.next!;
+    const scene = receivedPosition ?? read.next!;
     const next = await new SignJWT({ scene: String(scene) })
       .setSubject(subject)
       .setProtectedHeader({ alg: "HS256", typ: cursorType })
