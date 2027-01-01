@@ -9,7 +9,7 @@ import {
 import type { VisitorAct } from "../act.js";
 import { refused } from "../act.js";
 import type { VisitorFamily } from "../family.js";
-import { thing as actThing } from "../handling.js";
+import { actThing } from "../handling.js";
 import { offer, offersFrom } from "../offers.js";
 import { HELD_WORDS_ID, holdsOnly, joined, textsIn } from "../reading.js";
 

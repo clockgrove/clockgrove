@@ -16,6 +16,13 @@ import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 
 type Handling = NonNullable<PerceivedEvent["handling"]>;
 
+// The actor can recognise their own finds even when witnesses cannot.
+export function actThing(act: VisitorAct, id: string) {
+  const item = visitorItemById(act.policy, id);
+  const entity = act.state.entities.find((one) => one.objectId === id);
+  return (item && visitorItem(act.policy, act, item, true, entity)?.name) ?? "something";
+}
+
 // Discovery belongs to a visitor body. A watching character has only the public lit view,
 // including a group's appearance, never the handler's private handle.
 export function thing(act: VisitorAct, id: string, released?: SettledAct["after"]) {

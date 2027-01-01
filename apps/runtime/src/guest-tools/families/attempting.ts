@@ -15,22 +15,23 @@ export const attemptingGuestFamily: GuestFamily<"attempting"> = {
     "visitor.referee": {
       partitionRevision: true,
       keyEnvelope: attemptEnvelope,
-      underlying({ payload }, receipt) {
+      underlying(_sent, receipt) {
         const act = message(message(receipt.ruling)?.act);
         if (!act) return;
         switch (act.kind) {
           case "talk": {
             const talked = message(receipt.talked);
-            if (message(talked?.answer)?.said === null) return;
+            if (receipt.spoken === undefined || message(talked?.answer)?.said === null) return;
             return {
               type: "visitor.say",
-              payload: { text: payload?.action, resident: message(talked?.resident)?.name },
+              payload: { text: receipt.spoken, resident: message(talked?.resident)?.name },
             };
           }
           case "say":
           case "emote":
           case "whisper":
-            return { type: `visitor.${act.kind}`, payload: { text: payload?.action, to: act.to } };
+            if (receipt.spoken === undefined) return;
+            return { type: `visitor.${act.kind}`, payload: { text: receipt.spoken, to: act.to } };
           case "move":
             return { type: "visitor.move", payload: act };
           case "fasten":

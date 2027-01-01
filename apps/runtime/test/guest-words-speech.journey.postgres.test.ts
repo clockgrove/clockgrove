@@ -85,20 +85,15 @@ it("reports a question, extracts a line and keeps a greeting through play_act", 
   await visit(context, async (call, prompts) => {
     const { token, personaId } = (await call("play_join")).value;
     const other = (await call("play_join")).value;
-    for (const [words, heard, reply, reason] of [
-      [indirect, report, day, "You report what you said to Bettany Crake, who answers."],
-      [
-        introduced,
-        "the gate is open",
-        gate,
-        "You speak only the quoted or introduced line to Bettany Crake, who answers.",
-      ],
-      [greeting, greeting, morning, "You say these very words to Bettany Crake, who answers."],
+    for (const [words, heard, reply] of [
+      [indirect, report, day],
+      [introduced, "the gate is open", gate],
+      [greeting, greeting, morning],
     ] as const) {
       const { outcome } = (await call("play_act", { token, words })).value;
       expect(outcome).toMatchObject({
         status: "committed",
-        text: reason,
+        text: `You said to Bettany Crake: ${heard}`,
         ruling: { act: { kind: "talk", to } },
         reply: { speaker: { id: to }, text: reply },
       });
@@ -123,7 +118,7 @@ it("preserves punctuation and symbols at excerpt boundaries", async (context) =>
     const other = (await call("play_join")).value;
     for (const [words, , , heard] of excerpts) {
       const { outcome } = (await call("play_act", { token, words })).value;
-      expect(outcome.status).toBe("committed");
+      expect(outcome).toMatchObject({ status: "committed", text: `You said: ${heard}` });
       expect((await call("wait", { token: other.token })).value.speech).toEqual([
         line(personaId, heard),
       ]);

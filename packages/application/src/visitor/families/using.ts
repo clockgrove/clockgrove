@@ -20,7 +20,7 @@ import { deedOfUse, perceiveUse, perceivingUse, type RecordedDeed } from "../dee
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { thing as actThing, type Work, work } from "../handling.js";
+import { actThing, type Work, work } from "../handling.js";
 import { afterSupportChange, guardedPickup, settlingGone } from "../mobility.js";
 import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";

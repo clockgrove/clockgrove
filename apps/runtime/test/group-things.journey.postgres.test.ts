@@ -48,7 +48,9 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
   const heard = (await look(b)).people;
   expect(heard.map((person: { id: string }) => person.id)).toEqual([a.personaId]);
   expect(heard[0]).not.toHaveProperty("carrying");
-  await act(a, { kind: "light", target: handle });
+  expect(
+    (await run(a, "play_act", { action: { kind: "light", target: handle } })).outcome,
+  ).toMatchObject({ status: "committed", text: "You lit Axe." });
   expect((await look(b)).people).toContainEqual(
     expect.objectContaining({ id: a.personaId, carrying: [{ id: handle, name: "Axe" }] }),
   );

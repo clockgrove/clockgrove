@@ -9,7 +9,13 @@ import {
   type WaySupport,
   type WorldState,
 } from "@clockgrove/domain";
-import { decideVisitorAction, visitorTargetDenial, wayHelperDenial } from "@clockgrove/kernel";
+import {
+  decideVisitorAction,
+  knownWays,
+  visitorRoomSight,
+  visitorTargetDenial,
+  wayHelperDenial,
+} from "@clockgrove/kernel";
 import { answeredNo, refused, type VisitorAct } from "./act.js";
 import { commonsResults } from "./commons-results.js";
 import { VISITOR_COMMONS } from "./events.js";
@@ -42,12 +48,33 @@ export function readWayAction(action: unknown) {
 
 export const replayWay = (state: WorldState, payload: unknown) =>
   replayFact(state, payload, parseWayFact, applyWayFact);
+function wayName(act: VisitorAct, support: WaySupport) {
+  if (support.by === act.personaId) return support.exit;
+  const { policy, state, spaceId, senses } = act;
+  const room = policy.spaces.find((one) => one.id === spaceId);
+  const { visible } = visitorRoomSight(policy, spaceId, state, senses);
+  return room &&
+    support.spaceId === spaceId &&
+    knownWays(policy, room, act, visible).some((one) => one.name === support.exit)
+    ? support.exit
+    : "a way";
+}
+
+export function releasedWays(act: VisitorAct) {
+  return (involved(act) ?? []).flatMap((one) => {
+    if (one.by === act.personaId) return [`You withdrew your request for help at ${one.exit}.`];
+    return one.agreed ? [commonsResults["let-go"](`your support at ${wayName(act, one)}`)] : [];
+  });
+}
+
 function record(act: VisitorAct, fact: WayFact) {
   const actText =
     fact.action === "way-release"
-      ? commonsResults["let-go"]("your support at the crossing")
+      ? releasedWays(act).join(" ")
       : fact.action === "way-answer"
-        ? commonsResults[fact.support.agreed ? "accept" : "decline"](`at ${fact.support.exit}`)
+        ? commonsResults[fact.support.agreed ? "accept" : "decline"](
+            `at ${wayName(act, fact.support)}`,
+          )
         : commonsResults[fact.support.help](fact.support.exit);
   return recordFact(
     act,

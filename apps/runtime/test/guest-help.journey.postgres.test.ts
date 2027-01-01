@@ -87,6 +87,9 @@ it("shows both sides, visible requests and answers, and ends help on release, mo
   const released = await ada.act(release);
   expect((await bo.look()).perceived).toContain("Ada withdraws the request to lift Chest.");
   expect((await cy.look()).perceived).toContain("Ada withdraws the request to steady rope.");
+  expect(released.outcome.text).toBe(
+    "You withdrew from lifting Chest. You withdrew your request for help at rope.",
+  );
   expect(released.look.lifts).toBeUndefined();
   expect(released.look.wayHelp).toBeUndefined();
 
@@ -203,8 +206,15 @@ it("answers a remembered way in darkness without teaching its name to the helper
   const look = await bo.look();
   expect(JSON.stringify(look.wayHelp)).not.toContain("rope");
   expect(look.wayHelp[0].exit).toMatch(/^pending-way-\d+$/u);
-  const accepted = await bo.act(look.wayHelp[0].actions[0]);
-  expect(accepted.outcome.status).toBe("committed");
+  expect((await bo.act(look.wayHelp[0].actions[1])).outcome.text).toBe(
+    "You declined to help at a way.",
+  );
+  await ada.act({ ...steady, personId: bo.id });
+  const accepted = await bo.act((await bo.look()).wayHelp[0].actions[0]);
+  expect(accepted.outcome).toMatchObject({
+    status: "committed",
+    text: "You agreed to help at a way.",
+  });
   expect(accepted.look.wayHelp[0]).toMatchObject({
     state: "helping",
     exit: "a way",
@@ -216,7 +226,10 @@ it("answers a remembered way in darkness without teaching its name to the helper
 it("greets a visible resident without a topic", async ({ onTestFinished }) => {
   const world = await (await guestWorlds(onTestFinished))("greet", true, undefined, {
     tellDeeds: true,
-    policy: { carrying: true },
+    policy: ({ spaces }) => ({
+      carrying: true,
+      spaces: spaces.map((room) => (room.id === "beacon.gallery" ? { ...room, dark: true } : room)),
+    }),
   });
   const ada = await player(world, "Ada");
   const bo = await player(world, "Bo");
@@ -232,4 +245,12 @@ it("greets a visible resident without a topic", async ({ onTestFinished }) => {
   expect((await bo.play({ kind: "decline" })).outcome.status).toBe("committed");
   expect((await carry("give")).outcome.status).toBe("committed");
   expect((await bo.play({ kind: "accept", personId: ada.id })).look.inventory).toContain(hammer);
+  await ada.go("north");
+  await bo.go("north");
+  await bo.play({ kind: "ask-hold", objectId: hammer, personId: ada.id });
+  const { holdId } = (await ada.look()).holdsFor[0];
+  expect((await ada.play({ kind: "decline-hold", holdId })).outcome).toMatchObject({
+    status: "committed",
+    text: "You declined to hold something.",
+  });
 });

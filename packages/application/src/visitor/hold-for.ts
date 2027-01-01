@@ -17,12 +17,27 @@ import { recordFact, replayFact } from "./facts.js";
 import { findOperands, findPerson, othersIn } from "./finding.js";
 import { handsMap } from "./mobility.js";
 import { offer, type VisitorScene } from "./offers.js";
+import { releasedWays } from "./way-help.js";
 
 export const replayHold = (state: WorldState, payload: unknown) =>
   replayFact(state, payload, parseHoldFact, applyHoldFact);
 
-function releasedText(act: VisitorAct, roots: readonly { objectId: string }[]) {
-  return commonsResults["let-go"](roots.map((root) => knownThing(act, root.objectId)).join(", "));
+export function releasedText(
+  act: VisitorAct,
+  roots: readonly { objectId: string; returned: boolean }[],
+  lift: readonly PersonEventData[] = [],
+) {
+  const sentences = roots.map(({ objectId, returned }) => {
+    const name = knownThing(act, objectId);
+    return returned ? `You got ${name} back.` : `${name} was set down.`;
+  });
+  for (const event of lift) {
+    if (event.type === "lift.set-down")
+      sentences.push(`You set down ${knownThing(act, event.payload.objectId)} together.`);
+    if (event.type === "lift.answered" && !event.payload.agreed)
+      sentences.push(`You withdrew from lifting ${knownThing(act, event.payload.objectId)}.`);
+  }
+  return [...sentences, ...releasedWays(act)].join(" ");
 }
 function record(act: VisitorAct, fact: ResidentHoldFact) {
   const actText =
@@ -98,7 +113,7 @@ export function releaseHolds(act: VisitorAct, lift?: readonly PersonEventData[])
       eventAt: (i) => act.eventAt(i + 1),
     },
     lift,
-    { receipt: { actText: releasedText(act, roots) } },
+    { receipt: { actText: releasedText(act, roots, lift) } },
     fact,
   );
 }

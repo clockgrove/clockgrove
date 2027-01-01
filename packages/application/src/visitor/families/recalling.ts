@@ -13,7 +13,7 @@ import { heldBy } from "../act.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
-import { thing as actThing, exchange } from "../handling.js";
+import { actThing, exchange } from "../handling.js";
 import { handsMap } from "../mobility.js";
 import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, joined } from "../reading.js";

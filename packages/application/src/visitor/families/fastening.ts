@@ -28,7 +28,7 @@ import { heldBy, refused, settling } from "../act.js";
 import { withoutConfirmation } from "../confirming.js";
 import { forcedEntry, perceiveDeeds } from "../deeds.js";
 import type { VisitorFamily } from "../family.js";
-import { thing as actThing, type Work, witnessedWork, work } from "../handling.js";
+import { actThing, type Work, witnessedWork, work } from "../handling.js";
 import { handsMap, moveThing } from "../mobility.js";
 import { offer, offersFrom, type VisitorOffer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";

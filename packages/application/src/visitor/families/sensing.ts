@@ -16,7 +16,7 @@ import { settling, type VisitorAct } from "../act.js";
 import { senseFacts } from "../bodies.js";
 import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
-import { thing as actThing, dialogue } from "../handling.js";
+import { actThing, dialogue } from "../handling.js";
 import { isLightSeen, perceiveLight } from "../lights.js";
 import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";

@@ -26,6 +26,7 @@ import { findOperands, findPerson, othersIn } from "../finding.js";
 import { staleReply, suggestHelper } from "../help-requests.js";
 import {
   askHold,
+  releasedText,
   releaseHolds,
   replayHold as replayResidentHold,
   holdOffers as residentHoldOffers,
@@ -197,13 +198,8 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
       const released = releaseHolds(act, free.ok ? free.events : undefined);
       if (released) return released;
       if (!free.ok) return releaseWay(act) ?? refused(free);
-      const down = free.events.find((event) => event.type === "lift.set-down");
       return recordTold(act, free.events, {
-        receipt: {
-          actText: commonsResults["let-go"](
-            down ? knownThing(act, down.payload.objectId) : "the load",
-          ),
-        },
+        receipt: { actText: releasedText(act, [], free.events) },
       });
     }
     if ("holdId" in lifting || lifting.kind === "ask-hold") return holdingFor(act, lifting);

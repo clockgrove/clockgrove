@@ -74,7 +74,7 @@ import {
 import { actsOfMove, onDoer, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
-import { placedDetail, thing } from "./handling.js";
+import { actThing, placedDetail } from "./handling.js";
 import { heldSkillTarget } from "./skill.js";
 
 export interface VisitorHoldings {
@@ -548,12 +548,12 @@ function handlingResult(act: VisitorAct, action: LocalAction, name: string, acce
     case "drop":
       return `You drop ${name}.`;
     case "placeInContainer":
-      return `You put ${name} into ${thing(act, action.containerId)}.`;
+      return `You put ${name} into ${actThing(act, action.containerId)}.`;
     case "removeFromContainer":
-      return `You take ${name} out of ${thing(act, action.containerId)}.`;
+      return `You take ${name} out of ${actThing(act, action.containerId)}.`;
     case "give":
       if (accepted) return `You accept ${name}.`;
-      return `You give ${name} to ${action.recipient.kind === "character" ? thing(act, action.recipient.objectId) : "another visitor"}.`;
+      return `You give ${name} to ${action.recipient.kind === "character" ? actThing(act, action.recipient.objectId) : "another visitor"}.`;
   }
 }
 
@@ -689,7 +689,11 @@ export function moveThing(
       : view
         ? sentenceName(view)
         : "something";
-  const actText = handlingResult(act, action, name, !!accepting);
+  const actText = !placed
+    ? handlingResult(act, action, name, !!accepting)
+    : "barTarget" in hold
+      ? `You barred ${actThing(act, hold.barTarget)} with ${name}.`
+      : `You braced the way ${hold.bracedAt} with ${name}.`;
 
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,

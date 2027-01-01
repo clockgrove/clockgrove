@@ -32,7 +32,7 @@ import { actsOfMove, askerAppearance, deedOfUse, perceivingActs, perceivingUse }
 import { VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily, VisitorPayload } from "../family.js";
-import { thing as actThing } from "../handling.js";
+import { actThing } from "../handling.js";
 import {
   afterSupportChange,
   damageContact,

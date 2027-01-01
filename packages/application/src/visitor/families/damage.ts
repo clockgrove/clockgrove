@@ -26,7 +26,7 @@ import {
 import { VISITOR_USE } from "../events.js";
 import type { PerceiveRecorded, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { thing as actThing, witnessedWork, work } from "../handling.js";
+import { actThing, witnessedWork, work } from "../handling.js";
 import { damageContact, handsMap, settlingGone } from "../mobility.js";
 import { offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";

@@ -52,7 +52,7 @@ import { causedEvents, followed } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import { crossPlaces, outOfPlace } from "../crossing.js";
 import type { VisitorFamily } from "../family.js";
-import { thing as actThing } from "../handling.js";
+import { actThing } from "../handling.js";
 import { isHarmChoice } from "../harm-choice.js";
 import { keptDenial } from "../holding-for.js";
 import { frameOf } from "../mobility.js";

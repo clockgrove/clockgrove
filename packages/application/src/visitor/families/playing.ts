@@ -13,7 +13,7 @@ import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refused, withPerceptions } from "../act.js";
 import type { VisitorFamily } from "../family.js";
-import { thing as actThing } from "../handling.js";
+import { actThing } from "../handling.js";
 import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, joined, MEDIA_ITEM_ID, textsIn } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
