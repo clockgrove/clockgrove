@@ -131,7 +131,10 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
     if (!one.confirm)
       expect(structured).toMatchObject({ outcome: { ruling: { act: became ?? picks.act } } });
     // The choice is kept with the attempt, whose own command recorded nothing in the world.
-    const command = one.confirm ? value.outcome.confirm : String(recorded[0]!.command);
+    const command =
+      one.confirm && one.confirm.tool !== "attempt"
+        ? value.outcome.confirm
+        : String(recorded[0]!.command);
     expect(command).toMatch(/:act$/u);
     const [kept] = await read(
       "SELECT inputs->'referee' AS referee,inputs->>'principalId' AS player FROM clockgrove.authority_decisions WHERE command_id=$1",
