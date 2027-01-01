@@ -120,6 +120,7 @@ export async function mediaWorld(
   journey: (world: MediaWorld) => Promise<void>,
   options: Partial<LocalWorldOptions> = {},
   mobility?: object,
+  transport?: (source: LocalDatabaseFixture) => LocalDatabaseFixture,
 ): Promise<void> {
   const pack = await lighthousePack({ bringing, ...(mobility && { mobility }) });
   const games = await mkdtemp(path.join(tmpdir(), "media-world-games-"));
@@ -130,7 +131,11 @@ export async function mediaWorld(
     const ready = Promise.withResolvers<LocalWorldReady>();
     const running = runLocalWorld(
       {
-        database: { fixture, mode: "provision" },
+        database: {
+          fixture: transport?.(fixture) ?? fixture,
+          mode: "provision",
+          ...(transport && { manualReactions: true, manualPlayHints: true }),
+        },
         pack,
         port: 0,
         sessionMs: 5 * 60_000,

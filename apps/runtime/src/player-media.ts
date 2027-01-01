@@ -23,6 +23,8 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { R2BucketLike, R2ObjectEraser } from "@clockgrove/persistence";
 import {
+  authorizedRead,
+  type CheckedCaller,
   type DeletableMedia,
   MEDIA_ITEM_LOCK,
   type MediaDeletionScope,
@@ -167,38 +169,6 @@ async function lockKind(client: PostgreSqlClient, scope: RuntimeScope, kind: Med
   );
 }
 
-/**
- * Why the caller has no room for one more of a kind, under `lockKind`: muted, or the player's or
- * the world's limit full. `upload`, one of the caller's still being checked, is the place the
- * new one takes, so it isn't counted against it.
- */
-async function noRoom(
-  client: PostgreSqlClient,
-  scope: RuntimeScope,
-  kind: MediaKind,
-  limits: MediaLimits,
-  upload?: string,
-): Promise<MediaSendRefusal | undefined> {
-  const world = [scope.tenantId, scope.worldId, kind];
-  const { rows } = await client.query("SELECT clockgrove.media_room($1,$2,$3) AS room", world);
-  const room = (rows[0] as { room: { muted: boolean; mine: number; world: number } | null }).room;
-  if (room === null) throw new Error("file capacity unavailable");
-  if (room.muted) return "player_muted";
-  const own =
-    upload === undefined
-      ? 0
-      : (
-          await client.query(
-            `SELECT 1 AS own FROM clockgrove.media_uploads WHERE tenant_id=$1 AND world_id=$2
-               AND kind=$3 AND upload_id=$4 AND state='checking' AND expires_at > statement_timestamp()`,
-            [...world, upload],
-          )
-        ).rows.length;
-  if (room.mine - own >= limits.perVisitor) return "player_limit";
-  if (room.world - own >= limits.worldTotal) return "world_limit";
-  return undefined;
-}
-
 /** The items in the world's PostgreSQL; the table's policy shows each sender only their own. */
 export class PostgreSqlMediaItems implements MediaItems {
   constructor(private readonly client: PostgreSqlClient) {}
@@ -242,13 +212,21 @@ export class PostgreSqlMediaItems implements MediaItems {
     await this.lockItem(scope, receipt.item);
     if (room !== undefined) {
       const { rows } = await this.client.query(
-        "SELECT 1 AS held FROM clockgrove.media_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3",
-        [scope.tenantId, scope.worldId, receipt.item],
+        `SELECT clockgrove.media_upload_refusal($1,$2,$3,$4,$5,$6) AS refusal
+          WHERE NOT EXISTS (SELECT FROM clockgrove.media_items
+            WHERE tenant_id=$1 AND world_id=$2 AND item_id=$7)`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          receipt.kind,
+          room.limits.perVisitor,
+          room.limits.worldTotal,
+          room.upload,
+          receipt.item,
+        ],
       );
       const refusal =
-        rows.length === 0
-          ? await noRoom(this.client, scope, receipt.kind, room.limits, room.upload)
-          : undefined;
+        (rows[0] as { refusal: MediaSendRefusal | null } | undefined)?.refusal ?? undefined;
       if (refusal !== undefined) return refusal;
     }
     await this.client.query(
@@ -717,28 +695,22 @@ export class PostgreSqlMediaUploads implements MediaUploads {
     upload: { readonly id: string; readonly kind: MediaKind; readonly lifetimeS: number },
     limits: { readonly perVisitor: number; readonly worldTotal: number },
   ): Promise<MediaSendRefusal | undefined> {
-    const world = [scope.tenantId, scope.worldId];
-    return withClientTransaction(this.client, { authorization }, async () => {
-      // One upload or new item of a kind at a time per world.
-      await lockKind(this.client, scope, upload.kind);
-      const refusal = await noRoom(this.client, scope, upload.kind, limits);
-      if (refusal !== undefined) return refusal;
-      await this.client.query(
-        `DELETE FROM clockgrove.media_uploads WHERE tenant_id=$1 AND world_id=$2 AND upload_id IN (
-           SELECT upload_id FROM clockgrove.media_uploads WHERE tenant_id=$1 AND world_id=$2
-             AND (state <> 'checking' OR expires_at <= statement_timestamp())
-           ORDER BY issued_at DESC, upload_id OFFSET $3)`,
-        [...world, FINISHED_UPLOADS_KEPT],
-      );
-      await this.client.query(
-        `INSERT INTO clockgrove.media_uploads
-           (tenant_id,world_id,upload_id,principal_id,kind,state,issued_at,expires_at)
-         VALUES ($1,$2,$3,$4,$5,'checking',statement_timestamp(),
-           statement_timestamp() + make_interval(secs => $6))`,
-        [...world, upload.id, authorization.principalId, upload.kind, upload.lifetimeS],
-      );
-      return undefined;
-    });
+    if (scope.tenantId !== authorization.tenantId) throw new Error("file capacity unavailable");
+    const { rows } = await authorizedRead(
+      this.client,
+      authorization,
+      "SELECT clockgrove.issue_media_upload(caller.tenant,$1,$2,$3,$4,$5,$6,$7) AS refusal",
+      [
+        scope.worldId,
+        upload.kind,
+        upload.id,
+        upload.lifetimeS,
+        limits.perVisitor,
+        limits.worldTotal,
+        FINISHED_UPLOADS_KEPT,
+      ],
+    );
+    return (rows[0] as { refusal: MediaSendRefusal | null }).refusal ?? undefined;
   }
 
   async list(
@@ -851,7 +823,14 @@ export interface PlayerMediaAccess {
   intake: Intake & { bucket: R2BucketLike & R2ObjectEraser };
   asset?(id: string): Promise<Response>;
 }
+interface SendAdmission {
+  view: BringingView | undefined;
+  searchable: boolean;
+  mode: WorldMode;
+  agreed: string | null;
+}
 export interface PlayerMediaPort extends PlayerMediaAccess {
+  prepareSend?(scope: RuntimeScope, facts: NonNullable<CheckedCaller["media"]>): SendAdmission;
   take?(input: Upload): Promise<{ appealToken?: string }>;
   expiresWithWorld?(scope: RuntimeScope, context: TrustedExecutionContext): Promise<boolean>;
   searchable?(scope: RuntimeScope, context: TrustedExecutionContext): Promise<boolean>;
@@ -1193,6 +1172,7 @@ export async function answerMedia(
   authorization: RuntimeAuthorizationContext,
   file?: SentFile,
   privateWorld = false,
+  prepared?: SendAdmission,
 ): Promise<MediaAnswer> {
   const sender = context.principalId;
   const { scope } = input;
@@ -1228,10 +1208,16 @@ export async function answerMedia(
   }
   if (route === "send") {
     const kind = input.kind as MediaKind;
-    const view = await port.bringing(scope, context);
+    const view = prepared ? prepared.view : await port.bringing(scope, context);
     // Nothing is taken before the player said yes to the notice as it stands now.
-    const notice = await mediaNotice(view, await port.searchable?.(scope, context), privateWorld);
-    const agreed = await port.uploads((store) => store.agreed(authorization, scope));
+    const notice = await mediaNotice(
+      view,
+      prepared?.searchable ?? (await port.searchable?.(scope, context)),
+      privateWorld,
+    );
+    const agreed = prepared
+      ? prepared.agreed
+      : await port.uploads((store) => store.agreed(authorization, scope));
     if (agreed !== notice.version) return notTaken("media_consent_needed");
     // Only a kind the world's bringing rules let members bring is taken, and the world's request
     // carries what the rules let the world keep of it.
@@ -1248,7 +1234,7 @@ export async function answerMedia(
       store.issue(authorization, scope, { id: uploadId, kind, lifetimeS: UPLOAD_LIFETIME_S }, rule),
     );
     if (refusal !== undefined) return notTaken(`media_${refusal}`);
-    const mode = privateWorld ? "invited" : await port.mode(scope, context);
+    const mode = privateWorld ? "invited" : (prepared?.mode ?? (await port.mode(scope, context)));
     const filters = mediaFilters(view);
 
     const passed = await passToCheck(
