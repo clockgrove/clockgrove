@@ -1,6 +1,6 @@
 // Pictures: one record per answer, drawn from the world's look file, with alt text from the record.
 import { altText } from "./alt.js";
-import { draw } from "./draw.js";
+import { type DrawnFrame, draw, drawing } from "./draw.js";
 import { type Look, readLook } from "./look.js";
 import { buildView, decodeAnswer, decodeSeen, type View } from "./view.js";
 
@@ -30,10 +30,8 @@ export {
 export { buildView, decodeAnswer, type View } from "./view.js";
 export { createWhyStrips, type WhyStrip, type WhyStrips } from "./why-strip.js";
 
-export interface Picture {
+export interface Picture extends DrawnFrame {
   readonly view: View;
-  readonly svg: string;
-  readonly alt: string;
 }
 
 export interface Pictures {
@@ -63,7 +61,11 @@ export function createPictures(look: Look | undefined, captionChanges = false): 
         return "invalid";
       }
       if (view === undefined) return "nothing";
-      return { view, svg: draw(view, look, captionChanges), alt: altText(view) };
+      return {
+        view,
+        ...drawing((used) => draw(view, look, captionChanges, used)),
+        alt: altText(view),
+      };
     },
   };
 }

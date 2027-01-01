@@ -1,19 +1,21 @@
-// Nightly Qualification uses Quality's full-suite shards, without its tier or change filters.
+// Nightly Qualification runs the full runtime suite in shards, without Quality's tier or change filters.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { bootstrap, canonicalCommands } from "../bootstrap.mjs";
-import { RUNTIME_SHARES, runtimeCommand, shareCommands } from "./change-checks.mjs";
+import { runtimeCommand } from "./change-checks.mjs";
 import { digest, readPassingReceipt, recordCommand, root } from "./evidence.mjs";
 
 const [name, command] = runtimeCommand();
+/** The nightly runs every tier, so it needs more shares than Quality's tier 0 files do. */
+const NIGHTLY_SHARES = 6;
 
 export function nightlyShares() {
-  return RUNTIME_SHARES.map((share) => {
-    const [[, argv]] = shareCommands(share, {});
-    return [share, argv];
+  return Array.from({ length: NIGHTLY_SHARES }, (_, index) => {
+    const [, argv] = runtimeCommand(undefined, [`--shard=${index + 1}/${NIGHTLY_SHARES}`]);
+    return [`runtime-${index + 1}`, argv];
   });
 }
 

@@ -1,5 +1,6 @@
 import { budget } from "./budget.js";
 import { type MakingJobs, makingJobs } from "./making.js";
+import type { DrawnFrame } from "./picture/draw.js";
 import { BED_SOUNDS, type Look, parseLook } from "./picture/look.js";
 import type { Shown } from "./picture/painting.js";
 import { CLIP_SECONDS, createSounds } from "./picture/sounds.js";
@@ -40,20 +41,18 @@ async function makers(body: Header, account: ReturnType<typeof budget>): Promise
   };
 }
 
-type Frame = { alt: string; svg: string } | Shown;
+type Frame = DrawnFrame | Shown;
 async function render(frames: readonly Frame[], format: unknown): Promise<Answer> {
   if (format !== undefined && format !== "png" && format !== "jpeg" && format !== "webp")
     throw new ConfigError("format");
-  const { default: sharp } = await import("sharp");
+  const { renderDrawing } = await import("./picture/disclosure.js");
+  const encode = renderDrawing(format ?? "png");
   const parts = await Promise.all(
     frames.map(async (frame) => {
-      const input = "image" in frame ? Buffer.from(frame.image, "base64") : Buffer.from(frame.svg);
-      const bytes =
+      const { bytes, disclosure } =
         "image" in frame
-          ? input
-          : await sharp(input)
-              .toFormat(format ?? "png")
-              .toBuffer();
+          ? { bytes: Buffer.from(frame.image, "base64"), disclosure: undefined }
+          : await encode(frame);
       const type = "image" in frame ? frame.type : "image/" + (format ?? "png");
       const extra =
         "painted" in frame
@@ -61,7 +60,10 @@ async function render(frames: readonly Frame[], format: unknown): Promise<Answer
             ? { painted: true, madeBy: frame.madeBy }
             : { painted: false, why: frame.why }
           : {};
-      return { bytes, meta: { alt: frame.alt, type, length: bytes.length, ...extra } };
+      return {
+        bytes,
+        meta: { alt: frame.alt, type, length: bytes.length, ...extra, ...disclosure },
+      };
     }),
   );
   if (parts.length === 1) return { ...parts[0]!.meta, bytes: parts[0]!.bytes };
@@ -76,12 +78,13 @@ async function picture(
 ): Promise<Answer> {
   // Sound commands share this entry point and have a short foreground deadline.
   const { altText, createPaintings, createPictures, draw } = await import("./picture/index.js");
+  const drawings = await import("./picture/draw.js");
   if (!factory) {
     // The local work deadline starts at READY. Load the drawing modules on cold-start time.
     const [boardModule, bandModule] = await Promise.all([
       body.notebook === undefined ? undefined : import("./picture/board.js"),
       body.layout === "band" ? import("./picture/band.js") : undefined,
-      import("sharp"),
+      import("./picture/disclosure.js"),
     ]);
     ready?.();
     if (bandModule) {
@@ -98,7 +101,10 @@ async function picture(
       const moments = stripMoments({ panels: body.panels, before: body.before }, look?.facts);
       if (typeof moments === "string") return { error: moments };
       return render(
-        moments.map(({ view }) => ({ svg: draw(view, look), alt: altText(view) })),
+        moments.map(({ view }) => ({
+          ...drawings.drawing((used) => draw(view, look, false, used)),
+          alt: altText(view),
+        })),
         body.format,
       );
     }
@@ -164,7 +170,7 @@ async function picture(
             !result.painted &&
             result.why !== "budget" &&
             result.why !== "dark"
-          ? [{ svg: result.svg, alt: result.alt }]
+          ? [{ svg: result.svg, alt: result.alt, [drawings.embedded]: result[drawings.embedded] }]
           : [result],
       body.format,
     )),

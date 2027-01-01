@@ -1126,11 +1126,17 @@ export const livingWithdrawal = fields({
 /** A radio play collected by its id: the clip itself follows the answer as content. */
 export const livingClip = fields({ clip: maybe(string), available: maybe(list(string)) });
 
+export const compositeDisclosure = fields({
+  madeBy: choice("ai"),
+  digitalSourceType: choice("compositeWithTrainedAlgorithmicMedia"),
+});
+
 const contentBlock = fields({
   type: string,
   text: maybe(string),
   data: maybe(string),
   mimeType: maybe(string),
+  _meta: maybe(compositeDisclosure),
 });
 /** Pictures, sound and longer words that follow an answer's own JSON. */
 export const livingContent = list(contentBlock);

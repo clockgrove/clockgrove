@@ -43,7 +43,7 @@ PRs and merge groups run affected units, edited tier 1 files by name and databas
 
 ### Nightly runtime tests
 
-Qualification runs all of `test:runtime` across three standard runners. Vitest balances files by recorded seconds. Each share has 30 minutes. The `qualification-commands` job verifies all three receipts against the candidate and combines them into one `test-runtime` result before Wave 0.
+Qualification runs all of `test:runtime` across six standard runners. Vitest balances files by recorded seconds. Each share has 30 minutes. The `qualification-commands` job verifies all three receipts against the candidate and combines them into one `test-runtime` result before Wave 0.
 
 ### Timing artifacts
 
