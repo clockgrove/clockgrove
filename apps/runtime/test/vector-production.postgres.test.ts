@@ -511,8 +511,6 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         );
         fiber = (await store.claimTurn(participant, fiber, "pre-answer-replacement", 1))!;
         expect(queryCalls).toBe(1);
-        fiber = (await store.assembleTurn(participant, fiber))!;
-        fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
         fiber = (await store.answerTurn(participant, fiber, {
           text: "Remembered food.",
           usage: { inputTokens: null, outputTokens: null, costMicrousd: null },

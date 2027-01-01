@@ -346,7 +346,7 @@ CREATE FUNCTION clockgrove.guard_turn_fiber() RETURNS trigger
     AS $$
 DECLARE
   phases constant text[] := ARRAY[
-    'accepted', 'context_pending', 'context_ready', 'model_running', 'proposal_validating',
+    'accepted', 'model_running', 'proposal_validating',
     'committing', 'finalizing', 'completed'
   ];
 BEGIN
@@ -1489,7 +1489,7 @@ CREATE TABLE clockgrove.conversation_turn_fibers (
     CONSTRAINT conversation_turn_fibers_lease_holder_check CHECK (((octet_length(lease_holder) >= 1) AND (octet_length(lease_holder) <= 256))),
     CONSTRAINT conversation_turn_fibers_message_id_check CHECK (((octet_length(message_id) >= 1) AND (octet_length(message_id) <= 1024))),
     CONSTRAINT conversation_turn_fibers_outcome_code_check CHECK ((outcome_code ~ '^[a-z_]{1,64}$'::text)),
-    CONSTRAINT conversation_turn_fibers_phase_check CHECK ((phase = ANY (ARRAY['accepted'::text, 'context_pending'::text, 'context_ready'::text, 'model_running'::text, 'proposal_validating'::text, 'approval_waiting'::text, 'tool_waiting'::text, 'tool_completed'::text, 'committing'::text, 'finalizing'::text, 'completed'::text, 'rejected'::text, 'cancelled'::text, 'failed'::text, 'abandoned'::text]))),
+    CONSTRAINT conversation_turn_fibers_phase_check CHECK ((phase = ANY (ARRAY['accepted'::text, 'model_running'::text, 'proposal_validating'::text, 'approval_waiting'::text, 'tool_waiting'::text, 'tool_completed'::text, 'committing'::text, 'finalizing'::text, 'completed'::text, 'rejected'::text, 'cancelled'::text, 'failed'::text, 'abandoned'::text]))),
     CONSTRAINT conversation_turn_fibers_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
     CONSTRAINT conversation_turn_fibers_proposal_privacy_class_check CHECK ((proposal_privacy_class = 'private_cognition'::text)),
     CONSTRAINT conversation_turn_fibers_research_known_cost_microusd_check CHECK (((research_known_cost_microusd >= 0) AND (research_known_cost_microusd <= '9007199254740991'::bigint))),
