@@ -5,8 +5,8 @@ import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
 import { admissionChecks } from "../play-caller.js";
 import { inWorld, playerWorlds } from "./player-worlds.js";
 import type { GuestToolContext } from "./registry.js";
-import { type Fields, list, message } from "./schema.js";
-import { join } from "./shared-join.js";
+import { type Fields, list } from "./schema.js";
+import { join, joinAtPlace } from "./shared-join.js";
 import { encoder, SharedRefusal, sharedScope } from "./shared-play.js";
 
 type Player = Pick<GuestToolContext, "shared" | "member" | "visit">;
@@ -21,17 +21,7 @@ async function joinPrivate(
   const checks = admissionChecks();
   if (!context.visit || !checks?.entry || !checks.door?.play?.home)
     return join(context.shared, token, allowSkip, name, context.member);
-  const reply = await context.visit("private_join", {
-    token,
-    name,
-    allowSkip,
-    fresh,
-    remember: checks.entering === "join",
-  });
-  const value = message(reply.structuredContent) ?? {};
-  if (reply.isError) throw new SharedRefusal(value);
-  checks.joined = true;
-  return value;
+  return joinAtPlace(context.visit, token, fresh, checks.entering === "join", allowSkip, name);
 }
 
 /** A guest of the town, new or `resume`d, before they start or enter a world of their own. */
