@@ -31,7 +31,6 @@ import {
   type ConsolidationPolicy,
   type ConsolidationProposal,
   type ConsolidationStep,
-  DEFAULT_CONSOLIDATION_POLICY,
   type PrincipalId,
   type SummaryProposal,
   type TenantId,
@@ -329,19 +328,6 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     return previous.rows.length > 0;
   }
 
-  async due(
-    scope: Omit<ConsolidationScope, "actorId">,
-    actorIds: readonly string[],
-    slot: number,
-    simulationTime: number,
-    limit: number,
-    policy: ConsolidationPolicy = DEFAULT_CONSOLIDATION_POLICY,
-  ): Promise<readonly { readonly actorId: string; readonly runningId: string | null }[]> {
-    return (await this.candidates(scope, actorIds, slot, simulationTime, limit, policy)).map(
-      ({ actorId, running }) => ({ actorId, runningId: running?.consolidationId ?? null }),
-    );
-  }
-
   async openDue(
     scope: Omit<ConsolidationScope, "actorId">,
     actorIds: readonly string[],
@@ -389,7 +375,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     simulationTime: number,
     limit: number,
     policy: ConsolidationPolicy,
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ) {
     const due = [];
     const line = await this.transaction(scope.tenantId, scope.worldId, () =>
@@ -397,7 +383,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     );
     // A disagreement or an already consumed window must not occupy another actor's page slot.
     for (let offset = 0; offset < actorIds.length && due.length < limit; offset += limit) {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       const result = await this.transaction(scope.tenantId, scope.worldId, () =>
         this.client.query(
           `WITH ${COGNITIVE_OVERLAY_CTE}, candidates AS (
@@ -458,7 +444,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
       );
       // A scheduled page has a dedicated connection per participant grant.
       const candidate = async (row: Row) => {
-        signal?.throwIfAborted();
+        signal.throwIfAborted();
         const actorId = text(row, "candidate");
         const running = row.consolidation_id === null ? undefined : decodeJob(row);
         const consolidationId = consolidationJobId(scope.worldId, line, actorId, slot);
@@ -480,17 +466,8 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
           : undefined;
       };
       const rows = result.rows as Row[];
-      if (signal) {
-        const page = await Promise.all(rows.map(candidate));
-        for (const entry of page) if (entry && due.length < limit) due.push(entry);
-      } else {
-        // The standalone due reader may share its client with the grant reader.
-        for (const row of rows) {
-          const entry = await candidate(row);
-          if (entry) due.push(entry);
-          if (due.length === limit) break;
-        }
-      }
+      const page = await Promise.all(rows.map(candidate));
+      for (const entry of page) if (entry && due.length < limit) due.push(entry);
       if (result.rows.length < limit) break;
     }
     return due;

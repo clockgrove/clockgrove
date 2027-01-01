@@ -1657,12 +1657,28 @@ export function composeResearch(configuration: ResearchConfiguration) {
         if (c) await wake(client, c);
       }),
   });
-  // Four isolated transactions at a time leave room for the sweep connection.
-  async function pages<T>(rows: T[], run: (row: T) => Promise<void>) {
-    for (let offset = 0; offset < rows.length; offset += 4) {
-      const results = await Promise.allSettled(rows.slice(offset, offset + 4).map(run));
-      for (const result of results) if (result.status === "rejected") throw result.reason;
-    }
+  // The executor holds a read cursor. Each fetch fits one concurrent round even
+  // when every row needs its own repair or participant transaction.
+  async function scan<T>(
+    client: PostgreSqlClient,
+    query: string,
+    values: readonly unknown[],
+    process: (page: T[]) => Promise<void>,
+  ) {
+    await withClientTransaction(client, { begin: "BEGIN READ ONLY" }, async () => {
+      await client.query(`DECLARE research_checks NO SCROLL CURSOR FOR ${query}`, values);
+      // Four leaves room for the cursor and authority reads.
+      const size = 4;
+      for (;;) {
+        const { rows } = await client.query(`FETCH FORWARD ${size} FROM research_checks`);
+        if (rows.length) await process(rows as T[]);
+        if (rows.length < size) break;
+      }
+    });
+  }
+  async function concurrently<T>(rows: T[], run: (row: T) => Promise<void>) {
+    const results = await Promise.allSettled(rows.map(run));
+    for (const result of results) if (result.status === "rejected") throw result.reason;
   }
   async function resume(sweepClient: PostgreSqlClient, turns: Context[], pending = false) {
     const byGrant = new Map<string, Context[]>();
@@ -1672,7 +1688,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
       if (group) group.push(c);
       else byGrant.set(key, [c]);
     }
-    await pages([...byGrant.values()], async (group) => {
+    await concurrently([...byGrant.values()], async (group) => {
       const run = (client: PostgreSqlClient) =>
         pending
           ? publish(client, group[0]!, Math.min(1000, 16 * group.length))
@@ -1685,7 +1701,9 @@ export function composeResearch(configuration: ResearchConfiguration) {
   }
   async function sweep() {
     return configuration.withClient(async (client) => {
-      const waiting = await client.query(`WITH waiting AS (
+      await scan<Context & BrowserScope>(
+        client,
+        `WITH waiting AS (
         SELECT f.session_id AS "sessionId",f.message_id AS "messageId",f.actor_id AS "actorId",f.principal_id AS "principalId",f.persona_id AS "personaId",
         f.tenant_id AS "tenantId",f.world_id AS "worldId",f.timeline_id AS "timelineId",s.space_id AS "spaceId"
         FROM clockgrove.conversation_turn_fibers f JOIN clockgrove.conversation_sessions s USING(tenant_id,session_id)
@@ -1696,17 +1714,25 @@ export function composeResearch(configuration: ResearchConfiguration) {
           AND s.space_id=w."spaceId" AND f.session_id=w."sessionId" AND f.message_id=w."messageId"
           AND f.actor_id=w."actorId" AND s.actor_id=w."actorId" AND f.principal_id=w."principalId"
           AND f.persona_id=w."personaId" AND s.state='active' AND m.privacy_ceiling->'allowedCategories' ? 'conversation'
-          LIMIT 1) c ON true`);
-      await resume(
-        client,
-        (waiting.rows as (Context & BrowserScope)[]).map(
-          ({ tenantId, worldId, timelineId, spaceId, ...row }) => ({
-            ...row,
-            scope: { tenantId, worldId, timelineId, spaceId },
-          }),
-        ),
+          LIMIT 1) c ON true`,
+        [],
+        (waiting) =>
+          resume(
+            client,
+            waiting.map(({ tenantId, worldId, timelineId, spaceId, ...row }) => ({
+              ...row,
+              scope: { tenantId, worldId, timelineId, spaceId },
+            })),
+          ),
       );
-      const due = await client.query(
+      type Check = EffectIntentMetadata & {
+        participant: Omit<Context, "scope" | "principalId" | "actorId"> | null;
+        failed: boolean;
+        recover: boolean;
+        disposition: string;
+      };
+      await scan<Check>(
+        client,
         `WITH due AS (SELECT ${metadataColumns},disposition FROM clockgrove.effect_intents i WHERE disposition IN ('pending','started') OR EXISTS (
           SELECT 1 FROM clockgrove.agent_runs r JOIN clockgrove.conversation_turn_fibers f ON f.tenant_id=r.tenant_id
             AND f.session_id=r.session_id AND f.message_id=r.input_message_id
@@ -1732,53 +1758,53 @@ export function composeResearch(configuration: ResearchConfiguration) {
           AND s.state='active' AND f.phase NOT IN ('completed','failed','cancelled','rejected','abandoned')
           AND m.privacy_ceiling->'allowedCategories' ? 'conversation' LIMIT 1) c ON true`,
         [ATTEMPT_RECONCILIATION_MS],
-      );
-      type Check = EffectIntentMetadata & {
-        participant: Omit<Context, "scope" | "principalId" | "actorId"> | null;
-        failed: boolean;
-        recover: boolean;
-        disposition: string;
-      };
-      const pending: Context[] = [];
-      const ready: Context[] = [];
-      const repairs: Check[] = [];
-      for (const row of due.rows as Check[]) {
-        if (row.disposition === "started") {
-          if (row.recover) repairs.push(row);
-          continue;
-        }
-        if (row.disposition === "pending" && (row.failed || !row.participant)) {
-          repairs.push(row);
-          continue;
-        }
-        if (row.participant) {
-          const { tenantId, worldId, timelineId, spaceId, actorId, principalId } = row;
-          (row.disposition === "pending" ? pending : ready).push({
-            ...row.participant,
-            actorId,
-            principalId,
-            scope: {
-              tenantId: decodeOpaqueId(tenantId, "TenantId"),
-              worldId: decodeOpaqueId(worldId, "WorldId"),
-              timelineId: decodeOpaqueId(timelineId, "TimelineId"),
-              spaceId: decodeOpaqueId(spaceId, "SpaceId"),
-            },
-          });
-        }
-      }
-      await pages(repairs, (intent) =>
-        configuration.withClient(async (runtime) => {
-          if (intent.disposition === "pending")
-            await failUnsent(runtime, intent, intent.failed ? "queue_failed" : "context_revoked");
-          const result = await reconcileStale(runtime, intent, intent.recover);
-          if (result?.disposition !== "started") {
-            const c = await target(runtime, intent);
-            if (c) ready.push(c);
+        async (due) => {
+          const pending: Context[] = [];
+          const ready: Context[] = [];
+          const repairs: Check[] = [];
+          for (const row of due) {
+            if (row.disposition === "started") {
+              if (row.recover) repairs.push(row);
+              continue;
+            }
+            if (row.disposition === "pending" && (row.failed || !row.participant)) {
+              repairs.push(row);
+              continue;
+            }
+            if (row.participant) {
+              const { tenantId, worldId, timelineId, spaceId, actorId, principalId } = row;
+              (row.disposition === "pending" ? pending : ready).push({
+                ...row.participant,
+                actorId,
+                principalId,
+                scope: {
+                  tenantId: decodeOpaqueId(tenantId, "TenantId"),
+                  worldId: decodeOpaqueId(worldId, "WorldId"),
+                  timelineId: decodeOpaqueId(timelineId, "TimelineId"),
+                  spaceId: decodeOpaqueId(spaceId, "SpaceId"),
+                },
+              });
+            }
           }
-        }),
+          await concurrently(repairs, (intent) =>
+            configuration.withClient(async (runtime) => {
+              if (intent.disposition === "pending")
+                await failUnsent(
+                  runtime,
+                  intent,
+                  intent.failed ? "queue_failed" : "context_revoked",
+                );
+              const result = await reconcileStale(runtime, intent, intent.recover);
+              if (result?.disposition !== "started") {
+                const c = await target(runtime, intent);
+                if (c) ready.push(c);
+              }
+            }),
+          );
+          await resume(client, pending, true);
+          await resume(client, ready);
+        },
       );
-      await resume(client, pending, true);
-      await resume(client, ready);
     });
   }
   async function deadLetter(

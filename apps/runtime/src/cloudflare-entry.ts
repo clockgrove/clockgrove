@@ -1060,8 +1060,12 @@ export async function expireKeptWorlds(env: RuntimeEnvironment) {
     async (client) => {
       const worlds = await expireIdleWorlds(client, 20);
       const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
-      const objects = await deleteExpiredObjects(client, bucket, 100, (failed) =>
-        reportObjectFailures("expired-world", failed),
+      const objects = await deleteExpiredObjects(
+        client,
+        runtimeConnection(env, "dedicated"),
+        bucket,
+        100,
+        (failed) => reportObjectFailures("expired-world", failed),
       );
       await drainExpiredPlay(env, client);
       await drainExpiredOwners(env, client);

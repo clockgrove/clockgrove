@@ -76,7 +76,7 @@ describe("committed events dispatch exactly once", () => {
     await run(journal(), command("crash"));
     const crashing: DispatchStore = {
       claim: (request) => stores[0]!.claim(request),
-      settle: () => Promise.reject(new Error("crashed")),
+      settlePage: () => Promise.reject(new Error("crashed")),
     };
     await expect(sweepDispatches(sweepRequest(0), { store: crashing, publisher })).rejects.toThrow(
       "crashed",
@@ -125,9 +125,10 @@ describe("committed events dispatch exactly once", () => {
     if (durableStore === undefined) throw new Error("dispatch fixture store absent");
     const store: DispatchStore = {
       claim: (request) => durableStore.claim(request),
-      settle: async (authorization, settlement) => {
-        if (settlement.outcome === "retry") delays.push(settlement.retryAfterMs);
-        return durableStore.settle(authorization, settlement);
+      settlePage: async (authorization, settlements) => {
+        for (const settlement of settlements)
+          if (settlement.outcome === "retry") delays.push(settlement.retryAfterMs);
+        return durableStore.settlePage(authorization, settlements);
       },
     };
     publisher.failing = true;
@@ -234,7 +235,6 @@ it("keeps the committed page when the next claim times out", async () => {
       controller.abort(new Error("deadline"));
       return durable.claim(request);
     },
-    settle: (authorization, settlement) => durable.settle(authorization, settlement),
     settlePage: (authorization, settlements) => durable.settlePage(authorization, settlements),
   };
   await expect(sweepDispatches(sweepRequest(0), { store, publisher })).rejects.toThrow("deadline");

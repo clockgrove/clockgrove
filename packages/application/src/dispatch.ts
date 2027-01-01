@@ -65,20 +65,12 @@ export type DispatchSettlement =
  */
 export interface DispatchStore {
   /** One fenced result per input, in input order. */
-  settlePage?(
+  settlePage(
     authorization: RuntimeAuthorizationContext,
     settlements: readonly DispatchSettlement[],
   ): Promise<readonly boolean[]>;
   /** Leases due dispatches of the channel, oldest due first. */
   claim(request: DispatchClaimRequest): Promise<readonly ClaimedDispatch[]>;
-  /**
-   * Settles a claim. Returns false, and changes nothing, unless the dispatch is still leased at
-   * exactly `settlement.attempt`.
-   */
-  settle(
-    authorization: RuntimeAuthorizationContext,
-    settlement: DispatchSettlement,
-  ): Promise<boolean>;
 }
 
 /** Publishes one dispatch message. Delivery is at least once: consumers dedupe on `messageId`. */
@@ -182,9 +174,7 @@ export async function sweepDispatches(
                   ),
           };
     });
-    const accepted: readonly boolean[] = store.settlePage
-      ? await store.settlePage(request.authorization, settlements)
-      : await settleIndividually(store, request.authorization, settlements);
+    const accepted = await store.settlePage(request.authorization, settlements);
     for (const [index, settlement] of settlements.entries()) {
       if (!accepted[index]) counts.stale += 1;
       else if (settlement.outcome === "delivered") counts.delivered += 1;
@@ -200,17 +190,6 @@ export async function sweepDispatches(
       }
     }
   }
-}
-
-async function settleIndividually(
-  store: DispatchStore,
-  authorization: RuntimeAuthorizationContext,
-  settlements: readonly DispatchSettlement[],
-) {
-  const accepted = [];
-  for (const settlement of settlements)
-    accepted.push(await store.settle(authorization, settlement));
-  return accepted;
 }
 
 /**

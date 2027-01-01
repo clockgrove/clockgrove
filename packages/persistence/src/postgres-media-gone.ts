@@ -44,8 +44,8 @@ export async function goneMediaDue(
  */
 export function forgetGoneMedia(
   client: PostgreSqlClient,
-  { tenantId, worldId, item }: GoneMedia,
-  items: readonly string[] = [item],
+  { tenantId, worldId }: Pick<GoneMedia, "tenantId" | "worldId">,
+  items: readonly string[],
 ): Promise<readonly string[]> {
   const authorization: RuntimeAuthorizationContext = {
     tenantId: decodeOpaqueId(tenantId, "TenantId"),
@@ -69,19 +69,10 @@ export function forgetGoneMedia(
 }
 
 /** Where each queued item's thing still stands, in page order. */
-export function goneMediaPlaces(
-  client: PostgreSqlClient,
-  item: GoneMedia,
-): Promise<readonly GoneMediaPlace[]>;
-export function goneMediaPlaces(
-  client: PostgreSqlClient,
-  page: readonly GoneMedia[],
-): Promise<readonly (GoneMediaPlace & { index: number })[]>;
 export async function goneMediaPlaces(
   client: PostgreSqlClient,
-  input: GoneMedia | readonly GoneMedia[],
-): Promise<readonly GoneMediaPlace[]> {
-  const page = "item" in input ? [input] : input;
+  page: readonly GoneMedia[],
+): Promise<readonly (GoneMediaPlace & { index: number })[]> {
   const { rows } = await withClientTransaction(client, {}, () =>
     client.query(
       `SELECT position::integer - 1 AS index, thing, timeline_id AS "timelineId", space_id AS "spaceId"
@@ -93,22 +84,14 @@ export async function goneMediaPlaces(
     ),
   );
   const places = rows as unknown as (GoneMediaPlace & { index: number })[];
-  return "item" in input
-    ? places.map(({ thing, timelineId, spaceId }) => ({ thing, timelineId, spaceId }))
-    : places;
+  return places;
 }
 
 /** Count items removed from the queue after their words and things have gone. */
-export function goneMediaDone(client: PostgreSqlClient, item: GoneMedia): Promise<boolean>;
-export function goneMediaDone(
-  client: PostgreSqlClient,
-  page: readonly GoneMedia[],
-): Promise<number>;
 export async function goneMediaDone(
   client: PostgreSqlClient,
-  input: GoneMedia | readonly GoneMedia[],
-) {
-  const page = "item" in input ? [input] : input;
+  page: readonly GoneMedia[],
+): Promise<number> {
   const { rows } = await withClientTransaction(client, {}, () =>
     client.query(
       `SELECT count(*)::integer AS done FROM jsonb_array_elements($1::jsonb) AS entry
@@ -116,6 +99,5 @@ export async function goneMediaDone(
       [JSON.stringify(page)],
     ),
   );
-  const done = (rows[0] as { done: number }).done;
-  return "item" in input ? done === 1 : done;
+  return (rows[0] as { done: number }).done;
 }

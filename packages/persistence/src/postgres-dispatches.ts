@@ -215,13 +215,6 @@ export class PostgreSqlDispatchStore implements DispatchStore {
     return claims;
   }
 
-  async settle(
-    authorization: RuntimeAuthorizationContext,
-    settlement: DispatchSettlement,
-  ): Promise<boolean> {
-    return (await this.settlePage(authorization, [settlement]))[0]!;
-  }
-
   async settlePage(
     authorization: RuntimeAuthorizationContext,
     settlements: readonly DispatchSettlement[],

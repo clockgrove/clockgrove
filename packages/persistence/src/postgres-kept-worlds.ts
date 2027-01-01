@@ -615,51 +615,55 @@ export async function expireIdleWorlds(client: PostgreSqlClient, limit: number):
   return (rows[0] as { gone: number }).gone;
 }
 
-/**
- * Deletes from the bucket up to `limit` objects that expired worlds stored and no artifact names any
- * more, and returns how many. Unlike an artifact's other bucket calls, the page runs inside one
- * transaction, which holds each object's key against a new reference to the same bytes.
- */
+/** Each worker holds just its own key until the bucket confirms deletion.
+ * A common cutoff keeps failed attempts out of later pages of this pass. */
 export async function deleteExpiredObjects(
   client: PostgreSqlClient,
+  connect: <T>(operation: (connection: PostgreSqlClient) => Promise<T>) => Promise<T>,
   eraser: R2ObjectEraser | undefined,
   limit: number,
   reportFailures?: (failed: number) => void,
 ): Promise<number> {
-  const { deleted, failed } = await withClientTransaction(client, {}, async () => {
-    // Each call advances expired_at to this statement's timestamp, outside the strict cutoff.
-    const { rows } = await client.query(
-      `WITH RECURSIVE page AS (
-         SELECT 1 AS position, taken.* FROM clockgrove.take_expired_object(statement_timestamp()) taken
-          WHERE $1::integer > 0
-         UNION ALL
-         SELECT page.position + 1, taken.* FROM page
-           CROSS JOIN LATERAL clockgrove.take_expired_object(
-             CASE WHEN page.position < $1 THEN statement_timestamp() END) taken
-          WHERE page.position < $1
-       ) SELECT tenant_id, removal_id, storage_key FROM page WHERE storage_key IS NOT NULL`,
-      [limit],
-    );
-    const removed: { tenant_id: string; removal_id: string }[] = [];
-    if (eraser) {
-      for (const row of rows as { tenant_id: string; removal_id: string; storage_key: string }[]) {
+  const { rows } = await client.query("SELECT statement_timestamp()::text AS cutoff");
+  const { cutoff } = rows[0] as { cutoff: string };
+  let remaining = limit;
+  let deleted = 0;
+  let failed = 0;
+  async function drain(connection: PostgreSqlClient) {
+    while (remaining > 0) {
+      remaining--;
+      const outcome = await withClientTransaction(connection, {}, async () => {
+        const taken = await connection.query("SELECT * FROM clockgrove.take_expired_object($1)", [
+          cutoff,
+        ]);
+        const row = taken.rows[0] as
+          | { tenant_id: string; removal_id: string; storage_key: string | null }
+          | undefined;
+        if (!row) return "empty";
+        if (row.storage_key === null) return "shared";
+        if (!eraser) return "failed";
         try {
           await eraser.delete(row.storage_key);
-          removed.push(row);
         } catch {
-          // Leave failed objects available for the next pass.
+          return "failed";
         }
-      }
+        await connection.query("SELECT clockgrove.expired_object_deleted($1,$2)", [
+          row.tenant_id,
+          row.removal_id,
+        ]);
+        return "deleted";
+      });
+      if (outcome === "empty") break;
+      if (outcome === "deleted") deleted++;
+      if (outcome === "failed") failed++;
     }
-    if (removed.length)
-      await client.query(
-        `SELECT clockgrove.expired_object_deleted(tenant_id, removal_id)
-           FROM jsonb_to_recordset($1::jsonb) AS removed(tenant_id text, removal_id uuid)`,
-        [JSON.stringify(removed)],
-      );
-    return { deleted: removed.length, failed: rows.length - removed.length };
-  });
+  }
+  // Four independent claims per page leave connections for other scheduled work.
+  const workers = [drain(client)];
+  for (let i = 1; i < Math.min(limit, 4); i++) workers.push(connect(drain));
+  const results = await Promise.allSettled(workers);
   if (failed) reportFailures?.(failed);
+  for (const result of results) if (result.status === "rejected") throw result.reason;
   return deleted;
 }
 
