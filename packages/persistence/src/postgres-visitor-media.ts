@@ -133,7 +133,7 @@ export function thingLeavings(
   readonly marks: readonly ThingMark[];
   readonly earlier?: string;
 }> {
-  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
+  return withClientTransaction(client, { authorization }, async () => {
     const { cut } = await authorizeReader(client, authorization, scope);
     const values = [
       scope.tenantId,
