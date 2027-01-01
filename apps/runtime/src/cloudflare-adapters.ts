@@ -1786,6 +1786,8 @@ export class SpaceDO extends OwnerAdapter {
   async reconcileAlarm(scope: RuntimeScope): Promise<void> {
     const entry = { kind: "reconcile-alarm", clockKey: clockKey(scope) } as const;
     return this.admit(entry, scope, async () => {
+      // Explicit reconciliation starts the next activation from the durable clock and admission.
+      this.place?.journal.forget();
       await this.assertAlarmRoute(scope);
       const generation = await this.claimAlarmGeneration(scope);
       await this.retainAlarm(scope, generation);

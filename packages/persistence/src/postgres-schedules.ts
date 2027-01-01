@@ -105,10 +105,11 @@ export async function readContinuation(
       WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
     [key.tenantId, key.timelineId, key.partitionId],
   );
-  return continuationOf(result.rows[0]);
+  return decodeContinuationRow(result.rows[0]);
 }
 
-function continuationOf(value: unknown): EncodedWorldContinuation | undefined {
+/** Decode a continuation read alongside other partition columns. */
+export function decodeContinuationRow(value: unknown): EncodedWorldContinuation | undefined {
   if (value === undefined) return undefined;
   const row = record(value, "partition state");
   if (row.continuation === null || row.continuation === undefined) return undefined;
@@ -210,7 +211,7 @@ export class PostgreSqlDueWorkReader implements DueWorkReader {
       const standing = row.standing_due_at;
       const scheduled = typeof nextDueAt === "string" ? BigInt(nextDueAt) : null;
       const due = typeof standing === "string" ? BigInt(standing) : undefined;
-      const stored = continuationOf(row);
+      const stored = decodeContinuationRow(row);
       return {
         revision: BigInt(text(row, "revision")),
         simulationTime: BigInt(text(row, "simulation_time")),

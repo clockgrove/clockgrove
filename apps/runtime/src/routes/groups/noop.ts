@@ -30,7 +30,11 @@ import {
   RuntimeRouteNotFoundError,
   type RuntimeScope,
 } from "../../types.js";
-import { WorldOwnerFailedError, WorldOwnerUnavailableError } from "../../world-commands.js";
+import {
+  runtimeFailureClass,
+  WorldOwnerFailedError,
+  WorldOwnerUnavailableError,
+} from "../../world-commands.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
 import {
   assertContextScope,
@@ -182,7 +186,11 @@ async function noOpCommand(
       note.outcome = "replayed";
       return jsonResponse(error.value, 403);
     }
-    if (error instanceof AuthenticationRefusedError) {
+    // The no-op probe has only its authentication refusal until a command is decoded.
+    if (
+      error instanceof AuthenticationRefusedError ||
+      (input === undefined && runtimeFailureClass(error) === "database_unavailable")
+    ) {
       note.authorization = "unauthenticated";
       return authenticationRefusal(note, error);
     }
@@ -209,7 +217,10 @@ async function noOpCommand(
       return refusal(note, "space_not_found", 404);
     if (error instanceof PartitionStateIntegrityError)
       return failure(note, error, "durable_state_corrupt", 500);
-    if (error instanceof WorldOwnerUnavailableError)
+    if (
+      error instanceof WorldOwnerUnavailableError ||
+      runtimeFailureClass(error) === "database_unavailable"
+    )
       return failure(note, error, "owner_unavailable", 503);
     // The cause stays in the server log; the response names only the stable code. A relayed
     // owner failure was logged by the owner that caught it.
