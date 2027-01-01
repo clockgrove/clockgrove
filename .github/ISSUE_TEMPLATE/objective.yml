@@ -1,5 +1,5 @@
 name: Pendulum Objective
-description: Describe a wave's product outcome for Pendulum to plan and build
+description: Describe a product outcome for Pendulum to plan and build
 type: Feature
 title: "Objective: "
 body:
@@ -39,6 +39,6 @@ body:
     id: context
     attributes:
       label: Context
-      description: The wave plan section and any documents, issues or constraints a planner needs.
+      description: The relevant release requirement and any documents, issues or constraints a planner needs.
     validations:
       required: false

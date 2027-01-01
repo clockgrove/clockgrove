@@ -19,7 +19,7 @@ pnpm check                       # Biome, turbo check, depcruise, boundaries, te
 pnpm test                        # offline unit and short integration
 pnpm run test:db                 # needs PostgreSQL 18 (any minor release) with pgvector 1.0.x or 0.8.6+
 pnpm run db:verify
-pnpm run verify:docs             # ADR and wave-plan metadata; needs python3
+pnpm run verify:docs             # ADR metadata and documentation links; needs python3
 ```
 
 - `scripts/ci/toolchain.sh postgresql pgvector` installs the PostgreSQL 18 toolchain on Ubuntu 26.04.
