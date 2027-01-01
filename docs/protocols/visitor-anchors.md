@@ -582,6 +582,12 @@ choice in its authority decision and receipt, with no event and no time spent, s
 sees only the named act and asks no model. An act the world asks to confirm answers
 with its warning, to be confirmed by naming it.
 
+For speech the referee can choose a direct line unchanged, a passage by first and last
+word, or an indirect report. A report keeps the player's words with the fixed prefix
+`[Reported speech] ` under the usual speech limit. The speaker stays on the line.
+The same screened text reaches listeners and the addressed resident, who answers the
+reported question. Named Say, Talk and Whisper always use the supplied text.
+
 An act that needs a name, a description, an amount or a set, such as building or a trade, asks a
 second closed question about the same words. A text is a run of the player's own words, picked by
 its first and last word. An amount is picked digit by digit, each member of a set by yes or

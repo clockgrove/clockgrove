@@ -1,0 +1,128 @@
+// test-tier: 1
+// test-seconds: 46
+// test-claim: The referee can report, extract or keep player speech for an answering resident and a bystander. Named speech keeps the original line.
+// test-reason: Exercises the play tool, Worker, PostgreSQL and resident turn together.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { expect, it, type TestContext } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { line } from "./guest-shared-world.js";
+import { type Call, growersModel, serving, wickerfold } from "./wickerfold-world.js";
+
+const indirect = "say hi to Bettany and ask how her day was";
+const report = "[Reported speech] say hi to Bettany and ask how her day was";
+const introduced = "tell Bettany: the gate is open";
+const greeting = "Good morning, Bettany!";
+const to = "wick.bettany";
+const day = "Hello, my day was lovely!";
+const gate = "Thanks for the warning!";
+const morning = "Good morning!";
+const script = {
+  [indirect]: { kind: "act", act: { kind: "talk", to, speech: "report" } },
+  [introduced]: {
+    kind: "act",
+    act: { kind: "talk", to, speech: "excerpt" },
+    answers: { first: "3", a0_last: "6" },
+  },
+  [greeting]: { kind: "act", act: { kind: "talk", to } },
+};
+
+async function visit(
+  { onTestFinished }: TestContext,
+  play: (call: Call, prompts: string[]) => Promise<void>,
+) {
+  const directory = await mkdtemp(path.join(tmpdir(), "spoken-words-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const prompts: string[] = [];
+  const model = await growersModel(
+    (asked) => {
+      prompts.push(asked);
+      const text = asked.includes(report)
+        ? day
+        : asked.includes("the gate is open")
+          ? gate
+          : asked.includes(greeting)
+            ? morning
+            : "Hello!";
+      return { reply: [{ text }], command: null };
+    },
+    onTestFinished,
+    () => "no_claim" as "supported",
+  );
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const serve = serving(
+      fixture,
+      bundleLocalWorker(directory),
+      wickerfold,
+      path.join(directory, "games"),
+      model.origin,
+      script,
+    );
+    await serve("provision", (_world, call) => play(call, prompts));
+  });
+}
+
+it("reports a question, extracts a line and keeps a greeting through play_act", async (context) => {
+  await visit(context, async (call, prompts) => {
+    const { token, personaId } = (await call("play_join")).value;
+    const other = (await call("play_join")).value;
+    for (const [words, heard, reply, reason] of [
+      [indirect, report, day, "You report what you said to Bettany Crake, who answers."],
+      [
+        introduced,
+        "the gate is open",
+        gate,
+        "You speak only the quoted or introduced line to Bettany Crake, who answers.",
+      ],
+      [greeting, greeting, morning, "You say these very words to Bettany Crake, who answers."],
+    ] as const) {
+      const { outcome } = (await call("play_act", { token, words })).value;
+      expect(outcome).toMatchObject({
+        status: "committed",
+        text: reason,
+        ruling: { act: { kind: "talk", to } },
+        reply: { speaker: { id: to }, text: reply },
+      });
+      expect(prompts.at(-1)).toContain(heard);
+      expect(prompts.at(-1)).not.toContain(introduced);
+      const bystander = (await call("wait", { token: other.token })).value;
+      expect(bystander.speech).toEqual([
+        line(personaId, heard),
+        {
+          kind: "say",
+          speaker: { id: to, name: "Bettany Crake", proper: true, kind: "inhabitant" },
+          text: reply,
+        },
+      ]);
+    }
+  });
+});
+
+it("keeps named Say, Talk and Whisper literal", async (context) => {
+  await visit(context, async (call, prompts) => {
+    const { token, personaId } = (await call("play_join")).value;
+    const other = (await call("play_join")).value;
+    for (const action of [
+      { kind: "say" },
+      { kind: "talk", personId: to },
+      { kind: "whisper", personId: other.personaId },
+    ]) {
+      const { outcome } = (await call("play_act", { token, action: { ...action, text: indirect } }))
+        .value;
+      expect(outcome.status).toBe("committed");
+      const { speech } = (await call("wait", { token: other.token })).value;
+      expect(speech[0]).toEqual(
+        action.kind === "whisper"
+          ? { ...line(personaId, indirect, "whisper"), private: true }
+          : line(personaId, indirect),
+      );
+      if (action.kind === "talk") {
+        expect(prompts.at(-1)).toContain(indirect);
+        expect(prompts.at(-1)).not.toContain(report);
+      }
+    }
+  });
+});

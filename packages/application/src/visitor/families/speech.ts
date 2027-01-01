@@ -207,38 +207,72 @@ export const speechFamily: VisitorFamily<"speech"> = {
       ...(addresses && { addressedId: decodeOpaqueId(payload.actorId, "ObjectId") }),
     });
   },
-  // The player's sentence is said whole: which part of it they would speak is not for code to find.
-  offers: offersFrom(({ people, residents }) => {
+  offers: offersFrom(({ people, residents, words }) => {
+    const alternatives: VisitorOffer[] = [];
+    // Residents composing their own lines and menus without player input need only the direct act.
+    const spoken = (listed: VisitorOffer, audience: string): VisitorOffer => {
+      if (words) {
+        alternatives.push(
+          {
+            ...listed,
+            act: { ...listed.act, speech: "report" },
+            says: `report what you said ${audience}`,
+            hint: "The player describes speech without giving a direct line.",
+            whole: "text",
+          },
+          {
+            ...listed,
+            act: { ...listed.act, speech: "excerpt" },
+            says: `speak only the quoted or introduced line ${audience}`,
+            asks: { text: { kind: "words", says: "the exact line to speak" } },
+          },
+        );
+      }
+      return { ...listed, whole: "text" };
+    };
     const whisper = ({ id, name }: Named, recipient: object) =>
-      offer(
-        { kind: "whisper", to: id },
-        `whisper these very words to ${name}, so that nobody else hears`,
-        "visitor.whisper",
-        { recipient },
+      spoken(
+        offer(
+          { kind: "whisper", to: id },
+          `whisper these very words to ${name}, so that nobody else hears`,
+          "visitor.whisper",
+          { recipient },
+        ),
+        `privately to ${name}, so that nobody else hears`,
       );
-    const offers: readonly VisitorOffer[] = [
-      offer({ kind: "say" }, "say these very words aloud to everyone here", "visitor.say", {}),
-      offer(
-        { kind: "emote" },
-        "make a gesture or show a feeling that everyone here sees, told in these very words",
-        "visitor.emote",
-        {},
+    return [
+      spoken(
+        offer({ kind: "say" }, "say these very words aloud to everyone here", "visitor.say", {}),
+        "aloud to everyone here",
       ),
+      {
+        ...offer(
+          { kind: "emote" },
+          "make a gesture or show a feeling that everyone here sees, told in these very words",
+          "visitor.emote",
+          {},
+        ),
+        whole: "text",
+      },
       ...people.map((person) => whisper(person, { kind: "persona", personaId: person.id })),
       ...residents.flatMap((resident): VisitorOffer[] => [
         whisper(resident, { kind: "character", characterId: resident.id }),
-        {
-          ...offer(
-            { kind: "talk", to: resident.id },
-            `say these very words to ${resident.name}, who answers`,
-            "visitor.say",
-            {},
-          ),
-          resident,
-        },
+        spoken(
+          {
+            ...offer(
+              { kind: "talk", to: resident.id },
+              `say these very words to ${resident.name}, who answers`,
+              "visitor.say",
+              {},
+            ),
+            resident,
+            hint: "Choose this resident for speech or a question addressed to them.",
+          },
+          `to ${resident.name}, who answers`,
+        ),
       ]),
+      ...alternatives,
     ];
-    return offers.map((listed) => ({ ...listed, whole: "text" }));
   }),
   // Whoever the words are said to stops where they stand.
   reads: ({ type, payload }) => ({
