@@ -48,7 +48,11 @@ it("shares the verified scene and settles each explicit attempt once", async () 
       settings: { paid: factory.mediaFactory.paid },
       store: (target) =>
         worldMediaStore((run) => withClient(owner.fixture.environment, run), target, allowance),
-      retain: (work) => retained.push(work),
+      retain: (start) => {
+        const job = start();
+        retained.push(job);
+        return job;
+      },
       service: {
         async fetch(url, init) {
           if (String(url).endsWith("/draw")) return new Response(null, { status: 503 });

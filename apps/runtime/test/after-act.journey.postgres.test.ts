@@ -45,13 +45,11 @@ it.each(["fixture", "lamp-hall"])(
               ? save
               : (/clockgrove\.(\w+)/u.exec(statement)?.[1] ?? statement),
           );
-          if (key !== "warm")
-            expect(statements.slice(0, answer)).toEqual([
-              "check_caller",
-              "prepare_world_act",
-              save,
-            ]);
-          return statements.slice(answer);
+          const act = ["check_caller", "prepare_world_act", save];
+          if (key !== "warm") expect(statements.slice(0, act.length)).toEqual(act);
+          // A pass may start while the answer travels, but the answer never waits for four firings.
+          if (key === "rise") expect(answer).toBeLessThan(statements.length);
+          return statements.slice(act.length);
         };
         await weather("warm", 100);
         const after = await weather("second", 200);

@@ -26,7 +26,11 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       settings: { paid },
       store: (scope) =>
         worldMediaStore((run) => withClient(owner.fixture.environment, run), scope, allowance),
-      retain: (work) => retained.push(work),
+      retain: (start) => {
+        const job = start();
+        retained.push(job);
+        return job;
+      },
       service: {
         async fetch(url, init) {
           const draw = String(url).endsWith("/draw");

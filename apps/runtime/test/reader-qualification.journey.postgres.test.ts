@@ -36,7 +36,11 @@ it("shares the board check by town, reader and recipe until a failed reading", a
           target,
           paid.allowanceMicrousd,
         ),
-      retain: (work) => retained.push(work),
+      retain: (start) => {
+        const job = start();
+        retained.push(job);
+        return job;
+      },
       service: {
         async fetch(url, init) {
           if (!String(url).endsWith("/paint")) return new Response(null, { status: 503 });

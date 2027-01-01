@@ -716,7 +716,11 @@ function worldFactory(env: RuntimeEnvironment): import("./world-media.js").World
   const common = {
     settings,
     store,
-    retain: waitUntil,
+    retain: <T>(start: () => Promise<T>) => {
+      const job = outsidePlaySession(start);
+      waitUntil(job);
+      return job;
+    },
     ...(env.ASSETS_BUCKET && { assets: env.ASSETS_BUCKET }),
   };
   if (settings.shippedOnly)
