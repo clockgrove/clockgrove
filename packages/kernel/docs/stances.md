@@ -41,18 +41,19 @@ subject it has no belief on is ordinary talk.
 
 ## What a message says
 
-With models on, Talk asks the actor route once to match the message against numbered subjects and
-claims. It gets only the message, example wordings and claim texts. Even pack IDs can give away the
-answer. Rules check the picks and quoted assertions, discard subjects the character cannot answer
-and use the last assertion per fact. Questions and denials can raise subjects alone. An empty match
-means ordinary talk. The turn fiber keeps the result for retries.
+With models on, Talk asks the decision model once about the masked message. It sees only
+example wordings and claim texts alongside the message. Each subject has a yes/no question
+(raised at probability 0.5 or above). Each fact offers its claims and “none”. A stated claim
+raises its subject too. Questions, denials and doubts alone state nothing. Rules check the
+whole answer against the menu, then keep subjects the character can answer in policy order.
+An empty match means ordinary talk. The turn fiber keeps the result for retries.
 
 Without a route, budget or valid answer, Talk uses authored wording as the simulator does.
 A message raises a subject when it holds one of the subject's wordings or its claims' wordings.
 Case and punctuation do not matter. It makes a claim when it uses that claim's wording, outside a
 question, unless a "not", "without" or the like comes before it in the same clause. "And", "but" and "because"
 end a clause, and "no doubt" or "nobody knows" denies nothing. The last claim about a fact
-counts. All a message says is heard; the reply speaks to the first four subjects named, or fewer when
+counts. All a message says is heard; the reply speaks to the first four raised subjects, or fewer when
 their lines pass 1,500 characters. Other wordings raise nothing, and the character talks as it always
 does. A right guess is as good as knowledge.
 

@@ -1,0 +1,87 @@
+// test-tier: 1
+// test-seconds: 46
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner and reserve wake evidence after model admission.
+// test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { startWorld } from "./guest-shared-world.js";
+import { distantDatabase } from "./world-owner/database-distance.js";
+import { type RoundTrip, wire } from "./world-owner/round-trips.js";
+
+it("counts the resident owner on first and later talks", async ({ onTestFinished }) => {
+  const work = await mkdtemp(join(tmpdir(), "talk-wire-"));
+  onTestFinished(() => rm(work, { recursive: true, force: true }));
+  const worker = bundleLocalWorker(work);
+  const trips: RoundTrip[] = [];
+  const executions: RoundTrip[] = [];
+  let roundTrips = 0;
+  let measuring = false;
+  const logs: string[] = [];
+  await database.withDisposableDatabase(async (source: LocalDatabaseFixture) => {
+    const fixture: LocalDatabaseFixture = {
+      ...source,
+      withLoopbackTransport(operation, options) {
+        return source.withLoopbackTransport(async (port) => {
+          const proxy = await distantDatabase(port, {
+            delayMs: 20,
+            distant: () => measuring,
+            sent: wire(trips, () => roundTrips++, executions),
+          });
+          try {
+            return await operation(proxy.port);
+          } finally {
+            await proxy.close();
+          }
+        }, options);
+      },
+    };
+    const { call, close } = await startWorld(work, worker, true, undefined, {
+      // Keep independent reaction workers off the wire measured for each request.
+      database: { fixture, mode: "provision", manualReactions: true, manualPlayHints: true },
+      onRuntimeLog: (line) => logs.push(line),
+      time: "play",
+      modelsOff: true,
+    });
+    try {
+      const { token } = (await call("play_join")).value;
+      for (const key of ["first", "later"]) {
+        trips.length = executions.length = logs.length = roundTrips = 0;
+        measuring = true;
+        const { error, value } = await call("play_act", {
+          token,
+          key,
+          action: { kind: "talk", personId: "beacon.master", text: "Hello." },
+        });
+        measuring = false;
+        expect(error, JSON.stringify(value)).toBe(false);
+        const summaries = () =>
+          logs.filter((line) => line.includes('"play_call"')).map((line) => JSON.parse(line));
+        await expect.poll(summaries).not.toHaveLength(0);
+        const position = (name: string) =>
+          executions.findIndex(({ statement }) => statement.includes(`clockgrove.${name}(`));
+        expect.soft(position("check_caller")).toBe(0);
+        expect.soft(position("reserve_turn_model_step")).toBeGreaterThan(0);
+        expect.soft(position("admit_usage")).toBeGreaterThan(position("reserve_turn_model_step"));
+        expect.soft(position("reserve_wake_triage")).toBeGreaterThan(position("admit_usage"));
+        expect
+          .soft(position("finish_wake_triage"))
+          .toBeGreaterThan(position("reserve_wake_triage"));
+        expect.soft(summaries()).toMatchObject([
+          {
+            tool: "play_act",
+            connections: new Set(trips.map((t) => t.connection)).size,
+            statements: executions.length,
+            roundTrips,
+          },
+        ]);
+      }
+    } finally {
+      await close();
+    }
+  });
+});
