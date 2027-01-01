@@ -100,8 +100,14 @@ function styled(
     );
     body.push("</svg>");
   };
+  // Without a strip the canvas cannot grow, so keep annotations over the artwork.
+  const overlay: string[] | undefined = !scene && look.captions === false ? [] : undefined;
   let bottomLabel = height;
   const annotation = (x: number, y: number, words: string, anchor = "middle") => {
+    if (overlay) {
+      overlay.push(label(x, Math.min(y, height - EDGE), words, anchor));
+      return;
+    }
     body.push(label(x, y, words, anchor));
     bottomLabel = Math.max(bottomLabel, y + EDGE);
   };
@@ -289,6 +295,7 @@ function styled(
   things(view.carried, look.slots.carried);
   body.push(...standing.flatMap(({ images }) => images));
   crop();
+  if (overlay) return svg(width, height, [...body, ...overlay]);
   const shown = (subject: string, reading: { fact: string; value: string }) =>
     pictureShows(drawn.get(subject) ?? "", reading);
   const readings = view.visibleFacts ?? [];
@@ -329,15 +336,16 @@ function styled(
     return svg(width, height + blockHeight(lines), body);
   }
   if (details.length > 0) {
-    // A 14px monospace cell is about 8.4px. Reserve 9px and two cells for non-ASCII.
-    const lines = wrap(details.join(" "), width - 2 * EDGE, 9);
-    const pitch = 18;
-    for (const [index, line] of lines.entries()) {
-      body.push(
-        `<text x="${EDGE}" y="${bottomLabel + pitch * (index + 1)}" font-family="monospace" font-size="14" fill="#000000">${xmlText(line)}</text>`,
-      );
+    // #3495: at least 11pt across a 390pt screen. Keep the original minimum on small cards.
+    const size = Math.max(14, Math.ceil((width * 11) / 390));
+    const lines = wrap(details.join(" "), width - 2 * EDGE, size);
+    // Leave a third of an em between lines and below the last baseline for descenders.
+    const gap = Math.ceil(size / 3);
+    for (const line of lines) {
+      bottomLabel += size + gap;
+      body.push(label(EDGE, bottomLabel, line, "start", size));
     }
-    return svg(width, bottomLabel + pitch * lines.length + EDGE, body);
+    return svg(width, bottomLabel + Math.max(EDGE, gap), body);
   }
   return svg(width, bottomLabel, body);
 }

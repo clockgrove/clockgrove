@@ -83,6 +83,7 @@ export const pictureRules = z.object({
   ).optional(),
   /** The colour of the light a backdrop throws on the people and things in it. */
   backdropLight: z.record(backdrop, z.string().regex(/^#[0-9a-f]{6}$/)).optional(),
+  captions: z.boolean().optional(),
   facts: z.array(name).default([]),
   families: z.record(name, name.regex(/^[^@]+$/)).optional(),
   spots: z.record(name, z.tuple([z.int(), z.int()])).optional(),

@@ -752,12 +752,13 @@ test("too many piece references or a reading too large for its form keeps the co
   expect([...prompts, ...report.prompts]).toEqual([]);
 });
 
-async function authored(place, facts, extra, width = 640) {
+async function authored(place, facts, extra, width = 640, captions) {
   const keys = [...Object.keys(ink.pieces), ...extra];
   const raw = {
     ...ink,
     kind: "card",
     size: [width, 110],
+    ...(captions !== undefined && { captions }),
     places: { [place]: { short: place, sign: "sign.hall" } },
     facts,
     families: { first: "props" },
@@ -863,7 +864,7 @@ test("footer geometry uses the card width below the name for one and forty state
       facts.map((f) => fact("first", f, "Wet" + f)),
     );
     const rows = [];
-    for (const width of [320, 960]) {
+    for (const width of [320, 640, 960, 1536, 2048]) {
       const { pictures } = await authored("Garden", facts, [], width);
       const { svg } = pictures.picture(current);
       const height = Number(svg.match(/<svg .*?height="(\d+)"/)[1]);
@@ -876,15 +877,69 @@ test("footer geometry uses the card width below the name for one and forty state
           .join(" "),
       ).toBe(facts.map((f) => "Plant: Wet" + f).join(" "));
       for (const [i, m] of labels.slice(1).entries()) {
-        expect(Number(m[2]) - Number(labels[i][2])).toBeGreaterThanOrEqual(18);
-        expect(Number(m[2]) + 4).toBeLessThan(height);
-        expect(Number(m[1]) + m[3].length * 9).toBeLessThanOrEqual(width - 16);
+        const size = Number(m[0].match(/font-size="(\d+)"/)[1]);
+        expect(m[0]).toContain('font-family="sans-serif"');
+        expect((size * 390) / width).toBeGreaterThanOrEqual(11);
+        expect(Number(m[2]) - Number(labels[i][2])).toBeGreaterThanOrEqual(size + 4);
+        expect(Number(m[2]) + Math.ceil(size / 4)).toBeLessThan(height);
+        expect(Number(m[1]) + m[3].length * size).toBeLessThanOrEqual(width - 16);
       }
       rows.push(labels.length - 1);
     }
-    if (count === 40) expect(rows[1]).toBeLessThan(rows[0] / 2);
-    else expect(rows).toEqual([1, 1]);
+    expect(rows).toEqual(count === 40 ? [27, 19, 19, 16, 16] : [1, 1, 1, 1, 1]);
   }
+});
+
+test("hidden captions leave the card at its authored height and the description complete", async () => {
+  const current = {
+    ...moment("Garden", "Plant", [fact("first", "soil", "Wet")]),
+    lightWords: "under a pale sky",
+  };
+  const before = { ...current, visibleFacts: [] };
+  const { pictures } = await authored("Garden", ["soil"], [], 640, false);
+  const { svg, alt } = pictures.picture(current, before);
+  expect(svg).toContain('width="640" height="110" viewBox="0 0 640 110"');
+  expect([...svg.matchAll(/<text [^>]*>(.*?)<\/text>/g)].map((m) => m[1])).toEqual(["Garden"]);
+  expect(alt).toContain("under a pale sky");
+  expect(alt).toContain("Plant: Wet");
+  expect(alt).toContain("Since your last look:");
+  const standard = await authored("Garden", ["soil"], []);
+  expect(alt).toBe(standard.pictures.picture(current, before).alt);
+
+  const fullBleed = createPictures({
+    ...pictures.look,
+    tile: [640, 110],
+    slots: { ...pictures.look.slots, things: [[-200, 54]] },
+  });
+  const entities = [...current.look.entities, { id: "second", name: "Pot", description: "Clay." }];
+  const crowded = fullBleed.picture({ ...current, look: { ...current.look, entities } });
+  expect(crowded.svg).toContain('viewBox="0 0 640 110"');
+  expect(
+    [...crowded.svg.matchAll(/<text [^>]*y="(\d+)" [^>]*>(.*?)<\/text>/g)].map(([, y, words]) => [
+      Number(y),
+      words,
+    ]),
+  ).toEqual([
+    [94, "Garden"],
+    [94, "+1"],
+  ]);
+});
+
+test("painter captions survive hiding the player strip", async () => {
+  const current = moment("House", "Door", [
+    fact("first", "lid", "Open"),
+    fact("here", "sky", "Rain"),
+  ]);
+  const { pictures, settings } = await authored("House", ["lid", "sky"], ["thing:first@lid=Open"]);
+  const scene = paintingScene(current, settings);
+  const hidden = { ...pictures.look, captions: false };
+  const layout = sceneLayout(scene, hidden);
+  expect(layout).toContain("House: Rain Door: Open");
+  expect(layout).toBe(sceneLayout(scene, pictures.look));
+  const request = await paintRequest(scene, hidden);
+  expect(request.prompt).toContain('with captions ["Open"]');
+  expect(request.prompt).toContain('with captions ["Rain"]');
+  expect(request).toEqual(await paintRequest(scene, pictures.look));
 });
 
 test("combined readback requires every depicted and fallback caption", async () => {
