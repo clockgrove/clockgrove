@@ -58,10 +58,11 @@ it("confirms typed endings against the original words and room without asking ag
   expect(await play({ words: "Fly", confirm })).toMatchObject(mismatch);
   expect(await play({ words: "Onward" })).toMatchObject({ status: "committed" });
   expect(await play({ words: "I'm done here", confirm })).toMatchObject(mismatch);
-  for (const [choice, words, reason] of [
-    [give, "I concede", "Give up the game of Vigil?"],
-    [agree, "Let's stop", "Agree to stop the game of Vigil?"],
-    [{ kind: "leave" }, "Take it home", leave],
+  const other = (await call("play_join")).value.token;
+  for (const [choice, words, reason, carry] of [
+    [give, "I concede", "Give up the game of Vigil?", "pickup"],
+    [agree, "Let's stop", "Agree to stop the game of Vigil?", "drop"],
+    [{ kind: "leave" }, "Take it home", leave, "pickup"],
   ] as const) {
     if (choice.kind !== "leave") {
       expect(await play({ action: start })).toMatchObject({ status: "committed" });
@@ -70,7 +71,16 @@ it("confirms typed endings against the original words and room without asking ag
       expect(none.reason).toContain("You could");
       expect(none.reason).not.toMatch(/leave this whole world|give up the game|agree to stop/iu);
     }
-    expect(await play({ words, confirm: await warn(words, reason) })).toMatchObject({
+    const confirmation = await warn(words, reason);
+    const action = {
+      kind: "carry",
+      act: carry,
+      thingId: "beacon.axe-01",
+    };
+    expect((await call("play_act", { token: other, action })).value.outcome).toMatchObject({
+      status: "committed",
+    });
+    expect(await play({ words, confirm: confirmation })).toMatchObject({
       status: "committed",
       ruling: { act: choice },
     });

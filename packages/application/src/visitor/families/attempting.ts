@@ -1123,7 +1123,9 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           referee: { ...evidence, chosen: chosen.act },
         };
       if (chosen.ending) {
-        const confirm = confirming(act, { referee, chosen: chosen.act }, confirmed);
+        const confirm = confirming(act, { referee, chosen: chosen.act }, confirmed, {
+          anyScene: true,
+        });
         if (!confirm.matches()) return mismatch();
         if (!confirmed)
           return {
