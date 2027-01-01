@@ -573,7 +573,8 @@ With no safe name, the ordinary no-match refusal applies. The question takes no 
 and changes no scene. The model picks from the current menu as usual. When its pick
 matches an exact label from the last question, speech and operands use the original
 sentence. A possible writing stays out of history. The worker holds it only for the
-next attempt in this visit. If that copy is lost the player must repeat the words. The pick becomes
+next attempt in this visit. All asks for that attempt share the same held words,
+and a question from a later ask counts as the question for the next attempt. If that copy is lost the player must repeat the words. The pick becomes
 the player's own named command, with the ID `<attempt>:act`, authorized, screened and
 refused as if they had named it. The answer is that command's, with the act in
 `value.ruling`. Words said to a resident take their Talk turn. The attempt records the

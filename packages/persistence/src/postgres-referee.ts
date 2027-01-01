@@ -113,6 +113,7 @@ export async function clarificationWords(
   visitor: RefereeVisitor,
   label: string,
   pending?: { commandId: string; words: string },
+  earlierAsks: readonly string[] = [],
 ) {
   return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { rows } = await client.query(
@@ -125,6 +126,7 @@ export async function clarificationWords(
           AND r.attribution->>'worldMembershipId'=$6 AND r.attribution->>'personaId'=$7
           AND r.attribution->>'principalId'=clockgrove.runtime_principal_id()
           AND d.inputs ? 'referee'
+          AND d.command_id <> ALL($9::text[])
         ORDER BY r.committed_at DESC, r.command_id DESC LIMIT 1
       )
       SELECT l.command_id, a.words FROM latest l
@@ -144,6 +146,7 @@ export async function clarificationWords(
         visitor.worldMembershipId,
         visitor.personaId,
         label,
+        earlierAsks,
       ],
     );
     const row = rows[0] as { command_id: string; words: string | null } | undefined;

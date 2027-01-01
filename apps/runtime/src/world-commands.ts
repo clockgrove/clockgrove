@@ -270,6 +270,8 @@ export interface WorldCommandInput {
    * They are no part of the command: the owner keeps a writing's as it commits, and reads an attempt's.
    */
   readonly held?: HeldWords;
+  /** Earlier referee commands in this same worker-driven attempt. */
+  readonly earlierAsks?: readonly CommandId[];
   readonly pendingClarification?: { commandId: string; words: string };
   readonly clockCommand?: ClockCommand;
   /**
@@ -2713,6 +2715,7 @@ export class PostgreSqlCommandOwner {
                   },
                   input.held.words,
                   input.pendingClarification,
+                  input.earlierAsks,
                 ),
               }),
             ...(input.held && { held: input.held.words }),

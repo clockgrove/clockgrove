@@ -44,13 +44,19 @@ it("keeps the player's question and addressee after a single nomination and resi
   expect(await play(next)).toMatchObject({ status: "committed", ruling: { act: { kind: "say" } } });
 });
 
-it("withholds ambiguous writing and takes its words from the original sentence", async ({
+it("withholds ambiguous writing and takes its words from the original sentence across retries", async ({
   onTestFinished,
 }) => {
   const words = "I write Marigold on the print.";
   const name = "write on Print";
   const write = act("write", { target: "*" }, blanks({ a0_first: "3", a0_last: "3" }));
+  let move: (exit: string) => Promise<void>;
+  const race = (exit: string) => ({ kind: "none", during: `https://friend.test/${exit}` });
   const world = await (await guestWorlds(onTestFinished))("writing", true, undefined, {
+    outbound: async (request) => {
+      await move(new URL(request.url).pathname.slice(1));
+      return new Response("done");
+    },
     policy: {
       bringing: {
         level: "words",
@@ -58,8 +64,8 @@ it("withholds ambiguous writing and takes its words from the original sentence",
       },
     },
     refereeScript: {
-      [words]: [{ kind: "which" }, write, act("say"), { kind: "none" }, write],
-      [name]: write,
+      [words]: [race("north"), { kind: "which" }, write, act("say"), { kind: "none" }, write],
+      [name]: [race("south"), write],
     },
   });
   const { call } = world;
@@ -76,6 +82,15 @@ it("withholds ambiguous writing and takes its words from the original sentence",
     guest!.principal_id,
   );
   const target = (await call("bring", { token, item: PHOTO })).value.outcome.thingId;
+  const friend = (await call("play_join")).value.token;
+  const moves: string[] = [];
+  move = async (exit) => {
+    const action = { kind: "go", exit };
+    expect((await call("play_act", { token: friend, action })).value.outcome).toMatchObject({
+      status: "committed",
+    });
+    moves.push(exit);
+  };
   expect((await call("play_act", { token, words })).value.outcome).toEqual({
     status: "refused",
     code: "no-effect",
@@ -89,6 +104,7 @@ it("withholds ambiguous writing and takes its words from the original sentence",
     status: "committed",
     ruling: { act: { kind: "write", target } },
   });
+  expect(moves).toEqual(["north", "south"]);
   expect((await call("play", { token, target })).value.media.words).toBe(
     "Written on it: “Marigold”\nA pier in the rain.",
   );
