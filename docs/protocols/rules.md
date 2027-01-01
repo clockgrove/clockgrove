@@ -9,8 +9,17 @@ before its command is submitted, and its command commits as a fresh, attributed 
 
 After a world command commits, the space's owner schedules a rule pass beside the perception pass
 (`scheduleRulePass`, `apps/runtime/src/cloudflare-adapters.ts`; `recordCommittedRuleFirings`,
-`apps/runtime/src/rule-firings.ts`). The command never waits for it. Passes run one at a time per
-owner, as the world's system principal `system:world:<world>`.
+`apps/runtime/src/rule-firings.ts`). Background passes, including those for overdue steps, wait
+for the initiating act's answer. A preview step or an act that must live through played time
+releases its rules before waiting for them to settle. Passes run one at a time per owner, as the world's system principal `system:world:<world>`.
+
+For a live place, the owner keeps the state before the act and the complete committed events
+separate from the player’s receipt. Before evaluation it applies the journal reader’s payload
+rules and removes private visitor evidence from the starting state. The batch returns the rule sources, cursor and pending-work
+status at its cut. With contiguous coverage the pass evaluates locally, then one statement checks
+the line and cursor and records the result. Each emitting firing gets a place save and a separate
+settlement. A missing cut, failed pass or change of rule sources uses journal recovery. With no
+rules or pending firings the batch itself advances coverage.
 
 A pass:
 

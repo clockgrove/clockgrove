@@ -19,7 +19,7 @@ import {
   watchesThing,
 } from "@clockgrove/application";
 import { type CommandId, decodeOpaqueId, decodeRuleFiringId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import { physicalWorldState, type WorldState, withoutSealed } from "@clockgrove/domain";
 import {
   type RuleCooldownEntry,
   type RuleHeldGroup,
@@ -30,6 +30,7 @@ import {
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   type PostgreSqlClient,
+  type PostgreSqlPlaceJournal,
   PostgreSqlRuleFiringStore,
   PostgreSqlRuleReplayReader,
   PostgreSqlSnapshotStore,
@@ -46,8 +47,40 @@ const RULE_PASS_PAGE = 2_000n;
 /** Pending firings a pass resumes before it evaluates the next transition. */
 const RULE_PASS_PENDING = 64;
 const KERNEL_EVENT_TYPES: ReadonlySet<string> = new Set(WORLD_KERNEL_EVENT_TYPES);
+
+// A live head (or replay snapshot) includes facts recorded only by private sense and holding events.
+function ruleState(state: WorldState): WorldState {
+  const {
+    privateHoldings: _hands,
+    quoteRevisions: _quotes,
+    visitors,
+    games,
+    ...world
+  } = physicalWorldState(state);
+  const publicGames = games && withoutSealed(games);
+  return {
+    ...world,
+    ...(visitors && {
+      visitors: visitors.map(
+        ({ touchFinds: _touch, felt: _felt, coverId: _cover, activity: _activity, ...body }) => ({
+          ...body,
+          discoveries: [],
+        }),
+      ),
+    }),
+    ...(publicGames && {
+      games: {
+        ...publicGames,
+        open: publicGames.open.map(({ assignments: _starts, ...game }) => game),
+      },
+    }),
+  };
+}
+
 /** The durable partition cut delivered by a commit or read during paused-clock recovery. */
 export interface RulePassTarget {
+  readonly transition?: ReturnType<typeof PostgreSqlPlaceJournal.transition>;
+  readonly result?: unknown;
   readonly scope: WorldPartitionScope;
   readonly partitionSequence: bigint;
 }
@@ -60,6 +93,7 @@ export interface RulePassState {
   readonly packHash: string;
   readonly coveredSequence: bigint;
   readonly state: WorldState;
+  readonly carry?: Readonly<Record<string, unknown>>;
   /** The policy its characters perceive by, in a world where one's rule waits on a perception. */
   readonly perception?: WorldPerceptionPolicy;
 }
@@ -141,7 +175,38 @@ export async function recordCommittedRuleFirings(
       owner.reached.state = { ...state, scope, line, coveredSequence: through };
   };
 
-  let space: RuntimeScope | undefined;
+  // A batch can have committed several acts before this pass runs. Use the preceding
+  // pass's carry only for the exact next transition on that same line.
+  const delivered = target.transition;
+  const first = delivered?.events[0];
+  const prior = first && first.partitionSequence - 1n;
+  const saved = delivered?.facts.cursor;
+  const previous = owner.reached?.state;
+  const fresh = saved ? BigInt(saved.covered) : 0n;
+  const local =
+    previous &&
+    previous.line === delivered?.line &&
+    previous.scope.partitionId === partitionId &&
+    previous.scope.timelineId === timelineId &&
+    previous.scope.worldId === worldId &&
+    previous.scope.tenantId === tenantId &&
+    previous.coveredSequence === prior &&
+    fresh < prior
+      ? previous.carry
+      : undefined;
+  const basis = fresh === prior ? (saved?.carry ?? {}) : local;
+  const live =
+    delivered?.pack &&
+    basis &&
+    !basis.held &&
+    delivered.events.at(-1)?.partitionSequence === to &&
+    !delivered.facts.changes &&
+    !delivered.facts.pending
+      ? delivered
+      : undefined;
+  let space: RuntimeScope | undefined = live
+    ? { tenantId, worldId, timelineId, spaceId: decodeOpaqueId(live.spaceId, "SpaceId") }
+    : undefined;
   /** Runs a firing's command and settles it; what the pass answers when it can't go on from there. */
   const run = async (firing: RuleFiringCommand) => {
     if (space === undefined) {
@@ -180,9 +245,8 @@ export async function recordCommittedRuleFirings(
   };
   // A pending firing's command may have been decided before its pass stopped: its receipt, found by
   // the request ID the firing ID derives, settles it without a second submission.
-  const pendingPage = hostEnabled
-    ? await store.pending(authorization, scope, RULE_PASS_PENDING)
-    : [];
+  const pendingPage =
+    hostEnabled && !live ? await store.pending(authorization, scope, RULE_PASS_PENDING) : [];
   for (const pending of pendingPage) {
     const receipt = await store.receipt(authorization, tenantId, pending.commandId);
     if (receipt !== undefined) {
@@ -205,11 +269,15 @@ export async function recordCommittedRuleFirings(
   if (pendingPage.length === RULE_PASS_PENDING) return { continue: true };
 
   // Before anything the pass goes by is read: what it then records holds only while the world is on this line.
-  const { line, cursor: stored } = await store.start(authorization, scope);
-  const { branch, authored: hasAuthoredRules } = await new PostgreSqlBranchTimelines(client, {
-    artifacts,
-    decodeResource,
-  }).ruleSources(authorization, scope);
+  const { line, cursor: stored } = live
+    ? { line: live.line, cursor: { coveredSequence: prior!, carry: basis! } }
+    : await store.start(authorization, scope);
+  const { branch, authored: hasAuthoredRules } = live
+    ? { branch: undefined, authored: !!live.facts.authored }
+    : await new PostgreSqlBranchTimelines(client, {
+        artifacts,
+        decodeResource,
+      }).ruleSources(authorization, scope);
   const cursor = stored ?? branch?.cursor ?? { coveredSequence: 0n, carry: {} };
   const { carry, coveredSequence: covered } = cursor;
   const kept =
@@ -236,7 +304,12 @@ export async function recordCommittedRuleFirings(
         if (error instanceof JournalRouteNotFoundError) return undefined;
         throw error;
       });
-  const installed = await installedOf("rules");
+  const installed = live
+    ? {
+        contentHash: live.before.packContentHash!,
+        resources: live.pack!.resources.filter((r) => r.kind === "rules"),
+      }
+    : await installedOf("rules");
   const packRules = (installed?.resources ?? []).map((resource) =>
     decodeResource(resource.content, resource.path),
   ) as DeclaredRule[];
@@ -253,8 +326,13 @@ export async function recordCommittedRuleFirings(
     answers ? "perceptions" : "rules",
   );
   const partition = { tenantId, timelineId, partitionId };
-  const command: PhysicalReplayEvent[] = [];
-  for (let from = covered + 1n; emptyChunk === undefined && from <= to; from += RULE_PASS_PAGE) {
+  const command: PhysicalReplayEvent[] =
+    live?.events.filter((event) => events.carriesPayload(event)) ?? [];
+  for (
+    let from = covered + 1n;
+    !live && emptyChunk === undefined && from <= to;
+    from += RULE_PASS_PAGE
+  ) {
     const end = from + RULE_PASS_PAGE - 1n < to ? from + RULE_PASS_PAGE - 1n : to;
     const page = await events.readPartition(partition, { from, to: end });
     const first = command[0] ?? page[0];
@@ -265,13 +343,7 @@ export async function recordCommittedRuleFirings(
   }
   const head = command[0];
   const commandId = emptyChunk?.nextCommandId ?? head?.commandId;
-  const through = command.at(-1)?.partitionSequence ?? (emptyChunk ? covered : to);
-  if (commandId === undefined) {
-    if (through === covered) return { continue: false };
-    const moved = await store.record(authorization, scope, line, cursor, through, carry, []);
-    return { continue: moved === "recorded" && through < to };
-  }
-
+  const through = live ? to : (command.at(-1)?.partitionSequence ?? (emptyChunk ? covered : to));
   const changes = ruleChanges(command);
   const { kernelEvents, visitorChanges, handled, visiting, afterCommand } = changes;
   // Rules read the acts of visitors only as what a character perceived of them, or by what became of a thing.
@@ -282,9 +354,18 @@ export async function recordCommittedRuleFirings(
     ),
   ) => {
     const moved = await store.record(authorization, scope, line, cursor, through, carry, []);
-    if (moved === "recorded" && kept) reach({ ...kept, state: afterCommand(kept.state) });
+    if (moved === "recorded") {
+      const start =
+        kept ??
+        (live && {
+          packHash: live.before.packContentHash!,
+          state: ruleState(live.before.document.state),
+        });
+      if (start) reach({ ...start, carry, state: afterCommand(start.state) });
+    }
     return { continue: moved === "recorded" && through < to };
   };
+  if (commandId === undefined) return through === covered ? { continue: false } : passOver();
   const evaluable = answers || (handled && packRules.some(watchesThing));
   if (visiting && visitorChanges.length > 0 && (held !== undefined || !evaluable))
     return passOver();
@@ -309,9 +390,18 @@ export async function recordCommittedRuleFirings(
           branch.parentCut.heads,
         )
       : [];
-  const authored = hasAuthoredRules
-    ? await store.authoredRulesBefore(authorization, scope, journalPosition, ruleCutoff)
-    : [];
+  const authored = live
+    ? (live.facts.authored ?? []).map(
+        (event) =>
+          (
+            plainValue(decodeCanonicalNode(event as never)) as {
+              payload: import("@clockgrove/domain").AuthoredRuleChange;
+            }
+          ).payload,
+      )
+    : hasAuthoredRules
+      ? await store.authoredRulesBefore(authorization, scope, journalPosition, ruleCutoff)
+      : [];
   const effective = new Map(
     [...inherited, ...authored].map((change) => [change.ruleId, change.rule]),
   );
@@ -323,7 +413,9 @@ export async function recordCommittedRuleFirings(
   const packHash = installed?.contentHash ?? branch?.packHash;
   const policies =
     rules.some(answersPerception) && reached(covered, packHash)?.perception === undefined
-      ? await installedOf("policies")
+      ? live
+        ? live.pack
+        : await installedOf("policies")
       : undefined;
   const perception = rules.some(answersPerception)
     ? (reached(covered, packHash)?.perception ?? (policies && installedPerceptionPolicy(policies)))
@@ -336,21 +428,24 @@ export async function recordCommittedRuleFirings(
     return passOver();
 
   // The state at the cursor: where the owner's last pass left it, or else replayed.
-  const atCursor =
-    reached(covered, packHash) ??
-    (branch
-      ? await branch.replay(covered, packHash)
-      : await replayToSequence(authorization, scope, covered, packHash, {
-          events,
-          snapshots: new PostgreSqlSnapshotStore(client),
-          artifacts,
-          birth: new PostgreSqlWorldProvisioningStore(client),
-          decodeResource,
-        }));
-
-  const transition = ruleTransition(changes, atCursor.state, rules, perception, held?.group);
-  if (!transition)
-    return passOver({ packHash, state: atCursor.state, ...(perception && { perception }) });
+  const state =
+    reached(covered, packHash)?.state ??
+    ruleState(
+      live
+        ? live.before.document.state
+        : (branch
+            ? await branch.replay(covered, packHash)
+            : await replayToSequence(authorization, scope, covered, packHash, {
+                events,
+                snapshots: new PostgreSqlSnapshotStore(client),
+                artifacts,
+                birth: new PostgreSqlWorldProvisioningStore(client),
+                decodeResource,
+              })
+          ).state,
+    );
+  const transition = ruleTransition(changes, state, rules, perception, held?.group);
+  if (!transition) return passOver({ packHash, state, ...(perception && { perception }) });
 
   const { from, toTime, acted, evaluated, after } = transition;
   const cause = head?.ruleFiringId;
@@ -359,8 +454,9 @@ export async function recordCommittedRuleFirings(
       ? undefined
       : (plainValue(decodeCanonicalNode(carry.depth as never)) as CarriedRuleDepth);
   const atCarriedTime = carried?.at === from;
-  const receipt: Awaited<ReturnType<typeof store.receipt>> =
-    held === undefined
+  const receipt: Awaited<ReturnType<typeof store.receipt>> = live
+    ? { type: live.commandType, result: target.result, status: "committed" }
+    : held === undefined
       ? await store.receipt(
           authorization,
           tenantId,
@@ -369,18 +465,22 @@ export async function recordCommittedRuleFirings(
         )
       : nextReceipt;
   const firingDepth =
-    cause === undefined ? undefined : await store.depth(authorization, tenantId, cause);
+    cause === undefined
+      ? undefined
+      : (live?.facts.depths?.[cause] ?? (await store.depth(authorization, tenantId, cause)));
   const depth = held?.depth ?? firingDepth ?? 0;
   const receiptValue = receipt?.result as { readonly complete?: boolean } | undefined;
   const holdEnd = receiptValue?.complete === false;
   const localControls = hostEnabled
-    ? await store.controlsAt(
-        authorization,
-        scope,
-        rules.map((rule) => rule.id),
-        journalPosition,
-        cutoffPartitionSequence ?? covered,
-      )
+    ? live
+      ? (live.facts.controls ?? []).map((c) => ({ ruleId: c.ruleId ?? null, enabled: c.enabled }))
+      : await store.controlsAt(
+          authorization,
+          scope,
+          rules.map((rule) => rule.id),
+          journalPosition,
+          cutoffPartitionSequence ?? covered,
+        )
     : [];
   const changed = new Set(localControls.map((setting) => setting.ruleId));
   const controls = [
@@ -413,39 +513,40 @@ export async function recordCommittedRuleFirings(
             decodeCanonicalNode(carry.cooldowns as never),
           ) as readonly RuleCooldownEntry[]),
   });
+  const nextCarry = {
+    cooldowns: encodeCanonicalNode(cooldowns),
+    // A visitor's act runs no work of the world's, so what a rule made due keeps its depth.
+    ...(deepest === 0
+      ? acted && carry.depth !== undefined
+        ? { depth: carry.depth }
+        : {}
+      : {
+          depth: encodeCanonicalNode({ at: toTime, depth: deepest }),
+        }),
+    ...(heldGroup === undefined
+      ? {}
+      : {
+          held: encodeCanonicalNode({
+            group: heldGroup,
+            nextCommandId: nextContinuationCommandId(commandId),
+            depth,
+            ...(cutoffPartitionSequence === undefined ? {} : { cutoffPartitionSequence }),
+            ruleCutoffPartitionSequence: ruleCutoff,
+            ...(journalPosition === undefined ? {} : { journalPosition }),
+          }),
+        }),
+  };
   const recorded = await store.record(
     authorization,
     scope,
     line,
     cursor,
     through,
-    {
-      cooldowns: encodeCanonicalNode(cooldowns),
-      // A visitor's act runs no work of the world's, so what a rule made due keeps its depth.
-      ...(deepest === 0
-        ? acted && carry.depth !== undefined
-          ? { depth: carry.depth }
-          : {}
-        : {
-            depth: encodeCanonicalNode({ at: toTime, depth: deepest }),
-          }),
-      ...(heldGroup === undefined
-        ? {}
-        : {
-            held: encodeCanonicalNode({
-              group: heldGroup,
-              nextCommandId: nextContinuationCommandId(commandId),
-              depth,
-              ...(cutoffPartitionSequence === undefined ? {} : { cutoffPartitionSequence }),
-              ruleCutoffPartitionSequence: ruleCutoff,
-              ...(journalPosition === undefined ? {} : { journalPosition }),
-            }),
-          }),
-    },
+    nextCarry,
     firings,
   );
   if (recorded === "moved") return { continue: false };
-  reach({ packHash, state: after, ...(perception && { perception }) });
+  reach({ carry: nextCarry, packHash, state: after, ...(perception && { perception }) });
   for (const firing of emitting) {
     const over = await run(firing);
     if (over) return over;
