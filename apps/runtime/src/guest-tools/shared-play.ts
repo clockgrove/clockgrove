@@ -1042,7 +1042,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           : {
               writers: writingSources.get(message(result.look) ?? {}),
               commandId: receiptId(outcome ?? {}),
-              ...(outcome?.text &&
+              ...(typeof outcome?.text === "string" &&
                 receiptValue(outcome).actText === outcome.text && { actSentence: true }),
               result: broughtWords(result, (item) => String(withheldWords(item))),
               ...(refresh?.needed(message(result.outcome) ?? {}) && { refresh: refresh.bytes }),
