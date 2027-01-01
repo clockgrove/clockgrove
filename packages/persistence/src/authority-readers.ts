@@ -1,6 +1,7 @@
 import type {
   IdentityLinkPort,
   PrincipalMappingPort,
+  RuntimeAuthorizationContext,
   RuntimeAuthorizationMetadata,
   RuntimeAuthorizationScope,
   VerifiedExternalIdentity,
@@ -15,7 +16,7 @@ import {
 } from "@clockgrove/contracts";
 import { type WordHistory, wordHistorySql } from "./postgres-referee.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
-import { withClientTransaction } from "./postgres-transaction.js";
+import { authorizedRead, withClientTransaction } from "./postgres-transaction.js";
 import { passedMediaSql } from "./postgres-visitors.js";
 import { decodeWorldAct } from "./postgres-world-act.js";
 import { decodeUploads } from "./postgres-world-owner.js";
@@ -279,6 +280,7 @@ export function entryPlaySql(first: number) {
 }
 
 export interface CallerTarget {
+  readonly mediaSend?: boolean;
   readonly previous?: RuntimeAuthorizationScope;
   readonly entry?: "cold" | "warm";
   /** The signed destination subject is retrySubject(principal). Guests carry their own scope. */
@@ -296,16 +298,61 @@ export interface CallerTarget {
   readonly activity: "play" | "private" | "list" | null;
 }
 
+function mediaPolicies(tenant: string, world: string) {
+  return `(SELECT jsonb_agg(convert_from(r.content,'UTF8')::jsonb ORDER BY r.path)
+    FROM clockgrove_birth.pack_installations i
+    JOIN clockgrove_birth.pack_artifact_resources r USING(tenant_id,pack_id,pack_version)
+    WHERE i.tenant_id=${tenant} AND i.world_id=${world} AND r.resource_kind='policies')`;
+}
+
+/** Read again after checking, in an implicit transaction that ends before storage. */
+export async function currentMediaPolicies(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  worldId: string,
+) {
+  const { rows } = await authorizedRead(
+    client,
+    authorization,
+    `SELECT ${mediaPolicies("caller.tenant", "$1")} AS policies`,
+    [worldId],
+  );
+  return (rows[0] as { policies: unknown[] | null }).policies ?? [];
+}
+
+// check_caller installs transaction-local tenant and principal settings. Correlate
+// each protected read with its materialized result so RLS runs after the check.
+const mediaCaller = `WITH checked AS MATERIALIZED (
+  SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts, $3 AS tenant
+)
+SELECT facts, CASE WHEN facts->>'principal_id' IS NOT NULL THEN jsonb_build_object(
+  'policies', ${mediaPolicies("checked.tenant", "$4")},
+  'notice', (SELECT notice FROM clockgrove.media_consents WHERE tenant_id=$3 AND world_id=$4
+    AND principal_id=facts->>'principal_id'),
+  'expires', clockgrove.media_expires_with_world($3,$4),
+  'town', clockgrove.media_search_town($3,$4)
+) END AS media FROM checked`;
+
 /** One implicit transaction on the runtime connection. Refusals are data so the statement commits. */
 export async function checkCaller(
   client: PostgreSqlClient,
   issuer: string,
   subject: string,
   target?: CallerTarget,
+  question?: import("./postgres-world-owner.js").VisitorQuestion,
 ) {
   if (!issuer || !subject || issuer.trim() !== issuer || subject.trim() !== subject)
     return undefined;
   const scope = target?.scope;
+  const admission =
+    scope &&
+    !target?.play &&
+    !target?.entry &&
+    !target?.mediaSend &&
+    !scope.timelineId.startsWith("branch:")
+      ? question
+      : undefined;
+  const check = "SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts";
   const row = await one(
     client,
     target?.entry
@@ -314,7 +361,9 @@ export async function checkCaller(
         ? target.play.app
           ? appPlay
           : mcpPlay
-        : "SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts",
+        : target?.mediaSend
+          ? mediaCaller
+          : (admission?.statement(check) ?? check),
     [
       issuer,
       subject,
@@ -339,9 +388,10 @@ export async function checkCaller(
               target.play.commandId,
               !!target.play.act,
             ]
-          : []),
+          : (admission?.parameters() ?? [])),
     ],
   );
+  admission?.prepare(row);
   return decodeEntryPlay(client, row, target);
 }
 
@@ -356,6 +406,14 @@ export async function decodeEntryPlay(
   if (!facts?.external_identity_id) return undefined;
   const principalId = decodeOpaqueId(facts.principal_id, "PrincipalId");
   return {
+    ...(row?.media != null && {
+      media: row.media as {
+        policies: unknown[] | null;
+        notice: string | null;
+        expires: boolean;
+        town: string | null;
+      },
+    }),
     ...(target?.play &&
       scope &&
       row && {

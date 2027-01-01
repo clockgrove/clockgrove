@@ -29,7 +29,7 @@ import {
   type PostgreSqlClient,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { holdConversationInPlay } from "./postgres-undo.js";
+import { holdConversationInPlay, holdLine } from "./postgres-undo.js";
 
 type Row = Record<string, unknown>;
 /** Journal events one activation check reads. */
@@ -130,7 +130,7 @@ export class PostgreSqlActivations {
           throw new ConversationRefusedError("conversation_not_active");
         if ((session.rows[0] as Row | undefined)?.state !== "active")
           throw new Error("activation conversation not found");
-      }
+      } else await holdLine(this.client, a.scope);
       // The partition fence can already have assigned this transaction an ID. A later snapshot's
       // xmax can exceed it, violating cursor_not_ahead even on INSERT ... ON CONFLICT.
       // Start at configuration's own transaction, skipping all earlier appends.
@@ -344,7 +344,7 @@ export class PostgreSqlActivations {
   }
 
   inspect(a: ActivationAddress): Promise<ActivationInspection> {
-    return this.transaction(a, () => this.inspectHere(a));
+    return this.policyWrite(a, () => this.inspectHere(a));
   }
 
   /** The actor's configurations alone, the policy row's one column (empty with no policy). */
@@ -614,7 +614,7 @@ export class PostgreSqlActivations {
 
   /** Reserves a sampled policy shadow call without deferring the deterministic activation. */
   reservePolicyShadowModel(a: ActivationAddress, fiber: TurnFiber): Promise<boolean> {
-    return this.transaction(a, async () => {
+    return this.policyWrite(a, async () => {
       await this.rollPeriod(a);
       const result = await this.client.query(
         `UPDATE clockgrove.actor_activation_policies p
@@ -646,7 +646,7 @@ export class PostgreSqlActivations {
   }
 
   beforeModel(a: ActivationAddress, fiber: TurnFiber): Promise<string | undefined> {
-    return this.transaction(a, async () => {
+    return this.policyWrite(a, async () => {
       // A turn with no activation policy (plain talk) has no period to roll.
       await this.rollPeriod(a);
       const result = await this.client.query(
@@ -665,7 +665,7 @@ export class PostgreSqlActivations {
   }
 
   settle(a: ActivationAddress, id: string, outcome: string): Promise<void> {
-    return this.transaction(a, async () => {
+    return this.policyWrite(a, async () => {
       await this.policy(a);
       const settled = await this.client.query(
         `UPDATE clockgrove.actor_activations SET status='completed',outcome=$6
@@ -802,7 +802,7 @@ export class PostgreSqlActivations {
 
   /** Moves the perception cursor to `sequence`, never back. */
   acknowledgePerception(a: ActivationAddress, sequence: string): Promise<void> {
-    return this.transaction(a, async () => {
+    return this.policyWrite(a, async () => {
       await this.policy(a);
       await this.client.query(
         `UPDATE clockgrove.actor_activation_policies SET perception_cursor=$5::bigint
@@ -814,7 +814,7 @@ export class PostgreSqlActivations {
 
   /** Moves the cursor to `eventId`, never back. */
   acknowledgeEvent(a: ActivationAddress, eventId: string): Promise<void> {
-    return this.transaction(a, async () => {
+    return this.policyWrite(a, async () => {
       await this.policy(a);
       await this.client.query(
         `UPDATE clockgrove.actor_activation_policies AS p
@@ -932,6 +932,15 @@ export class PostgreSqlActivations {
       nextWakeAt: times.length ? Math.min(...times) : null,
     };
   }
+  // Writes without a session or partition fence must take the line before any row.
+  // Otherwise restoration can wait for the policy while its undo trigger waits for the line.
+  private policyWrite<T>(a: ActivationAddress, operation: () => Promise<T>): Promise<T> {
+    return this.transaction(a, async () => {
+      await holdLine(this.client, a.scope);
+      return operation();
+    });
+  }
+
   private transaction<T>(a: ActivationAddress, operation: () => Promise<T>): Promise<T> {
     return withClientTransaction(this.client, { authorization: a.participant }, operation);
   }

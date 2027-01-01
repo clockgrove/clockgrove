@@ -2788,7 +2788,7 @@ export class SpaceDO extends OwnerAdapter {
       }
     | undefined;
   /**
-   * The place's client acts, and the alarm or catch-up stepping beside them, that have set their
+   * The place's client and rule acts, and the alarm or catch-up stepping beside them, that have set their
    * recovery alarm and not yet reconciled it: the last to settle maps the plan.
    */
   private placeActsInFlight = 0;
@@ -3127,12 +3127,7 @@ export class SpaceDO extends OwnerAdapter {
   ): void {
     const owner = {
       submit: (scope: RuntimeScope, firing: RuleFiringCommand) =>
-        this.submitRuleCommand(
-          scope,
-          firing,
-          beforeRecoveryWork,
-          target.transition?.facts.principal,
-        ),
+        this.submitRuleCommand(scope, firing, beforeRecoveryWork),
       beforeSettle: async () => {
         await this.ruleSettle();
         beforeRecoveryWork?.();
@@ -3162,35 +3157,41 @@ export class SpaceDO extends OwnerAdapter {
     scope: RuntimeScope,
     firing: RuleFiringCommand,
     beforeRecoveryWork?: () => void,
-    principal?: string,
   ) {
     beforeRecoveryWork?.();
+    const live = !scope.timelineId.startsWith("branch:");
     return this.admit(
       { kind: "command", scope, commandId: ruleCommandId(firing.firingId) },
       scope,
-      async (activation) => {
-        beforeRecoveryWork?.();
-        const generation = await this.claimAlarmGeneration(scope);
-        await this.retainAlarm(scope, generation);
-        const [result, plan] = await this.withOwner(async (owner) => {
-          const journal = principal ? this.place?.journal : undefined;
-          const result = await owner.submitRule(
-            scope,
-            firing,
-            generation,
-            journal && { journal, meter: (client) => activation.counted(client) },
-            principal,
-          );
-          return [
-            result,
-            await owner.clockAlarmPlan(scope, this.now(), generation, journal),
-          ] as const;
-        }, true);
-        this.hydrated([result]);
-        await this.reconcile(scope, generation, plan);
-        return result;
-      },
-      principal !== undefined,
+      (activation, _entry, release) =>
+        this.inFlight(async () => {
+          beforeRecoveryWork?.();
+          const generation = await this.claimAlarmGeneration(scope);
+          await this.retainAlarm(scope, generation);
+          const journal = live ? this.placeJournal(scope, generation) : undefined;
+          // Yield only after the firing has stepped. The pass still awaits its
+          // receipt and settlement before it admits another firing.
+          const [result, plan] = await this.withOwner(async (owner) => {
+            const result = await owner.submitRule(
+              scope,
+              firing,
+              generation,
+              journal && {
+                journal,
+                stepped: release,
+                meter: (client) => activation.counted(client),
+              },
+            );
+            return [
+              result,
+              await owner.clockAlarmPlan(scope, this.now(), generation, journal),
+            ] as const;
+          }, true);
+          this.hydrated([result]);
+          await this.reconcile(scope, generation, plan, false, () => this.placeActsInFlight > 1);
+          return result;
+        }),
+      live,
     );
   }
   /**

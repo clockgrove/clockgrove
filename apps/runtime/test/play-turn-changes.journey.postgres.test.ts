@@ -26,7 +26,9 @@ it("draws arrivals, departures, taking, lighting and movement between dark place
           mimeType: "image/png",
           data: expect.stringMatching(/^iVBOR/),
         });
-        return JSON.parse(answers.at(-1)!).content[1].text;
+        // The picture's own words follow the words of the act.
+        return JSON.parse(answers.at(-1)!).content.findLast((part: Body) => part.type === "text")
+          .text;
       };
       const bo = await tool("play_join", { name: "Bo" });
       const availability = await post(

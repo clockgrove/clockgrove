@@ -741,15 +741,17 @@ export function readEarlierPlaces(
       "SELECT * FROM clockgrove.earlier_map($1,$2,$3,$4,$5,$6,$7)",
       visitorValues(scope),
     );
-    return rows.map((row) => {
-      const { observation, taken } = row as { observation: unknown; taken: unknown[] };
-      return {
-        place: decodeCanonicalNode(observation),
-        crossings: taken.map(
-          (node) => decodeCanonicalNode(node) as VisitorBody["crossings"][number],
-        ),
-      };
-    });
+    return decodeEarlierPlaces(rows);
+  });
+}
+
+export function decodeEarlierPlaces(rows: readonly unknown[]) {
+  return rows.map((row) => {
+    const { observation, taken } = row as { observation: unknown; taken: unknown[] };
+    return {
+      place: decodeCanonicalNode(observation),
+      crossings: taken.map((node) => decodeCanonicalNode(node) as VisitorBody["crossings"][number]),
+    };
   });
 }
 

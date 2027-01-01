@@ -5,7 +5,7 @@
 
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { eventClient, guestWorlds } from "./guest-shared-world.js";
+import { eventClient, guestWorlds, poster } from "./guest-shared-world.js";
 import { truthOf } from "./world-fixture.js";
 
 it("removes a player through play tools and admits them again only by fresh invitation", async ({
@@ -111,9 +111,21 @@ it("removes a player through play tools and admits them again only by fresh invi
   await ok("play_leave", { token });
   expect((await ok("play_remove", { token: own.token, personId: personaId })).removed).toBe(true);
   expect((await call("play_join", { token })).value.error).toBe("player-removed");
+  const limit = await poster(world.origin)(
+    "/v1/runtime/private-worlds/rule",
+    { version: 1, ...world.scope, worldsPerPerson: 1, guestIdleDays: 1, guestLimit: 4 },
+    world.owner.credential,
+  );
+  expect(limit.status).toBe(200);
   expect(await asOwner(world.scope, other.personaId)).toMatchObject({
     ok: true,
     value: { removed: true },
   });
   expect((await call("play_look", { token: other.token })).value.error).toBe("player-removed");
+  await ok("play_join");
+  expect((await call("play_join")).value.error).toBe("world-full");
+  expect((await call("play_join", { token: other.token })).value).toMatchObject({
+    error: "player-removed",
+    reason: "You were removed from this world.",
+  });
 });

@@ -36,6 +36,12 @@ export interface PostgreSqlClient {
     begin: string,
     settings: { text: string; values: string[] }[],
   ): (commit: boolean) => Promise<void>;
+  /** Send transaction-local statement parts and their consumer under one Sync. */
+  queryWithParts?(
+    parts: { text: string; values: string[] }[],
+    text: string,
+    values: readonly unknown[],
+  ): Promise<{ readonly rows: readonly unknown[] }>;
   query(text: string, values?: readonly unknown[]): Promise<{ readonly rows: readonly unknown[] }>;
 }
 

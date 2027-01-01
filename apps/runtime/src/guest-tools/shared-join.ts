@@ -1,10 +1,26 @@
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
-import { playChecks } from "../play-caller.js";
+import { admissionChecks, playChecks } from "../play-caller.js";
 import { gameGoals, goalsOf } from "./game-goals.js";
 import { lookForPlay } from "./play.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, message } from "./schema.js";
 import { type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
+
+export async function joinAtPlace(
+  visit: NonNullable<GuestToolContext["visit"]>,
+  token: string,
+  fresh: boolean,
+  remember: boolean,
+  allowSkip?: boolean,
+  name?: string,
+) {
+  const reply = await visit("private_join", { token, name, allowSkip, fresh, remember });
+  const value = message(reply.structuredContent) ?? {};
+  if (reply.isError) throw new SharedRefusal(value);
+  const checks = admissionChecks();
+  if (checks) checks.joined = true;
+  return value;
+}
 
 /**
  * Joins as a new guest, or resumes `token`'s admission. A refusal once the guest is admitted
@@ -16,9 +32,10 @@ export async function join(
   allowSkip?: boolean,
   name?: string,
   member?: GuestToolContext["member"],
-  entered?: { personaId: string; fresh: boolean },
+  destination?: { personaId: string; fresh: boolean } | GuestToolContext["visit"],
 ) {
   const { required, charge, command, lookAt, perceptions } = shared;
+  const entered = typeof destination === "function" ? undefined : destination;
   const existing = typeof resume === "object" ? resume.passToken : resume;
   const identity = member
     ? {
@@ -56,6 +73,15 @@ export async function join(
           ...(await perceptions(token, scope)),
         };
     }
+    if (typeof destination === "function" && admissionChecks())
+      return await joinAtPlace(
+        destination,
+        token,
+        existing === undefined && !member,
+        true,
+        allowSkip,
+        name,
+      );
     await charge(token);
     const joined = await command(token, scope, "join", {
       ...(allowSkip !== undefined && { allowSkip }),

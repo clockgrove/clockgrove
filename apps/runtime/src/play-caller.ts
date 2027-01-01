@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { TimelineClockPolicy, VerifiedToken } from "@clockgrove/application";
-import type { CallerTarget, CheckedCaller } from "@clockgrove/persistence";
+import type { CallerTarget, CheckedCaller, VisitorQuestion } from "@clockgrove/persistence";
 import { withGuestCitations } from "./guest-citations.js";
 import { withPlayMetrics } from "./play-metrics.js";
 import type { RuntimeScope } from "./types.js";
@@ -95,6 +95,7 @@ class PlayChecks {
   readonly played = once<boolean>();
 }
 
+export const visitorQuestion = new AsyncLocalStorage<VisitorQuestion>();
 const exchange = new AsyncLocalStorage<{ checks?: PlayChecks }>();
 export type PlayHints = Array<() => Promise<unknown>>;
 export const turnHints = new AsyncLocalStorage<{ pending?: PlayHints }>();
@@ -144,7 +145,7 @@ export function withPlayCalls<
   withPlayConnection: (
     connection: string,
     serve: () => Promise<Response>,
-    active: () => boolean,
+    active: (() => boolean) | "media",
   ) => Promise<Response>,
 ) {
   return function wrapPlayRequest<T extends E>(
@@ -152,6 +153,12 @@ export function withPlayCalls<
   ) {
     const serve = withGuestCitations(fetch);
     return (request: Request, env: T): Promise<Response> => {
+      if (request.method === "POST" && new URL(request.url).pathname === "/v1/runtime/media/send")
+        return withPlayConnection(
+          env.HYPERDRIVE?.connectionString ?? "",
+          () => serve(request, env),
+          "media",
+        );
       if (
         request.method !== "POST" ||
         !["/mcp", APP_TURN].includes(new URL(request.url).pathname) ||

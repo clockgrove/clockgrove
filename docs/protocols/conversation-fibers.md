@@ -160,7 +160,9 @@ cross-session concurrency; cancel; recovery after lost local storage; the capabi
 ## Sanctions
 
 A new turn asks `principal_turn_sanction` for its principal's status (issue 270) before the mute
-check, then under the principal's sanction lock where its fiber is inserted. It answers `403
+check before storing input. The accepting transaction repeats both checks. It holds the principal's
+sanction lock and reads the mute in the fiber insert itself after locking the session.
+A warning refusal commits its delivery stamp without inserting a fiber. It answers `403
 principal_suspended`; `409 principal_warned` on the first turn after a warning, stamped delivered,
 and on that turn's retries; `429 principal_rate_limited` at 10 turns an hour while rate limited or
 warned. A wake (its activation pending or completed with a turn, never deferred, no-op, refused or

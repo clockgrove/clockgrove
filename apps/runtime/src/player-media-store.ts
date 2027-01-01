@@ -1,5 +1,6 @@
 import { decodeOpaqueId, mediaProviderMessage, type PaintingScene } from "@clockgrove/contracts";
 import {
+  authorizedRead,
   installAuthorization,
   joinsWorldCommandGroup,
   type PostgreSqlClient,
@@ -50,10 +51,8 @@ type Answer =
     }
   | {
       result: "file" | "words";
-      /** Write checked content and attach the player's item in this transaction.
-       * Throw on failure so cleanup retains the claim on any object written. */
-      // A live policy or capacity change can still prevent attachment.
-      record(client: PostgreSqlClient, key: string): Promise<void | "discard">;
+      /** Attach only the player's record. A rollback leaves the pending claim. */
+      record(client: PostgreSqlClient): Promise<void | "discard">;
     };
 
 export function playerMediaKey(job: string) {
@@ -88,14 +87,45 @@ export function playerMediaStore(
     transaction((client) => scalar<T>(client, sql, [tenantId, worldId, ...values]));
   return {
     begin(sender: string, kind: "photo" | "sound", mode: "open" | "invited", ceiling: number) {
-      return query<string | null>(
-        "SELECT clockgrove.begin_player_media($1,$2,$3,$4,$5,$6,$7) AS value",
-        sender,
-        kind,
-        mode,
-        allowanceMicrousd,
-        ceiling,
-      );
+      return connect(async (client) => {
+        const { rows } = await authorizedRead(
+          client,
+          authorization,
+          "SELECT clockgrove.begin_player_media(caller.tenant,$1,$2,$3,$4,$5,$6) AS value",
+          [worldId, sender, kind, mode, allowanceMicrousd, ceiling],
+        );
+        return (rows[0] as { value: string | null }).value;
+      });
+    },
+    async write(job: string, sender: string, put: (key: string) => Promise<unknown>) {
+      const mark = (action: "start" | "renew" | "stored") =>
+        connect(async (client) => {
+          const { rows } = await authorizedRead(
+            client,
+            authorization,
+            "SELECT clockgrove.player_media_write(caller.tenant,$1,$2,$3,$4) AS pending",
+            [worldId, job, sender, action],
+          );
+          return (rows[0] as { pending: boolean }).pending;
+        });
+      if (!(await mark("start"))) return false;
+      // Renew halfway through the five-minute removal lease for slow puts.
+      // A lost reply leaves the lease in place, even if retirement won.
+      let renewing: Promise<unknown> | undefined;
+      const timer = setInterval(() => {
+        renewing ??= mark("renew")
+          .catch(() => undefined)
+          .finally(() => {
+            renewing = undefined;
+          });
+      }, 150_000);
+      try {
+        await put(playerMediaKey(job));
+      } finally {
+        clearInterval(timer);
+        await renewing;
+      }
+      return mark("stored");
     },
     finish(job: string, sender: string, spentMicrousd: number | "unknown", answer: Answer) {
       return transaction(async (client) => {
@@ -112,7 +142,7 @@ export function playerMediaStore(
           return false;
         let discarded = false;
         if (answer.record) {
-          discarded = (await answer.record(client, playerMediaKey(job))) === "discard";
+          discarded = (await answer.record(client)) === "discard";
           await installAuthorization(client, authorization);
         }
         const settled = await scalar<boolean>(
@@ -121,14 +151,14 @@ export function playerMediaStore(
           [
             ...scope,
             cost,
-            discarded ? "words" : answer.result,
+            answer.result,
             refused ? answer.reason : null,
             refused && answer.appealable,
           ],
         );
         if (!settled) throw new Error("Media check expired during settlement");
         // Settle the actual check cost even when the live rules no longer
-        // permit an item. No object was written, so discard the words row too.
+        // permit an item. Dropping a file claim queues its already stored object.
         if (discarded)
           await client.query("SELECT clockgrove.drop_player_media($1,$2,$3,$4)", scope);
         return true;

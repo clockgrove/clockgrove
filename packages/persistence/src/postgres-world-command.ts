@@ -95,6 +95,7 @@ import {
   insertDecisionCognitionReads,
   insertPartitionCognition,
   readPartitionCognition,
+  readPlaceCognition,
 } from "./postgres-partition-cognition.js";
 import {
   arrivedHands,
@@ -118,10 +119,16 @@ import { queryInParts } from "./postgres-statement-parts.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
   afterWorldCommandCommit,
-  withAtomicWorldCommands,
+  installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { holdLine, otherPlaces, restoreElsewhere, takeBack } from "./postgres-undo.js";
+import {
+  beforeUndo,
+  holdLine,
+  restoredPlaces,
+  restoreElsewhere,
+  takeBack,
+} from "./postgres-undo.js";
 import {
   admitVisitor,
   holdMediaWriting,
@@ -220,11 +227,12 @@ async function standsNow(
   key: Parameters<typeof readPendingSchedules>[1],
   aggregate: unknown,
   caller: PlaceCaller,
+  before: Awaited<ReturnType<typeof beforeUndo>> | undefined,
 ) {
   const { state } = decodeLockedPartitionState(
     aggregate,
-    await readPendingSchedules(client, key),
-    await readContinuation(client, key),
+    before?.schedules ?? (await readPendingSchedules(client, key)),
+    before ? before.continuation : await readContinuation(client, key),
   ).document;
   const body = visitorsOf(state).body(caller);
   const anchor = body?.steppedOut?.returnTo ?? standingIn(body);
@@ -347,8 +355,65 @@ function encodeAppend(
   });
 }
 
-/** Decision: the passes that write behind an act are few, so an undo that lost to five meets something else. */
-const UNDO_RETRIES = 5;
+/** The primary append closed its journal command. The exclusive line lock still protects
+ * every restored document. Each begin must pair with its append before the next begin. */
+async function recordUndo(
+  client: PostgreSqlClient,
+  place: WorldPartitionScope,
+  clock: TimelineClockPolicy,
+  elsewhere: NonNullable<WorldCommandAppend["elsewhere"]>,
+  restored: Awaited<ReturnType<typeof restoredPlaces>>,
+  placeCognition: ReadonlyMap<string, EncodedPartitionCognition>,
+) {
+  const clocks = [{ id: place.partitionId, policy: encodeCanonicalNode(clock) }];
+  const records = elsewhere.map(({ request, step }) => {
+    const id = request.route?.partitionId;
+    if (!id) throw new TypeError("missing undo route");
+    const state = restored.get(id);
+    if (!state) throw new JournalRouteNotFoundError(id);
+    const locked = decodeLockedPartitionState(
+      state.aggregate,
+      state.schedules,
+      state.continuation,
+      placeCognition.get(id),
+    );
+    const append = step({ ...locked, clockPolicy: state.clock });
+    if (!append.clockPolicy) throw new Error("missing undo clock");
+    clocks.push({ id, policy: encodeCanonicalNode(append.clockPolicy) });
+    return {
+      bytes: Buffer.from(request.commandBytes).toString("hex"),
+      opening: encodeRequest(request, { aggregate: true, visitor: false }),
+      writing: encodeAppend(request, append, () =>
+        decodeStateRows(record(state.aggregate, "partition state").rows),
+      ),
+    };
+  });
+  // Last writes of the transaction, all by the same world principal. A grouped transaction
+  // reinstalls its caller when the command returns.
+  await installAuthorization(client, elsewhere[0]!.request.authorization);
+  const { rows } = await queryInParts(
+    client,
+    `SELECT CASE clockgrove.begin_command(decode(bytes, 'hex'), opening::jsonb)->>'status'
+              WHEN 'begun' THEN clockgrove.append_command(writing::jsonb)
+            END AS result
+       FROM jsonb_to_recordset($1::jsonb) AS commands(bytes text, opening text, writing text)`,
+    [JSON.stringify(records)],
+  );
+  const results = rows.map((row) => decodeResult(row));
+  if (results.length !== records.length || results.some((result) => !result.events.length))
+    throw new Error("a place recorded nothing of an undo");
+  const updated = await queryInParts(
+    client,
+    `UPDATE clockgrove.partition_states state SET clock_policy = clocks.policy
+       FROM jsonb_to_recordset($3::jsonb) AS clocks(id text, policy jsonb)
+      WHERE state.tenant_id = $1 AND state.timeline_id = $2 AND state.partition_id = clocks.id
+      RETURNING state.partition_id`,
+    [place.tenantId, place.timelineId, JSON.stringify(clocks)],
+  );
+  if (updated.rows.length !== clocks.length || updated.rows.length !== restored.size)
+    throw new Error("missing undo clock");
+  return results;
+}
 
 /** Whom a leave takes out of the world for good. */
 export interface PlayerRemoval {
@@ -436,55 +501,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     });
   }
 
-  /**
-   * An undo waits for whoever is writing to its world, and one of them may wait for a row it puts back:
-   * PostgreSQL then ends one of the two. The undo wrote nothing, so it goes again once the other is done.
-   */
   async executeWorldCommand(
-    ...act: Parameters<WorldCommandJournal["executeWorldCommand"]>
-  ): Promise<JournalExecuteResult> {
-    const [{ command }] = act;
-    const undo = undoActionOf(command.type, command.payload) !== undefined;
-    for (let lost = 0; ; lost += 1)
-      try {
-        return await (act[0].everyPlace ? this.#everyPlace(...act) : this.#execute(...act));
-      } catch (error) {
-        const deadlocked = (error as { readonly code?: unknown } | null)?.code === "40P01";
-        if (!undo || !deadlocked || lost === UNDO_RETRIES) throw error;
-      }
-  }
-
-  /** An undo and what every other place records of it, as one transaction. */
-  #everyPlace(
-    ...[request, ...rest]: Parameters<WorldCommandJournal["executeWorldCommand"]>
-  ): Promise<JournalExecuteResult> {
-    return withAtomicWorldCommands(this.client, request.authorization, async (scoped) => {
-      const { notifier, testHooks, timeouts, fence, clockPolicyVersion, ownerGeneration, metrics } =
-        this;
-      const caller = new PostgreSqlWorldCommandJournal(
-        scoped,
-        notifier,
-        testHooks,
-        timeouts,
-        fence,
-        clockPolicyVersion,
-        ownerGeneration,
-        metrics,
-      );
-      const result = await caller.#execute(request, ...rest);
-      for (const other of caller.#elsewhere) {
-        const journal = new PostgreSqlWorldCommandJournal(scoped, notifier, {}, timeouts);
-        const { events } = await journal.#execute(other.request, other.step);
-        if (events.length === 0) throw new Error("a place recorded nothing of an undo");
-      }
-      return result;
-    });
-  }
-
-  /** What other places have yet to record of the act this wrote. */
-  #elsewhere: NonNullable<WorldCommandAppend["elsewhere"]> = [];
-
-  async #execute(
     request: JournalExecuteRequest,
     step: WorldCommandStep,
     learning?: WorldLearningRead,
@@ -500,6 +517,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     // session, and the client may see only the broken socket, not the server's FATAL 25P03.
     let idleExceeded = false;
     let result: JournalExecuteResult;
+    let otherPlaces: JournalExecuteResult[] | undefined;
     let physicalBranch = false;
     // Workers clocks advance only across I/O; every interval here spans database round trips.
     const started = Date.now();
@@ -772,15 +790,16 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           admitted = await lockedGoneThing(this.client, place, request.command.payload);
         // An undo goes on from the world as it was, which every read below then finds in place.
         const undo = undoActionOf(request.command.type, request.command.payload);
+        const before = request.everyPlace ? await beforeUndo(this.client, place) : undefined;
         const left = undo && {
           revision: BigInt(text(record(opened.aggregate, "partition state"), "revision")),
-          clock: await readTimelineClockPolicy(this.client, key),
+          clock: before?.clock ?? (await readTimelineClockPolicy(this.client, key)),
         };
         // Whoever asks or agrees does so from where they stand now, though the world it goes back to may
         // not have them in it yet. One who is not here takes nothing back, and is refused as in any act.
         const asker =
-          undo && caller && (await standsNow(this.client, key, opened.aggregate, caller));
-        const others = request.everyPlace ? await otherPlaces(this.client, place) : [];
+          undo && caller && (await standsNow(this.client, key, opened.aggregate, caller, before));
+
         const back =
           undo &&
           left &&
@@ -789,13 +808,23 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             this.client,
             place,
             undo,
-            { ...left, places: others, ...asker },
+            {
+              ...left,
+              places: before?.places ?? [],
+              ...asker,
+              closures: [...(asker.closures ?? []), ...(before?.closed ?? [])],
+            },
             request.authorizedSpaceId,
           ));
         const aggregate = back?.aggregate ?? opened.aggregate;
-        const schedules = await readPendingSchedules(this.client, key);
-        const continuation = await readContinuation(this.client, key);
-        const clockPolicy = await readTimelineClockPolicy(this.client, key);
+        const restored =
+          before && back && "acts" in back.takenBack
+            ? await restoredPlaces(this.client, place)
+            : undefined;
+        const here = restored?.get(key.partitionId);
+        const schedules = here?.schedules ?? (await readPendingSchedules(this.client, key));
+        const continuation = here ? here.continuation : await readContinuation(this.client, key);
+        const clockPolicy = here?.clock ?? (await readTimelineClockPolicy(this.client, key));
         if (
           this.clockPolicyVersion !== undefined &&
           this.clockPolicyVersion !== (left?.clock ?? clockPolicy).version
@@ -831,8 +860,18 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           request.command.type === "actor.policy-propose" &&
           (await proposalRecorded(this.client, request, true));
         const owner = request.command.target;
+        let placeCognition: Awaited<ReturnType<typeof readPlaceCognition>> | undefined;
         const append = await asWorldOwner(this.client, request.authorization, owner, async () => {
-          const cognition = await readPartitionCognition(this.client, key, physicalBranch);
+          if (restored)
+            placeCognition = await readPlaceCognition(
+              this.client,
+              key,
+              [...restored.keys()],
+              physicalBranch,
+            );
+          const cognition = placeCognition
+            ? placeCognition.get(key.partitionId)
+            : await readPartitionCognition(this.client, key, physicalBranch);
           const locked = decodeLockedPartitionState(
             control ? { ...record(aggregate, "partition state"), declaresGames } : aggregate,
             schedules,
@@ -1484,7 +1523,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           ? await withVisitorEvidence(this.client, request.authorization, appendCommand)
           : await appendCommand();
         written = append;
-        this.#elsewhere = append.elsewhere ?? [];
+
         // The graph the committed events project, in this transaction, as the world's system
         // principal (issue 543); the caller's authorization is restored after it.
         if (append.outcome === "committed" && append.graph !== undefined) {
@@ -1499,7 +1538,18 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.authorization,
           );
         }
-        if (append.clockPolicy !== undefined) {
+        if (append.elsewhere?.length) {
+          if (!restored || !placeCognition || !append.clockPolicy)
+            throw new Error("missing restored places");
+          otherPlaces = await recordUndo(
+            this.client,
+            place,
+            append.clockPolicy,
+            append.elsewhere,
+            restored,
+            placeCognition,
+          );
+        } else if (append.clockPolicy !== undefined) {
           await this.client.query(
             `UPDATE clockgrove.partition_states SET clock_policy = $4::jsonb
               WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
@@ -1606,19 +1656,20 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     if (this.testHooks.afterCommit || this.notifier)
       await afterWorldCommandCommit(this.client, async () => {
         await this.testHooks.afterCommit?.();
-        if (this.notifier !== undefined) {
+        const notifier = this.notifier;
+        if (!notifier) return;
+        const notify = async (...args: Parameters<JournalPostCommitNotifier["notify"]>) => {
           try {
-            await this.notifier.notify(
-              result,
-              unshown,
-              physicalBranch ? "branch" : "live",
-              written !== undefined,
-              written?.startingThings,
-            );
+            await notifier.notify(...args);
           } catch {
             // Dispatch intent is already canonical; reconciliation owns recovery.
           }
-        }
+        };
+        const kind = physicalBranch ? "branch" : "live";
+        await notify(result, unshown, kind, written !== undefined, written?.startingThings);
+        // Each other place appended a fresh, visible clock control event.
+        if (otherPlaces)
+          await Promise.all(otherPlaces.map((other) => notify(other, undefined, kind, true)));
       });
     return result;
   }
