@@ -302,10 +302,16 @@ export async function checkCaller(
   issuer: string,
   subject: string,
   target?: CallerTarget,
+  question?: import("./postgres-world-owner.js").VisitorQuestion,
 ) {
   if (!issuer || !subject || issuer.trim() !== issuer || subject.trim() !== subject)
     return undefined;
   const scope = target?.scope;
+  const admission =
+    scope && !target?.play && !target?.entry && !scope.timelineId.startsWith("branch:")
+      ? question
+      : undefined;
+  const check = "SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts";
   const row = await one(
     client,
     target?.entry
@@ -314,7 +320,7 @@ export async function checkCaller(
         ? target.play.app
           ? appPlay
           : mcpPlay
-        : "SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts",
+        : (admission?.statement(check) ?? check),
     [
       issuer,
       subject,
@@ -339,9 +345,10 @@ export async function checkCaller(
               target.play.commandId,
               !!target.play.act,
             ]
-          : []),
+          : (admission?.parameters() ?? [])),
     ],
   );
+  admission?.prepare(row);
   return decodeEntryPlay(client, row, target);
 }
 

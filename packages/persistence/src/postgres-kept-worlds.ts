@@ -42,7 +42,11 @@ import {
 import { encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import { decodePackContent, holdContent } from "./postgres-pack-content.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
-import { withClientStatement, withClientTransaction } from "./postgres-transaction.js";
+import {
+  authorizedRead,
+  withClientStatement,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 import { compareIds } from "./postgres-visitors.js";
 import { clockPolicyOf } from "./postgres-world-command.js";
 import { readProvisionedWorld, storedBirth, townBirthSql } from "./postgres-world-provisioning.js";
@@ -498,12 +502,11 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     worldId: string,
     waiting: boolean | null,
   ): Promise<boolean> {
-    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query("SELECT clockgrove.mark_world_played($1, $2, $3) AS marked", [
-        authorization.tenantId,
-        worldId,
-        waiting,
-      ]),
+    const { rows } = await authorizedRead(
+      this.client,
+      authorization,
+      "SELECT clockgrove.mark_world_played(caller.tenant, $1, $2) AS marked",
+      [worldId, waiting],
     );
     return (rows[0] as { marked: boolean }).marked;
   }

@@ -62,12 +62,26 @@ definePlayTool({
           world,
           worldName: selected.name,
           as: "play",
-          ...(await join(shared, bound, way.allowSkip, chosenName(way.name).name, context.member)),
+          ...(await join(
+            shared,
+            bound,
+            way.allowSkip,
+            chosenName(way.name).name,
+            context.member,
+            context.visit,
+          )),
         };
       }
     }
     if (way.invitation === undefined && way.worldId === undefined)
-      return join(shared, resumed, way.allowSkip, chosenName(way.name).name, context.member);
+      return join(
+        shared,
+        resumed,
+        way.allowSkip,
+        chosenName(way.name).name,
+        context.member,
+        context.visit,
+      );
     return enterWorld(
       shared,
       { ...way, ...chosenName(way.name), ...(resumed !== undefined && { token: resumed }) },

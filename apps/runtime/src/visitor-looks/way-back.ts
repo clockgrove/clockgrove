@@ -41,7 +41,7 @@ export async function wayBack(read: SightedRead, backTo: string) {
   if (!anchor) return refused;
   const body = visitorsOf(state).body({ ...visitor, principalId: authorization.principalId });
   if (!body) return refused;
-  const past = await read.reader.undoneVisits(authorization, visitor);
+  const past = read.hint?.undone ?? (await read.reader.undoneVisits(authorization, visitor));
   const crossings = past.crossings.map((way) => ({
     ...way,
     kind: "moved" as const,
