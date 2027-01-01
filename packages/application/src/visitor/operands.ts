@@ -138,7 +138,7 @@ export function operandQuestions(
                 [NONE]: "They name no amount.",
                 ...(place === top && { [LONGER]: `The number is ${10 ** (top + 1)} or more.` }),
               },
-              `Write ${ask.says} as a whole number. Which digit multiplies ${10 ** place}? 0 when the number has none there. Answer none at every place when they name no amount.${ask.most < Number.MAX_SAFE_INTEGER ? ` The number is ${ask.most} when they mean all there is.` : ""}`,
+              `Write ${ask.says} as a whole number. Which digit multiplies ${10 ** place}? For a named number, use 0 for any empty place. Answer none only when they name no amount.${ask.most < Number.MAX_SAFE_INTEGER ? ` The number is ${ask.most} when they mean all there is.` : ""}`,
             ),
           ],
         );
@@ -191,12 +191,19 @@ export function operandsOf(
       }
     } else if (ask.kind === "amount") {
       const digits = Array.from({ length: String(ask.most).length }, (_, place) => answer(place));
-      if (digits.every((digit) => digit === NONE)) {
+      // Places are answered independently. A positive number can have none
+      // for padding, and an omitted amount can have zero for padding.
+      const amount = Number(
+        digits
+          .reverse()
+          .map((digit) => (digit === NONE ? "0" : digit))
+          .join(""),
+      );
+      if (amount === 0 && digits.includes(NONE)) {
         if (ask.omitted === "ask") missing.push(`how many ${ask.label}`);
         else given[field] = ask.omitted === "most" ? ask.most : 1;
         continue;
       }
-      const amount = Number(digits.reverse().join(""));
       if (digits.includes(LONGER) || amount > Number.MAX_SAFE_INTEGER) {
         over.push(`${ask.says}, ${ask.most} at most`);
         continue;
@@ -228,6 +235,7 @@ export function withOperands(
   offer: VisitorOffer,
   { given, picked: places }: Extract<VisitorOperands, { given: unknown }>,
   said: string,
+  description: "offer" | "typed" = "offer",
 ): VisitorOffer {
   const { asks = {}, act, payload, ...rest } = offer;
   const taken: Record<string, string | number | readonly string[]> = {};
@@ -236,7 +244,7 @@ export function withOperands(
   let writes: WordsRange | undefined;
   for (const [field, value] of Object.entries(given)) {
     const ask = asks[field];
-    if (ask?.kind === "amount")
+    if (description === "typed" && ask?.kind === "amount")
       amounts.push(`${value} ${value === 1 ? (ask.singular ?? ask.label) : ask.label}`);
     if (typeof value !== "object" || !("from" in value)) taken[field] = value;
     else if (ask?.kind === "words" && ask.apart) writes = value;

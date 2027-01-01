@@ -576,7 +576,8 @@ An act that needs a name, a description, an amount or a set, such as building or
 second closed question about the same words. A text is a run of the player's own words, picked by
 its first and last word. An amount is picked digit by digit, each member of a set by yes or
 no, and one thing out of several, such as what a sound is aimed at, by its place in a list that ends in
-none. For an unnamed amount the answer is none at every digit. Watering uses as much as the
+none. For an unnamed amount the answer is none at every digit. If mixed with digits, none fills a zero place in a positive number.
+Only zeros alongside none still mean omission. Watering uses as much as the
 vessel holds. Giving, pricing and either side of a trade ask how many. Other amounts default to
 one. An explicit number or all of a known supply takes precedence. The act's ordinary rules then
 judge the result, and the answer names the quantities used. Words that leave a required part out are refused with
