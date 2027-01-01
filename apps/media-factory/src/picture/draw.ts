@@ -1,4 +1,4 @@
-// Draws the record as SVG. The bytes depend only on the record and the look file's pieces, so the
+// Draws the record as SVG. The bytes depend only on the record and the look file's pieces and fonts, so the
 // same record always gives the same picture (docs/adr/2026-12-23-media-factory-svg-pictures.md).
 import { captionChangesText, captionSentence, visibleLines } from "@clockgrove/client";
 import {
@@ -9,6 +9,7 @@ import {
   pictureStates,
 } from "@clockgrove/contracts";
 import { changes, changesIn, LIGHT, person, seen } from "./alt.js";
+import { label as letter, shape, wrap } from "./lettering.js";
 import { type Look, LookError, type Piece, type Point, pieceField } from "./look.js";
 import { lightCategory, type SeenPerson, type SeenThing, type View } from "./view.js";
 
@@ -113,18 +114,30 @@ function styled(
   const stripAnnotations: string[] = [];
   let bottomLabel = height;
   const annotation = (x: number, y: number, words: string, anchor = "middle") => {
-    if (overlay) {
-      overlay.push(label(x, Math.min(y, height - EDGE), words, anchor));
+    if (scene) {
+      body.push(label(x, y, words, anchor));
+      bottomLabel = Math.max(bottomLabel, y + EDGE);
       return;
     }
-    // Keep the whole glyph on one ground, including the descenders.
-    if (!scene && y > height - 4) {
-      y = Math.max(y, height + EDGE);
-      stripAnnotations.push(label(x, y, words, anchor, 14, ink));
-    } else {
-      body.push(label(x, y, words, anchor));
+    for (const part of wrap(words, width, 14, look.font)) {
+      const row = shape(part, 14, look.font);
+      const left = Math.max(
+        0,
+        Math.min(width - row.width, anchor === "middle" ? x - row.width / 2 : x),
+      );
+      y = Math.max(y, Math.ceil(row.above));
+      if (overlay) {
+        overlay.push(
+          row.draw(left, Math.min(y, height - Math.max(EDGE, row.below)), "start", "#000000"),
+        );
+      } else {
+        const strip = y + Math.max(4, row.below) > height;
+        if (strip) y = Math.max(y, height + Math.max(EDGE, Math.ceil(row.above)));
+        (strip ? stripAnnotations : body).push(row.draw(left, y, "start", strip ? ink : "#000000"));
+        bottomLabel = Math.max(bottomLabel, y + Math.max(EDGE, Math.ceil(row.below)));
+      }
+      y += 18;
     }
-    bottomLabel = Math.max(bottomLabel, y + EDGE);
   };
   const place = (name: string, at: Point, key: string) => {
     const entry = look.places.get(name);
@@ -357,57 +370,23 @@ function styled(
   const size = Math.max(14, Math.ceil((width * 11) / 390));
   const gap = Math.ceil(size / 3);
   const labels = [];
+  let descent = 0;
   for (const paragraph of [here.short, sentences.join(" ")]) {
-    for (const { text, length } of captionLines(paragraph, width - 2 * EDGE, size)) {
-      bottomLabel += size + gap;
-      labels.push(
-        `<text x="${EDGE}" y="${bottomLabel}" font-family="monospace" font-size="${size}" textLength="${length}" lengthAdjust="spacingAndGlyphs" fill="${ink}">${xmlText(text)}</text>`,
-      );
+    if (!paragraph) continue;
+    for (const text of wrap(paragraph, width - 2 * EDGE, size, look.font)) {
+      const line = shape(text, size, look.font);
+      bottomLabel += Math.max(size + gap, Math.ceil(descent + line.above) + 1);
+      labels.push(line.draw(EDGE, bottomLabel, "start", ink));
+      descent = line.below;
     }
   }
-  const total = bottomLabel + Math.max(EDGE, gap);
+  const total = bottomLabel + Math.max(EDGE, gap, Math.ceil(descent) + 1);
   body.push(
     `<rect y="${height}" width="${width}" height="${total - height}" fill="${ground}"/>`,
     ...stripAnnotations,
     ...labels,
   );
   return svg(width, total, body);
-}
-
-// A fixed pitch just above the usual 0.60em leaves room in rasterizers that
-// ignore textLength. Reserve two cells for full-width Latin, non-Latin and emoji clusters.
-function captionLines(words: string, width: number, size: number) {
-  const pitch = size * 0.625;
-  const room = Math.floor(width / pitch);
-  const lines: { text: string; length: number }[] = [];
-  const segments = new Intl.Segmenter("en", { granularity: "grapheme" });
-  let text = "";
-  let cells = 0;
-  const flush = () => {
-    if (text) lines.push({ text, length: cells * pitch });
-    text = "";
-    cells = 0;
-  };
-  for (const word of words.split(/\s+/u)) {
-    if (!word) continue;
-    const letters = Array.from(segments.segment(word), ({ segment }) => ({
-      segment,
-      width: /^(?![Ａ-Ｚａ-ｚ])[\p{Script=Latin}\x20-\x7e]\p{M}*$/u.test(segment) ? 1 : 2,
-    }));
-    const count = letters.reduce((sum, letter) => sum + letter.width, 0);
-    if (text && cells + 1 + count > room) flush();
-    if (text) {
-      text += " ";
-      cells++;
-    }
-    for (const letter of letters) {
-      if (cells + letter.width > room) flush();
-      text += letter.segment;
-      cells += letter.width;
-    }
-  }
-  flush();
-  return lines;
 }
 
 const WIDTH = 640;
@@ -418,8 +397,7 @@ const PLACE_WIDTH = 200;
 const HERE_LINES = 5;
 
 /**
- * Decision: a character is drawn at most one em wide when it is ASCII and two otherwise, so a line
- * measured this way fits whatever sans-serif font draws it.
+ * Preserve the painter recipe’s original estimate and line breaks for reference images.
  */
 function ems(text: string): number {
   let width = 0;
@@ -428,7 +406,7 @@ function ems(text: string): number {
 }
 
 /** The words in lines no wider than `width` at `size`, a word broken only when it alone is wider. */
-export function wrap(words: string, width: number, size: number): string[] {
+function referenceWrap(words: string, width: number, size: number): string[] {
   const room = Math.max(2, Math.floor(width / size));
   const lines: string[] = [];
   let line = "";
@@ -460,16 +438,22 @@ export function wrap(words: string, width: number, size: number): string[] {
 type Line = readonly [words: string, size: number];
 
 const lined = (words: string, width: number, size: number): Line[] =>
-  wrap(words, width, size).map((part) => [part, size]);
+  referenceWrap(words, width, size).map((part) => [part, size]);
 const blockHeight = (lines: readonly Line[]) =>
   lines.reduce((height, [, size]) => height + size + 4, 8);
 
 /** Lines of text from `top` down, each baseline below the last. */
-function block(lines: readonly Line[], x: number, top: number, anchor = "middle"): string[] {
+function block(
+  lines: readonly Line[],
+  x: number,
+  top: number,
+  anchor = "middle",
+  render = label,
+): string[] {
   let y = top + 6;
   return lines.map(([words, size]) => {
     y += size;
-    const text = label(x, y, words, anchor, size);
+    const text = render(x, y, words, anchor, size);
     y += 4;
     return text;
   });
@@ -494,11 +478,24 @@ const wayWords = ({ exit, to }: View["ways"][number]) =>
  * The plain labelled map: the place, its light, its ways out, what is here and carried. Every text
  * is wrapped to the room it has and the boxes and picture grow to hold it, so none reaches an edge.
  */
-export function plainMap(view: View, sceneOnly = false, scene?: PaintingScene): string {
+export function plainMap(
+  view: View,
+  sceneOnly = false,
+  scene?: PaintingScene,
+  font?: Look["font"],
+): string {
+  const render = scene
+    ? label
+    : (x: number, y: number, words: string, anchor = "middle", size = 14) =>
+        letter(x, y, words, anchor, size, undefined, font);
+  const linesFor = scene
+    ? lined
+    : (words: string, width: number, size: number): Line[] =>
+        wrap(words, width, size, font).map((part) => [part, size]);
   const free = new Map(SPOTS);
   const placed: [Line[], readonly [number, 0 | 1 | 2]][] = [];
   const rest: View["ways"][number][] = [];
-  const wayLines = (way: View["ways"][number]) => lined(wayWords(way), WAY_WIDTH - 12, 12);
+  const wayLines = (way: View["ways"][number]) => linesFor(wayWords(way), WAY_WIDTH - 12, 12);
   for (const way of view.ways) {
     const spot = free.get(way.exit) ?? free.get(ALSO[way.exit] ?? "");
     const key = free.has(way.exit) ? way.exit : ALSO[way.exit];
@@ -526,10 +523,10 @@ export function plainMap(view: View, sceneOnly = false, scene?: PaintingScene): 
   const inner = PLACE_WIDTH - 12;
   const lighting = view.lightWords ?? LIGHT[view.light];
   const place: Line[] = [
-    ...lined(view.place, inner, 16),
-    ...(lighting ? lined(lighting, inner, 12) : []),
-    ...shown.flatMap((entry) => lined(seen(entry), inner, 12)),
-    ...(more > 0 ? lined(`+${more} more`, inner, 12) : []),
+    ...linesFor(view.place, inner, 16),
+    ...(lighting ? linesFor(lighting, inner, 12) : []),
+    ...shown.flatMap((entry) => linesFor(seen(entry), inner, 12)),
+    ...(more > 0 ? linesFor(`+${more} more`, inner, 12) : []),
   ];
   const rows = [0, 1, 2].map((row) =>
     Math.max(
@@ -551,14 +548,14 @@ export function plainMap(view: View, sceneOnly = false, scene?: PaintingScene): 
     body.push(
       `<rect x="${x - (WAY_WIDTH >> 1)}" y="${top}" width="${WAY_WIDTH}" height="${height}" fill="#ffffff" stroke="#000000"/>`,
     );
-    body.push(...block(lines, x, top));
+    body.push(...block(lines, x, top, "middle", render));
   }
   const placeHeight = blockHeight(place);
   const placeTop = middle(1) - (placeHeight >> 1);
   body.push(
     `<rect x="${320 - (PLACE_WIDTH >> 1)}" y="${placeTop}" width="${PLACE_WIDTH}" height="${placeHeight}" fill="#ffffff" stroke="#000000" stroke-width="3"/>`,
   );
-  body.push(...block(place, 320, placeTop));
+  body.push(...block(place, 320, placeTop, "middle", render));
   const lines = [
     ...below.map((entry) => `Here: ${seen(entry)}`),
     ...(hidden > 0 ? [`+${hidden} more ways out`] : []),
@@ -570,9 +567,9 @@ export function plainMap(view: View, sceneOnly = false, scene?: PaintingScene): 
     `With you: ${view.people.length === 0 ? "no one" : view.people.map(person).join(", ")}`,
     ...stateLines(view, scene),
     ...(view.since === undefined ? [] : [`Since your last look: ${changes(view)}`]),
-  ].flatMap((words) => lined(words, WIDTH - 2 * EDGE, 14));
+  ].flatMap((words) => linesFor(words, WIDTH - 2 * EDGE, 14));
   const bottom = tops[2] + rows[2] + 8;
-  body.push(...block(lines, EDGE, bottom, "start"));
+  body.push(...block(lines, EDGE, bottom, "start", render));
   return svg(WIDTH, bottom + blockHeight(lines) + EDGE, body);
 }
 
@@ -585,7 +582,7 @@ export function draw(
 ): string {
   return (
     (look === undefined ? undefined : styled(view, look, captionChanges, undefined, false, used)) ??
-    plainMap(view)
+    plainMap(view, false, undefined, look?.font)
   );
 }
 
@@ -631,35 +628,26 @@ export function drawBoard(
   threads: readonly Thread[],
   revealed?: string,
   used?: Set<Piece>,
+  font?: Look["font"],
 ): string {
-  const body = [label(16, 30, title, "start", 22)];
+  const body: string[] = [];
   const images = new Map<Piece, string>();
-  let y = 48;
-  // At 320px wide allow 10px per monospace cell, with room for the spine and right margin.
-  function write(words: string, x = 24) {
-    const columns = Math.floor((310 - x) / 10);
+  let y = 8;
+  function write(words: string, x = 24, size = 16) {
     for (const paragraph of words.split("\n")) {
-      const chars = Array.from(paragraph);
-      for (let start = 0; start < chars.length; ) {
-        let end = Math.min(start + columns, chars.length);
-        if (end < chars.length) {
-          const space = chars.slice(start, end).lastIndexOf(" ");
-          if (space > 0) end = start + space;
-        }
-        const line = chars.slice(start, end).join("");
-        body.push(
-          `<text x="${x}" y="${y + 16}" font-family="monospace" font-size="16" fill="#111111">${xmlText(line)}</text>`,
-        );
-        y += 22;
-        start = chars[end] === " " ? end + 1 : end;
+      for (const line of wrap(paragraph, 310 - x, size, font)) {
+        body.push(letter(x, y + size, line, "start", size, "#111111", font));
+        y += size + 6;
       }
     }
   }
+  write(title, 16, 22);
+  y += 12;
   const top = y;
   for (const { source, pins, notes } of threads) {
     body.push(
       `<line x1="10" x2="90" y1="${y + 10}" y2="${y + 10}" stroke="#111111" stroke-width="4" stroke-dasharray="${THREADS[source]}"/>`,
-      label(100, y + 16, source, "start", 18),
+      letter(100, y + 16, source, "start", 18, undefined, font),
     );
     y += 28;
     for (const { name, piece } of pins) {
@@ -687,8 +675,8 @@ export function drawBoard(
   if (threads.length)
     body.unshift(`<rect x="9" y="${top + 10}" width="2" height="${y - top - 26}" fill="#555555"/>`);
   if (revealed) {
-    body.push(label(16, y + 20, "What really happened", "start", 22));
-    y += 32;
+    write("What really happened", 16, 22);
+    y += 4;
     write(revealed);
   }
   return svg(320, y + 12, body);

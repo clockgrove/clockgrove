@@ -152,6 +152,12 @@ lexical match before a bare key within each scope.
 By default, the caption strip letters only facts left out of the drawn pieces,
 including facts for tokens that did not fit. Both the place heading and the
 sentences scale to at least 11 points when the picture is 390 points wide.
+Captions use Literata by default. To choose a single outline font, set
+`"font": "fonts/Regular.ttf"` in `picture/look.json`. The path is relative to
+that file and must stay inside its directory. The font licence must allow
+shipping it with the world. Check the file with
+`clockgrove pack visible --pack pack --look picture/look.json`.
+
 The default is black on white. In `look.json`, set
 `"captionColours": {"ground": "#fff4da", "ink": "#242020"}` to choose two
 six-digit sRGB colours with at least 4.5:1 contrast. Set `"captions": false`

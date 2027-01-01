@@ -19,6 +19,8 @@ function supplemental(key, manifest) {
   // These distributions give the author and licence in package.json only.
   if (
     [
+      "brotli@2.2.0",
+      "dfa@2.0.0",
       "standardwebhooks@1.3.0",
       "mpg123-decoder@1.0.3",
       "@wasm-audio-decoders/common@9.0.7",
