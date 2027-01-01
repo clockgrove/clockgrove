@@ -296,6 +296,9 @@ export function recalledBeliefText(
   names: ReadonlyMap<string, string>,
 ): string {
   const { proposition, status, confidence } = belief;
+  // The subject identifies a report by hash. Only the plan answer reads the reported words.
+  if (proposition.relation === "plan")
+    return `I was told about a plan (${status}, confidence ${confidence})`;
   const words = beliefWords(
     {
       confidence,
