@@ -10,7 +10,7 @@ import type { MakingJobs, PassHolder } from "../making.js";
 import type { MadeMedia, PaintingShelf } from "../ports.js";
 import { altText, changesIn } from "./alt.js";
 import { AI_LABEL, createCheck, digestOf, oneAtATime, sha256, type Unmade } from "./check.js";
-import { draw } from "./draw.js";
+import { type Drawing, draw, drawing } from "./draw.js";
 import type { Look } from "./look.js";
 import {
   BOARD_FACTS,
@@ -47,21 +47,19 @@ export type Shown =
       readonly alt: string;
       readonly view: View;
     }
-  | {
+  | (Drawing & {
       readonly painted: false;
       readonly type: "image/svg+xml";
-      readonly svg: string;
       readonly alt: string;
       readonly view: View;
       readonly why: Unpainted;
-    }
-  | {
+    })
+  | (Drawing & {
       readonly painted: false;
       readonly type: "image/svg+xml";
-      readonly svg: string;
       readonly alt: string;
       readonly why: "dark";
-    };
+    });
 
 /** `invalid`: not answers of one visitor; `nothing`: no place to show; `superseded`: a newer one came. */
 export type PaintingResult = Shown | "invalid" | "nothing" | "superseded";
@@ -126,7 +124,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
   const drawn = (view: View, why: Unpainted): Shown => ({
     painted: false,
     type: "image/svg+xml",
-    svg: draw(view, look, deps.captionChanges),
+    ...drawing((used) => draw(view, look, deps.captionChanges, used)),
     alt: altText(view),
     view,
     why,

@@ -7,8 +7,8 @@ import type { MakingJobs, PassHolder } from "../making.js";
 import type { MakeReference, MakeRequest, PaintingShelf, ReadRequest } from "../ports.js";
 import { castOf } from "../visitors.js";
 import { AI_LABEL, createCheck, digestOf, oneAtATime, sha256, type Unmade } from "./check.js";
-import { base64, label, svg } from "./draw.js";
-import type { Look } from "./look.js";
+import { base64, type DrawnFrame, drawing, label, svg } from "./draw.js";
+import type { Piece as Artwork, Look } from "./look.js";
 import { CANT_TELL, png, READ_TOKENS, tidy, type Verdict, words } from "./paint.js";
 
 export type WhyStrip =
@@ -141,7 +141,7 @@ function lines(caption: string): string[] {
 }
 
 /** The strip's layout, drawn by code: each panel's frame, pieces with their words, and caption. */
-function layout(panels: readonly Panel[], look: Look | undefined): string {
+function layout(panels: readonly Panel[], look: Look | undefined, used?: Set<Artwork>): string {
   const columns = panels.length === 4 ? 2 : 3;
   const body = panels.flatMap(({ caption, mystery, pieces }, index) => {
     const x = (index % columns) * WIDE;
@@ -153,6 +153,7 @@ function layout(panels: readonly Panel[], look: Look | undefined): string {
       ...pieces.flatMap(({ kind, words }, at) => {
         const middle = x + 10 + step * at + Math.floor(step / 2);
         const art = look?.pieces.get(kind === "person" ? "person.visitor" : "thing");
+        if (art) used?.add(art);
         return [
           art === undefined
             ? `<rect x="${middle - 32}" y="${y + 80}" width="64" height="64" fill="none" stroke="#000000"/>`
@@ -267,11 +268,14 @@ function stripSource(value: unknown) {
 }
 
 /** The layout with the names the player knows, for a caller that needs a drawn fallback. */
-export function drawStrip(value: unknown, look: Look | undefined) {
+export function drawStrip(value: unknown, look: Look | undefined): DrawnFrame | undefined {
   const { panels } = stripSource(value);
   if (!panels.length) return;
   const facts = factsOf(panels);
-  return { svg: layout(facts, look), alt: facts.map((p) => p.caption).join(" ") };
+  return {
+    ...drawing((used) => layout(facts, look, used)),
+    alt: facts.map((p) => p.caption).join(" "),
+  };
 }
 
 /** Turns the reader's JSON into a form; anything outside the form throws, and is read again. */
