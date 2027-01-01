@@ -3166,7 +3166,7 @@ export class SpaceDO extends OwnerAdapter {
     let recovered: bigint | undefined;
     for (;;) {
       await this.settledRules();
-      const run = async (journal?: PostgreSqlPlaceJournal) => {
+      const run = async (place?: OwnedPlace) => {
         const generation = await this.claimAlarmGeneration(scope);
         await this.retainAlarm(scope, generation);
         const [step, plan] = await this.withOwner(async (owner) => {
@@ -3175,7 +3175,7 @@ export class SpaceDO extends OwnerAdapter {
             generation,
             { executionEnabled: ruleExecutionEnabled(this.environment), given: recovered },
             (commands) => this.hydrated(commands),
-            journal,
+            place,
           );
           return [
             step,
@@ -3190,8 +3190,10 @@ export class SpaceDO extends OwnerAdapter {
         scope,
         () => run(),
         false,
-        async (_, journal) =>
-          journal.idle && journal.clockFacts(scope) ? { value: await run(journal) } : undefined,
+        async (activation, journal) =>
+          journal.idle && journal.clockFacts(scope)
+            ? { value: await run({ journal, meter: (client) => activation.counted(client) }) }
+            : undefined,
       );
       if (lived) {
         this.playedKnown = true;
