@@ -12,10 +12,52 @@ import {
 } from "@clockgrove/application";
 import type { HydratedWorldOwner } from "./postgres-world-owner.js";
 
+// Only a database hydration can supply the encoded physical state. Keep it separate from the
+// decoded visitor view, which may have been enriched under a different privacy ceiling.
+interface LookRows {
+  readonly ownerGeneration: bigint;
+  readonly scope: string;
+  readonly partitionId: string;
+  readonly streamId: string;
+  readonly routingEpoch: bigint;
+  readonly revision: bigint;
+  readonly head: bigint;
+  readonly pack: string | undefined;
+  readonly stateHash: string;
+  readonly documentHash: string;
+  readonly document: unknown;
+  readonly rows: unknown;
+}
+
+const physical = new WeakMap<object, LookRows>();
+
+export function rememberRows(
+  scope: RuntimeAuthorizationScope,
+  read: HydratedWorldOwner,
+  stored: Pick<LookRows, "ownerGeneration" | "document" | "rows" | "stateHash" | "documentHash">,
+) {
+  physical.set(read, {
+    scope: keyOf(scope),
+    partitionId: read.partitionId,
+    streamId: read.streamId,
+    routingEpoch: read.routingEpoch,
+    revision: read.revision,
+    head: read.coveredHeadSequence,
+    pack: read.packContentHash,
+    ...stored,
+  });
+}
+
+export function lookedRows(place: LookedPlace | undefined, scope: RuntimeAuthorizationScope) {
+  const rows = place && physical.get(place);
+  return rows?.scope === keyOf(scope) ? rows : undefined;
+}
+
 type Brought = NonNullable<LockedPartitionState["brought"]>;
 
 /** What a visitor's look reads of a place its owner keeps in memory, at one partition head. */
 export interface PlaceGlance {
+  readonly fence?: Pick<LookRows, "partitionId" | "streamId" | "routingEpoch" | "ownerGeneration">;
   readonly headSequence: bigint;
   readonly revision: bigint;
   readonly packContentHash: string | undefined;
@@ -52,7 +94,7 @@ export function glanceAt(
   live: Pick<LivePartition, "glance" | "visitors">,
   at: Pick<
     PlaceGlance,
-    "headSequence" | "revision" | "packContentHash" | "clockPolicy" | "brought"
+    "fence" | "headSequence" | "revision" | "packContentHash" | "clockPolicy" | "brought"
   >,
   visitor: VisitorLooker,
   seeds: LookSeeds,
@@ -93,6 +135,8 @@ export class LookedPlace implements GlancedPlace {
     private readonly brought: Brought,
   ) {
     this.#key = keyOf(scope);
+    const rows = physical.get(read);
+    if (rows) physical.set(this, rows);
     this.#state = new KeptState(read.document.state);
   }
 
@@ -104,7 +148,16 @@ export class LookedPlace implements GlancedPlace {
     if (keyOf(scope) !== this.#key) return undefined;
     const { coveredHeadSequence, revision, packContentHash, clockPolicy } = this.read;
     const { brought } = this;
+    const fence = physical.get(this);
     const at = {
+      ...(fence && {
+        fence: {
+          partitionId: fence.partitionId,
+          streamId: fence.streamId,
+          routingEpoch: fence.routingEpoch,
+          ownerGeneration: fence.ownerGeneration,
+        },
+      }),
       headSequence: coveredHeadSequence,
       revision,
       packContentHash,

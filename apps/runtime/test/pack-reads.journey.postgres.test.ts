@@ -22,6 +22,7 @@ it.each([false, true])(
     try {
       const worker = bundleLocalWorker(work);
       const trips: RoundTrip[] = [];
+      const looks: { packInMemory: boolean; placeInMemory: boolean }[] = [];
       const words = "Listen";
       await database.withDisposableDatabase(async (source: LocalDatabaseFixture) => {
         const fixture: LocalDatabaseFixture = {
@@ -39,6 +40,12 @@ it.each([false, true])(
         };
         const running = await startWorld(work, worker, true, undefined, {
           time: "either",
+          onRuntimeLog: (line) => {
+            if (line.includes('"play_call"')) {
+              const call = JSON.parse(line);
+              if (call.tool === "play_look") looks.push(call);
+            }
+          },
           database: { fixture, mode: "provision", manualReactions: !many },
           refereeScript: { [words]: act("listen") },
           ...(many && {
@@ -137,7 +144,10 @@ it.each([false, true])(
              UPDATE clockgrove_birth.pack_installations SET pack_version='edition-${n}',content_hash=lpad('${n}',64,'0') WHERE world_id='${world.scope.worldId}';
              ALTER TABLE clockgrove_birth.pack_installations ENABLE TRIGGER pack_installations_immutable_rows`);
             trips.length = 0;
+            const before = looks.length;
             expect((await look(town.token)).name).toBe(`Hall ${n}`);
+            await expect.poll(() => looks.length).toBe(before + 1);
+            expect(looks[before]).toMatchObject({ packInMemory: !cold, placeInMemory: false });
             expect(reads().sort()).toEqual(cold ? ["facts", "resources"] : []);
           };
           for (let n = 1; n <= 7; n++) await edition(n, true);

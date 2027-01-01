@@ -6,6 +6,7 @@ import {
   type LookSeeds,
   type PlaceGlance,
 } from "@clockgrove/persistence";
+import { lookMemory } from "./play-metrics.js";
 import { installedVisitors } from "./visitors.js";
 
 /**
@@ -20,6 +21,19 @@ export class KeptLooks implements GlancedPlace {
 
   /** `acts` gives the journal that keeps the place for its acts, once this owner has one. */
   constructor(private readonly acts: () => GlancedPlace | undefined) {}
+
+  static used(placeInMemory: boolean) {
+    lookMemory({ placeInMemory });
+  }
+
+  static pack(packInMemory: boolean) {
+    lookMemory({ packInMemory });
+  }
+
+  /** The journal can reuse a look's physical rows after validating its own route and head. */
+  get lookedPlace() {
+    return this.#looked;
+  }
 
   /** Derive the seeds from this look's installation without retaining its salt. */
   static forGlance(...[resources, facts]: Parameters<typeof installedVisitors>) {
@@ -49,7 +63,15 @@ export class KeptLooks implements GlancedPlace {
     const looked = glanceOf(this.#looked);
     if (stepped === undefined) return looked;
     // Another writer moved the place on: the acts' memory is behind until an act reloads it.
-    if (looked !== undefined && isNewer(looked, stepped)) return looked;
+    if (
+      looked !== undefined &&
+      (isNewer(looked, stepped) ||
+        (looked.fence &&
+          stepped.fence &&
+          (looked.fence.ownerGeneration > stepped.fence.ownerGeneration ||
+            looked.fence.routingEpoch > stepped.fence.routingEpoch)))
+    )
+      return looked;
     this.#looked = undefined;
     return stepped;
   }

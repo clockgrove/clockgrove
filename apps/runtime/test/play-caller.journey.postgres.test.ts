@@ -130,6 +130,8 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
               looks: tool === "play_games" ? expect.any(Number) : 1,
               runtimeRequests: tool === "play_games" ? expect.any(Number) : 0,
               placeLoaded: expect.any(Boolean),
+              placeInMemory: tool === "play_act" ? expect.any(Boolean) : true,
+              packInMemory: true,
             },
           ]);
         }
