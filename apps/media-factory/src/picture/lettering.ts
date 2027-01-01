@@ -1,6 +1,6 @@
 // Shape in the factory. SVG viewers and the PNG rasterizer get the same outlines.
 import { readFileSync } from "node:fs";
-import bidi from "bidi-js";
+import bidi, { type Bidi } from "bidi-js";
 import { create, type Font } from "fontkit";
 
 const bundled = (name: string) =>
@@ -20,7 +20,8 @@ const fallback = [
   "Unifont",
 ].map(bundled);
 const clusters = new Intl.Segmenter("en", { granularity: "grapheme" });
-const order = bidi();
+// Node loads the CommonJS factory directly. NodeNext types its default as a namespace.
+const order = (bidi as unknown as () => Bidi)();
 
 function runs(words: string, preferred: Font) {
   const line = words.normalize("NFC");
