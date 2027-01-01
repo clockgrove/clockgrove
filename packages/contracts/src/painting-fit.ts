@@ -157,6 +157,20 @@ export function instructions(scene: PaintingScene, facts: Facts) {
 const PAINT_BYTES = 8192;
 const FORM_BYTES = READ_TOKENS / 2;
 
+/** Art in factsOf order. Only kinds with alternatives need a visual choice. */
+export function sampleKeys(scene: PaintingScene, look: Look) {
+  const alternatives = (keys: (string | undefined)[]) => {
+    const available = keys.map((key) => (key && look.pieces.has(key) ? key : undefined));
+    return new Set(available).size > 1 ? available : available.map(() => undefined);
+  };
+  return [
+    undefined,
+    ...alternatives(scene.ways.map((way) => look.places.get(way)?.sign)),
+    ...alternatives(scene.things.map((thing) => thing.piece)),
+    ...alternatives(scene.people.map((person) => person.piece ?? `person.${person.kind}`)),
+  ];
+}
+
 /** Check both requests before qualification or any paid work. */
 export function fitsPainting(scene: PaintingScene, look: Look | undefined, facts: Facts) {
   const keys = look ? piecesFor(scene, look) : [];
@@ -166,7 +180,14 @@ export function fitsPainting(scene: PaintingScene, look: Look | undefined, facts
     "the drawn picture of this moment",
     ...keys.map((key) => referenceLabels.get(key) ?? key),
   ];
-  const form = { light: lightCategory(facts.light), pieces: facts.pieces };
+  const samples = look ? sampleKeys(scene, look) : [];
+  const kinds = new Set(facts.pieces.filter((_, i) => samples[i]).map((piece) => piece.kind));
+  const form = {
+    light: lightCategory(facts.light),
+    pieces: facts.pieces.map((piece) =>
+      kinds.has(piece.kind) ? { ...piece, sample: MAX_PIECES } : piece,
+    ),
+  };
   return (
     bytes([prompt, look?.style, ...labels].join("\n")) <= PAINT_BYTES &&
     bytes(JSON.stringify(form)) <= FORM_BYTES

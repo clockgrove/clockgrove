@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 3
-// test-claim: The checked painting and its key depend on exactly the visible scene across recorded plays and three authored looks, including fallback drawings for mismatches and overflow, with no player's name.
+// test-claim: The checked painting and its key depend on exactly the visible scene across recorded plays and three authored looks, including artwork assignments, reader qualification and fallback drawings for mismatches and overflow, with no player's name.
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -181,7 +181,7 @@ test("recipe and three complete request byte digests move together", async () =>
   const scenes = [ada[0], ada[2], bo[1]].map((turn) => paintingScene(turn, thingIds));
   const digests = await Promise.all(scenes.map(async (scene) => hash(await bytes(scene))));
   expect([PAINTING_RECIPE, ...digests]).toEqual([
-    6,
+    7,
     "895cc1798370c01c05d8e436e88df0cac75df7aeda1cc361776c445aace6d2fd",
     "14d109aaff4e6b8d3a9b424ef6c4e0cd084c170f222515f6de846d0dc6083428",
     "3fdbf81eda20e26a4a99254242fa2ed89b86308eebced96416525bf8b4f42eb5",
@@ -301,12 +301,12 @@ test("shipped pair goes out of date after either author file changes", async () 
 
 test("common key stays identical for daylight and lantern turns without states", async () => {
   const cave = paintingScene(answer);
-  expect(await key(cave)).toBe("5b637426a4f7323bbb18d3bcbd1a04409a1ea4418a069bc28ef1a734247ef35b");
+  expect(await key(cave)).toBe("df505f55f9098486f0999efd0c902415e1e67223ceb67d81716c81da23b281ff");
   expect(hash(await bytes(cave))).toBe(
     "a37a376b9f8847c28773781746fa0049338f44e46d809bc6268cd621a4c156af",
   );
   expect(await paintingKey(paintingScene(ada[1], thingIds), pictureLookDigest, "painter")).toBe(
-    "0c2d8ed019eee7f5eeec806a2fd138471b128a4f855d3e6548fa660d9f63c38b",
+    "72f52648f1b1a5bb38701b4225ae55a471c5c7f27bcc52697ab50d73f33690aa",
   );
 });
 
@@ -474,15 +474,18 @@ const turn = {
   ],
 };
 
-function recorded(readings, look) {
+function recorded(readings, look, { board, bytes = Buffer.from("trainedAlgorithmicMedia") } = {}) {
+  const calls = [];
+  const reads = [];
   const prompts = [];
   const kept = [];
   const paintings = createPaintings({
     look,
-    qualification: { model: "reader" },
+    qualification: { model: board ? undefined : "reader" },
     shelf: {
       async read() {},
       async put(key) {
+        calls.push("put");
         kept.push(key);
       },
     },
@@ -490,20 +493,151 @@ function recorded(readings, look) {
       makers: () => ({ reader: "reader", painter: "painter" }),
       countPainting() {},
       async make({ prompt }) {
+        calls.push("paint");
         prompts.push(prompt);
         return {
           ok: true,
-          value: { bytes: Buffer.from("trainedAlgorithmicMedia"), mediaType: "image/png" },
+          value: { bytes, mediaType: "image/png" },
         };
       },
-      async read({ prompt, decode }) {
-        prompts.push(prompt);
-        return { ok: true, value: decode({ light: "daylight", pieces: readings.shift() }) };
+      async read(request) {
+        calls.push("read");
+        reads.push(request);
+        prompts.push(request.prompt);
+        const observation =
+          board && reads.length === 1 ? board : { light: "daylight", pieces: readings.shift() };
+        return { ok: true, value: request.decode(observation) };
       },
     },
   });
-  return { prompts, kept, paintings };
+  return { prompts, kept, paintings, calls, reads };
 }
+
+const place = { kind: "place", words: "Lighthouse hall" };
+const names = {
+  thing: ["Beans", "Moonmarrow"],
+  person: ["Ada", "Bo"],
+  way: ["Chart gallery", "Oil store"],
+};
+const ids = ["first", "second"];
+const icon = (color) =>
+  Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="${color}"/></svg>`,
+  );
+
+async function namedScene(kind, alike) {
+  const keys = kind === "way" ? ["sign.gallery", "sign.store"] : ids.map((id) => kind + ":" + id);
+  const look = await parseLook(
+    { ...ink, pieces: { ...ink.pieces, [keys[0]]: "red.svg", [keys[1]]: "other.svg" } },
+    async (path) =>
+      path === "red.svg"
+        ? icon("red")
+        : path === "other.svg"
+          ? icon(alike ? "#ff0000" : "blue")
+          : Buffer.from(files[path], "base64"),
+  );
+  const pair = names[kind].map((name, i) => ({ id: ids[i], name }));
+  const current = {
+    ...answer,
+    light: "daylight",
+    inventory: [],
+    people: kind === "person" ? pair.map((p) => ({ ...p, kind: "inhabitant" })) : [],
+    look: {
+      ...answer.look,
+      name: place.words,
+      entities: kind === "thing" ? pair.map((p) => ({ ...p, description: p.name })) : [],
+      exits: kind === "way" ? pair.map((p) => ({ name: p.id, to: p.id, destination: p.name })) : [],
+    },
+  };
+  return { look, current };
+}
+
+async function paintPair(kind, samples, { alike = false, board, swapped = false } = {}) {
+  const { look, current } = await namedScene(kind, alike);
+  const [left, right] = swapped ? names[kind].toReversed() : names[kind];
+  const image = await sharp(
+    Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="160">
+    <text x="120" y="20">Lighthouse hall</text>
+    <circle cx="100" cy="80" r="32" fill="red"/><circle cx="300" cy="80" r="32" fill="${alike ? "red" : "blue"}"/>
+    <text x="60" y="140">${left}</text><text x="260" y="140">${right}</text></svg>`),
+  )
+    .png()
+    .toBuffer();
+  const bytes = Buffer.concat([image, Buffer.from("trainedAlgorithmicMedia")]);
+  const pieces = [
+    place,
+    ...names[kind]
+      .map((words, i) => ({ kind, words, ...(samples && { sample: samples[i] }) }))
+      .reverse(),
+  ];
+  const { paintings, reads, calls } = recorded([pieces], look, { board, bytes });
+  const result = await paintings.paint(holder, { asked: "look", answer: current }, signal);
+  return { calls, reads, result, bytes };
+}
+
+test("exchanged names show the drawing for things, people and ways out", async () => {
+  for (const kind of Object.keys(names)) {
+    const wrong = await paintPair(kind, [1, 2], { swapped: true });
+    expect(wrong.result).toMatchObject({ painted: false, why: "mismatch", type: "image/svg+xml" });
+    expect(wrong.result.svg).toContain("<svg");
+    expect(wrong.calls).toEqual(["paint", "read"]);
+    const right = await paintPair(kind, [2, 1]);
+    expect(right.result).toMatchObject({ painted: true, image: right.bytes.toString("base64") });
+    expect(right.reads[0].prompt).toBe(wrong.reads[0].prompt);
+    expect(right.reads[0].prompt).toContain('"sample"');
+    expect(right.reads[0].prompt).not.toMatch(/first|second|red\.svg|other\.svg/);
+    const strip = async ({ reads }) =>
+      sharp(reads[0].picture.bytes)
+        .extract({ left: 0, top: 160, width: 400, height: 128 })
+        .raw()
+        .toBuffer();
+    const key = await strip(right);
+    expect(key.equals(await strip(wrong))).toBe(true);
+    // Left-to-right, the key shows blue then red, the opposite of the painting.
+    expect([...key.subarray(48 * 4, 48 * 4 + 3)]).toEqual([0, 0, 255]);
+    expect([...key.subarray(144 * 4, 144 * 4 + 3)]).toEqual([255, 0, 0]);
+  }
+});
+
+test("uncertain or missing artwork cannot pass, identical rendered pieces can", async () => {
+  expect((await paintPair("thing", ["cant-tell", 1])).result).toMatchObject({
+    painted: false,
+    why: "cant-tell",
+  });
+  expect((await paintPair("thing")).result).toMatchObject({ painted: false, why: "mismatch" });
+  expect((await paintPair("thing", undefined, { alike: true })).result.painted).toBe(true);
+});
+
+test("qualification requires seeing the exchanged shape names before painting", async () => {
+  const board = JSON.parse(art.readings.board);
+  expect(board.pieces.slice(-2)).toEqual([
+    { kind: "thing", words: "Circle", sample: 2 },
+    { kind: "thing", words: "Square", sample: 1 },
+  ]);
+  const blind = structuredClone(board);
+  for (const piece of blind.pieces) {
+    if (piece.words === "Circle") piece.sample = 1;
+    if (piece.words === "Square") piece.sample = 2;
+  }
+  const failure = await paintPair("thing", [2, 1], { board: blind });
+  expect(failure.calls).toEqual(["read"]);
+  // At the same inset the square fills its corner and the circle leaves it white.
+  const boardImage = sharp(failure.reads[0].picture.bytes);
+  const { data, info } = await boardImage.greyscale().raw().toBuffer({ resolveWithObject: true });
+  expect([284, 320].map((y) => data[y * info.width + 204])).toEqual([0, 255]);
+  expect(failure.result).toMatchObject({ painted: false, why: "unqualified" });
+  const success = await paintPair("thing", [2, 1], { board });
+  expect(success.calls).toEqual(["read", "paint", "read", "put"]);
+  expect(success.result.painted).toBe(true);
+});
+
+test("one paint and one reading for a qualified reader", async () => {
+  expect((await paintPair("thing", undefined, { alike: true })).calls).toEqual([
+    "paint",
+    "read",
+    "put",
+  ]);
+});
 
 test("the reader gets a vocabulary without assignments and must match every caption to its piece", async () => {
   const place = { kind: "place", words: "Dock", states: ["Rain"] };

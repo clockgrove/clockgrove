@@ -23,6 +23,7 @@ import {
   paintRequest,
   readRequest,
 } from "./paint.js";
+import { samplesFor, withSamples } from "./samples.js";
 import { buildView, decodeAnswer, decodeSeen, type View } from "./view.js";
 
 /** From the issue: a strip has at most six panels. */
@@ -160,13 +161,18 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     const name = sha256(
       JSON.stringify([holder.world, holder.holder, answer.gameId, answer.guestId, key]),
     );
+    let expected = facts;
     const result = await check(
       holder.world,
       name,
       {
         request: () => paintRequest(scene, look),
-        reading: (media) => readRequest(media, facts),
-        verdict: (form) => compare(facts, form),
+        async reading(media) {
+          const sheet = await samplesFor(scene, facts, look);
+          expected = sheet.expected;
+          return readRequest(await withSamples(media, sheet.samples), facts);
+        },
+        verdict: (form) => compare(expected, form),
       },
       signal,
     );
