@@ -525,7 +525,6 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
     "clockgrove_support",
     "clockgrove_backup",
     "clockgrove_management_reader",
-    "clockgrove_guest_admission",
   ];
   // Only a SCRAM verifier enters SQL, so no statement, error or log carries the password.
   const passwords = [];
@@ -544,7 +543,6 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
      CREATE ROLE clockgrove_support LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
      CREATE ROLE clockgrove_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
      CREATE ROLE clockgrove_management_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
-     CREATE ROLE clockgrove_guest_admission LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
      GRANT clockgrove_migrator TO clockgrove_admin;
      ${passwords.join("\n")}`,
   );
@@ -632,6 +630,16 @@ export function upgradeSql({ numbered, named }, stamp) {
       `INSERT INTO clockgrove_release.schema_upgrades(version, digest) VALUES (${version}, '${sha256(sql)}');\n`,
   );
   return Buffer.concat([
+    // Numbered upgrade 2 grants to the retired role, even on projects predating that login.
+    ...(numbered.some(([version]) => version === 2)
+      ? [
+          Buffer.from(`DO $$ BEGIN
+          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'clockgrove_guest_admission') THEN
+            CREATE ROLE clockgrove_guest_admission NOLOGIN;
+          END IF;
+        END $$;\n`),
+        ]
+      : []),
     ...[...numbered, ...named].flatMap(([, sql]) => [sql, Buffer.from("\n;\n")]),
     Buffer.from(records.join("") + recordUpgrades(named, stamp)),
   ]);

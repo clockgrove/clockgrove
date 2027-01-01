@@ -397,10 +397,6 @@ function malformedAuthority(error: unknown): undefined {
   throw error;
 }
 
-/**
- * Guest admission, through its own `clockgrove_guest_admission` connection: that role can only
- * execute `admit_world_guest`, never read or write a table, and the Management reader cannot call it.
- */
 export class PostgreSqlGuestAdmission {
   constructor(private readonly client: PostgreSqlClient) {}
 

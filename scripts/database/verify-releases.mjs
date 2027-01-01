@@ -140,7 +140,7 @@ function sqlAt(tree, blobs, include = () => true) {
     });
 }
 
-// Historical schemas grant to this retired role. Keep a non-login placeholder on the
+// Historical schemas grant to retired roles. Keep a non-login placeholder on the
 // replay server, common to the fresh and upgraded databases for role comparison.
 async function historicalRoles(tools, environment) {
   await psql(
@@ -150,6 +150,9 @@ async function historicalRoles(tools, environment) {
     BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clockgrove_world_reader') THEN
         CREATE ROLE clockgrove_world_reader NOLOGIN;
+      END IF;
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clockgrove_guest_admission') THEN
+        CREATE ROLE clockgrove_guest_admission NOLOGIN;
       END IF;
     END $$`,
   );

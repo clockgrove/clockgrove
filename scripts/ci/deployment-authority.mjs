@@ -179,7 +179,8 @@ export function resourceAddresses(config) {
     "cloudflare_workers_route.runtime[0]",
     "cloudflare_ruleset.rate_limit[0]",
     "cloudflare_ruleset.waf[0]",
-    ...retiredMediaResources,
+    retiredGuestPassword,
+    ...retiredResources,
   ]);
 }
 
@@ -190,16 +191,19 @@ export const retiredMediaService = [
   'random_bytes.media_desk["desk"]',
   "cloudflare_workers_route.media_desk[0]",
 ];
-const retiredMediaResources = [
+// Excluding a database password also excludes dependent Hyperdrive bindings.
+// Forgetting the generated value does not change the login in PostgreSQL.
+const retiredGuestPassword = 'random_password.database["guestAdmission"]';
+const retiredResources = [
   ...retiredMediaService,
   'cloudflare_r2_bucket_lifecycle.retention["mediaDesk"]',
   'cloudflare_r2_bucket.artifacts["mediaDesk"]',
 ];
 
-export function retainMediaResources(inventory, stage) {
+export function retainRetiredResources(inventory, stage) {
   if (stage === "routing") return [];
   return inventory
-    .filter(({ address }) => retiredMediaResources.includes(address))
+    .filter(({ address }) => retiredResources.includes(address))
     .map(({ address }) => `-exclude=${address}`);
 }
 
@@ -270,10 +274,13 @@ export function verifyPlan(plan, config, stage, preservePublic) {
     const rulesetDeletion =
       ruleset && stage === "routing" && change.change.actions.join() === "delete";
     if (rulesetDeletion) assertOwnZoneRules(change, config);
-    const retired = retiredMediaResources.includes(change.address);
+    const password = change.address === retiredGuestPassword;
+    const retired = password || retiredResources.includes(change.address);
     const deletable =
       rulesetDeletion ||
-      (retired && stage === "routing" && change.change.actions.join() === "delete");
+      (retired &&
+        stage === (password ? "provision" : "routing") &&
+        change.change.actions.join() === "delete");
     if (retired && !change.change.actions.includes("delete"))
       assert(change.change.actions.join() === "no-op", "retired resource mutation refused");
     assert(
@@ -682,7 +689,6 @@ export function roleConnections(credentials, config, { migrationsOnly = false } 
     ["runtime", "DATABASE_URL"],
     ["migrations", "MIGRATION_DATABASE_URL"],
     ["management", "MANAGEMENT_DATABASE_URL"],
-    ["guestAdmission", "GUEST_ADMISSION_DATABASE_URL"],
     ...(config.resources.database.roles.mcpSecrets
       ? [
           ["mcpSecrets", "MCP_SECRETS_DATABASE_URL"],

@@ -46,7 +46,6 @@ await withDisposableDatabase(
       "clockgrove_support",
       "clockgrove_backup",
       "clockgrove_management_reader",
-      "clockgrove_guest_admission",
       "clockgrove_mcp_secrets",
     ];
     await psql(
@@ -117,7 +116,7 @@ await withDisposableDatabase(
            FROM pg_authid a WHERE rolname IN (${restricted.map((name) => `'${name}'`).join(", ")})`,
         )
       ).trim(),
-      "5|6",
+      "4|5",
     );
     // Each login role's stored SCRAM verifier is the one for its generated password.
     const verifiers = await psqlQuery(
@@ -159,30 +158,25 @@ await withDisposableDatabase(
       "t",
       "hosted-shape runtime isolation",
     );
-    for (const [role, key] of [
-      ["clockgrove_management_reader", "management"],
-      ["clockgrove_guest_admission", "guestAdmission"],
-    ])
-      assertStrict.equal(
-        (
-          await psqlQuery(
-            tools,
-            as(role, key),
-            `SELECT current_user = '${role}' AND current_database() = 'clockgrove'`,
-          )
-        ).trim(),
-        "t",
-        `hosted-shape ${role} identity`,
-      );
-    // Guest admission has its own login role: the Management reader cannot admit a guest, and the
-    // admission role can do nothing else.
+    const management = as("clockgrove_management_reader", "management");
+    assertStrict.equal(
+      (
+        await psqlQuery(
+          tools,
+          management,
+          "SELECT current_user = 'clockgrove_management_reader' AND current_database() = 'clockgrove'",
+        )
+      ).trim(),
+      "t",
+      "hosted-shape management identity",
+    );
     const admitGuest =
       "SELECT * FROM clockgrove_management.admit_world_guest('urn:clockgrove:private-games', 'guest', 't', 'w', 'l')";
     await assertStrict.rejects(
-      psqlQuery(tools, as("clockgrove_management_reader", "management"), admitGuest),
+      psqlQuery(tools, management, admitGuest),
       /permission denied for function admit_world_guest/u,
     );
-    const admission = as("clockgrove_guest_admission", "guestAdmission");
+    const admission = as("clockgrove_runtime", "runtime");
     // Past the privilege check, the function itself refuses a world that does not exist.
     await assertStrict.rejects(
       psqlQuery(tools, admission, admitGuest),
@@ -197,12 +191,11 @@ await withDisposableDatabase(
       "SELECT * FROM clockgrove.world_memberships",
       "INSERT INTO clockgrove.world_memberships DEFAULT VALUES",
       "DELETE FROM clockgrove.world_memberships",
-      "SELECT * FROM clockgrove.events",
-      "INSERT INTO clockgrove.events DEFAULT VALUES",
-      "SELECT * FROM clockgrove_birth.pack_installations",
+      "SELECT roles FROM clockgrove.world_memberships WHERE principal_id = 'other'",
+      "UPDATE clockgrove.world_memberships SET roles = ARRAY['world-owner'] WHERE principal_id = 'other'",
+      "UPDATE clockgrove.world_memberships SET grants = ARRAY['runtime:world-author']",
       "SELECT * FROM clockgrove_mcp.credentials",
       "SELECT clockgrove_management.link_identity('i', 's', 'p', 'x', 'i', 's')",
-      "SELECT clockgrove.execute_journal(''::bytea, '{}'::jsonb, '')",
       "CREATE TABLE public.guest_scratch (id int)",
       "SET ROLE clockgrove_management_reader",
     ])

@@ -4,14 +4,14 @@ export const runtimeRoleIsolationQuery =
   "SELECT current_user = 'clockgrove_runtime' AND NOT has_schema_privilege(current_user, 'clockgrove', 'CREATE') AS isolated";
 const isolationQuery = (providerLogin) => `
       WITH RECURSIVE effective AS (
-        SELECT oid AS role_oid, oid AS inherited FROM pg_roles WHERE rolname IN ('clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_guest_admission', 'clockgrove_mcp_secrets')
+        SELECT oid AS role_oid, oid AS inherited FROM pg_roles WHERE rolname IN ('clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_mcp_secrets')
         UNION
         SELECT effective.role_oid, membership.roleid FROM effective JOIN pg_auth_members membership ON membership.member = effective.inherited
       ) SELECT
         current_user = 'clockgrove_migrator' AS migration_identity,
-        (SELECT count(*) = 7 FROM pg_roles WHERE rolname IN ('clockgrove_migrator', 'clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_guest_admission', 'clockgrove_mcp_secrets')) AS declared_roles,
+        (SELECT count(*) = 6 FROM pg_roles WHERE rolname IN ('clockgrove_migrator', 'clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_mcp_secrets')) AS declared_roles,
         NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.inherited WHERE role.rolsuper OR role.rolbypassrls OR role.rolcreatedb OR role.rolcreaterole OR role.rolname IN ('clockgrove_migrator', 'neon_superuser')) AS effective_isolation,
-        NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_guest_admission', 'clockgrove_mcp_secrets') AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole)) AS direct_isolation,
+        NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_mcp_secrets') AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole)) AS direct_isolation,
         NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'clockgrove' AND has_schema_privilege('clockgrove_runtime', oid, 'CREATE')) AS no_runtime_schema_create,
         NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'clockgrove' AND c.relkind = 'r' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity)) AS forced_rls,
         NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('clockgrove', 'clockgrove_management', 'clockgrove_mcp') AND c.relkind = 'r' AND (has_table_privilege('clockgrove_support', c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_table_privilege('clockgrove_backup', c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))) AS support_backup_read_only,
@@ -31,10 +31,10 @@ const isolationQuery = (providerLogin) => `
             AND has_table_privilege(effective.inherited, c.oid, 'SELECT')
         ) AS readers_scoped_select,
         NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid CROSS JOIN pg_namespace n
-          WHERE role.rolname IN ('clockgrove_management_reader', 'clockgrove_guest_admission', 'clockgrove_mcp_secrets')
+          WHERE role.rolname IN ('clockgrove_management_reader', 'clockgrove_mcp_secrets')
           AND n.nspname IN ('clockgrove', 'clockgrove_management', 'public')
           AND has_schema_privilege(effective.inherited, n.oid, 'CREATE')) AS readers_cannot_create,
-        NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid WHERE role.rolname IN ('clockgrove_management_reader', 'clockgrove_guest_admission', 'clockgrove_mcp_secrets')
+        NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid WHERE role.rolname IN ('clockgrove_management_reader', 'clockgrove_mcp_secrets')
           AND has_function_privilege(effective.inherited, 'clockgrove.execute_journal(bytea,jsonb,text)', 'EXECUTE')) AS readers_cannot_execute_journal,
         (SELECT array_agg(c.relname::text ORDER BY c.relname) =
           ARRAY['guest_claims','guest_places','identity_links','principals','workspace_memberships']
@@ -48,29 +48,32 @@ const isolationQuery = (providerLogin) => `
           AS identity_link_grant,
         NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid
           CROSS JOIN unnest(ARRAY['clockgrove_management.identity_links','clockgrove_management.workspace_memberships','clockgrove.world_memberships']) AS relation
-          WHERE role.rolname = 'clockgrove_runtime' AND has_any_column_privilege(effective.inherited, relation, 'SELECT')) AS runtime_no_authority_tables,
-        has_function_privilege('clockgrove_guest_admission', 'clockgrove_management.admit_world_guest(text,text,text,text,text)', 'EXECUTE')
+          WHERE role.rolname = 'clockgrove_runtime' AND has_any_column_privilege(effective.inherited, relation, 'SELECT,INSERT,UPDATE,REFERENCES')) AS runtime_no_authority_tables,
+        has_schema_privilege('clockgrove_runtime', 'clockgrove_management', 'USAGE')
+          AND NOT has_schema_privilege('clockgrove_runtime', 'clockgrove_management', 'CREATE')
+          AND has_function_privilege('clockgrove_runtime', 'clockgrove_management.admit_world_guest(text,text,text,text,text)', 'EXECUTE')
           AND NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid
-            WHERE role.rolname <> 'clockgrove_guest_admission'
+            WHERE role.rolname <> 'clockgrove_runtime'
               AND has_function_privilege(effective.inherited, 'clockgrove_management.admit_world_guest(text,text,text,text,text)', 'EXECUTE'))
           AS guest_admission_grant,
         NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid CROSS JOIN pg_namespace n
-          WHERE role.rolname IN ('clockgrove_guest_admission','clockgrove_management_reader')
+          WHERE role.rolname = 'clockgrove_management_reader'
             AND (has_schema_privilege(effective.inherited, n.oid, 'CREATE')
               OR (n.nspname LIKE 'clockgrove%' AND n.nspname <> 'clockgrove_management' AND has_schema_privilege(effective.inherited, n.oid, 'USAGE'))))
           AS identity_writers_schemas,
         NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid CROSS JOIN pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-          WHERE role.rolname IN ('clockgrove_guest_admission','clockgrove_management_reader') AND n.nspname LIKE 'clockgrove%' AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+          WHERE (role.rolname = 'clockgrove_management_reader' AND n.nspname LIKE 'clockgrove%' OR role.rolname = 'clockgrove_runtime' AND n.nspname = 'clockgrove_management') AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
             AND (CASE WHEN c.relkind = 'S' THEN has_sequence_privilege(effective.inherited, c.oid, 'USAGE,SELECT,UPDATE')
               ELSE has_table_privilege(effective.inherited, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
                 OR has_any_column_privilege(effective.inherited, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES') END))
           AS identity_writers_no_tables,
         NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid CROSS JOIN pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-          WHERE role.rolname IN ('clockgrove_guest_admission','clockgrove_management_reader') AND n.nspname LIKE 'clockgrove%'
+          WHERE (role.rolname = 'clockgrove_management_reader' AND n.nspname LIKE 'clockgrove%'
+              OR role.rolname = 'clockgrove_runtime' AND n.nspname = 'clockgrove_management')
             AND has_schema_privilege(effective.inherited, n.oid, 'USAGE')
             AND has_function_privilege(effective.inherited, p.oid, 'EXECUTE')
             AND p.oid <> CASE role.rolname
-              WHEN 'clockgrove_guest_admission' THEN 'clockgrove_management.admit_world_guest(text,text,text,text,text)'::regprocedure
+              WHEN 'clockgrove_runtime' THEN 'clockgrove_management.admit_world_guest(text,text,text,text,text)'::regprocedure
               ELSE 'clockgrove_management.link_identity(text,text,text,text,text,text)'::regprocedure END)
           AS identity_writers_one_function,
         (SELECT rolcanlogin = ${providerLogin} AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole

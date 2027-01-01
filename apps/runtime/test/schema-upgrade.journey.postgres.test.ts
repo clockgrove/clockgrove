@@ -2,7 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 17
 // test-claim: A signed-in player reads the same journal and personal
-//   cursor after a deploy upgrades a populated database.
+//   cursor after a deploy upgrades a populated database and preserves guest places.
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +10,7 @@ import path from "node:path";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { deployDatabase, recordDeploymentPhase } from "../../../scripts/ci/deploy.mjs";
+import * as deploy from "../../../scripts/ci/deploy.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { restrictedRoleKeys } from "../../../scripts/database/deployment-roles.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
@@ -198,6 +198,21 @@ it("preserves journal entries and the player's read cursor across a deploy upgra
           );
           return result;
         }));
+    // Exercise the prior login and a populated place through the hosted deployment path.
+    await database.psql(
+      tools,
+      environment,
+      `
+      ALTER ROLE clockgrove_guest_admission LOGIN PASSWORD '${database.scramVerifier(randomBytes(32).toString("hex"))}';
+      INSERT INTO clockgrove_management.guest_places
+      SELECT tenant_id, world_id, timeline_id, 'guest:upgrade', 123
+      FROM clockgrove.timelines WHERE kind='live' LIMIT 1`,
+    );
+    const place = () =>
+      query(`SELECT row_to_json(p) FROM clockgrove_management.guest_places p
+      WHERE principal_id='guest:upgrade'`);
+    const original = await place();
+    expect(original).toContain('"last_seen":123');
     const migrator = randomBytes(32).toString("hex");
     // The local cluster's admin created the roles that a hosted migrator administers.
     await database.psql(
@@ -223,8 +238,10 @@ it("preserves journal entries and the player's read cursor across a deploy upgra
         connection.password = password;
         return connection.toString();
       };
-      const outcome = await deployDatabase({
-        phase: recordDeploymentPhase.bind(null, { phases: [] }, {}),
+      const phase = deploy.recordDeploymentPhase.bind(null, { phases: [] }, {});
+      const migrationEnv = { ...environment, PGUSER: "clockgrove_migrator", PGPASSWORD: migrator };
+      const outcome = await deploy.deployDatabase({
+        phase,
         log: console.log,
         config: {
           resources: { database: { database: environment.PGDATABASE } },
@@ -237,13 +254,24 @@ it("preserves journal entries and the player's read cursor across a deploy upgra
           MIGRATION_DATABASE_URL: url("migrator", migrator),
           DATABASE_URL: url("runtime", rolePasswords.runtime),
           MANAGEMENT_DATABASE_URL: url("management_reader", rolePasswords.management),
-          GUEST_ADMISSION_DATABASE_URL: url("guest_admission", rolePasswords.guestAdmission),
         },
         rolePasswords,
-        migrationEnv: { ...environment, PGUSER: "clockgrove_migrator", PGPASSWORD: migrator },
+        migrationEnv,
       });
       expect(outcome).toBe("present");
+      // The candidate has migrated, but the serving Worker still needs its original login.
+      expect(
+        await query(`SELECT rolcanlogin, rolpassword IS NOT NULL
+        FROM pg_authid WHERE rolname='clockgrove_guest_admission'`),
+      ).toBe("t|t");
+      await deploy.retireGuestLogin(phase, migrationEnv);
     });
+    expect(await place()).toBe(original);
+    expect(
+      await query(`SELECT rolcanlogin, rolpassword IS NOT NULL,
+      has_function_privilege(oid,'clockgrove_management.admit_world_guest(text,text,text,text,text)','EXECUTE')
+      FROM pg_authid WHERE rolname='clockgrove_guest_admission'`),
+    ).toBe("f|f|f");
     expect(await stamp()).toBe(current);
     expect(await query("SELECT name FROM clockgrove_release.named_upgrades ORDER BY name")).toBe(
       upgrades.map(([name]: [string]) => name).join("\n"),
