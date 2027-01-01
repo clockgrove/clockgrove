@@ -275,6 +275,11 @@ function blocksFor(
           type: audio ? ("audio" as const) : ("image" as const),
           mimeType,
           data: Buffer.from(bytes).toString("base64"),
+          ...(!audio &&
+            header.madeBy === "ai" &&
+            header.digitalSourceType === "compositeWithTrainedAlgorithmicMedia" && {
+              _meta: { madeBy: header.madeBy, digitalSourceType: header.digitalSourceType },
+            }),
         },
       ]
     : undefined;
