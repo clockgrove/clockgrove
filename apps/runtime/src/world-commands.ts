@@ -1434,8 +1434,9 @@ export class PostgreSqlCommandOwner {
     kept?: KeptLooks,
     play = true,
     onSeen?: (partitionId: string, through: bigint) => Promise<void>,
-    /** Decide whether time must advance before projecting or acknowledging a look. */
+    /** Decide whether time must advance or a crossing must finish before acknowledging a look. */
     defer?: (readiness: {
+      inTransit: boolean;
       unattended: boolean | null;
       sealedDeadline: bigint | undefined;
     }) => T | undefined,
@@ -1477,10 +1478,14 @@ export class PostgreSqlCommandOwner {
       if (glanced === "stale") throw new Error("Missing loaded place");
       KeptLooks.used(!!glanced && !glanced.loaded);
       if (glanced) {
-        const pending = defer?.(glanced.readiness);
+        const { read, sight, whole } = glanced;
+        const elsewhere = read.requests.world?.elsewhere;
+        const pending = defer?.({
+          ...glanced.readiness,
+          inTransit: sight.anchor === null && !!elsewhere?.present && !elsewhere.at,
+        });
         if (pending !== undefined) return pending;
         if (glanced.passed) onUploads?.(glanced.passed);
-        const { read, sight, whole } = glanced;
         onLeader?.(read.requests.leader);
         if (onWorld && whole) {
           onWorld(

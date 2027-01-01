@@ -3978,7 +3978,9 @@ export class SpaceDO extends OwnerAdapter {
                 this.looks,
                 hasMemberPlay(this.environment),
                 checkpoint,
-                ({ unattended, sealedDeadline }) => {
+                ({ unattended, sealedDeadline, inTransit }) => {
+                  // Let the bounded play read wait for arrival outside the owner's lane.
+                  if (collect && inTransit) throw new WorldCatchingUpError();
                   if (checkDeadline && sealedDeadline !== undefined && sealedDeadline <= through)
                     return "due";
                   if (ready === "none") return "rested";

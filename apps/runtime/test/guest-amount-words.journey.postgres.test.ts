@@ -41,7 +41,7 @@ it("resolves omitted amounts through play and reports what was used", async ({
   const poured = await call("play_act", { token, words: "water the bed" });
   expect(poured.value.outcome).toMatchObject({
     status: "committed",
-    text: expect.stringContaining("(10 water)"),
+    text: "You watered the Stile bed with 10 water.",
     ruling: { act: { kind: "plot-water", quantity: 10 } },
   });
   expect(await plot()).toMatchObject({ water: 0, crop: { wetness: 5000 } });

@@ -278,11 +278,13 @@ it("entry 6 records the injured keeper's memory of the visible attacker", async 
   await play(ada.token, present);
   await play(ada.token, hit);
   expect((await state()).wellbeing?.entries.find((e) => e.objectId === keeper)?.health).toBe(8500);
-  expect(
-    await sql(
-      `SELECT payload->'participants' FROM clockgrove.cognitive_events WHERE event_type='EpisodeRecorded' AND actor_id='${keeper}' AND payload->'participants' ? '${ada.personaId}'`,
-    ),
-  ).toContain(keeper);
+  await expect
+    .poll(() =>
+      sql(
+        `SELECT payload->'participants' FROM clockgrove.cognitive_events WHERE event_type='EpisodeRecorded' AND actor_id='${keeper}' AND payload->'participants' ? '${ada.personaId}'`,
+      ),
+    )
+    .toContain(keeper);
 });
 it("entry 7 keeps ordinary play and records free of external harm", async ({ onTestFinished }) => {
   const { ada, play, state, sql } = await game(onTestFinished, "safe");
