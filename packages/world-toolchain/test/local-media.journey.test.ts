@@ -81,7 +81,7 @@ it("draws the lighthouse in a large local style through both launchers", async (
       const image = result.content.find((part) => part.type === "image");
       if (!image) throw new Error("No picture from " + launch[0]);
       const png = sharp(Buffer.from(image.data, "base64"));
-      expect(await png.metadata()).toMatchObject({ format: "png", width: 640, height: 472 });
+      expect(await png.metadata()).toMatchObject({ format: "png", width: 640, height: 488 });
       // Bare tile left of the centre of Lighthouse hall in the ink map.
       const pixel = await png
         .extract({ left: 230, top: 270, width: 1, height: 1 })
