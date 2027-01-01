@@ -110,6 +110,8 @@ export interface DecisionAliasDefinition {
   readonly route: ModelRoute;
   /** False when the alias builder has no price; omitted for existing explicitly priced routes. */
   readonly priceConfigured?: boolean;
+  /** Maximum options per choice, including abstention when offered. */
+  readonly maxOptions?: number;
   /** Largest request the alias accepts, in UTF-8 bytes of state and options. */
   readonly maxInputBytes: number;
   readonly timeoutMs: number;
@@ -179,6 +181,7 @@ export function decisionAlias(config: {
   readonly credential?: string | null;
   readonly baseURL?: string;
   readonly maxInputBytes?: number;
+  readonly maxOptions?: number;
   readonly timeoutMs?: number;
   readonly maxCostMicrousd?: number;
   readonly priceUsdPerMTok?: Readonly<{ input: number; output: number }>;
@@ -205,6 +208,7 @@ export function decisionAlias(config: {
     // Decisions: 8 KiB of state, a 5 s bound (measured p95 stayed under 650 ms) and a $0.001 ceiling
     // per call (measured cost per answer was at most $0.00015) keep one shadow call small.
     maxInputBytes: config.maxInputBytes ?? 8192,
+    ...(config.maxOptions !== undefined && { maxOptions: config.maxOptions }),
     timeoutMs: config.timeoutMs ?? 5000,
     maxCostMicrousd: config.maxCostMicrousd ?? 1000,
   };
