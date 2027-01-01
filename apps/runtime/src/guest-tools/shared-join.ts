@@ -88,11 +88,11 @@ export async function join(
     });
     // Someone new has nothing here yet. A return stands even when its account cannot be read.
     const checks = playChecks();
-    if (entered && checks) checks.joined = false;
     const back: Fields =
       entered?.fresh || (existing === undefined && !member)
         ? {}
         : await shared.observe("/v1/runtime/visitors/away", token, scope).catch((): Fields => ({}));
+    if (entered && checks) checks.joined = false;
     return {
       ...(opening !== undefined && { opening }),
       token,

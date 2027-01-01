@@ -2542,11 +2542,11 @@ export class SpaceDO extends OwnerAdapter {
       beside: OwnerMailboxLane["beside"],
     ) => Promise<{ readonly value: T } | undefined>,
   ): Promise<T> {
-    // A queue drain can run under the previous command's context. Capture this entry at admission.
+    // The queue may drain inside another join. Bind this entry’s connection, admission and trace.
     const trace = currentTrace() ?? { traceId: freshTraceId() };
     return this.mailbox.admit(
       request,
-      bindPlayMetrics(async (entry, lane) => {
+      AsyncLocalStorage.bind(async (entry, lane) => {
         const activation = new OwnerActivation(this.metrics, scope);
         this.activation = activation;
         const release = () => {
