@@ -41,9 +41,16 @@ async function publishMediaImage(context, worker, wrangler, account) {
 if (import.meta.main) {
   const [, , worker, wrangler] = process.argv;
   const context = path.resolve("media-image");
-  await mkdir(context);
-  await stageMediaImage(context);
-  console.log(
-    await publishMediaImage(context, worker, wrangler, process.env.CLOUDFLARE_ACCOUNT_ID),
-  );
+  // End by returning. Node 26 can hang when an uncaught error exits it while a V8 thread waits for
+  // this one, which would hold a failed deploy until its limit.
+  try {
+    await mkdir(context);
+    await stageMediaImage(context);
+    console.log(
+      await publishMediaImage(context, worker, wrangler, process.env.CLOUDFLARE_ACCOUNT_ID),
+    );
+  } catch (error) {
+    console.error(error);
+    process.exitCode = 1;
+  }
 }
