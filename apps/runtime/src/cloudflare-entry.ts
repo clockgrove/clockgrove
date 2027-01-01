@@ -199,6 +199,7 @@ import {
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import type { VisitorSql } from "./guest-actions.js";
+import { runWithGuestCitations } from "./guest-citations.js";
 import { handleGuestMcpRequest, PROGRAM_HEADER } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import {
@@ -208,8 +209,9 @@ import {
   verifiedPrivateWorld,
 } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
-import type { GuestToolContext } from "./guest-tools/registry.js";
-import type { SharedGuest } from "./guest-tools/shared-play.js";
+import { accepted } from "./guest-tools/accepted.js";
+import { answerPlay, type GuestToolContext, type PlayVisit } from "./guest-tools/registry.js";
+import { type SharedGuest, SharedRefusal, sharedPlay } from "./guest-tools/shared-play.js";
 import { heldWordsId } from "./held-words.js";
 import { hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
@@ -239,6 +241,7 @@ import { composeMcpOperator } from "./mcp-composition.js";
 import { checkSlot, containerFactory, type FactoryState, mediaSlot } from "./media-container.js";
 import { finishDue, type MediaGonePorts, resumeWithdrawals } from "./media-gone.js";
 import { mediaSearchIndex } from "./media-search-index.js";
+import { memberPlay } from "./member-play.js";
 import { hasMemberPlay } from "./member-play-bindings.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { recordModelCost } from "./model-accounting.js";
@@ -278,9 +281,16 @@ import {
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
-import { admissionChecks, withPlayCalls } from "./play-caller.js";
+import {
+  admissionChecks,
+  playAdmission,
+  playRoute,
+  withPlayAdmission,
+  withPlayCalls,
+} from "./play-caller.js";
 import {
   capturePlayMetrics,
+  countPlay,
   includeOwnerMetrics,
   measuredOwner,
   measuringPlay,
@@ -360,6 +370,8 @@ import {
 } from "./research.js";
 import { PostgreSqlResidentBeliefsInspector } from "./resident-beliefs.js";
 import { PostgreSqlResidentHistoryReader } from "./resident-history.js";
+import { readMetadata } from "./routes/requests.js";
+import { authorizeVisitor } from "./routes/visitor-read.js";
 import {
   ingestionWorkflowInstanceId,
   ownerObjectName,
@@ -1050,6 +1062,7 @@ export function ownerObject<T extends object>(
   namespace: DurableObjectNamespace<T>,
   route: string,
 ): T {
+  if ("SPACE_DO" in env && env.SPACE_DO === namespace) countPlay("placeVisits");
   return movableOwner((name) => durableObject(env, namespace, name), route);
 }
 
@@ -2088,7 +2101,11 @@ export async function submitOwnedWorldCommand(
   input: WorldCommandInput,
   context: TrustedContext,
   /** `placed`: the act's own question found its place, under this caller (issue 2051). */
-  { placed, proposingActorId }: { placed?: boolean; proposingActorId?: string } = {},
+  {
+    placed,
+    proposingActorId,
+    place,
+  }: { placed?: boolean; proposingActorId?: string; place?: SpaceDO } = {},
 ) {
   const { type, commandId, attribution } = input.command;
   const byActor =
@@ -2122,7 +2139,7 @@ export async function submitOwnedWorldCommand(
   const route = await runtimeRouteName("space", home.scope);
   return unwrapWorldCommandRpc(
     await callWorldOwner(() =>
-      ownerObject(env, env.SPACE_DO, route).submitWorldCommand(
+      (place ?? ownerObject(env, env.SPACE_DO, route)).submitWorldCommand(
         {
           ...input,
           scope: home.scope,
@@ -2685,6 +2702,7 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
           | "attend"
           | "liveThrough"
           | "mayRest"
+          | "playTurn"
           | "lookAround"
           | "withdrawGoneMedia"
           | "answerPlace"
@@ -3845,218 +3863,157 @@ export interface MessageBatch {
   }[];
 }
 
-async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
-  // Only the local launcher supplies wall-clock control.
-  if (new URL(request.url).pathname === LOCAL_WALL_ADVANCE_ROUTE)
-    return Response.json({ error: "local_clock_unavailable" }, { status: 404 });
-  if (new URL(request.url).pathname === LOCAL_CLOCK_ADVANCE_ROUTE) {
-    if (env.PROVIDER_ENVIRONMENT !== "local")
-      return Response.json({ error: "local_clock_unavailable" }, { status: 404 });
-    return handleLocalClockAdvance(request, {
-      authentication: composeRuntime(env).authentication,
-      advance: async (scope, context, target) => {
-        const canonical = await withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-          owner.reader.route(worldAuthorization(context), scope),
+// The SDK can wrap validated arguments and structured answers in objects that
+// workerd cannot clone. Carry those two MCP values as JSON across the RPC.
+export interface PlaceTurn extends Omit<PlayVisit, "args" | "meta"> {
+  input: string;
+  home: RuntimeScope;
+  admission: Awaited<ReturnType<typeof playAdmission>>;
+  context: TrustedContext;
+  traceId: string;
+  spanId: string | undefined;
+}
+
+export function visitPlace(
+  env: RuntimeEnvironment,
+  server?: RuntimeWorker,
+): NonNullable<SharedGuest["visit"]> {
+  return (call) =>
+    playRoute(async () => {
+      const worker = server ?? runtimeWorker(env);
+      const credential = call.member?.credential ?? String(call.args.token);
+      let turn: PlaceTurn;
+      let route: string;
+      try {
+        const identified = await worker.authenticator.identifyWith(
+          new Request(new URL("/mcp", call.origin), {
+            headers: { authorization: `Bearer ${credential}` },
+          }),
+          async () => call.scope,
         );
-        const canonicalScope = { ...scope, spaceId: canonical.spaceId };
-        const route = await runtimeRouteName("space", canonicalScope);
-        const stub = ownerObject(env, env.SPACE_DO, route);
-        if (stub.advanceLocalClock === undefined)
-          throw new Error("local clock advance unavailable");
-        // Called on the stub itself: an RPC method taken off its stub is not callable.
-        return unwrapWorldCommandRpc(
-          await callWorldOwner(() =>
-            stub.advanceLocalClock!(
-              canonicalScope,
-              { ...context, spaceId: canonical.spaceId },
-              target,
-              currentTrace()?.traceId,
-              currentTrace()?.spanId,
-            ),
-          ),
+        const caller = await authorizeVisitor(worker, identified, readMetadata(null), {
+          grant: "runtime:world-command",
+          access: "command",
+          watchers: true,
+        });
+        const { scope, context } = await atHome(env, identified.scope, caller);
+        route = await runtimeRouteName("space", scope);
+        turn = {
+          name: call.name,
+          scope: call.scope,
+          origin: call.origin,
+          ...(call.member && { member: call.member }),
+          input: JSON.stringify({ args: call.args, meta: call.meta }),
+          home: scope,
+          context,
+          admission: await playAdmission(),
+          traceId: currentTrace()?.traceId ?? freshTraceId(),
+          spanId: currentTrace()?.spanId,
+        };
+      } catch (error) {
+        const response = worker.worldCommandFailure(
+          { ids: {}, authorization: "not_evaluated" },
+          error,
+          true,
+          true,
         );
-      },
+        if (
+          response.status === 401 &&
+          ((await response.clone().json()) as { reason?: string }).reason === "membership-banned"
+        )
+          throw new SharedRefusal({
+            ok: false,
+            status: 403,
+            error: "player-removed",
+            reason: "You were removed from this world.",
+          });
+        await accepted(response);
+        throw error;
+      }
+      try {
+        const reply = await callWorldOwner(() =>
+          ownerObject(env, env.SPACE_DO, route).playTurn!(turn),
+        );
+        includeOwnerMetrics(reply);
+        return JSON.parse(reply.answer);
+      } catch {
+        // The place may have committed before the reply was lost. Only it knows the command bytes.
+        if (call.name === "play_act") {
+          const answer = {
+            outcome: {
+              status: "pending",
+              code: "action-unknown",
+              reason:
+                "The place did not answer. Your action may have happened. Look before trying again; repeating the action could do it twice.",
+            },
+          };
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify(answer) }],
+            structuredContent: answer,
+          };
+        }
+        throw new SharedRefusal({
+          ok: false,
+          status: 503,
+          error: "owner_unavailable",
+          reason: "The place cannot be reached. Try again.",
+        });
+      }
     });
-  }
-  const dependencies = composeRuntime(env);
-  const pathname = new URL(request.url).pathname;
-  const load =
-    pathname === "/v1/runtime/qualification/wave3/load/hotSpace"
-      ? "hotSpace"
-      : pathname === "/v1/runtime/qualification/wave3/load/catchUpStorm"
-        ? "catchUpStorm"
-        : undefined;
-  const scenario = pathname === "/v1/runtime/qualification/wave8/scenarios";
-  const demo = pathname === "/v1/runtime/qualification/wave8/demo";
-  const wave8 = demo || scenario;
-  const services = pathname === "/v1/runtime/qualification/wave3/services";
-  const startDeployment = pathname === "/v1/runtime/qualification/wave3/deployment/start";
-  const deployment =
-    startDeployment || pathname === "/v1/runtime/qualification/wave3/deployment/finish";
-  const startRoutes =
-    startDeployment || pathname === "/v1/runtime/qualification/wave3/routes/start";
-  const placement = pathname === "/v1/runtime/qualification/busy-place/placement";
-  const creation = OWNER_PLACEMENT_PROBE.exec(pathname)?.[1];
-  if (
-    placement ||
-    creation ||
-    load ||
-    wave8 ||
-    services ||
-    pathname === "/v1/runtime/qualification/wave2" ||
-    deployment ||
-    startRoutes ||
-    pathname === "/v1/runtime/qualification/wave3/routes/finish"
-  ) {
-    const staging =
-      env.PROVIDER_ENVIRONMENT === "staging" &&
-      env.RUNTIME_ORIGIN === "https://staging.clockgrove.dev";
-    if (!staging && env.PROVIDER_ENVIRONMENT !== "local")
-      return new Response(null, { status: 404 });
-    if (request.method !== "POST") return new Response(null, { status: 405 });
-    const owner = await qualificationOwner(
-      scenario ? request.clone() : request,
-      new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
-      staging,
-    ).catch(() => undefined);
-    if (
-      !owner ||
-      (wave8 && !owner.context.grants.some((grant) => grant === "runtime:world-command"))
-    )
-      return Response.json({ error: "qualification_refused" }, { status: 403 });
-    try {
-      if (placement)
-        return Response.json(
-          {
-            ...(await qualifyPlacement(owner, (name) => ownerObject(env, env.SPACE_DO, name))),
-            locationHint: env.DURABLE_OBJECT_LOCATION_HINT,
+}
+
+export function answerPlaceTurn(
+  environment: RuntimeEnvironment,
+  place: SpaceDO,
+  turn: PlaceTurn,
+  changes: NonNullable<GuestToolContext["changes"]>,
+  consume: <T>(read: () => Promise<T>) => Promise<T>,
+) {
+  // Hosted guest credentials name the configured issuer even behind a different request origin.
+  const env = { ...environment, RUNTIME_ORIGIN: environment.RUNTIME_ORIGIN ?? turn.origin };
+  return withPlayAdmission(turn.admission, () =>
+    runWithGuestCitations(env, async () => {
+      const { args, meta }: Pick<PlayVisit, "args" | "meta"> = JSON.parse(turn.input);
+      const games = internalGuests(env, !!turn.member);
+      const retrySecret = env.RUNTIME_SIGNING_SECRET;
+      if (!games || !retrySecret) throw new WorldOwnerUnavailableError();
+      const worker = runtimeWorker(env, composeRuntime(env), place, consume);
+      const port = { games, retrySecret, operation: worker.playOperation.bind(worker) };
+      const player = turn.member
+        ? memberPlay(port, turn.context.principalId, turn.member.credential, turn.origin, {
+            token: String(args.token),
+            scope: turn.scope,
+            subject: turn.member.subject,
+          })
+        : { shared: sharedPlay(port, turn.origin, 0) };
+      const answer = await answerPlay(
+        turn.name,
+        {
+          ...player,
+          changes,
+          program: undefined,
+          sent: undefined,
+          fail: () => {},
+          call: async () => {
+            throw new Error("Not a guest account operation");
           },
-          { headers: { "cache-control": "no-store" } },
-        );
-      if (creation)
-        return Response.json(
-          creation === "caller"
-            ? {
-                databaseRoundTripMs: await withHyperdrivePostgreSqlClient(
-                  env.HYPERDRIVE?.connectionString ?? "",
-                  (client) => databaseRoundTrip(client),
-                ),
-              }
-            : await qualifyOwnerPlacement(owner, (name) =>
-                durableObject(env, env.SPACE_DO, name, creation),
-              ),
-          { headers: { "cache-control": "no-store" } },
-        );
-      if (load || services || wave8) {
-        const candidate = request.headers.get("x-qualification-candidate");
-        const version = serviceVersion(env);
-        if (!candidate || !/^[a-f0-9]{40}$/u.test(candidate) || !version)
-          throw new Error("Missing qualification identity");
-        if (wave8) {
-          const live = await withHyperdrivePostgreSqlClient(
-            env.HYPERDRIVE?.connectionString ?? "",
-            (client) => liveDemoScope(client, owner),
-          );
-          if (!live) return Response.json({ error: "qualification_refused" }, { status: 403 });
-          const result = scenario
-            ? await withHyperdrivePostgreSqlClient(
-                env.HYPERDRIVE?.connectionString ?? "",
-                (client) => qualifyScenario(request, client, owner.scope.tenantId),
-              )
-            : await qualifyDemo(owner, staging ? env : undefined, runtimeConnection(env));
-          return Response.json(
-            { candidate, version, ...result },
-            { headers: { "cache-control": "no-store" } },
-          );
-        }
-        if (load) {
-          const space = durableObject(env, env.SPACE_DO, LOAD_PROBE);
-          if (!space.qualificationLoad) throw new Error("Missing load probe");
-          const result = await space.qualificationLoad(owner, load, version);
-          return Response.json({ candidate, version, load, ...result });
-        }
-        const hyperdrive = await qualifyHyperdrive(
-          (operation) =>
-            withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation),
-          staging,
-        );
-        const observations = await runServiceProbe(
-          durableObject(env, env.SPACE_DO, SERVICE_PROBE),
-          version,
-          env.WORLD_REACTIONS_QUEUE,
-        );
-        return Response.json({ candidate, version, hyperdrive, ...observations });
-      }
-      if (pathname !== "/v1/runtime/qualification/wave2") {
-        const routes = await qualifyRoutes(
-          owner,
-          request.headers.get("x-qualification-candidate"),
-          startRoutes,
-          staging ? env.QUALIFICATION_VERSION?.id : "hosted only",
-          (name) => ownerObject(env, env.SPACE_DO, name),
-        );
-        return Response.json(
-          deployment
-            ? await qualifyDeployment(
-                env.TRANSFER_RECOVERY_WORKFLOW,
-                routes.current,
-                startDeployment,
-                staging ? undefined : localWorkflowCheckpoint,
-              )
-            : { ...routes, locationHint: env.DURABLE_OBJECT_LOCATION_HINT },
-          { headers: { "cache-control": "no-store" } },
-        );
-      }
-      const bucket = env.ARTIFACTS_BUCKET;
-      if (!bucket) return new Response(null, { status: 503 });
-      const result = await withHyperdrivePostgreSqlClient(
-        env.HYPERDRIVE?.connectionString ?? "",
-        (client) =>
-          qualifyArtifactSpill(
-            client,
-            worldAuthorization(owner.context),
-            owner.scope,
-            bucket,
-            (transaction) => composeArtifactStore(env, transaction),
-          ),
+          gazette: async () => undefined,
+          cited: async () => undefined,
+        },
+        args,
+        meta,
       );
-      return Response.json(result, { headers: { "cache-control": "no-store" } });
-    } catch (error) {
-      console.error(
-        qualificationFailure(pathname.replace("/v1/runtime/qualification/", ""), error),
-      );
-      return Response.json({ error: "qualification_failed" }, { status: 500 });
-    }
-  }
-  if (isEffectRoute(new URL(request.url).pathname)) {
-    const configuration = dependencies.researchConfiguration;
-    const research = dependencies.research;
-    const hosted = env.PROVIDER_ENVIRONMENT !== "local";
-    // composeGuardedResearch returns a hosted service only for validated fixture staging.
-    if (!configuration || !research || (hosted && !configuration.withRuntimeClient))
-      return Response.json({ error: "effect_controls_unavailable" }, { status: 503 });
-    return handleEffectEndpoint(request, {
-      authentication: dependencies.authentication,
-      research,
-      operatorOnly: hosted,
-      configuration: {
-        artifacts: configuration.artifacts,
-        withClient: hosted ? configuration.withRuntimeClient! : configuration.withClient,
-      },
-      wake: async (target) => {
-        const route = await runtimeRouteName(
-          "actor-agent",
-          target.scope,
-          decodeOpaqueId(target.actorId, "SubjectId"),
-        );
-        await ownerObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
-          target,
-          currentTrace()?.traceId,
-          currentTrace()?.spanId,
-        );
-      },
-    });
-  }
+      return { answer: JSON.stringify(answer) };
+    }),
+  );
+}
+
+function runtimeWorker(
+  env: RuntimeEnvironment,
+  dependencies = composeRuntime(env),
+  place?: SpaceDO,
+  consume?: <T>(read: () => Promise<T>) => Promise<T>,
+) {
   const connection = env.HYPERDRIVE?.connectionString ?? "";
   const rules = safetyRules(env.SAFETY_RULES);
   const bringCap = bringingCap(env.BRING_MEDIA);
@@ -4151,7 +4108,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   const privateWorlds = privateWorldsPort(
     (operation) => withHyperdrivePostgreSqlClient(connection, operation),
     async (scope) => {
-      const stub = ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
+      const stub = place ?? ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
       if (stub.attend === undefined) throw new Error("the world's clock is unavailable");
       await stub.attend(scope);
     },
@@ -4159,7 +4116,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       const route = await runtimeRouteName("space", scope);
       unwrapWorldCommandRpc(
         await callWorldOwner(() =>
-          ownerObject(env, env.SPACE_DO, route).liveThrough!(
+          (place ?? ownerObject(env, env.SPACE_DO, route)).liveThrough!(
             scope,
             context,
             currentTrace()?.traceId,
@@ -4173,24 +4130,25 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   );
   /**
    * Before a visitor's read: a private world that may have rested lives through that time first. With
-   * its owner out of reach (`ownerAway`) a world is read as it stands, unless a private one has work due.
+   * its owner out of reach a world is read as it stands, unless a private one has work due.
    */
-  const livedThrough = async (asked: RuntimeScope, caller: TrustedContext, ownerAway = false) => {
+  let observedPlace: string | undefined;
+  const livedThrough = async (asked: RuntimeScope, caller: TrustedContext) => {
     if (asked.timelineId.startsWith("branch:")) return;
     const { scope, context } = await atHome(env, asked, caller);
-    if (!ownerAway)
-      try {
-        const route = await runtimeRouteName("space", scope);
-        const rested = await callWorldOwner(() =>
-          ownerObject(env, env.SPACE_DO, route).mayRest!(scope, measuringPlay()),
-        );
-        if (typeof rested !== "boolean") includeOwnerMetrics(rested);
-        if (typeof rested === "boolean" ? rested : rested.rested)
-          await privateWorlds.arrive(scope, context);
-        return;
-      } catch (error) {
-        if (!(error instanceof WorldOwnerUnavailableError)) throw error;
-      }
+    try {
+      const route = await runtimeRouteName("space", scope);
+      if (place && route === observedPlace) return;
+      const rested = await callWorldOwner(() =>
+        (place ?? ownerObject(env, env.SPACE_DO, route)).mayRest!(scope, measuringPlay()),
+      );
+      if (typeof rested !== "boolean") includeOwnerMetrics(rested);
+      if (typeof rested === "boolean" ? rested : rested.rested)
+        await privateWorlds.arrive(scope, context);
+      return;
+    } catch (error) {
+      if (place || !(error instanceof WorldOwnerUnavailableError)) throw error;
+    }
     const clock = await withCommandOwner(connection, (owner) =>
       owner.reader.clockOwner(scope, undefined, undefined, undefined, true),
     );
@@ -4202,7 +4160,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       throw new WorldCatchingUpError();
     if (clock !== undefined && clockDue(clock)) await privateWorlds.arrive(scope, context);
   };
-  const worker = new RuntimeWorker(
+  return new RuntimeWorker(
     new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
     {
       recordInspection: (inspection, status) =>
@@ -4730,18 +4688,25 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           ),
         look: async (asked, caller, remember) => {
           const { scope, context } = await atHome(env, asked, caller);
-          if (!scope.timelineId.startsWith("branch:"))
-            try {
-              const { look, rested } = await lookFromOwner(env, scope, context, remember);
-              if (!rested) return look;
-              await privateWorlds.arrive(scope, context);
-              return (await lookFromOwner(env, scope, context, remember)).look;
-            } catch (error) {
-              // Repeating a look is safe. Its cursor only advances.
-              if (!(error instanceof WorldOwnerUnavailableError)) throw error;
+          if (!scope.timelineId.startsWith("branch:")) {
+            const look = () =>
+              place
+                ? place
+                    .lookAround(scope, context, undefined, undefined, remember)
+                    .then(unwrapWorldCommandRpc)
+                : lookFromOwner(env, scope, context, remember);
+            const reply = await look();
+            if (!reply.rested) {
+              if (place) observedPlace = await runtimeRouteName("space", scope);
+              return reply.look;
             }
-          else await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
-          await livedThrough(scope, context, true);
+            await privateWorlds.arrive(scope, context);
+            const ready = await look();
+            if (ready.rested) throw new WorldOwnerUnavailableError();
+            if (place) observedPlace = await runtimeRouteName("space", scope);
+            return ready.look;
+          }
+          await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) =>
             owner.look(
               scope,
@@ -4928,18 +4893,20 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         guestPerceptions: async (asked, caller, again, history) => {
           const { scope, context } = await atHome(env, asked, caller);
           await livedThrough(scope, context);
-          return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-            readGuestPerceptions(
-              client,
-              composeWorldOwnerReader(env, client),
-              composeArtifactStore(env, client),
-              scope,
-              context,
-              again,
-              history,
-              env.WORLD_MEDIA,
-            ),
-          );
+          const read = () =>
+            withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+              readGuestPerceptions(
+                client,
+                composeWorldOwnerReader(env, client),
+                composeArtifactStore(env, client),
+                scope,
+                context,
+                again,
+                history,
+                env.WORLD_MEDIA,
+              ),
+            );
+          return consume && (!again || "entering" in again) ? consume(read) : read();
         },
         prepare: (input, principalId, screening) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
@@ -4973,9 +4940,15 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           );
         },
         submitUnheard: (input, context, placed) =>
-          submitOwnedWorldCommand(env, input, context, placed ? { placed } : {}),
+          submitOwnedWorldCommand(env, input, context, {
+            ...(placed && { placed }),
+            ...(place && { place }),
+          }),
         submit: (input, context, placed) =>
-          submitOwnedWorldCommand(env, input, context, placed ? { placed } : {}),
+          submitOwnedWorldCommand(env, input, context, {
+            ...(placed && { placed }),
+            ...(place && { place }),
+          }),
         plainLine: (scope, context, actorId) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readPlainLine(client, worldAuthorization(context), scope, actorId),
@@ -5015,6 +4988,221 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     },
     dependencies.logger,
   );
+}
+
+async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+  // Only the local launcher supplies wall-clock control.
+  if (new URL(request.url).pathname === LOCAL_WALL_ADVANCE_ROUTE)
+    return Response.json({ error: "local_clock_unavailable" }, { status: 404 });
+  if (new URL(request.url).pathname === LOCAL_CLOCK_ADVANCE_ROUTE) {
+    if (env.PROVIDER_ENVIRONMENT !== "local")
+      return Response.json({ error: "local_clock_unavailable" }, { status: 404 });
+    return handleLocalClockAdvance(request, {
+      authentication: composeRuntime(env).authentication,
+      advance: async (scope, context, target) => {
+        const canonical = await withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+          owner.reader.route(worldAuthorization(context), scope),
+        );
+        const canonicalScope = { ...scope, spaceId: canonical.spaceId };
+        const route = await runtimeRouteName("space", canonicalScope);
+        const stub = ownerObject(env, env.SPACE_DO, route);
+        if (stub.advanceLocalClock === undefined)
+          throw new Error("local clock advance unavailable");
+        // Called on the stub itself: an RPC method taken off its stub is not callable.
+        return unwrapWorldCommandRpc(
+          await callWorldOwner(() =>
+            stub.advanceLocalClock!(
+              canonicalScope,
+              { ...context, spaceId: canonical.spaceId },
+              target,
+              currentTrace()?.traceId,
+              currentTrace()?.spanId,
+            ),
+          ),
+        );
+      },
+    });
+  }
+  const dependencies = composeRuntime(env);
+  const pathname = new URL(request.url).pathname;
+  const load =
+    pathname === "/v1/runtime/qualification/wave3/load/hotSpace"
+      ? "hotSpace"
+      : pathname === "/v1/runtime/qualification/wave3/load/catchUpStorm"
+        ? "catchUpStorm"
+        : undefined;
+  const scenario = pathname === "/v1/runtime/qualification/wave8/scenarios";
+  const demo = pathname === "/v1/runtime/qualification/wave8/demo";
+  const wave8 = demo || scenario;
+  const services = pathname === "/v1/runtime/qualification/wave3/services";
+  const startDeployment = pathname === "/v1/runtime/qualification/wave3/deployment/start";
+  const deployment =
+    startDeployment || pathname === "/v1/runtime/qualification/wave3/deployment/finish";
+  const startRoutes =
+    startDeployment || pathname === "/v1/runtime/qualification/wave3/routes/start";
+  const placement = pathname === "/v1/runtime/qualification/busy-place/placement";
+  const creation = OWNER_PLACEMENT_PROBE.exec(pathname)?.[1];
+  if (
+    placement ||
+    creation ||
+    load ||
+    wave8 ||
+    services ||
+    pathname === "/v1/runtime/qualification/wave2" ||
+    deployment ||
+    startRoutes ||
+    pathname === "/v1/runtime/qualification/wave3/routes/finish"
+  ) {
+    const staging =
+      env.PROVIDER_ENVIRONMENT === "staging" &&
+      env.RUNTIME_ORIGIN === "https://staging.clockgrove.dev";
+    if (!staging && env.PROVIDER_ENVIRONMENT !== "local")
+      return new Response(null, { status: 404 });
+    if (request.method !== "POST") return new Response(null, { status: 405 });
+    const owner = await qualificationOwner(
+      scenario ? request.clone() : request,
+      new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
+      staging,
+    ).catch(() => undefined);
+    if (
+      !owner ||
+      (wave8 && !owner.context.grants.some((grant) => grant === "runtime:world-command"))
+    )
+      return Response.json({ error: "qualification_refused" }, { status: 403 });
+    try {
+      if (placement)
+        return Response.json(
+          {
+            ...(await qualifyPlacement(owner, (name) => ownerObject(env, env.SPACE_DO, name))),
+            locationHint: env.DURABLE_OBJECT_LOCATION_HINT,
+          },
+          { headers: { "cache-control": "no-store" } },
+        );
+      if (creation)
+        return Response.json(
+          creation === "caller"
+            ? {
+                databaseRoundTripMs: await withHyperdrivePostgreSqlClient(
+                  env.HYPERDRIVE?.connectionString ?? "",
+                  (client) => databaseRoundTrip(client),
+                ),
+              }
+            : await qualifyOwnerPlacement(owner, (name) =>
+                durableObject(env, env.SPACE_DO, name, creation),
+              ),
+          { headers: { "cache-control": "no-store" } },
+        );
+      if (load || services || wave8) {
+        const candidate = request.headers.get("x-qualification-candidate");
+        const version = serviceVersion(env);
+        if (!candidate || !/^[a-f0-9]{40}$/u.test(candidate) || !version)
+          throw new Error("Missing qualification identity");
+        if (wave8) {
+          const live = await withHyperdrivePostgreSqlClient(
+            env.HYPERDRIVE?.connectionString ?? "",
+            (client) => liveDemoScope(client, owner),
+          );
+          if (!live) return Response.json({ error: "qualification_refused" }, { status: 403 });
+          const result = scenario
+            ? await withHyperdrivePostgreSqlClient(
+                env.HYPERDRIVE?.connectionString ?? "",
+                (client) => qualifyScenario(request, client, owner.scope.tenantId),
+              )
+            : await qualifyDemo(owner, staging ? env : undefined, runtimeConnection(env));
+          return Response.json(
+            { candidate, version, ...result },
+            { headers: { "cache-control": "no-store" } },
+          );
+        }
+        if (load) {
+          const space = durableObject(env, env.SPACE_DO, LOAD_PROBE);
+          if (!space.qualificationLoad) throw new Error("Missing load probe");
+          const result = await space.qualificationLoad(owner, load, version);
+          return Response.json({ candidate, version, load, ...result });
+        }
+        const hyperdrive = await qualifyHyperdrive(
+          (operation) =>
+            withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation),
+          staging,
+        );
+        const observations = await runServiceProbe(
+          durableObject(env, env.SPACE_DO, SERVICE_PROBE),
+          version,
+          env.WORLD_REACTIONS_QUEUE,
+        );
+        return Response.json({ candidate, version, hyperdrive, ...observations });
+      }
+      if (pathname !== "/v1/runtime/qualification/wave2") {
+        const routes = await qualifyRoutes(
+          owner,
+          request.headers.get("x-qualification-candidate"),
+          startRoutes,
+          staging ? env.QUALIFICATION_VERSION?.id : "hosted only",
+          (name) => ownerObject(env, env.SPACE_DO, name),
+        );
+        return Response.json(
+          deployment
+            ? await qualifyDeployment(
+                env.TRANSFER_RECOVERY_WORKFLOW,
+                routes.current,
+                startDeployment,
+                staging ? undefined : localWorkflowCheckpoint,
+              )
+            : { ...routes, locationHint: env.DURABLE_OBJECT_LOCATION_HINT },
+          { headers: { "cache-control": "no-store" } },
+        );
+      }
+      const bucket = env.ARTIFACTS_BUCKET;
+      if (!bucket) return new Response(null, { status: 503 });
+      const result = await withHyperdrivePostgreSqlClient(
+        env.HYPERDRIVE?.connectionString ?? "",
+        (client) =>
+          qualifyArtifactSpill(
+            client,
+            worldAuthorization(owner.context),
+            owner.scope,
+            bucket,
+            (transaction) => composeArtifactStore(env, transaction),
+          ),
+      );
+      return Response.json(result, { headers: { "cache-control": "no-store" } });
+    } catch (error) {
+      console.error(
+        qualificationFailure(pathname.replace("/v1/runtime/qualification/", ""), error),
+      );
+      return Response.json({ error: "qualification_failed" }, { status: 500 });
+    }
+  }
+  if (isEffectRoute(new URL(request.url).pathname)) {
+    const configuration = dependencies.researchConfiguration;
+    const research = dependencies.research;
+    const hosted = env.PROVIDER_ENVIRONMENT !== "local";
+    // composeGuardedResearch returns a hosted service only for validated fixture staging.
+    if (!configuration || !research || (hosted && !configuration.withRuntimeClient))
+      return Response.json({ error: "effect_controls_unavailable" }, { status: 503 });
+    return handleEffectEndpoint(request, {
+      authentication: dependencies.authentication,
+      research,
+      operatorOnly: hosted,
+      configuration: {
+        artifacts: configuration.artifacts,
+        withClient: hosted ? configuration.withRuntimeClient! : configuration.withClient,
+      },
+      wake: async (target) => {
+        const route = await runtimeRouteName(
+          "actor-agent",
+          target.scope,
+          decodeOpaqueId(target.actorId, "SubjectId"),
+        );
+        await ownerObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
+          target,
+          currentTrace()?.traceId,
+          currentTrace()?.spanId,
+        );
+      },
+    });
+  }
+  const worker = runtimeWorker(env, dependencies);
   if (isWorldMcpRoute(new URL(request.url).pathname)) {
     const resourceURL = dependencies.worldMcpResourceURL;
     if (resourceURL === undefined)
@@ -5034,6 +5222,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           playGames && env.RUNTIME_SIGNING_SECRET
             ? {
                 games: playGames,
+                visit: visitPlace(env, worker),
                 runtime: (inner: Request) => worker.fetch(inner),
                 retrySecret: env.RUNTIME_SIGNING_SECRET,
                 entryHome: guestEntryHome(env),
@@ -5152,6 +5341,7 @@ export default {
           if (admitted instanceof Response) return admitted;
           const guest = await handleGuestMcpRequest(admitted, {
             games: guestGames,
+            visit: visitPlace(env),
             // Shared play's runtime calls, admitted above with the rest of the exchange; each
             // shared call is charged to the guest's own MCP budgets too.
             runtime: (inner) => runtimeFetch(inner, env),

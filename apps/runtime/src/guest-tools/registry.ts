@@ -1,17 +1,18 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import type { GuestEdition, PublishedCitations } from "../gazette.js";
 import type { Fields } from "./schema.js";
 import type { Claim, SharedPlay } from "./shared-play.js";
 
 /** What every guest tool registers with: one exchange's server and the guest’s world. */
 export interface GuestToolContext {
+  readonly changes?: (wake: () => void) => () => void;
+  readonly visit?: ReturnType<typeof placeVisitor>;
   readonly entryHome?:
     | undefined
     | ((
         tenants: string[],
         way: { invitation: string } | { worldId: string },
       ) => Promise<{ tenantId: string; worldId: string } | undefined>);
-  readonly server: McpServer;
   /** Discovery is scoped to the published pack. Calls use the full validator and authorize per token. */
   readonly sharedFeatures?: ReadonlySet<string> | undefined;
   readonly fail: (text: string) => void;
@@ -56,7 +57,7 @@ export interface GuestToolContext {
 export interface GuestTool {
   /** The tool names this module registers, in the order it registers them. */
   readonly names: readonly string[];
-  register(context: GuestToolContext): void;
+  register(context: GuestToolContext & { readonly server: McpServer }): void;
 }
 
 const tools: GuestTool[] = [];
@@ -68,3 +69,50 @@ export function defineGuestTool(tool: GuestTool): GuestTool {
 }
 
 export const guestTools: readonly GuestTool[] = tools;
+
+export type PlaceTool = "play_look" | "play_act" | "play_view_perceptions";
+export function atPlace(name: string): name is PlaceTool {
+  return name === "play_look" || name === "play_act" || name === "play_view_perceptions";
+}
+export type PlayAnswer = (
+  context: GuestToolContext,
+  args: Fields,
+  meta?: Fields,
+) => Promise<CallToolResult>;
+export const placeTools = new Map<PlaceTool, PlayAnswer>();
+export function answerPlay(
+  name: PlaceTool,
+  context: GuestToolContext,
+  args: Fields,
+  meta?: Fields,
+) {
+  const answer = placeTools.get(name);
+  if (!answer) throw new Error("Missing play tool");
+  return answer(context, args, meta);
+}
+export interface PlayVisit {
+  name: PlaceTool;
+  args: Fields;
+  meta: Fields | undefined;
+  scope: Fields;
+  origin: string;
+  member?: { credential: string; subject: string };
+}
+
+export function placeVisitor(
+  visit: import("./shared-play.js").SharedGuest["visit"],
+  shared: SharedPlay,
+  origin: string,
+  member?: PlayVisit["member"],
+) {
+  if (!visit) return;
+  return async (name: PlaceTool, args: Fields, meta?: Fields) =>
+    visit({
+      name,
+      args,
+      meta,
+      scope: await shared.scopeOf(String(args.token)),
+      origin,
+      ...(member && { member }),
+    });
+}

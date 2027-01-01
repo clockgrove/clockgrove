@@ -3,7 +3,8 @@ import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/cont
 import { guestLabel } from "@clockgrove/domain";
 import { privateReads } from "../../guest-citations.js";
 import { WorldOwnerUnavailableError } from "../../world-commands.js";
-import { type RouteGroup, route } from "../group.js";
+import { type RouteGroup } from "../group.js";
+import { playOperation } from "../play.js";
 import { jsonResponse, readBoundedJson, readMetadata } from "../requests.js";
 
 declare module "../group.js" {
@@ -22,7 +23,7 @@ declare module "../group.js" {
 export const mutesRoutes: RouteGroup<"mutes"> = {
   id: "mutes",
   routes: [
-    route({
+    playOperation({
       path: "/v1/runtime/visitors/mutes",
       logs: "runtime_action_answered",
       right: { grant: "runtime:world-command", access: "command" },
@@ -74,7 +75,10 @@ export const mutesRoutes: RouteGroup<"mutes"> = {
                     name: name ?? guestLabel(id) ?? "A visitor",
                   })),
                 }
-              : { error: "unknown-id", reason: "Choose another player by their id in play_look." },
+              : {
+                  error: "unknown-id",
+                  reason: "Choose another player by their id in play_look.",
+                },
             list ? 200 : 422,
             { "cache-control": "no-store" },
           );

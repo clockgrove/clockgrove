@@ -46,7 +46,13 @@ it("limits the roster and passes to current stays and records successful carry-o
       error: "pass-refused",
     });
   };
+  const sql = (query: string) => adminSql(fixture!.environment, query);
   await noRoster(watcher.token);
+  expect(
+    await sql(
+      "SELECT count(*) FROM clockgrove.inspection_outcomes WHERE operation='private-worlds/roster' AND status=403",
+    ),
+  ).toBe("1");
   // Only the leader learns who watches, and can end it.
   const [, , , seen, ...others] = await roster(start.token);
   expect(others).toEqual([]);
@@ -87,7 +93,6 @@ it("limits the roster and passes to current stays and records successful carry-o
   await outside(ben.token);
   await refuse(removed);
   const failed = await issue(back.token);
-  const sql = (query: string) => adminSql(fixture!.environment, query);
   await sql(
     "ALTER TABLE clockgrove.living_reports ADD CONSTRAINT reject_transfer CHECK (operation <> 'carried-on')",
   );

@@ -3104,8 +3104,7 @@ export class PostgreSqlCommandOwner {
       try {
         // Keep the rule-head read above. A move's final clock step can use the same live
         // partition as the move, with the usual batch fence and one deadline per commit.
-        const journal = place?.journal;
-        const facts = journal?.clockFacts(scope);
+        const facts = place?.journal.clockFacts(scope);
         const lone = () => this.dueWorkStep(owner, scope, ownerGeneration, through, !due);
         const step =
           place &&
@@ -3117,7 +3116,7 @@ export class PostgreSqlCommandOwner {
           facts.simulationTime === simulationTime
             ? await (await this.dueWorkInPlace(place, scope, facts, through, undefined, !due))
                 .answer
-            : await (journal ? journal.exclusive(lone) : lone());
+            : await (place ? place.journal.exclusive(lone) : lone());
         onStep(step.commands);
         if (step.status === "refused" || (step.status === "idle" && simulationTime >= until))
           throw new WorldCatchingUpError();
