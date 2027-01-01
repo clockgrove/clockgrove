@@ -16,6 +16,7 @@ import {
   JournalRouteNotFoundError,
   type VisitorLooker,
   visitorCommandGrant,
+  visitorKey,
   visitorView,
 } from "@clockgrove/application";
 import {
@@ -507,6 +508,10 @@ export class PostgreSqlWorldOwnerReader {
           ${waitedActsSql("head.tenant_id", "$6", "encode(command_bytes,'base64') AS encoded_bytes")}
         ) waited)`
         } AS waited,
+        ARRAY(SELECT clockgrove.game_writing_offers(head.tenant_id,$2,$3,$4)) AS offers,
+        room.anchor,
+        ARRAY(SELECT clockgrove.read_game_writings(head.tenant_id,$2,$3,$4,room.anchor)
+          WHERE room.anchor IS NOT NULL) AS inscriptions,
         clockgrove.look_hearing($1,$2,$3,head.partition_id,$4,$5,$6,state.covered_head_sequence,$7) AS heard,
         (SELECT to_jsonb(position) FROM (
           ${scenePositionSql("$2", "$3", "head.partition_id", "$4", "$6", "$5")}
@@ -552,6 +557,13 @@ export class PostgreSqlWorldOwnerReader {
       ${ROUTE_FROM}
       JOIN clockgrove_birth.pack_installations installation USING (tenant_id,world_id)
       LEFT JOIN clockgrove_birth.world_birth_states birth USING (tenant_id,world_id,timeline_id)
+      LEFT JOIN LATERAL (
+        SELECT field#>>'{1,1}' AS anchor FROM clockgrove.partition_state_rows body
+        CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
+        WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
+          AND body.partition_id=head.partition_id AND body.collection='visitor' AND body.row_key=$8
+          AND field->>0='spaceId' AND field#>>'{1,0}'='string'
+      ) room ON true
       WHERE head.tenant_id=caller.tenant AND head.tenant_id=$1 AND head.world_id=$2
         AND head.timeline_id=$3 AND head.space_id=$4 AND timeline.kind<>'branch'`,
       [
@@ -562,6 +574,7 @@ export class PostgreSqlWorldOwnerReader {
         member.worldMembershipId,
         member.personaId,
         watching ? "runtime:world-observe" : visitorCommandGrant("visitor.join"),
+        visitorKey({ ...member, principalId: authorization.principalId }),
       ],
     );
     if (!rows.length) return undefined;
@@ -603,6 +616,13 @@ export class PostgreSqlWorldOwnerReader {
     }
     if (!Array.isArray(row.muted) || !row.muted.every((id) => typeof id === "string"))
       throw new TypeError("Missing listener mutes");
+    if (!Array.isArray(row.offers) || !row.offers.every((id) => typeof id === "string"))
+      throw new TypeError("Missing game writing offers");
+    if (
+      !Array.isArray(row.inscriptions) ||
+      !row.inscriptions.every((line) => typeof line === "string")
+    )
+      throw new TypeError("Missing game inscriptions");
     if (!Array.isArray(row.heard)) throw new TypeError("Missing listener changes");
     if (!Array.isArray(row.admitted) || !row.admitted.every((id) => typeof id === "string"))
       throw new TypeError("Missing visitor rights");
@@ -620,6 +640,11 @@ export class PostgreSqlWorldOwnerReader {
             : undefined,
       },
       requests: {
+        writingOffers: row.offers as string[],
+        writings: {
+          room: row.anchor === null ? null : text(row, "anchor"),
+          words: row.inscriptions as string[],
+        },
         present: (beside: Parameters<typeof presentPersonas>[0]) =>
           presentPersonas(beside.filter((body) => admitted.has(body.placedBy))),
         visit: decodeRecognitionVisit(row.visit),
