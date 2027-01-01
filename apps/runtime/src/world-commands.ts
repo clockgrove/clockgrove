@@ -2627,7 +2627,7 @@ export class PostgreSqlCommandOwner {
                 alias: this.model.alias.alias,
                 ...(words && { words }),
                 ...(input.held && !words && { held: input.held.words }),
-                dispatch: async (prepared, anchor) => {
+                dispatch: async (prepared, anchor, receipt) => {
                   // Others act while the model answers: the ruling is settled on what they leave.
                   place?.stepped?.();
                   const answer = await dispatchVisitorReferee(
@@ -2642,6 +2642,8 @@ export class PostgreSqlCommandOwner {
                     },
                     prepared,
                     this.model,
+                    undefined,
+                    receipt,
                   );
                   // A paid answer is kept whether or not this can be read.
                   if (words)
