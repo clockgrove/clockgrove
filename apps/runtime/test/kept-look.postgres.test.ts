@@ -154,6 +154,9 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       });
       const [dark] = await looks();
       expect(dark).toMatchObject({ name: "Darkness", entities: [] });
+      sent.length = 0;
+      expect(await owner.look(scope, contextOf(identity), kept)).toEqual(dark);
+      expect(sent).toEqual([expect.stringContaining("look_hearing")]);
       expect(await watched()).toMatchObject({ name: "Darkness", entities: [] });
       // Start both journal calls together, regardless of when their fixture connections open.
       journal.forget();
@@ -181,6 +184,9 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       await looks();
       await act("light", sense("light", "beacon.hammer"), "visitor.sense");
       const [lit] = await looks();
+      sent.length = 0;
+      expect(await owner.look(scope, contextOf(identity), kept)).toEqual(lit);
+      expect(sent).toEqual([expect.stringContaining("look_hearing")]);
       expect(lit).not.toMatchObject({ name: "Darkness" });
       expect(lit).toHaveProperty("soundChanges.length", 1);
       const axe = "visitor-object-9";

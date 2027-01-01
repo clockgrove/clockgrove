@@ -812,10 +812,16 @@ export function visitorHeard(
         [...values, through.toString()],
       ),
     );
-    const visitor = { ...scope, principalId: authorization.principalId };
-    return (
-      rows as (Parameters<typeof decodeVisitorHearing>[0] & Record<string, string>)[]
-    ).flatMap((row) => {
+    return decodeHeard(rows, { ...scope, principalId: authorization.principalId });
+  });
+}
+
+export function decodeHeard(
+  rows: readonly unknown[],
+  visitor: VisitorIdentity,
+): readonly VisitorHeard[] {
+  return (rows as (Parameters<typeof decodeVisitorHearing>[0] & Record<string, string>)[]).flatMap(
+    (row) => {
       const hearing = decodeVisitorHearing(row);
       const { spaceId, soundId, exit, distanceM } = hearing;
       return visitorSoundChanges({ hearings: [hearing] }, visitor).map((change) => ({
@@ -827,8 +833,8 @@ export function visitorHeard(
         ...(distanceM === undefined ? {} : { distanceM }),
         exit,
       }));
-    });
-  });
+    },
+  );
 }
 
 /**
@@ -872,7 +878,10 @@ export async function presentVisitors(
   scope: VisitorScope,
   beside: readonly VisitorBody[],
 ): Promise<WorldPersonaId[]> {
-  const here = await visitorsWhoMay(client, authorization, scope, beside);
+  return presentPersonas(await visitorsWhoMay(client, authorization, scope, beside));
+}
+
+export function presentPersonas(here: readonly VisitorBody[]) {
   return here
     .map(({ personaId }) => personaId)
     .filter((persona, _, all) => all.indexOf(persona) === all.lastIndexOf(persona))

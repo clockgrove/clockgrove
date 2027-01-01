@@ -1987,9 +1987,9 @@ export class SpaceDO extends OwnerAdapter {
   }
 
   /** Reads may beat the native alarm, even in a town that never rests. */
-  private async settleBeforeRead(scope: RuntimeScope): Promise<void> {
-    const through = this.now();
-    const possible = this.mayHaveDueGame(scope, through);
+  private async settleBeforeRead(scope: RuntimeScope, dueThrough?: bigint): Promise<void> {
+    const through = dueThrough ?? this.now();
+    const possible = dueThrough !== undefined || this.mayHaveDueGame(scope, through);
     if (possible === false) return;
     if (
       possible === undefined &&
@@ -3576,21 +3576,34 @@ export class SpaceDO extends OwnerAdapter {
         worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
           const grant = isWorldWatcher(context) ? "runtime:world-observe" : undefined;
           await this.assertCommandRoute("space", scope, context, grant);
-          await this.settleBeforeRead(scope);
-          return this.withOwner(async (owner) => {
-            if (await this.rested(owner, scope)) return { rested: true as const };
-            countPlay("looks");
-            return {
-              look: await owner.look(
+          const through = this.now();
+          const read = (checkDeadline: boolean) =>
+            this.withOwner((owner) =>
+              owner.look<"due" | "rested">(
                 scope,
                 context,
                 this.looks,
                 hasMemberPlay(this.environment),
                 remember ? owner.lookCheckpoint(scope, context) : undefined,
+                ({ unattended, sealedDeadline }) => {
+                  if (checkDeadline && sealedDeadline !== undefined && sealedDeadline <= through)
+                    return "due";
+                  if (this.played !== undefined) return "rested";
+                  // Even a recently attended private world may have missed a wake on restart.
+                  if (unattended === null) this.readWithoutCatchUpUntil = Number.POSITIVE_INFINITY;
+                  if (this.mayHaveRested) return "rested";
+                  return undefined;
+                },
               ),
-              rested: false as const,
-            };
-          });
+            );
+          let look = await read(true);
+          if (look === "due") {
+            await this.settleBeforeRead(scope, through);
+            look = await read(false);
+          }
+          if (look === "due" || look === "rested") return { rested: true as const };
+          countPlay("looks");
+          return { look, rested: false as const };
         }),
       ),
     );

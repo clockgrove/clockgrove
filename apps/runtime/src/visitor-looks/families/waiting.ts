@@ -146,7 +146,7 @@ export const waitingLookFamily: LookFamily<"waiting"> = {
         }
         const waited = requests?.waited ?? (await readWaitedActs(client, authorization, visitor));
         const position = waited.some((one) => one.commandBytes)
-          ? await guestScenePosition(client, authorization, visitor)
+          ? (requests?.position ?? (await guestScenePosition(client, authorization, visitor)))
           : undefined;
         const after = [position?.looked, position?.consumed].reduce<bigint>(
           (latest, at) => (at && at > latest ? at : latest),
