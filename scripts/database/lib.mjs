@@ -620,6 +620,17 @@ export async function resolveSchemaRelease(found, recorded) {
 }
 
 /**
+ * `sql`, a file of statements, as one statement. psql waits for an answer after each statement, so
+ * a file sent as it is costs a round trip for each: the baseline's 4,200 or so took a deploy past
+ * its limit from a distant runner. An error shows the statement's place in the file.
+ */
+const asOneStatement = ([name, sql]) => {
+  const digest = sha256(sql);
+  const [outer, inner] = [`$do_${digest}$`, `$sql_${digest}$`];
+  return `DO ${outer} BEGIN EXECUTE ${inner}-- ${name}\n${sql}${inner}; END ${outer};\n`;
+};
+
+/**
  * The SQL that runs `numbered` (`[version, bytes]`) then `named` upgrades (`[name, bytes]`) and
  * records them under `stamp`: the same bytes that were checked, so the history says what ran.
  */
@@ -640,7 +651,7 @@ export function upgradeSql({ numbered, named }, stamp) {
         END $$;\n`),
         ]
       : []),
-    ...[...numbered, ...named].flatMap(([, sql]) => [sql, Buffer.from("\n;\n")]),
+    ...[...numbered, ...named].map((file) => Buffer.from(asOneStatement(file))),
     Buffer.from(records.join("") + recordUpgrades(named, stamp)),
   ]);
 }
@@ -654,15 +665,15 @@ export async function schemaBaseline() {
   const names = (await readdir(migrationsDirectory)).filter((name) => namedUpgrade.test(name));
   const upgrades = await read(migrationsDirectory, names.sort());
   // Kept as the schema's comment, which tells a database holding this baseline from any other.
-  const stamp = schemaStamp(await read(schemaDirectory, files));
-  return { schemaDirectory, files, upgrades, stamp };
+  const schema = await read(schemaDirectory, files);
+  return { schema, upgrades, stamp: schemaStamp(schema) };
 }
 
 // Fresh installs (including local-world bundles) need only the baseline. A deploy applies the
 // upgrades a database lacks, except that staging and disposable worlds recreate a different schema.
 /** @param {{recreateOtherSchema?: boolean}} options */
 export async function applyMigrations(tools, environment, options = {}) {
-  const { schemaDirectory, files, upgrades, stamp } = await schemaBaseline();
+  const { schema: baseline, upgrades, stamp } = await schemaBaseline();
   const availableVersion = (
     await psqlQuery(
       tools,
@@ -709,7 +720,7 @@ export async function applyMigrations(tools, environment, options = {}) {
   const recreate = schema && !matches && options.recreateOtherSchema === true;
   const upgrade = schema && !recreate;
   // A new installation's baseline already contains every upgrade, so it only records them.
-  let input = recordUpgrades(upgrades, stamp);
+  let input = baseline.map(asOneStatement).join("") + recordUpgrades(upgrades, stamp);
   if (upgrade) {
     const recorded = await recordedUpgrades(async (sql) =>
       JSON.parse(await psqlQuery(tools, environment, sql)),
@@ -748,9 +759,9 @@ export async function applyMigrations(tools, environment, options = {}) {
                   coalesce(regexp_replace(left(observed, 200), '[^A-Za-z0-9 .:_-]', '?', 'g'), '<missing>');
               END IF;
             END $$;`,
-            "--file=-",
           ]
-        : [...files.map((name) => `--file=${path.join(schemaDirectory, name)}`), "--file=-"]),
+        : []),
+      "--file=-",
       ...(configured ? [] : [`--command=${settings}`]),
       `--command=COMMENT ON SCHEMA clockgrove IS ${literal(stamp)}`,
     ],
