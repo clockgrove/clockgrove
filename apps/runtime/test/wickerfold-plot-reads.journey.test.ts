@@ -173,10 +173,37 @@ it("tells a grower the ids and state its own tending commands need, and a strang
           : item,
     ),
   });
+  const character = (id: string) => ({
+    kind: "character" as const,
+    objectId: state.entities.find((e) => e.objectId === id)!.objectId,
+  });
   const helper = describeScene(
     scene,
     {
       ...state,
+      deliveries: [
+        {
+          deliveryId: "delivery-1",
+          debtor: character("wick.bettany"),
+          creditor: character("wick.ansel"),
+          give: { objectId: "wick.whistle" },
+          offeredBy: "debtor",
+          offeredAt: state.simulationTime,
+          deadline: state.simulationTime,
+          nextAt: state.simulationTime,
+          remaining: 1,
+        },
+      ],
+      trades: [
+        {
+          tradeId: "trade-1",
+          actorId: "wick.bettany",
+          toActorId: "wick.ansel",
+          deadline: state.simulationTime,
+          give: { objectId: "wick.well" },
+          want: { objectId: "wick.barrel-row" },
+        },
+      ],
       plots: state.plots!.map((plot) =>
         plot.plotId === "wick.plot-bettany"
           ? { ...plot, grants: [{ actorId: "wick.ansel", uses: ["harvest", "water"] }] }
@@ -187,6 +214,12 @@ it("tells a grower the ids and state its own tending commands need, and a strang
   );
   expect(helper.digest).toContain(
     "Bettany Crake (wick.bettany) holds it and lets you pick the crop and water it.",
+  );
+  expect(helper.digest).toContain(
+    "Delivery delivery-1 (pending): owed to you by Bettany Crake (wick.bettany), something (wick.whistle)",
+  );
+  expect(helper.digest).toContain(
+    "Offer trade-1 to you from Bettany Crake (wick.bettany): the whole of stonework (wick.well) for the whole of Millbrook Row rain barrel (wick.barrel-row).",
   );
   expect(helper.things[0]).toEqual({ objectId: "wick.well", label: "stonework" });
   expect(helper.digest).not.toMatch(/village well|willow whistle/u);
