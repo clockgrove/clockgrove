@@ -44,6 +44,16 @@ const STANCES = {
         },
       ],
     },
+    {
+      id: "gate",
+      asked: ["the gate"],
+      facts: [
+        {
+          id: "paint",
+          claims: [{ id: "gate-blue", says: "It is blue.", heard: ["painted blue"], true: true }],
+        },
+      ],
+    },
   ],
   characters: [
     {
@@ -121,31 +131,46 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
   const dug = "Your spade cut that furrow";
   const negative = "You did not dig it";
   const found = "It was already tilled when you arrived";
-  const model = await growersModel((_asked, prompt) => {
-    if (prompt.includes("Identify subjects and claims")) {
-      readings.push(prompt);
-      const pick = (choice: number, quote: string) => ({
-        subjects: [0],
-        claims: [{ choice, quote, kind: "assertion" }],
+  const model = await growersModel(
+    (_asked, prompt) => {
+      prompts.push(prompt);
+      return { reply: [{ text: "Good day." }], command: null };
+    },
+    onTestFinished,
+    undefined,
+    (body) => {
+      const { stateParts, questions } = JSON.parse(body);
+      if (!questions?.s0?.instructions?.includes("the bed")) return undefined;
+      const { message } = JSON.parse(stateParts[0].text) as { message: string };
+      readings.push(body);
+      const assertion = !message.endsWith("?") && !message.startsWith("It is not true");
+      const choice = message.startsWith("I say")
+        ? "c2" // Outside this fact's menu.
+        : !assertion
+          ? "none"
+          : message.includes(dug)
+            ? "c0"
+            : message.includes(negative) ||
+                message.includes(found) ||
+                message.includes("It was tilled already") ||
+                message.includes("You found it dug.")
+              ? "c1"
+              : "none";
+      return Response.json({
+        answers: {
+          q: { type: "choice", choice },
+          s0: {
+            type: "boolean",
+            probability: choice === "none" && !message.includes("well?") ? 0.5 : 0.1,
+          },
+          s1: { type: "boolean", probability: 0 },
+          ...(!message.startsWith("No matter") && { f1_0: { type: "choice", choice: "none" } }),
+        },
+        usage: { inputTokens: 100, outputTokens: 4 },
+        providerMetadata: { gateway: { cost: "0.000014" } },
       });
-      if (prompt.includes(dug)) return pick(0, dug);
-      if (prompt.includes(negative)) return pick(1, negative);
-      const attributed = /Player_[a-f0-9]{32} says It was already tilled when you arrived/u.exec(
-        prompt,
-      );
-      if (attributed) return pick(1, attributed[0]);
-      const literal = "It was tilled already according to Player";
-      if (prompt.includes(literal)) return pick(1, literal);
-      if (prompt.includes(found)) return pick(1, found);
-      if (prompt.includes("You found it dug.")) return pick(1, "You found it dug");
-      if (prompt.includes("I say")) return pick(999, "you found it dug");
-      if (prompt.includes("No matter")) return { error: "invalid response" };
-      if (prompt.includes("well?")) return { subjects: [], claims: [] };
-      return { subjects: [0], claims: [] };
-    }
-    prompts.push(prompt);
-    return { reply: [{ text: "Good day." }], command: null };
-  }, onTestFinished);
+    },
+  );
   const workerScript = bundleLocalWorker(directory);
   const pack = await stancesPack(directory);
   const on = database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
@@ -202,8 +227,21 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       expect(await talk(bo, "What of the bed?")).toBe(DONE);
       expect(await talk(cy, "What of the bed?")).toBe(LIE);
       expect(readings).toHaveLength(4);
-      expect(model.turns - readings.length).toBe(0);
+      expect(model.turns).toBe(0);
       for (const prompt of readings) {
+        expect(JSON.parse(prompt).questions).toMatchObject({
+          s0: { type: "boolean", instructions: expect.stringContaining("you did not dig it") },
+          s1: { type: "boolean", instructions: expect.stringContaining("the gate") },
+          q: {
+            type: "choice",
+            criteria: {
+              none: "The player states none of them.",
+              c0: expect.stringContaining("you dug it"),
+              c1: expect.stringContaining("you found it dug"),
+            },
+          },
+          f1_0: { type: "choice", criteria: { c2: expect.stringContaining("painted blue") } },
+        });
         for (const hidden of [NEWS, "bed-dug", "bed-found", "believes", "stance", LIE, TELL, DONE])
           expect(prompt).not.toContain(hidden);
         for (const choice of ["She dug it.", "She found it so."]) expect(prompt).toContain(choice);
@@ -250,7 +288,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       for (const { token } of [mine, friend]) await call("play_join", { token });
       expect(await talk(mine, "You found it dug.")).toBe(DONE);
       expect(await talk(friend, "What of the bed?")).toBe(DONE);
-      expect(model.turns - readings.length).toBe(2);
+      expect(model.turns).toBe(2);
 
       // The journal holds what she said beside what she believes, and replays; `why` tells neither.
       const { credential } = world.owner;
@@ -274,7 +312,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       expect(await owner("talk", message)).toMatchObject({ reply: { text: TELL } });
       expect(readings).toHaveLength(calls);
       expect(member).toMatchObject({ reply: { text: TELL } });
-      expect(model.turns - readings.length).toBe(2);
+      expect(model.turns).toBe(2);
       const { journalHead } = await owner("journal", { schemaVersion: 1 });
       const { replay } = await owner("journal", { schemaVersion: 1, replayTo: journalHead });
       expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
@@ -285,13 +323,13 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
         expect(recorded).toContain(held);
       const events = await sql(`SELECT string_agg(payload::text,' ') FROM clockgrove.events
         WHERE event_type='social.answered' AND world_id='${scope.worldId}'`);
-      for (const value of ["wording", "anthropic/claude-opus-5.5", "heard-false", "heard-true"])
+      for (const value of ["wording", "perplexity/pplx-decider-v1.3", "heard-false", "heard-true"])
         expect(events).toContain(value);
       for (const privateWords of [dug, found, "No matter"])
         expect(events).not.toContain(privateWords);
       expect(
         await sql(`SELECT count(*) FROM clockgrove.events WHERE event_type='social.answered'
-        AND world_id='${scope.worldId}' AND payload::text LIKE '%anthropic/claude-opus-5.5%'
+        AND world_id='${scope.worldId}' AND payload::text LIKE '%perplexity/pplx-decider-v1.3%'
         AND payload::text LIKE '%heard-true%' AND payload::text LIKE '%ends%'`),
       ).toBe("1");
       const commandId = await sql(`SELECT command_id ${first}`);
