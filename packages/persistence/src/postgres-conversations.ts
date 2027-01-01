@@ -2718,7 +2718,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
               memory.withheldBy === undefined || (preview && privateAccess && inScope(memory)),
           )
         : [];
-    const { memories, known, episodeRules } = await this.transaction(reader, async () => ({
+    const {
+      rendering: { texts: memories, indexed },
+      known,
+      episodeRules,
+    } = await this.transaction(reader, async () => ({
       episodeRules: await this.documents.episodeRules(
         scope.tenantId,
         manifest.sessionId,
@@ -2726,7 +2730,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         true,
         disclosure,
       ),
-      memories: await this.documents.memories(scope.tenantId, manifest.sessionId, cited, true),
+      rendering: await this.documents.memoryTexts(scope.tenantId, manifest.sessionId, cited, true),
       known: await this.documents.howKnown(
         scope.tenantId,
         manifest.sessionId,
@@ -2752,9 +2756,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
       // A retained manifest remains inspectable even when policy withholds an admitted input.
       const tokens = estimateTokens(input);
       if (
-        memoryDecisions(inputs, tokens).some(
-          ({ memory, rule }) => rule === null && !memories.has(memoryKey(memory)),
-        ) ||
+        memoryDecisions(inputs, tokens).some(({ memory, rule }) => {
+          if (rule !== null) return false;
+          const text = memories.get(memoryKey(memory));
+          return text === undefined || estimateTokens(text) !== memory.tokens;
+        }) ||
         documentDecisions(inputs, tokens).some(
           ({ document, rule }) =>
             rule === null && !texts.has(`${document.documentId}@${document.version}`),
@@ -2794,18 +2800,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
           // A withheld manifest entry carries zero tokens. Only its exact, readable revision
           // can supply the candidate policy's selectors and the real admission cost.
           const text = memories.get(memoryKey(memory));
-          // An episode's keyed read binds its indexed hash; its text is the recalled rendering.
+          const selectors = indexed.get(memoryKey(memory));
           if (
             !privateAccess ||
             text === undefined ||
-            (memory.kind !== "episode" && sourceHash(text) !== memory.sourceHash)
+            selectors === undefined ||
+            sourceHash(selectors) !== memory.sourceHash
           )
             return null;
           // The policy tried does not say what a stance kept back then: that stays as it was.
           const withheldBy = ownsUpTo(memory.withheldBy)
             ? memory.kind === "episode"
               ? episodeRules.get(memory.sourceId)
-              : disclosure && withholdingRule(disclosure, memory.kind, text)
+              : disclosure && withholdingRule(disclosure, memory.kind, selectors)
             : memory.withheldBy;
           const { withheldBy: _previous, ...identity } = memory;
           candidates.push({

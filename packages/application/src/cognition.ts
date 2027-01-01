@@ -153,7 +153,7 @@ export interface MemoryCandidate {
   readonly sourceId: string;
   readonly revision: number;
   readonly sourceHash: string;
-  /** The text's estimated tokens, from its stored byte length. */
+  /** Estimated tokens for the rendered memory or source passage. */
   readonly tokens: number;
   /** `ts_rank` in millionths. */
   readonly score: number;
@@ -247,6 +247,8 @@ export interface PromptPart {
 
 /** How an actor knows one of its memories, and the record that says so (`answer-grounding.md`). */
 export interface MemorySource extends KnownFrom {
+  /** Identified doer of this admitted deed belief. */
+  readonly doerId?: string;
   /** The actor remembers hearing its own spoken answer. */
   readonly ownAnswer?: true;
   /** A speaker can recall answering without citing the answer as evidence for its claim. */
@@ -640,8 +642,8 @@ export async function assembleContext(
       const text = await readMemory(memory);
       if (
         estimateTokens(text) !== memory.tokens ||
-        // An episode's keyed read binds its indexed hash; its text is the recalled rendering.
-        (memory.kind !== "episode" && sourceHash(text) !== memory.sourceHash)
+        // Keyed belief and episode reads bind the index hash before rendering.
+        (memory.kind === "source" && sourceHash(text) !== memory.sourceHash)
       )
         throw new Error("retrieved memory differs from its candidate metadata");
       used += memory.tokens;

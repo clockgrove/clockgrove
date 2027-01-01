@@ -104,14 +104,12 @@ it.for(["visible", "covered", "remote visible", "remote covered"])(
     if (!hidden) {
       const row = JSON.parse(
         await sql(`SELECT json_build_object('source_id',s.source_id,
-        'source_event_type',e.payload->>'sourceEventType','perception',p.payload,'content',s.content)
+        'source_event_type',e.payload->>'sourceEventType','perception',p.payload)
         FROM clockgrove.cognitive_events e JOIN clockgrove.cognitive_search s USING (tenant_id,world_id,timeline_id,actor_id,event_id)
         JOIN clockgrove.cognitive_events p ON p.event_id=e.payload#>>'{perceptionIds,0}' AND p.actor_id=e.actor_id
         WHERE e.command_id='${id}' AND e.event_type='EpisodeRecorded' AND e.payload->>'sourceEventType'='visitor.care'`),
       );
-      expect(recalledEpisodeText(row.content, row)).toBe(
-        `episode visitor.care ${personaId} in ${hall}. I saw visitor ${personaId} fall.`,
-      );
+      expect(recalledEpisodeText(row)).toBe(`I saw visitor Guest ${personaId.slice(14, 20)} fall.`);
     }
   },
 );

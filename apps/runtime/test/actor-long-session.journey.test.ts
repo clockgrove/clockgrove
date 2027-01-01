@@ -11,6 +11,7 @@ import {
   CONTEXT_DECISION_RULES,
   type ContextSource,
   contextTokenBudget,
+  promptDisclosure,
   recordedInputs,
   renderPrompt,
   sourceHash,
@@ -954,16 +955,32 @@ it("names the fields of each declared world command in the actor's instructions"
 });
 
 it("tells the model who is speaking only when a memory it was given says what they did", () => {
-  const memory = (text: string) => ({ withheld: 0, texts: [text] });
-  const deed = memory(
-    "belief ada took jar of keeper in hall told by smith (active, confidence 3750)",
-  );
+  const memory = (text: string, doerId?: string) =>
+    promptDisclosure(
+      JSON.stringify({
+        promptVersion: "context-prompt-v1",
+        withheld: 0,
+        untrusted: [
+          {
+            source: "belief",
+            key: "m1",
+            text,
+            known: {
+              record: { kind: "belief", id: "deed", revision: 1 },
+              doerId,
+              how: { way: "saw" },
+            },
+          },
+        ],
+      }),
+    );
+  const deed = memory("I believe Ada took Jar of Keeper in Hall (active, confidence 3750)", "ada");
   expect(talkPolicyInstructions(deed, undefined, "ada")).toContain(
-    'The person talking to you is "ada".',
+    "The person talking to you is the doer in m1.",
   );
   for (const [texts, persona] of [
     [deed, "bert"],
-    [memory("belief jar relieves-hunger ada (active, confidence 7500)"), "ada"],
+    [memory("I believe Ada relieves hunger (active, confidence 7500)"), "ada"],
     [undefined, "ada"],
   ] as const)
     expect(talkPolicyInstructions(texts, undefined, persona)).not.toContain("talking to you is");

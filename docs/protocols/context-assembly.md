@@ -179,7 +179,7 @@ Each attempt assembles authorized context before opening its run.
    - `governed`: goals and skills;
    - `untrusted`: summaries, `actor_writable` documents, memories in rank order, history oldest first, then the
      input. Each part is labelled `trust: "untrusted"`. A memory's part is
-     `{ trust: "untrusted", source: "belief" | "episode", version, text }`. Episodes use
+     `{ trust: "untrusted", source: "belief" | "episode", version, text }`. Episodes and beliefs use
      [recalled text](cognitive-events.md#the-search-projection) (quoting only heard speech), setting
      `tokens`.
 

@@ -23,13 +23,11 @@ it("answers, explains and shows a private world by the town's own routes", async
       const heard = await talk("beacon.master", question, PERSON);
       expect(heard.session.scope).toEqual(scope);
       expect(heard.turn).toMatchObject({ model: "scripted-fixture-v1", state: "completed" });
-      expect(heard.reply.text).toContain(
-        "episode visitor.media photo photograph picture film recording beacon.chest in beacon.gallery",
-      );
+      expect(heard.reply.text).toContain("I heard a recording at Chest; its words,");
       expect(heard.reply.text).toContain(JSON.stringify(RECORDING));
       const unheard = (await talk("beacon.pilot", question, PERSON)).reply.text;
       expect(unheard).toContain("I saw a visitor arrive.");
-      expect(unheard).not.toContain("visitor.media");
+      expect(unheard).not.toContain("a recording at Chest");
       expect(unheard).not.toContain(JSON.stringify(RECORDING));
 
       // The recorded Why is the owner's view. Its players read why through what they perceived.
