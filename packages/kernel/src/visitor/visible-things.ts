@@ -257,7 +257,8 @@ function states(
       ),
     );
   const hasLid = hold && hold.fastening.to === undefined;
-  if (container && (hasLid || shut)) {
+  // A bar can shut even a container without a lid fastening.
+  if (container && (!view || hasLid || shut)) {
     const lid = shut ? "closed" : "open";
     tell("lid", hasLid ? ["open", "closed"] : ["closed"], lid, `It is ${lid}.`);
   }

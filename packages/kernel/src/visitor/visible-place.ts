@@ -107,13 +107,12 @@ export function visiblePlace(policy: VisitorMap, state: WorldState, spaceId: Spa
   }));
 }
 
-/** All public place readings available over the pack's day and weather cycle. */
+/** All public place readings available including weather set by command. */
 export function placeVocabulary(
   policy: VisitorMap,
   state: WorldState,
   environment?: EnvironmentPolicy,
 ): Record<string, Record<string, readonly string[]>> {
-  const rainy = environment?.weatherSegments?.some((segment) => (segment.rainIntensity ?? 0) > 0);
   return Object.fromEntries(
     policy.spaces.map(({ id }) => {
       const { readings, sky, open } = conditions(policy, state, id, environment);
@@ -124,9 +123,7 @@ export function placeVocabulary(
         (sky?.value === undefined || sky.value === "clear") &&
         !state.elements?.fixedSkies?.some(([space]) => space === id)
       ) {
-        const wet = rainy || vocabulary.sky?.includes("rain");
-        if (sky?.value === "clear") vocabulary.sky = wet ? ["clear", "rain"] : ["clear"];
-        else if (wet) vocabulary.sky = ["rain"];
+        vocabulary.sky = sky?.value === "clear" ? ["clear", "rain"] : ["rain"];
       }
       return [id, vocabulary];
     }),

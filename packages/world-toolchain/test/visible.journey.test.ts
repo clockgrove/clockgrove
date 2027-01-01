@@ -144,6 +144,21 @@ it("lists the sky and reports a change through a night of rain", async () => {
   expect(result.result).toMatchObject({
     places: { [place]: { light: ["bright", "dark"], sky: ["rain"] } },
   });
+
+  // Bellwater has no weather cycle, but a weather command can still bring rain.
+  const bellwater = pack("bellwater");
+  const mouth = "bellwater.mouth";
+  const dry = await visitorPack(bellwater);
+  const wet = look({ ...dry, state: { ...dry.state, weather: { rainIntensity: 5000 } } }, mouth);
+  expect(wet.visibleFacts).toContainEqual({
+    subject: "here",
+    fact: "sky",
+    value: "rain",
+    words: "Rain falls here.",
+    senses: ["sight"],
+  });
+  const listed = await runCommand(["pack", "visible", "--pack", bellwater], commands);
+  expect(listed.result).toHaveProperty(["places", mouth, "sky"], ["rain"]);
 });
 
 it("shows the lamp but keeps a stranger's supplies, hidden things and secrets private", async () => {
@@ -232,7 +247,7 @@ it("shows the lamp but keeps a stranger's supplies, hidden things and secrets pr
   });
   const cave = (await runCommand(["pack", "visible", "--pack", pack("humming-cave")], commands))
     .result;
-  expect(cave).not.toHaveProperty(["things", shelf, "lid"]);
+  expect(cave).toHaveProperty(["things", shelf, "lid"], ["closed"]);
   expect(cave).toMatchObject({ things: { [id]: { lit: ["lit", "unlit"] } } });
 });
 
