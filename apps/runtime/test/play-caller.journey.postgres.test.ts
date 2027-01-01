@@ -122,6 +122,8 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
               databaseMs: expect.any(Number),
               placeMs: expect.any(Number),
               modelMs: 0,
+              modelCalls: 0,
+              usageHookMs: 0,
               retryMs: 0,
               totalMs: expect.any(Number),
               placeVisits: tool === "play_games" ? expect.any(Number) : 1,

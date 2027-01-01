@@ -14,6 +14,7 @@ import { Webhook } from "standardwebhooks";
 import { now } from "./clock.js";
 import type { TalkUsage } from "./cost-totals.js";
 import { observeBudgets } from "./engine-telemetry.js";
+import { playWait } from "./play-metrics.js";
 import {
   configuredSigningSecret,
   type UsageSigningSecret,
@@ -146,12 +147,10 @@ function askGrantedHook(
   send: typeof fetch,
   deploymentSecret: UsageSigningSecret | undefined,
 ): Promise<AdmissionAnswer> {
-  if (grant.hook === null) return Promise.resolve({ admitted: true });
-  return askAdmissionHook(
-    send,
-    configuredSigningSecret(deploymentSecret),
-    grant.hook,
-    grant.admission,
+  const { hook } = grant;
+  if (hook === null) return Promise.resolve({ admitted: true });
+  return playWait("usageHookMs", () =>
+    askAdmissionHook(send, configuredSigningSecret(deploymentSecret), hook, grant.admission),
   );
 }
 
