@@ -31,8 +31,12 @@ it("shows only the cues the joined visitor can sense in a flooded hall", async (
   await runNativeWorldOwnerJourney(directory, async (town) => {
     const { command, post } = await startPrivateWorld(town);
     await command("visitor.join", {}, PERSON);
+    const arrival = {
+      items: [{ text: "Flames cast a flickering light. You hear fire crackling." }],
+    };
     for (const pass of ["initial", "kept"]) {
       const { body } = await post("visitors/state", {}, PERSON);
+      expect(body, pass).toMatchObject({ news: arrival });
       expect((body as { elementCues: string[] }).elementCues, pass).toEqual([
         "firelight",
         "crackling",
@@ -40,5 +44,9 @@ it("shows only the cues the joined visitor can sense in a flooded hall", async (
         "splashing",
       ]);
     }
+    expect((await post("visitors/state", { consume: true }, PERSON)).body).toMatchObject({
+      news: arrival,
+    });
+    expect((await post("visitors/state", {}, PERSON)).body).toMatchObject({ news: { items: [] } });
   });
 });

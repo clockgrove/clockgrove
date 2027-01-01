@@ -253,7 +253,6 @@ export async function readGuestPerceptions(
       pageable = await keepsNotebook(client, authorization, scope, entryPolicy.notebook);
   }
   if (
-    !peek &&
     !again &&
     consumed !== null &&
     position.atJoin &&
