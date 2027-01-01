@@ -9,7 +9,7 @@
  */
 export const NEAR_DATABASE_MS = 10;
 
-/** Decision: seven statements; their median ignores up to three slowed by something else. */
+/** Decision: seven samples; their median ignores up to three slowed by something else. */
 export const ROUND_TRIP_SAMPLES = 7;
 
 export type DatabaseDistance = "near" | "far";
@@ -40,4 +40,23 @@ export async function databaseRoundTrip(
     samples.push(clock() - started);
   }
   return median(samples);
+}
+
+/** Compare one statement with three issued together on the same warm qualification connection. */
+export async function compareDatabaseFlights(
+  client: { query(text: string): Promise<unknown> },
+  clock: () => number = () => performance.now(),
+) {
+  const databaseRoundTripMs = await databaseRoundTrip(client, clock);
+  const flights: number[] = [];
+  for (let sample = 0; sample < ROUND_TRIP_SAMPLES; sample += 1) {
+    const started = clock();
+    await Promise.all([
+      client.query("SELECT 1"),
+      client.query("SELECT 1"),
+      client.query("SELECT 1"),
+    ]);
+    flights.push(clock() - started);
+  }
+  return { databaseRoundTripMs, databaseThreeStatementMs: median(flights) };
 }

@@ -40,9 +40,12 @@ export async function readRuleFiring(
   try {
     return await withClientTransaction(
       client,
-      { authorization, begin: "BEGIN READ ONLY" },
+      {
+        settings: { statement_timeout: String(RULE_FIRING_READ_DEADLINE_MS) },
+        authorization,
+        begin: "BEGIN READ ONLY",
+      },
       async () => {
-        await client.query(`SET LOCAL statement_timeout = ${RULE_FIRING_READ_DEADLINE_MS}`);
         const result = await client.query(
           `SELECT firing.firing_id AS "ruleFiringId",
                 firing.rule_id AS "ruleId",

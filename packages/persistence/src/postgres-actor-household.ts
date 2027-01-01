@@ -38,9 +38,12 @@ async function readHouseholdPage(
   try {
     return await withClientTransaction(
       client,
-      { authorization, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" },
+      {
+        settings: { statement_timeout: String(GRAPH_TRAVERSAL_DEADLINE_MS) },
+        authorization,
+        begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+      },
       async () => {
-        await client.query(`SET LOCAL statement_timeout = ${GRAPH_TRAVERSAL_DEADLINE_MS}`);
         const actor = await client.query(
           `SELECT 1 FROM clockgrove.graph_nodes
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND node_id = $4

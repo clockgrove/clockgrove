@@ -20,13 +20,17 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
   onTestFinished(() => rm(work, { recursive: true, force: true }));
   const worker = bundleLocalWorker(work);
   const trips: RoundTrip[] = [];
+  let roundTrips = 0;
   const logs: string[] = [];
   await database.withDisposableDatabase(async (source: LocalDatabaseFixture) => {
     const fixture: LocalDatabaseFixture = {
       ...source,
       withLoopbackTransport(operation, options) {
         return source.withLoopbackTransport(async (port) => {
-          const proxy = await distantDatabase(port, { delayMs: 0, sent: wire(trips) });
+          const proxy = await distantDatabase(port, {
+            delayMs: 0,
+            sent: wire(trips, () => roundTrips++),
+          });
           try {
             return await operation(proxy.port);
           } finally {
@@ -61,7 +65,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         // Act immediately after joining so the journal and activation hints can reuse connections.
         for (const tool of ["play_act", "play_look", "play_games"]) {
           await sql("UPDATE clockgrove.world_mcp_budgets SET calls=0");
-          trips.length = logs.length = 0;
+          trips.length = logs.length = roundTrips = 0;
           const value = await ask(tool, {
             token,
             ...(tool === "play_act" && { action: { kind: "sleep", minutes: 1 } }),
@@ -114,9 +118,12 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
               tool,
               connections: new Set(trips.map((t) => t.connection)).size,
               statements: trips.length,
+              roundTrips,
               databaseMs: expect.any(Number),
               placeMs: expect.any(Number),
               modelMs: 0,
+              modelCalls: 0,
+              usageHookMs: 0,
               retryMs: 0,
               totalMs: expect.any(Number),
               placeVisits: tool === "play_games" ? expect.any(Number) : 1,

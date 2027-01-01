@@ -10,13 +10,16 @@ export class PostgreSqlWorldMcpAdmission implements WorldMcpAdmissionStore {
     phase: "exchange" | "body",
     workUnits: number,
   ): Promise<boolean> {
-    return withClientTransaction(this.client, {}, async () => {
-      await this.client.query("SELECT set_config('app.principal_id', $1, true)", [principalId]);
-      const result = await this.client.query(
-        "SELECT clockgrove.reserve_world_mcp_request($1, $2) AS admitted",
-        [phase, workUnits],
-      );
-      return (result.rows[0] as { admitted?: unknown } | undefined)?.admitted === true;
-    });
+    return withClientTransaction(
+      this.client,
+      { settings: { "app.principal_id": principalId } },
+      async () => {
+        const result = await this.client.query(
+          "SELECT clockgrove.reserve_world_mcp_request($1, $2) AS admitted",
+          [phase, workUnits],
+        );
+        return (result.rows[0] as { admitted?: unknown } | undefined)?.admitted === true;
+      },
+    );
   }
 }

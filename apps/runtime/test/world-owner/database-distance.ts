@@ -11,6 +11,7 @@ export async function distantDatabase(
   port: number,
   delay: {
     readonly delayMs: number;
+    readonly beforeReply?: (send: () => void) => void;
     readonly sent?: (connection: number, chunk: Buffer) => void;
   },
 ): Promise<{ readonly port: number; close(): Promise<void> }> {
@@ -50,7 +51,11 @@ export async function distantDatabase(
       };
       from.on("data", (chunk) =>
         later(() => {
-          if (!to.destroyed) to.write(chunk);
+          const send = () => {
+            if (!to.destroyed) to.write(chunk);
+          };
+          if (from === upstream && delay.beforeReply) delay.beforeReply(send);
+          else send();
         }),
       );
       from.on("end", () => later(() => to.end()));

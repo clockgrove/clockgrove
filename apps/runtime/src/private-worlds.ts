@@ -233,69 +233,81 @@ export function privateWorldsPort(
   return {
     roster: (scope, context) =>
       withClient((client) =>
-        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
-          const { rows } = await client.query("SELECT * FROM clockgrove.world_roster($1,$2,$3)", [
-            scope.tenantId,
-            scope.worldId,
-            scope.timelineId,
-          ]);
-          return rows.map((row) => {
-            const { id, name, leader, watching } = row as {
-              id: string;
-              name: string | null;
-              leader: boolean;
-              watching: boolean;
-            };
-            return {
-              id,
-              name: name ?? guestLabel(id) ?? "A visitor",
-              leader,
-              ...(watching && { watching }),
-            };
-          });
-        }),
+        withClientTransaction(
+          client,
+          { begin: "BEGIN READ ONLY", authorization: worldAuthorization(context) },
+          async () => {
+            const { rows } = await client.query("SELECT * FROM clockgrove.world_roster($1,$2,$3)", [
+              scope.tenantId,
+              scope.worldId,
+              scope.timelineId,
+            ]);
+            return rows.map((row) => {
+              const { id, name, leader, watching } = row as {
+                id: string;
+                name: string | null;
+                leader: boolean;
+                watching: boolean;
+              };
+              return {
+                id,
+                name: name ?? guestLabel(id) ?? "A visitor",
+                leader,
+                ...(watching && { watching }),
+              };
+            });
+          },
+        ),
       ),
     leader: (scope, context) =>
       withClient((client) =>
-        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
-          const { rows } = await client.query("SELECT * FROM clockgrove.world_leader($1,$2,$3)", [
-            scope.tenantId,
-            scope.worldId,
-            scope.timelineId,
-          ]);
-          const leader = rows[0] as Leader | undefined;
-          // Someone who chose no name is stored without one, and answers to their guest name.
-          if (leader && leader.name === leader.id)
-            return { ...leader, name: guestLabel(leader.id) ?? "A visitor" };
-          return leader;
-        }),
+        withClientTransaction(
+          client,
+          { begin: "BEGIN READ ONLY", authorization: worldAuthorization(context) },
+          async () => {
+            const { rows } = await client.query("SELECT * FROM clockgrove.world_leader($1,$2,$3)", [
+              scope.tenantId,
+              scope.worldId,
+              scope.timelineId,
+            ]);
+            const leader = rows[0] as Leader | undefined;
+            // Someone who chose no name is stored without one, and answers to their guest name.
+            if (leader && leader.name === leader.id)
+              return { ...leader, name: guestLabel(leader.id) ?? "A visitor" };
+            return leader;
+          },
+        ),
       ),
     list: (town, context) =>
       withClient((client) =>
-        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
-          const { rows } = await client.query("SELECT * FROM clockgrove.player_worlds($1,$2)", [
-            town.tenantId,
-            town.worldId,
-          ]);
-          return rows.map((row) => {
-            const { world_id, timeline_id, space_id, keeper, last_visit, watching } = row as {
-              world_id: string;
-              timeline_id: string;
-              space_id: string;
-              keeper: boolean;
-              last_visit: string | Date;
-              watching: boolean;
-            };
-            return {
-              ...namedWorld(world_id),
-              timelineId: timeline_id,
-              spaceId: space_id,
-              keeper,
-              lastVisit: new Date(last_visit).toISOString(),
-              ...(watching && { watching }),
-            };
-          });
-        }),
+        withClientTransaction(
+          client,
+          { begin: "BEGIN READ ONLY", authorization: worldAuthorization(context) },
+          async () => {
+            const { rows } = await client.query("SELECT * FROM clockgrove.player_worlds($1,$2)", [
+              town.tenantId,
+              town.worldId,
+            ]);
+            return rows.map((row) => {
+              const { world_id, timeline_id, space_id, keeper, last_visit, watching } = row as {
+                world_id: string;
+                timeline_id: string;
+                space_id: string;
+                keeper: boolean;
+                last_visit: string | Date;
+                watching: boolean;
+              };
+              return {
+                ...namedWorld(world_id),
+                timelineId: timeline_id,
+                spaceId: space_id,
+                keeper,
+                lastVisit: new Date(last_visit).toISOString(),
+                ...(watching && { watching }),
+              };
+            });
+          },
+        ),
       ),
     remove: async (scope, context, personId) =>
       (await endWatch(scope, context, personId)) ||

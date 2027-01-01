@@ -163,7 +163,7 @@ async function onWire(
 ) {
   await (fixture as LocalDatabaseFixture).withLoopbackTransport(async (port) => {
     const trips: RoundTrip[] = [];
-    const proxy = await distantDatabase(port, { delayMs: 0, sent: wire([], trips) });
+    const proxy = await distantDatabase(port, { delayMs: 0, sent: wire([], undefined, trips) });
     const environment = {
       ...fixture.environment,
       PGPORT: String(proxy.port),

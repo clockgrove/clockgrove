@@ -1,3 +1,4 @@
+import { attemptEnvelope } from "../../attempt-envelope.js";
 import type { GuestFamily } from "../family.js";
 import { message } from "../schema.js";
 
@@ -13,6 +14,7 @@ export const attemptingGuestFamily: GuestFamily<"attempting"> = {
   commands: {
     "visitor.referee": {
       partitionRevision: true,
+      keyEnvelope: attemptEnvelope,
       underlying(_sent, receipt) {
         const act = message(message(receipt.ruling)?.act);
         if (!act) return;

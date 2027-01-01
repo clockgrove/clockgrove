@@ -497,114 +497,122 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       !authorization.privacyCeiling.allowedCategories.includes("private_cognition")
     )
       return undefined;
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT artifact.authoring_declarations->>'openingRun' AS opening
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization },
+      async () => {
+        const result = await this.client.query(
+          `SELECT artifact.authoring_declarations->>'openingRun' AS opening
            FROM clockgrove_birth.world_birth_states AS born
            JOIN clockgrove_birth.pack_artifacts AS artifact USING (tenant_id,pack_id,pack_version)
           WHERE born.tenant_id=$1 AND born.world_id=$2 AND born.timeline_id=$3 AND born.birth_key IS NOT NULL`,
-        [authorization.tenantId, worldId, timelineId],
-      );
-      return (result.rows[0] as { opening: string | null } | undefined)?.opening ?? undefined;
-    });
+          [authorization.tenantId, worldId, timelineId],
+        );
+        return (result.rows[0] as { opening: string | null } | undefined)?.opening ?? undefined;
+      },
+    );
   }
 
   async readBirth(input: BirthScope): Promise<StoredBirth> {
     const { authorization, worldId, timelineId } = input;
     const scope = [authorization.tenantId, worldId, timelineId, BIRTH_VERSION];
     const where = `tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND birth_version = $4`;
-    return this.transaction<StoredBirth>(authorization, undefined, async () => {
-      const header = await this.client.query(
-        `SELECT state_schema_version, state_partition_id, scalars, clock_policy, pack_id,
+    return withClientTransaction<StoredBirth>(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const header = await this.client.query(
+          `SELECT state_schema_version, state_partition_id, scalars, clock_policy, pack_id,
                 pack_version, content_hash, simulation_epoch::text AS simulation_epoch, seed_projection_hash,
                 -- Read by name, so a schema not yet upgraded, which has no such column, says NULL.
                 to_jsonb(world_birth_states)->>'birth_key' AS birth_key,
                 to_jsonb(world_birth_states)->'deal_streams' AS deal_streams
            FROM clockgrove_birth.world_birth_states WHERE ${where}`,
-        scope,
-      );
-      const state = row(header.rows[0]);
-      if (state.birth_key !== null) return this.readSharedBirth(authorization.tenantId, state);
-      const sections = await this.client.query(
-        `SELECT section, section_version, node FROM clockgrove_birth.birth_state_sections
+          scope,
+        );
+        const state = row(header.rows[0]);
+        if (state.birth_key !== null) return this.readSharedBirth(authorization.tenantId, state);
+        const sections = await this.client.query(
+          `SELECT section, section_version, node FROM clockgrove_birth.birth_state_sections
           WHERE ${where} ORDER BY section`,
-        scope,
-      );
-      const spaceState = await this.client.query(
-        `SELECT partition_id, space_id, element_kind, element_key, ordinal, node
+          scope,
+        );
+        const spaceState = await this.client.query(
+          `SELECT partition_id, space_id, element_kind, element_key, ordinal, node
            FROM clockgrove_birth.birth_space_state
           WHERE ${where} ORDER BY element_kind, ordinal`,
-        scope,
-      );
-      const schedules = await this.client.query(
-        `SELECT ordinal, node FROM clockgrove_birth.birth_schedules WHERE ${where} ORDER BY ordinal`,
-        scope,
-      );
-      const random = await this.client.query(
-        `SELECT stream_name, algorithm, algorithm_version, draws::text AS draws, state_words
+          scope,
+        );
+        const schedules = await this.client.query(
+          `SELECT ordinal, node FROM clockgrove_birth.birth_schedules WHERE ${where} ORDER BY ordinal`,
+          scope,
+        );
+        const random = await this.client.query(
+          `SELECT stream_name, algorithm, algorithm_version, draws::text AS draws, state_words
            FROM clockgrove_birth.birth_random_streams WHERE ${where} ORDER BY stream_name`,
-        scope,
-      );
-      const refs = await this.client.query(
-        `SELECT seed_id, seed_version, sha256 FROM clockgrove_birth.birth_cognitive_seed_refs
+          scope,
+        );
+        const refs = await this.client.query(
+          `SELECT seed_id, seed_version, sha256 FROM clockgrove_birth.birth_cognitive_seed_refs
           WHERE ${where} ORDER BY ordinal`,
-        scope,
-      );
-      const birth: BirthState = {
-        birthVersion: BIRTH_VERSION,
-        stateSchemaVersion: integer(state, "state_schema_version"),
-        statePartitionId: text(state, "state_partition_id"),
-        scalars: node(state, "scalars"),
-        clockPolicy: node(state, "clock_policy"),
-        simulationEpoch: text(state, "simulation_epoch"),
-        seedProjectionHash: text(state, "seed_projection_hash"),
-        sections: sections.rows.map((value): BirthSectionRow => {
-          const stored = row(value);
-          return {
-            section: sectionName(text(stored, "section")),
-            sectionVersion: integer(stored, "section_version"),
-            node: node(stored, "node"),
-          };
-        }),
-        spaceState: spaceState.rows.map((value): BirthSpaceRow => {
-          const stored = row(value);
-          return {
-            partitionId: text(stored, "partition_id"),
-            spaceId: text(stored, "space_id"),
-            kind: elementKind(text(stored, "element_kind")),
-            key: text(stored, "element_key"),
-            ordinal: integer(stored, "ordinal"),
-            node: node(stored, "node"),
-          };
-        }),
-        schedules: schedules.rows.map((value): BirthScheduleRow => {
-          const stored = row(value);
-          return { ordinal: integer(stored, "ordinal"), node: node(stored, "node") };
-        }),
-        randomStreams: random.rows.map((value): BirthRandomStreamRow => {
-          const stored = row(value);
-          return {
-            name: text(stored, "stream_name"),
-            algorithm: text(stored, "algorithm"),
-            algorithmVersion: integer(stored, "algorithm_version"),
-            draws: text(stored, "draws"),
-            stateWords: textArray(stored, "state_words"),
-          };
-        }),
-        seedRefs: refs.rows.map((value) => {
-          const stored = row(value);
-          return {
-            seedId: text(stored, "seed_id"),
-            seedVersion: integer(stored, "seed_version"),
-            sha256: text(stored, "sha256"),
-          };
-        }),
-      };
-      return {
-        birth,
-        ...(await this.birthResources(authorization.tenantId, state, birth)),
-      };
-    });
+          scope,
+        );
+        const birth: BirthState = {
+          birthVersion: BIRTH_VERSION,
+          stateSchemaVersion: integer(state, "state_schema_version"),
+          statePartitionId: text(state, "state_partition_id"),
+          scalars: node(state, "scalars"),
+          clockPolicy: node(state, "clock_policy"),
+          simulationEpoch: text(state, "simulation_epoch"),
+          seedProjectionHash: text(state, "seed_projection_hash"),
+          sections: sections.rows.map((value): BirthSectionRow => {
+            const stored = row(value);
+            return {
+              section: sectionName(text(stored, "section")),
+              sectionVersion: integer(stored, "section_version"),
+              node: node(stored, "node"),
+            };
+          }),
+          spaceState: spaceState.rows.map((value): BirthSpaceRow => {
+            const stored = row(value);
+            return {
+              partitionId: text(stored, "partition_id"),
+              spaceId: text(stored, "space_id"),
+              kind: elementKind(text(stored, "element_kind")),
+              key: text(stored, "element_key"),
+              ordinal: integer(stored, "ordinal"),
+              node: node(stored, "node"),
+            };
+          }),
+          schedules: schedules.rows.map((value): BirthScheduleRow => {
+            const stored = row(value);
+            return { ordinal: integer(stored, "ordinal"), node: node(stored, "node") };
+          }),
+          randomStreams: random.rows.map((value): BirthRandomStreamRow => {
+            const stored = row(value);
+            return {
+              name: text(stored, "stream_name"),
+              algorithm: text(stored, "algorithm"),
+              algorithmVersion: integer(stored, "algorithm_version"),
+              draws: text(stored, "draws"),
+              stateWords: textArray(stored, "state_words"),
+            };
+          }),
+          seedRefs: refs.rows.map((value) => {
+            const stored = row(value);
+            return {
+              seedId: text(stored, "seed_id"),
+              seedVersion: integer(stored, "seed_version"),
+              sha256: text(stored, "sha256"),
+            };
+          }),
+        };
+        return {
+          birth,
+          ...(await this.birthResources(authorization.tenantId, state, birth)),
+        };
+      },
+    );
   }
 
   /** Resolve only the seeds named by this birth, in its recorded order. */

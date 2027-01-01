@@ -4,6 +4,7 @@
 //   from each one's data center and round trip, and one setting picks that way
 
 import { expect, it } from "vitest";
+import { compareDatabaseFlights } from "../../apps/runtime/src/database-distance.ts";
 import { ownerLocationHint } from "../../apps/runtime/src/owner-creation.ts";
 import { compareOwnerPlacement } from "../../scripts/ci/owner-placement.mjs";
 
@@ -18,13 +19,25 @@ function cloudflare(hinted, beside = ["PDX", 3.24]) {
   return {
     asked,
     probe: async (way) => {
-      if (way === "caller") return { databaseRoundTripMs: 2.04 };
+      if (way === "caller") {
+        let now = 0;
+        let pending = 0;
+        const client = {
+          async query() {
+            pending++;
+            await Promise.resolve();
+            if (pending) now += pending === 3 ? 2.36 : 2.04;
+            pending = 0;
+          },
+        };
+        return compareDatabaseFlights(client, () => now);
+      }
       const env = { DURABLE_OBJECT_LOCATION_HINT: "wnam", OWNER_CREATION: way };
       const hint = ownerLocationHint(env, true);
       asked.push(hint);
       const at = hint === undefined ? beside : hinted[next++ % hinted.length];
       if (at instanceof Error) throw at;
-      return { colo: at[0], databaseRoundTripMs: at[1] };
+      return { colo: at[0], databaseRoundTripMs: at[1], databaseThreeStatementMs: hint ? 70 : 90 };
     },
   };
 }
@@ -39,13 +52,13 @@ it("creates owners both ways by turns and prints each one's data center and roun
   const record = await compareOwnerPlacement({ probe, owners: 3, print: (l) => lines.push(l) });
   expect(asked).toEqual([undefined, "wnam", undefined, "wnam", undefined, "wnam"]);
   expect(lines).toEqual([
-    "Worker beside the database: 2 ms",
-    "worker 1: PDX 3.2 ms",
-    "hint 1: DFW 102 ms",
-    "worker 2: PDX 3.2 ms",
-    "hint 2: LAX 62 ms",
-    "worker 3: PDX 3.2 ms",
-    "hint 3: SJC 55 ms",
+    "Worker beside the database: one statement 2 ms, three together 2.4 ms",
+    "worker 1: PDX one statement 3.2 ms, three together 90 ms",
+    "hint 1: DFW one statement 102 ms, three together 70 ms",
+    "worker 2: PDX one statement 3.2 ms, three together 90 ms",
+    "hint 2: LAX one statement 62 ms, three together 70 ms",
+    "worker 3: PDX one statement 3.2 ms, three together 90 ms",
+    "hint 3: SJC one statement 55 ms, three together 70 ms",
     "worker: median 3.2 ms, 3 of 3 near",
     "hint: median 62 ms, 0 of 3 near",
     "Nearer: OWNER_CREATION=worker",
@@ -53,6 +66,7 @@ it("creates owners both ways by turns and prints each one's data center and roun
   expect(record).toMatchObject({
     status: "passed",
     nearer: "worker",
+    caller: { roundTripMs: 2, threeStatementMs: 2.4 },
     ways: { hint: { medianMs: 62 } },
   });
 });

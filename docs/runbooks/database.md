@@ -103,7 +103,9 @@ Every new connection inherits the database default, including local admin sessio
 
 The Hyperdrive adapter uses `pg` 8.23.1 with one connection per operation, closed in `finally`; cleanup rolls back unfinished transactions. A connection error seen during cleanup fails the operation.
 
-Linking and first admission use dedicated logins and confirm the connection after their transaction.
+Linking and first admission use dedicated logins. Release sends no confirmation query. A server termination during a query fails the operation.
+
+Hyperdrive sends the opening, transaction-local settings and first statement in one write under one PostgreSQL Sync. An error skips the rest of that group. Writes await commit. A read-only commit travels with the next query or drains at release. The `play_call` field `roundTrips` counts SQL writes including release, excluding connection setup. `statements` includes every statement in those writes.
 [Caller checks](../protocols/runtime-world-commands.md#checking-the-caller) use one statement on the runtime binding, with no separate confirmation query.
 The runtime calls `clockgrove.check_caller` for an exact verified pair and at most one world. Its local settings expire with the transaction.
 Background work with an attributed principal reads only the installed scope via `clockgrove.scoped_play_membership`. Neither function grants table access.

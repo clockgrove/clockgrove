@@ -68,7 +68,7 @@ export function recordHint(
 ) {
   const { client, authorization } = read;
   return withClientTransaction(client, { authorization }, async () => {
-    await client.query(
+    const { rows } = await client.query(
       "SELECT clockgrove.record_hint($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
       [
         ...identity(read),
@@ -83,6 +83,8 @@ export function recordHint(
         entry.progress ?? null,
       ],
     );
+    if ((rows[0] as { record_hint: boolean })?.record_hint !== true)
+      throw Object.assign(new Error("hint refused"), { code: "42501" });
   });
 }
 

@@ -17,7 +17,7 @@ export function mutedPlayers(
 ): Promise<ReadonlySet<string>> {
   return withClientTransaction(
     client,
-    { authorization: context },
+    { authorization: context, begin: "BEGIN READ ONLY" },
     async () => new Set((await preferences(client, context)).map((row) => row.muted_id)),
   );
 }

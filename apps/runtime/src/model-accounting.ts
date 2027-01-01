@@ -80,6 +80,48 @@ function attemptEvidence(
   };
 }
 
+/** Build the same owner evidence for standalone and receipt-bound calls. */
+export function featureEntry(
+  scope: FeatureScope,
+  feature: string,
+  call: ModelCallRecord | DecisionCallRecord,
+  diagnostics?: ModelAccountingContext,
+): FeatureCallEntry {
+  const { attribution } = call;
+  if (attribution.tenantId !== scope.tenantId || attribution.worldId !== scope.worldId)
+    throw new Error("model accounting scope mismatch");
+  if ((feature === "utility" || feature === "personal-details") && "outcome" in call)
+    logModelCall(feature, call.callId, call.outcome, call.costMicrousd);
+  const evidence = {
+    feature,
+    alias: call.alias,
+    reservedMicrousd: call.reservedMicrousd,
+    costMicrousd: call.costMicrousd,
+    requestSha256: call.requestSha256,
+    ...("attempts" in call
+      ? {
+          decision: call.decision,
+          attempts: call.attempts.map((attempt) => attemptEvidence(attempt)),
+          outputSha256: call.outputSha256,
+        }
+      : {
+          decision: call.outcome,
+          attempts: [attemptEvidence(call, diagnostics)],
+          outputSha256: null,
+          label: call.label,
+          confidence: call.confidence,
+          providerCalled: call.providerCalled,
+        }),
+  };
+  return {
+    invocationId: crypto.randomUUID(),
+    callId: call.callId,
+    traceId: diagnostics?.traceId ?? freshTraceId(),
+    commandId: diagnostics?.commandId ?? null,
+    evidence: JSON.stringify(evidence),
+  };
+}
+
 /** Append one content-free operator record when a background gateway invocation ends. */
 export function featureAccounting(
   connect: FeatureConnection,
@@ -92,38 +134,7 @@ export function featureAccounting(
     diagnostics?: ModelAccountingContext,
   ) {
     const { attribution } = call;
-    if (attribution.tenantId !== scope.tenantId || attribution.worldId !== scope.worldId)
-      throw new Error("model accounting scope mismatch");
-    if ((feature === "utility" || feature === "personal-details") && "outcome" in call)
-      logModelCall(feature, call.callId, call.outcome, call.costMicrousd);
-    const evidence = {
-      feature,
-      alias: call.alias,
-      reservedMicrousd: call.reservedMicrousd,
-      costMicrousd: call.costMicrousd,
-      requestSha256: call.requestSha256,
-      ...("attempts" in call
-        ? {
-            decision: call.decision,
-            attempts: call.attempts.map((attempt) => attemptEvidence(attempt)),
-            outputSha256: call.outputSha256,
-          }
-        : {
-            decision: call.outcome,
-            attempts: [attemptEvidence(call, diagnostics)],
-            outputSha256: null,
-            label: call.label,
-            confidence: call.confidence,
-            providerCalled: call.providerCalled,
-          }),
-    };
-    const entry = {
-      invocationId: crypto.randomUUID(),
-      callId: call.callId,
-      traceId: diagnostics?.traceId ?? freshTraceId(),
-      commandId: diagnostics?.commandId ?? null,
-      evidence: JSON.stringify(evidence),
-    };
+    const entry = featureEntry(scope, feature, call, diagnostics);
     const append = () => appendFeatureCall(connect, scope, entry, attribution);
     if (feature === "personal-details" || feature === "utility") {
       const usage =

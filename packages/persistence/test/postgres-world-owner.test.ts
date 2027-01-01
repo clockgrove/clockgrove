@@ -33,7 +33,7 @@ describe("canonical tenant membership", () => {
       }),
     ).toBe(member);
     expect(calls.map(({ sql }) => sql)).toEqual([
-      "BEGIN",
+      "BEGIN READ ONLY",
       `SELECT set_config('app.tenant_id', $1, true), set_config('app.principal_id', $2, true),
             set_config('app.privacy_ceiling', $3, true), set_config('app.world_step', '', true),
             set_config('app.world_step_timeline', '', true),

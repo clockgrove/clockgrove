@@ -1,7 +1,7 @@
 // The owner-placement comparison (issue 2072): creates new owners by turns in both ways a Worker can
 // (`OWNER_CREATION`, apps/runtime/src/owner-creation.ts) and says which brings them nearer the
-// database. `probe(way)` creates one owner and answers `{ colo, databaseRoundTripMs }`; `probe("caller")`
-// answers the Worker's own round trip. scripts/ci/qualify-owner-placement-staging.mjs hands it
+// database. `probe(way)` creates one owner and reports its colo and both timings; `probe("caller")`
+// answers the Worker's own timings. scripts/ci/qualify-owner-placement-staging.mjs hands it
 // staging, tests/ci/owner-placement.test.mjs a fake.
 import { databaseDistance, median } from "../../apps/runtime/src/database-distance.ts";
 
@@ -20,24 +20,32 @@ const rounded = (ms) => Math.round(ms * 10) / 10;
 export async function compareOwnerPlacement({ probe, owners = OWNERS, print = () => {} }) {
   const measured = async (way) => {
     try {
-      const { colo, databaseRoundTripMs: ms } = await probe(way);
+      const { colo, databaseRoundTripMs: ms, databaseThreeStatementMs: three } = await probe(way);
       if (!Number.isFinite(ms) || ms < 0) throw new Error("no round trip observed");
+      if (!Number.isFinite(three) || three < 0)
+        throw new Error("no three-statement timing observed");
       if (way !== "caller" && !/^[A-Z]{3}$/u.test(colo)) throw new Error("no data center observed");
-      return { ...(way === "caller" ? {} : { colo }), roundTripMs: rounded(ms) };
+      return {
+        ...(way === "caller" ? {} : { colo }),
+        roundTripMs: rounded(ms),
+        threeStatementMs: rounded(three),
+      };
     } catch (error) {
       return { leftOut: reason(error) };
     }
   };
+  const timings = (sample) =>
+    `one statement ${sample.roundTripMs} ms, three together ${sample.threeStatementMs} ms`;
   // The Worker runs beside the database, so its round trip is Hyperdrive's part, not distance.
   const caller = await measured("caller");
-  print(`Worker beside the database: ${caller.leftOut ?? `${caller.roundTripMs} ms`}`);
+  print(`Worker beside the database: ${caller.leftOut ?? timings(caller)}`);
   const created = { worker: [], hint: [] };
   for (let turn = 0; turn < owners; turn += 1)
     for (const way of WAYS) {
       const owner = await measured(way);
       created[way].push(owner);
       print(
-        `${way} ${turn + 1}: ${owner.leftOut ? `left out (${owner.leftOut})` : `${owner.colo} ${owner.roundTripMs} ms`}`,
+        `${way} ${turn + 1}: ${owner.leftOut ? `left out (${owner.leftOut})` : `${owner.colo} ${timings(owner)}`}`,
       );
     }
   const ways = Object.fromEntries(

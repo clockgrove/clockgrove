@@ -615,6 +615,12 @@ of them under `first`. Missing entries refuse with
 
 The shared world owner resolves hints under lock and commits the prepared
 command before reserving spend and calling the model.
+Each model reply settles its reserve, records operator evidence and saves the answer
+in one statement. If a visitor loses access during hint screening, the call still
+counts toward usage and costs, but the hint is neither saved nor shown.
+A choice awaiting operands stays on the pending receipt until
+the complete ruling is ready. A keyed retry restores the command envelope from
+the matching request without keeping the player’s words in the key store.
 Settlement takes the locks again and writes the decision with private evidence
 in the authority decision's inputs. The author's own attempt text lives separately in
 `player_attempt_words`. Deleting the matching player history receipt removes the text.

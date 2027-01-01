@@ -1121,7 +1121,7 @@ export class PostgreSqlCommandOwner {
         : undefined;
     const { policy, undo, restore, assists } = await withClientTransaction(
       this.client,
-      { authorization },
+      { authorization, begin: "BEGIN READ ONLY" },
       async () => {
         const policy = await readTimelineClockPolicy(this.client, visitor);
         return {
@@ -1624,7 +1624,9 @@ export class PostgreSqlCommandOwner {
   mode(scope: RuntimeScope, authorization?: RuntimeAuthorizationContext): Promise<WorldModeState> {
     return authorization === undefined
       ? worldMode(this.client, scope)
-      : withClientTransaction(this.client, { authorization }, () => worldMode(this.client, scope));
+      : withClientTransaction(this.client, { authorization, begin: "BEGIN READ ONLY" }, () =>
+          worldMode(this.client, scope),
+        );
   }
   async deny(
     input: WorldCommandInput,
@@ -2627,7 +2629,7 @@ export class PostgreSqlCommandOwner {
                 alias: this.model.alias.alias,
                 ...(words && { words }),
                 ...(input.held && !words && { held: input.held.words }),
-                dispatch: async (prepared, anchor) => {
+                dispatch: async (prepared, anchor, receipt) => {
                   // Others act while the model answers: the ruling is settled on what they leave.
                   place?.stepped?.();
                   const answer = await dispatchVisitorReferee(
@@ -2642,6 +2644,8 @@ export class PostgreSqlCommandOwner {
                     },
                     prepared,
                     this.model,
+                    undefined,
+                    receipt,
                   );
                   // A paid answer is kept whether or not this can be read.
                   if (words)
