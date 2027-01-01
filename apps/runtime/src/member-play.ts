@@ -20,6 +20,17 @@ export type MemberPlay = Pick<GuestMcp, "visit" | "apps" | "citations" | "entryH
 };
 
 const type = "clockgrove-play-destination+jwt";
+/** The signature authenticates the destination. The caller statement matches sub to its principal. */
+export async function playDestinationToken(token: string, key: Uint8Array, subject?: string) {
+  const { payload } = await jwtVerify(token, key, {
+    algorithms: ["HS256"],
+    typ: type,
+    ...(subject && { subject }),
+  });
+  if (!payload.sub) throw new Error("Missing destination subject");
+  return { scope: sharedScope(payload.world), subject: payload.sub };
+}
+
 export function memberPlay(
   port: MemberPlay,
   principal: PrincipalId,
@@ -49,12 +60,7 @@ export function memberPlay(
     if (token === admitted?.token) return admitted.scope;
     if (token === "world") return home();
     try {
-      const { payload } = await jwtVerify(token, key, {
-        algorithms: ["HS256"],
-        typ: type,
-        subject,
-      });
-      return sharedScope(payload.world);
+      return (await playDestinationToken(token, key, subject)).scope;
     } catch {
       throw new SharedRefusal({ ok: false, status: 403, error: "invalid-destination" });
     }

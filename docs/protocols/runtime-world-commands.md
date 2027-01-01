@@ -232,15 +232,18 @@ The runtime verifies the token on each request. One Hyperdrive statement calls
 A route that needs the principal before it can read the scope identifies first and
 checks the scope separately. The handler selects the applicable branch facts and checks
 its own grant. Inner play routes may share the same exchange's facts for the same
-caller and scope. Signed-in MCP admission reads town standing without renewing a
-place and charges the caller before reading the body. A different destination gets
-one separate check, independent of any town ban or capacity limit. A verified guest
-destination is already known at admission and needs just one check.
+caller and scope. For a play visit, the same statement charges the mapped principal
+for the exchange and body, resolves the room's home, prepares the act and marks the
+live world played. The guest credential supplies the scope. A signed-in destination
+comes from the bounded request and must match the mapped account. A private visit
+therefore checks only its own world, independently of town bans or capacity.
+The place uses these facts only for that visit. It may use the prepared answer for
+the first fresh command ID. Retries, history and text screening can need further reads.
 Revocation, bans and token expiry apply on the next request.
 
 ### What an act asks first
 
-Before its place, an act asks PostgreSQL once (`clockgrove.prepare_world_act`), then is settled in
+Outside play admission, an act asks PostgreSQL once (`clockgrove.prepare_world_act`), then is settled in
 order: non-member, stored answer, not ready, authorization, mode. A stored answer is read without the
 questions after it. A refund's call also reads its grant's receipt. A visitor's text adds what its
 screening needs, used only once the caller is authorized: the pack's own values for a sensitive-looking

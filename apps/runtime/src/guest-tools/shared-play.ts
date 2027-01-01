@@ -24,7 +24,7 @@ import {
 import { GUEST_JOIN_ROUTE, GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
-import { guestLookup, playRoute } from "../play-caller.js";
+import { guestLookup, playChecks, playRoute } from "../play-caller.js";
 import {
   deletionReads,
   deletionReceipt,
@@ -612,7 +612,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       scope,
       revised ? {} : { revision: false },
     );
-    const commandId = outran.leaveId ?? crypto.randomUUID();
+    const checks = playChecks();
+    const commandId = outran.leaveId ?? checks?.commandId ?? crypto.randomUUID();
+    if (checks) delete checks.commandId;
     const { tenantId, worldId, timelineId } = scope;
     const personaId = context.personaId;
     const bytes = JSON.stringify({
