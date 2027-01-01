@@ -202,11 +202,13 @@ const lookBuilders = {
   ],
   look: [
     "KeptLooks",
+    "PostgreSqlCommandOwner",
     "RuntimeScope",
     "TrustedExecutionContext",
     "VisitorLook",
     "this.glancedLook",
     "this.projectLook",
+    "this.projectWorld",
     "this.visitorRead",
     "this.visitorSight",
   ],

@@ -91,6 +91,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
         resources,
         client,
         authorization,
+        requests,
         watching,
         view: { spaceId },
         sight: { policy, possessions, observer },
@@ -133,7 +134,10 @@ export const shopsLookFamily: LookFamily<"shops"> = {
         };
         const trust = !watching && shopTrust(policy, resources, personaId);
         const held =
-          trust && (await readResidentDeeds(client, authorization, visitor, trust.request));
+          trust &&
+          (requests
+            ? requests.shopDeeds
+            : await readResidentDeeds(client, authorization, visitor, trust.request));
         if (held === "malformed-row") throw new Error("Invalid resident evidence");
         const pricing =
           shops && trust && held

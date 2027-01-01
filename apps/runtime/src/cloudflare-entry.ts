@@ -2164,6 +2164,7 @@ async function lookFromOwner(
   scope: RuntimeScope,
   context: TrustedContext,
   remember: boolean,
+  includeWorld: boolean,
 ) {
   const route = await runtimeRouteName("space", scope);
   return unwrapWorldCommandRpc(
@@ -2175,6 +2176,7 @@ async function lookFromOwner(
         currentTrace()?.spanId,
         remember,
         measuringPlay(),
+        includeWorld,
       ),
     ),
   );
@@ -4692,7 +4694,7 @@ function runtimeWorker(
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             claimGuestOpening(client, worldAuthorization(context), scope, premise),
           ),
-        look: async (asked, caller, remember) => {
+        look: async (asked, caller, remember, onWorld, onLeader) => {
           const { scope, context } = await atHome(env, asked, caller);
           // A crossing keeps the turn at its departure place. Read the destination
           // from PostgreSQL without asking the departure owner or visiting a second owner.
@@ -4701,19 +4703,19 @@ function runtimeWorker(
             const look = () =>
               place
                 ? place
-                    .lookAround(scope, context, undefined, undefined, remember)
+                    .lookAround(scope, context, undefined, undefined, remember, false, !!onWorld)
                     .then(unwrapWorldCommandRpc)
-                : lookFromOwner(env, scope, context, remember);
-            const reply = await look();
-            if (!reply.rested) {
-              if (place) observedPlace = await runtimeRouteName("space", scope);
-              return reply.look;
+                : lookFromOwner(env, scope, context, remember, !!onWorld);
+            let reply = await look();
+            if (reply.rested) {
+              await privateWorlds.arrive(scope, context);
+              reply = await look();
+              if (reply.rested) throw new WorldOwnerUnavailableError();
             }
-            await privateWorlds.arrive(scope, context);
-            const ready = await look();
-            if (ready.rested) throw new WorldOwnerUnavailableError();
             if (place) observedPlace = await runtimeRouteName("space", scope);
-            return ready.look;
+            if (reply.world) onWorld?.(reply.world);
+            if (reply.leader !== undefined) onLeader?.(reply.leader);
+            return reply.look;
           }
           await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) =>
@@ -4723,6 +4725,10 @@ function runtimeWorker(
               undefined,
               hasMemberPlay(env),
               remember ? owner.lookCheckpoint(scope, context) : undefined,
+              undefined,
+              undefined,
+              onWorld,
+              onLeader,
             ),
           );
         },

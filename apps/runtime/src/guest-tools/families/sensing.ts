@@ -10,6 +10,7 @@ declare module "../family.js" {
   interface GuestLook {
     readonly you?: unknown;
     readonly leader?: unknown;
+    readonly mode?: unknown;
     readonly visibleFacts?: unknown;
     readonly lightWords?: unknown;
     readonly light?: unknown;
@@ -137,6 +138,7 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
           })),
       },
       leader: { order: 61, value: (seen) => seen.leader },
+      mode: { order: 62, value: (seen) => seen.mode },
       watching: { order: 65, value: (seen) => (seen.watching === true ? true : undefined) },
     },
     actions: [

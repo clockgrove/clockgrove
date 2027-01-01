@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac } from "node:crypto";
 
+import type { PostgreSqlCommandOwner } from "./world-commands.js";
+
 const signingKey = new AsyncLocalStorage<string | undefined>();
 
 export function runWithGuestCitations<T>(
@@ -39,6 +41,7 @@ export interface WritingSources {
   made?: Record<string, string>;
 }
 export interface PrivateRead {
+  onWorld?: (world: Awaited<ReturnType<PostgreSqlCommandOwner["visitorWorld"]>>) => void;
   writers?: WritingSources;
   muted?: ReadonlySet<string>;
 }

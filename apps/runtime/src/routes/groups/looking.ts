@@ -1,6 +1,7 @@
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
-import { privateReads } from "../../guest-citations.js";
+import { type PrivateRead, privateReads } from "../../guest-citations.js";
 import { decodeHistoryRequest, historyRequests } from "../../player-history.js";
+import { displayLeader, type Leader } from "../../private-worlds.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner, VisitorLook } from "../../world-commands.js";
 import { type RouteGroup, route } from "../group.js";
@@ -16,7 +17,13 @@ declare module "../group.js" {
 declare module "../visitor-read.js" {
   interface VisitorReads {
     claimOpening?(scope: RuntimeScope, context: TrustedContext, opening: string): Promise<boolean>;
-    look?(scope: RuntimeScope, context: TrustedContext, remember: boolean): Promise<VisitorLook>;
+    look?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+      remember: boolean,
+      onWorld?: PrivateRead["onWorld"],
+      onLeader?: (leader: Leader | null) => void,
+    ): Promise<VisitorLook>;
     visitorContext?(
       scope: RuntimeScope,
       context: TrustedContext,
@@ -49,15 +56,23 @@ export const lookingRoutes: RouteGroup<"looking"> = {
         visitorRead(server, request, note, right, {
           name: "look",
           ask: async (read, scope, context) => {
+            const internal = privateReads.get(request);
+            let snapshotLeader: Leader | null | undefined;
             const { premise, introductions, writers, ...answer } = await read(
               scope,
               context,
               !request.headers.has("clockgrove-defer-opening"),
+              internal?.onWorld,
+              (value) => {
+                snapshotLeader = value;
+              },
             );
             if (!answer.ok) return { answer, ok: false };
-            const internal = privateReads.get(request);
             if (internal && writers) internal.writers = writers;
-            const leader = await server.bindings.privateWorlds?.leader(scope, context);
+            const leader =
+              snapshotLeader === undefined
+                ? await server.bindings.privateWorlds?.leader(scope, context)
+                : displayLeader(snapshotLeader ?? undefined);
             // MCP combines the opening with unread perceptions only after its whole look succeeds.
             const opening =
               premise &&

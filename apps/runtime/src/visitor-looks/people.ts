@@ -68,6 +68,7 @@ export async function recognisedLook<T extends Look>(
   const introductions = new Set<string>([visitor.personaId]);
   if (
     history?.context.privacyCeiling.allowedCategories.includes("public_scene") &&
+    (!look.requests || look.requests.replay) &&
     (!history.stored ||
       history.stored.document.state.visitors?.some((body) => body.personaId !== visitor.personaId))
   ) {
@@ -124,6 +125,10 @@ export async function recognisedLook<T extends Look>(
             cues: [],
             guestEvidence: {
               lookResources: look.resources,
+              ...(look.requests?.replay && {
+                replay: look.requests.replay,
+                muted: look.requests.muted,
+              }),
               ...(!stored && {
                 glance: {
                   partitionId,

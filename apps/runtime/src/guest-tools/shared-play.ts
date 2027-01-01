@@ -400,8 +400,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     placeId?: string,
     includeEffect: (id: unknown) => boolean = () => true,
     receipt?: typeof deletionReceipt,
+    onWorld?: PrivateRead["onWorld"],
   ): Promise<SharedLook> {
-    const internal: PrivateRead = {};
+    const internal: PrivateRead = onWorld ? { onWorld } : {};
     const looked = await observe(
       "/v1/runtime/visitors/look",
       token,
