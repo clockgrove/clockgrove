@@ -9,6 +9,7 @@ export async function sweepPlayerMedia(
   const query = (sql: string, values: readonly unknown[] = []) =>
     connect((client) => withClientTransaction(client, {}, () => client.query(sql, values)));
   const { rows } = await query("SELECT id FROM clockgrove.claim_player_media_removals()");
+  const removed: string[] = [];
   for (const { id } of rows as { id: string }[]) {
     try {
       if (!storage) throw new Error("artifact bucket unavailable");
@@ -18,6 +19,11 @@ export async function sweepPlayerMedia(
       console.error(JSON.stringify({ event: "player-media-removal-pending", job: id }));
       continue;
     }
-    await query("SELECT clockgrove.confirm_player_media_removal($1)", [id]);
+    removed.push(id);
   }
+  if (removed.length)
+    await query(
+      "SELECT clockgrove.confirm_player_media_removal(id) FROM unnest($1::uuid[]) AS id",
+      [removed],
+    );
 }

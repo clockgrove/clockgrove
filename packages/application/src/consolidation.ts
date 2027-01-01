@@ -154,6 +154,8 @@ export interface ConsolidationWakeSelection {
   readonly windowSize: number;
 }
 
+export { consolidationJobId };
+
 export interface ConsolidationOpen {
   readonly wakeSelection?: ConsolidationWakeSelection;
   readonly wakeOnly?: boolean;

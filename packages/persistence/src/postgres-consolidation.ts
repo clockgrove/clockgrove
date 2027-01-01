@@ -12,6 +12,7 @@ import type {
 } from "@clockgrove/application";
 import {
   canonicalBytes,
+  consolidationJobId,
   JOURNAL_EVENT_REGISTRY,
   mintAuthorityDecisionId,
   TRUSTED_ID_PREFIX,
@@ -20,6 +21,7 @@ import {
 import {
   type BeliefRevisedPayload,
   CONSOLIDATION_JOB_STATES,
+  CONSOLIDATION_MAX_MANIFEST_ITEMS,
   CONSOLIDATION_STEPS,
   type CognitiveEventDraft,
   type ConsolidationClaimCheck,
@@ -40,10 +42,12 @@ import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import {
   adoptWakeProposal,
   currentWakeSource,
+  proposeWake,
   readWakeProposal,
   storedWakeSelection,
   verifyWakeBinding,
   type WakeCapabilityReader,
+  type WakeRow,
 } from "./postgres-consolidation-wakes.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
@@ -193,7 +197,9 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   ): Promise<readonly ConsolidationJobRecord[]> {
     const candidates = await this.transaction(scope.tenantId, scope.worldId, async () => {
       const found = await this.client.query(
-        `SELECT document.document_id,document.current_version,job.consolidation_id
+        `SELECT document.document_id,document.current_version,${JOB_COLUMNS.split(",")
+          .map((column) => `job.${column.trim()}`)
+          .join(",")}
          FROM clockgrove.actor_documents document
          JOIN clockgrove.actor_document_versions head ON head.tenant_id=document.tenant_id AND head.document_id=document.document_id AND head.version=document.current_version
          JOIN clockgrove.consolidation_jobs job ON job.tenant_id=head.tenant_id AND job.consolidation_id=head.summary_evidence->>'consolidationId'
@@ -247,21 +253,18 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
       );
       return (running.rows as Row[]).map(decodeJob);
     });
+    const openings: ConsolidationOpen[] = [];
     for (const row of candidates.slice(0, limit - jobs.length)) {
-      const original = await this.transaction(scope.tenantId, scope.worldId, async () => {
-        const result = await this.client.query(
-          `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs WHERE tenant_id=$1 AND consolidation_id=$2`,
-          [scope.tenantId, text(row, "consolidation_id")],
-        );
-        return decodeJob(result.rows[0] as Row);
-      });
+      const original = decodeJob(row);
       if (original.manifest === null) continue;
       const rebuild = {
         documentId: text(row, "document_id"),
         version: Number(row.current_version),
       };
       const consolidationId = `consolidation:${await sha256Hex(canonicalBytes(["summary-rebuild", scope.worldId, scope.timelineId, rebuild.documentId, rebuild.version, Math.floor(input.simulationTime / DAY_MS)]))}`;
-      const opened = await this.open({ ...input, scope: original, consolidationId, rebuild });
+      openings.push({ ...input, scope: original, consolidationId, rebuild });
+    }
+    for (const opened of await this.openPage(openings)) {
       if (opened.status !== "opened") continue;
       jobs.push(opened.job);
     }
@@ -290,6 +293,13 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         : undefined;
     });
     if (!candidate) return undefined;
+    return this.authorizedWake(scope, candidate);
+  }
+
+  private async authorizedWake(
+    scope: ConsolidationScope,
+    candidate: NonNullable<Awaited<ReturnType<typeof proposeWake>>>,
+  ) {
     // Membership, session scope and current grants use the participant's own transactions.
     const capabilities = await this.wakeCapabilities?.(scope, candidate.participant);
     return capabilities &&
@@ -327,15 +337,74 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     limit: number,
     policy: ConsolidationPolicy = DEFAULT_CONSOLIDATION_POLICY,
   ): Promise<readonly { readonly actorId: string; readonly runningId: string | null }[]> {
-    const due: { actorId: string; runningId: string | null }[] = [];
+    return (await this.candidates(scope, actorIds, slot, simulationTime, limit, policy)).map(
+      ({ actorId, running }) => ({ actorId, runningId: running?.consolidationId ?? null }),
+    );
+  }
+
+  async openDue(
+    scope: Omit<ConsolidationScope, "actorId">,
+    actorIds: readonly string[],
+    slot: number,
+    simulationTime: number,
+    limit: number,
+    policy: ConsolidationPolicy,
+    signal: AbortSignal,
+  ) {
+    const candidates = await this.candidates(
+      scope,
+      actorIds,
+      slot,
+      simulationTime,
+      limit,
+      policy,
+      signal,
+    );
+    signal.throwIfAborted();
+    const jobs: { job: ConsolidationJobRecord; recover: boolean }[] = [];
+    const openings: ConsolidationOpen[] = [];
+    for (const { actorId, running, consolidationId, wakeSelection, wakeOnly } of candidates) {
+      if (running) jobs.push({ job: running, recover: true });
+      else
+        openings.push({
+          scope: { ...scope, actorId },
+          slot,
+          simulationTime,
+          consolidationId,
+          policyVersion: policy.policyVersion,
+          reserveMicrousd: policy.jobCeilingMicrousd,
+          dailyBudgetMicrousd: policy.dailyBudgetMicrousd,
+          ...(wakeSelection ? { wakeSelection, wakeOnly } : {}),
+        });
+    }
+    for (const opened of await this.openPage(openings))
+      if (opened.status === "opened") jobs.push({ job: opened.job, recover: false });
+    return jobs;
+  }
+
+  private async candidates(
+    scope: Omit<ConsolidationScope, "actorId">,
+    actorIds: readonly string[],
+    slot: number,
+    simulationTime: number,
+    limit: number,
+    policy: ConsolidationPolicy,
+    signal?: AbortSignal,
+  ) {
+    const due = [];
+    const line = await this.transaction(scope.tenantId, scope.worldId, () =>
+      readLine(this.client, scope),
+    );
     // A disagreement or an already consumed window must not occupy another actor's page slot.
     for (let offset = 0; offset < actorIds.length && due.length < limit; offset += limit) {
+      signal?.throwIfAborted();
       const result = await this.transaction(scope.tenantId, scope.worldId, () =>
         this.client.query(
-          `SELECT actor.actor_id, running.consolidation_id,episode.present
+          `WITH ${COGNITIVE_OVERLAY_CTE}, candidates AS (
+          SELECT actor.actor_id AS candidate, running.*,episode.present
            FROM unnest($4::text[]) AS actor(actor_id)
            LEFT JOIN LATERAL (
-             SELECT job.consolidation_id, job.updated_at
+             SELECT ${JOB_COLUMNS}, job.updated_at
                FROM clockgrove.consolidation_jobs job
               WHERE (job.tenant_id, job.world_id, job.timeline_id, job.actor_id) =
                     ($1, $2, $3, actor.actor_id)
@@ -354,7 +423,25 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
                    SELECT 1 FROM clockgrove.consolidation_wake_window($2,$3,actor.actor_id,$6,$8)
                    HAVING count(declared_routine)=$8
                  ))))
-          ORDER BY running.updated_at NULLS LAST, actor.actor_id LIMIT $7 OFFSET $9`,
+          ORDER BY running.updated_at NULLS LAST, actor.actor_id LIMIT $7 OFFSET $9)
+          SELECT c.*, CASE WHEN NOT EXISTS (
+            SELECT 1 FROM clockgrove.consolidation_wake_inputs f JOIN clockgrove.consolidation_jobs j USING(tenant_id,consolidation_id)
+            WHERE (f.tenant_id,f.world_id,f.timeline_id,f.actor_id)=($1,$2,$3,c.candidate)
+              AND f.event_ids[1]=w.votes->0->>'event_id' AND j.state='committed')
+          AND EXISTS(SELECT FROM clockgrove.actor_documents d JOIN clockgrove.actor_document_versions v
+            ON (v.tenant_id,v.document_id,v.version)=(d.tenant_id,d.document_id,d.current_version)
+            WHERE (d.tenant_id,d.world_id,d.timeline_id,d.actor_id)=($1,$2,$3,c.candidate)
+              AND d.document_id=source->>'documentId' AND d.path=source->>'path' AND d.current_version::text=source->>'version'
+              AND v.source_hash=source->>'sourceHash' AND d.kind='skill' AND d.state='active')
+          THEN w.votes END AS votes, EXISTS(SELECT FROM cognitive_overlay WHERE actor_id=c.candidate AND event_type='EpisodeRecorded') AS episode
+          FROM candidates c
+          LEFT JOIN LATERAL (
+            SELECT jsonb_agg(v ORDER BY v.ordinality) AS votes
+            FROM clockgrove.consolidation_wake_window($2,$3,c.candidate,$6,$10) WITH ORDINALITY v
+          ) w ON c.consolidation_id IS NULL
+          JOIN LATERAL (SELECT w.votes->0->'declared_routine'->'source' AS source) head ON true
+          WHERE c.present OR c.consolidation_id IS NOT NULL OR w.votes IS NOT NULL
+          ORDER BY c.updated_at NULLS LAST,c.candidate`,
           [
             scope.tenantId,
             scope.worldId,
@@ -365,18 +452,42 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
             limit,
             policy.distillationMinimumChoices,
             offset,
+            CONSOLIDATION_MAX_MANIFEST_ITEMS + 1,
           ],
         ),
       );
-      for (const row of result.rows as Row[]) {
-        const actorId = text(row, "actor_id");
-        const runningId = optionalText(row, "consolidation_id");
-        if (
-          runningId ||
-          row.present === true ||
-          (await this.wakeSelection({ ...scope, actorId }, "due", simulationTime, policy))
-        ) {
-          due.push({ actorId, runningId });
+      // A scheduled page has a dedicated connection per participant grant.
+      const candidate = async (row: Row) => {
+        signal?.throwIfAborted();
+        const actorId = text(row, "candidate");
+        const running = row.consolidation_id === null ? undefined : decodeJob(row);
+        const consolidationId = consolidationJobId(scope.worldId, line, actorId, slot);
+        const actorScope = { ...scope, actorId };
+        const proposal = row.votes
+          ? await proposeWake(
+              row.votes as WakeRow[],
+              actorScope,
+              consolidationId,
+              policy.distillationMinimumChoices,
+              policy.distillationWindow,
+            )
+          : undefined;
+        const wakeSelection = proposal
+          ? await this.authorizedWake(actorScope, proposal)
+          : undefined;
+        return running || row.episode || wakeSelection
+          ? { actorId, running, consolidationId, wakeSelection, wakeOnly: !row.episode }
+          : undefined;
+      };
+      const rows = result.rows as Row[];
+      if (signal) {
+        const page = await Promise.all(rows.map(candidate));
+        for (const entry of page) if (entry && due.length < limit) due.push(entry);
+      } else {
+        // The standalone due reader may share its client with the grant reader.
+        for (const row of rows) {
+          const entry = await candidate(row);
+          if (entry) due.push(entry);
           if (due.length === limit) break;
         }
       }
@@ -460,116 +571,145 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   }
 
   async open(input: ConsolidationOpen): Promise<ConsolidationOpened> {
-    const { scope } = input;
-    return this.transaction(scope.tenantId, scope.worldId, async () => {
-      await this.lock(
-        `consolidation:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${scope.actorId ?? JSON.stringify(scope.audience)}`,
+    return (await this.openPage([input]))[0]!;
+  }
+
+  private async openPage(inputs: readonly ConsolidationOpen[]): Promise<ConsolidationOpened[]> {
+    if (!inputs.length) return [];
+    const {
+      scope: { tenantId, worldId, timelineId },
+      simulationTime,
+      slot,
+      policyVersion,
+      reserveMicrousd,
+      dailyBudgetMicrousd,
+    } = inputs[0]!;
+    const address = [tenantId, worldId, timelineId];
+    const day = Math.floor(simulationTime / DAY_MS);
+    const page = inputs.map(({ scope, consolidationId, rebuild, wakeSelection }, index) => ({
+      position: index,
+      actor: scope.actorId,
+      kind: scope.audience?.kind,
+      audience: scope.audience?.id,
+      id: consolidationId,
+      document: rebuild?.documentId,
+      first_event: wakeSelection?.eventIds[0],
+      key: `consolidation:${tenantId}:${worldId}:${timelineId}:${scope.actorId ?? JSON.stringify(scope.audience)}`,
+    }));
+    return this.transaction(tenantId, worldId, async () => {
+      await this.client.query(
+        `SELECT pg_advisory_xact_lock(hashtextextended(key,0))
+        FROM unnest($1::text[]) keys(key) ORDER BY key`,
+        [page.map((row) => row.key)],
       );
-      if (!(await this.lockPhysicalActor(scope)) || (await this.actorDead(scope)))
-        return { status: "not-due" };
-      const existing = await this.client.query(
-        `SELECT ${JOB_COLUMNS} FROM clockgrove.consolidation_jobs
-          WHERE tenant_id = $1 AND (consolidation_id = $2
-            OR (world_id = $3 AND timeline_id = $4 AND actor_id IS NOT DISTINCT FROM $5::text AND audience_kind IS NOT DISTINCT FROM $7::text AND audience_id IS NOT DISTINCT FROM $8::text AND slot = $6::bigint AND rebuild_document_id IS NULL AND $9::text IS NULL))
-          ORDER BY consolidation_id <> $2
-          LIMIT 1`,
-        [
-          scope.tenantId,
-          input.consolidationId,
-          scope.worldId,
-          scope.timelineId,
-          scope.actorId,
-          String(input.slot),
-          "audience" in scope ? (scope.audience?.kind ?? null) : null,
-          "audience" in scope ? (scope.audience?.id ?? null) : null,
-          input.rebuild?.documentId ?? null,
-        ],
+      // Lock the union in partition order. Recheck ownership and death in a fresh snapshot.
+      const locks = await this.client.query(
+        `WITH owners AS MATERIALIZED (
+          SELECT actor, clockgrove.partitions_holding($1,$2,$3,actor) AS partition_id
+          FROM unnest($4::text[]) actors(actor) WHERE actor IS NOT NULL)
+        SELECT actor,count(*) AS held FROM clockgrove.lock_partition_states($1,$2,$3,
+          ARRAY(SELECT DISTINCT partition_id FROM owners)) AS locked(partition_id)
+          JOIN owners USING(partition_id) GROUP BY actor`,
+        [...address, page.map((row) => row.actor)],
       );
-      const found = existing.rows[0] as Row | undefined;
-      if (found !== undefined) return { status: "existing", job: decodeJob(found) };
-      const running = await this.client.query(
-        `SELECT consolidation_id FROM clockgrove.consolidation_jobs
-          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id IS NOT DISTINCT FROM $4::text
-            AND audience_kind IS NOT DISTINCT FROM $6::text AND audience_id IS NOT DISTINCT FROM $7::text
-            AND state = ANY($5::text[])`,
-        [
-          scope.tenantId,
-          scope.worldId,
-          scope.timelineId,
-          scope.actorId,
-          RUNNING_STATES,
-          "audience" in scope ? (scope.audience?.kind ?? null) : null,
-          "audience" in scope ? (scope.audience?.id ?? null) : null,
-        ],
+      const held = new Map(
+        (locks.rows as Row[]).map((row) => [text(row, "actor"), count(row, "held")]),
       );
-      const busy = running.rows[0] as Row | undefined;
-      if (busy !== undefined) return { status: "busy", runningId: text(busy, "consolidation_id") };
-      let frozen = input.wakeSelection;
-      if (frozen && (await this.wakeWindowConsumed(scope, input.consolidationId, frozen))) {
-        if (input.wakeOnly) return { status: "not-due" };
-        frozen = undefined;
+      await this.lock(`consolidation-budget:${tenantId}:${worldId}:${timelineId}:${day}`);
+      const checks = await this.client.query(
+        `
+        SELECT p.position,
+          (p.actor IS NULL OR clockgrove.runtime_actor_memory_reader($1,$2,$3,p.actor)) AS alive,
+          CASE WHEN p.actor IS NOT NULL THEN (SELECT count(*) FROM clockgrove.partitions_holding($1,$2,$3,p.actor)) ELSE 0 END AS present,
+          (SELECT coalesce(sum(reserved_microusd),0)::text FROM clockgrove.consolidation_jobs
+           WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND simulation_time / ${DAY_MS}=$6::bigint AND state<>'skipped') AS spent,
+          EXISTS(SELECT 1 FROM clockgrove.consolidation_wake_inputs f JOIN clockgrove.consolidation_jobs j USING(tenant_id,consolidation_id)
+            WHERE (f.tenant_id,f.world_id,f.timeline_id,f.actor_id)=($1,$2,$3,p.actor)
+            AND f.event_ids[1]=p.first_event AND f.consolidation_id<>p.id AND j.state='committed') AS consumed,
+          found.*
+        FROM jsonb_to_recordset($4) p(position integer,actor text,kind text,audience text,id text,document text,first_event text)
+        LEFT JOIN LATERAL (
+          SELECT ${JOB_COLUMNS}, (consolidation_id=p.id OR (slot=$5::bigint AND rebuild_document_id IS NULL AND p.document IS NULL)) AS existing
+          FROM clockgrove.consolidation_jobs
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id IS NOT DISTINCT FROM p.actor
+            AND audience_kind IS NOT DISTINCT FROM p.kind AND audience_id IS NOT DISTINCT FROM p.audience
+            AND (consolidation_id=p.id OR (slot=$5::bigint AND rebuild_document_id IS NULL AND p.document IS NULL)
+              OR state IN ('requested','manifested','decided'))
+          ORDER BY existing DESC, consolidation_id<>p.id LIMIT 1
+        ) found ON true ORDER BY p.position`,
+        [...address, JSON.stringify(page), slot, day],
+      );
+      let spent = count(checks.rows[0] as Row, "spent");
+      const pending = [];
+      const results: ConsolidationOpened[] = [];
+      const running = new Map<string, string>();
+      for (const row of checks.rows as Row[]) {
+        const index = Number(row.position);
+        const entry = page[index]!;
+        const input = inputs[index]!;
+        const busy = running.get(entry.key) ?? optionalText(row, "consolidation_id");
+        if (!row.alive || count(row, "present") < (held.get(entry.actor ?? "") ?? 0))
+          results[index] = { status: "not-due" };
+        else if (row.existing) results[index] = { status: "existing", job: decodeJob(row) };
+        else if (busy) results[index] = { status: "busy", runningId: busy };
+        else if (row.consumed && input.wakeOnly) results[index] = { status: "not-due" };
+        else {
+          const skipped = spent + reserveMicrousd > dailyBudgetMicrousd;
+          if (!skipped) {
+            spent += reserveMicrousd;
+            running.set(entry.key, entry.id);
+          }
+          pending.push({
+            ...entry,
+            space: input.scope.spaceId,
+            version: input.rebuild?.version,
+            skipped,
+            wake: skipped || row.consumed ? undefined : input.wakeSelection,
+          });
+        }
       }
-      const day = Math.floor(input.simulationTime / DAY_MS);
-      // Serializes every opening of the world timeline's day, so two actors cannot both fit the
-      // budget's last reservation.
-      await this.lock(
-        `consolidation-budget:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${day}`,
-      );
-      const spent = await this.client.query(
-        `SELECT coalesce(sum(reserved_microusd), 0)::text AS spent
-           FROM clockgrove.consolidation_jobs
-          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
-            AND (simulation_time / ${DAY_MS}) = $4::bigint AND state <> 'skipped'`,
-        [scope.tenantId, scope.worldId, scope.timelineId, String(day)],
-      );
-      const skipped =
-        count(spent.rows[0] as Row, "spent") + input.reserveMicrousd > input.dailyBudgetMicrousd;
+      if (!pending.length) return results;
       const inserted = await this.client.query(
-        `INSERT INTO clockgrove.consolidation_jobs (tenant_id, world_id, timeline_id, space_id,
-           actor_id, consolidation_id, slot, simulation_time, policy_version, state, reason,
-           reserved_microusd, principal_id, audience_kind, audience_id, rebuild_document_id, rebuild_version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::bigint, $8::bigint, $9, $10, $11, $12::bigint, $13, $14, $15, $16, $17)
-         RETURNING ${JOB_COLUMNS}`,
+        `WITH page AS (
+          SELECT * FROM jsonb_to_recordset($4) p(actor text,kind text,audience text,id text,document text,
+            space text,version integer,skipped boolean)
+        )
+          INSERT INTO clockgrove.consolidation_jobs (tenant_id,world_id,timeline_id,space_id,actor_id,consolidation_id,
+            slot,simulation_time,policy_version,state,reason,reserved_microusd,principal_id,audience_kind,audience_id,rebuild_document_id,rebuild_version)
+          SELECT $1,$2,$3,space,actor,id,$5,$6,$7,CASE WHEN skipped THEN 'skipped' ELSE 'requested' END,
+            CASE WHEN skipped THEN 'daily-budget-exhausted' END,CASE WHEN skipped THEN 0 ELSE $8::bigint END,
+            $9,kind,audience,document,version FROM page RETURNING ${JOB_COLUMNS}
+        `,
         [
-          scope.tenantId,
-          scope.worldId,
-          scope.timelineId,
-          scope.spaceId,
-          scope.actorId,
-          input.consolidationId,
-          String(input.slot),
-          String(input.simulationTime),
-          input.policyVersion,
-          skipped ? "skipped" : "requested",
-          skipped ? "daily-budget-exhausted" : null,
-          skipped ? "0" : String(input.reserveMicrousd),
-          `system:world:${scope.worldId}`,
-          "audience" in scope ? (scope.audience?.kind ?? null) : null,
-          "audience" in scope ? (scope.audience?.id ?? null) : null,
-          input.rebuild?.documentId ?? null,
-          input.rebuild?.version ?? null,
+          ...address,
+          JSON.stringify(pending),
+          slot,
+          simulationTime,
+          policyVersion,
+          reserveMicrousd,
+          `system:world:${worldId}`,
         ],
       );
-      if (!skipped && frozen) {
+      const frozen = pending.filter((entry) => entry.wake);
+      if (frozen.length)
         await this.client.query(
-          `INSERT INTO clockgrove.consolidation_wake_inputs(tenant_id,world_id,timeline_id,actor_id,consolidation_id,
+          `
+          INSERT INTO clockgrove.consolidation_wake_inputs(tenant_id,world_id,timeline_id,actor_id,consolidation_id,
              selection_hash,event_ids,has_older_choices,minimum_choices,window_size)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-          [
-            scope.tenantId,
-            scope.worldId,
-            scope.timelineId,
-            scope.actorId,
-            input.consolidationId,
-            frozen.hash,
-            frozen.eventIds,
-            frozen.hasOlderChoices,
-            frozen.minimumChoices,
-            frozen.windowSize,
-          ],
+          SELECT $1,$2,$3,actor,id,wake->>'hash',ARRAY(SELECT jsonb_array_elements_text(wake->'eventIds')),
+            (wake->>'hasOlderChoices')::boolean,(wake->>'minimumChoices')::integer,(wake->>'windowSize')::integer
+          FROM jsonb_to_recordset($4) p(actor text,id text,wake jsonb)`,
+          [...address, JSON.stringify(frozen)],
         );
-      }
-      return { status: skipped ? "skipped" : "opened", job: decodeJob(inserted.rows[0] as Row) };
+      const jobs = new Map(
+        (inserted.rows as Row[]).map((row) => [text(row, "consolidation_id"), decodeJob(row)]),
+      );
+      for (const entry of pending)
+        results[entry.position] = {
+          status: entry.skipped ? "skipped" : "opened",
+          job: jobs.get(entry.id)!,
+        };
+      return results;
     });
   }
 

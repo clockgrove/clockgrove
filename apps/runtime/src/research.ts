@@ -107,6 +107,9 @@ export interface ResearchConfiguration {
     ): Promise<McpReadEvidence>;
   };
   readonly publish: (message: QueueEnvelope<unknown>) => Promise<void>;
+  readonly publishBatch?: (
+    messages: readonly QueueEnvelope<unknown>[],
+  ) => Promise<readonly PromiseSettledResult<void>[]>;
   readonly wake: (target: ResearchResumeTarget) => Promise<void>;
   readonly internalRead?: (
     target: ResearchResumeTarget,
@@ -210,13 +213,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
   if (!Number.isSafeInteger(heartbeatMs) || heartbeatMs <= 0 || heartbeatMs > ATTEMPT_HEARTBEAT_MS)
     throw new Error("Research attempt heartbeat unavailable");
 
-  async function context(
-    client: PostgreSqlClient,
-    target: ResearchResumeTarget,
-    includeTerminal = false,
-  ): Promise<Context | null> {
-    const result = await client.query(
-      `SELECT t.kind AS "timelineKind",s.partition_id AS "partitionId",st.stream_id AS "streamId",m.membership_id AS "membershipId",
+  const contextQuery = `SELECT f.session_id AS "sessionId",f.message_id AS "messageId",f.persona_id AS "personaId",t.kind AS "timelineKind",s.partition_id AS "partitionId",st.stream_id AS "streamId",m.membership_id AS "membershipId",
         m.grants,m.roles,m.privacy_ceiling AS "privacyCeiling",(SELECT coalesce(max(e.simulation_time),0)::text FROM clockgrove.${configuration.withRuntimeClient ? "research_partition_clock" : "events"} e WHERE e.tenant_id=s.tenant_id AND e.world_id=s.world_id AND e.timeline_id=s.timeline_id AND e.partition_id=s.partition_id) AS "simulationTime"
         FROM clockgrove.conversation_turn_fibers f
         JOIN clockgrove.conversation_sessions s USING(tenant_id,session_id)
@@ -230,7 +227,14 @@ export function composeResearch(configuration: ResearchConfiguration) {
           AND p.timeline_id=s.timeline_id AND p.partition_id=s.partition_id
         JOIN LATERAL (SELECT stream_id FROM clockgrove.streams WHERE tenant_id=s.tenant_id
           AND world_id=s.world_id AND timeline_id=s.timeline_id AND partition_id=s.partition_id
-          AND space_id=s.space_id ORDER BY stream_id LIMIT 1) st ON true
+          AND space_id=s.space_id ORDER BY stream_id LIMIT 1) st ON true`;
+  async function context(
+    client: PostgreSqlClient,
+    target: ResearchResumeTarget,
+    includeTerminal = false,
+  ): Promise<Context | null> {
+    const result = await client.query(
+      `${contextQuery}
         WHERE f.tenant_id=$1 AND f.world_id=$2 AND f.timeline_id=$3 AND s.space_id=$4
           AND f.session_id=$5 AND f.message_id=$6 AND f.actor_id=$7 AND s.actor_id=$7
           AND f.principal_id=$8 AND f.persona_id=$9 AND s.state='active'
@@ -262,20 +266,35 @@ export function composeResearch(configuration: ResearchConfiguration) {
     };
   }
   async function wake(client: PostgreSqlClient, c: Context) {
-    // The restricted executor cannot read turn traces. Use the participant's ordinary runtime grant.
+    await wakeTurns(client, [c]);
+  }
+  // Each group shares a participant grant. Only an ordinary runtime connection can read traces.
+  async function wakeTurns(client: PostgreSqlClient, turns: Context[]) {
     const readTrace = (runtime: PostgreSqlClient) =>
-      withClientTransaction(runtime, { authorization: authorization(c) }, async () => {
+      withClientTransaction(runtime, { authorization: authorization(turns[0]!) }, async () => {
         const result = await runtime.query(
-          `SELECT trace_id FROM clockgrove.conversation_turn_fibers
-           WHERE tenant_id=$1 AND session_id=$2 AND message_id=$3 AND principal_id=$4`,
-          [c.scope.tenantId, c.sessionId, c.messageId, c.principalId],
+          `SELECT n, trace_id FROM jsonb_to_recordset($1::jsonb) AS t(n integer, session_id text, message_id text)
+           JOIN clockgrove.conversation_turn_fibers f USING(session_id,message_id)
+           WHERE f.tenant_id=$2 AND f.principal_id=$3 ORDER BY n`,
+          [
+            JSON.stringify(
+              turns.map(({ sessionId, messageId }, n) => ({
+                n,
+                session_id: sessionId,
+                message_id: messageId,
+              })),
+            ),
+            turns[0]!.scope.tenantId,
+            turns[0]!.principalId,
+          ],
         );
-        return (result.rows[0] as { trace_id: string } | undefined)?.trace_id;
+        return result.rows as { n: number; trace_id: string }[];
       });
-    const traceId = configuration.withRuntimeClient
+    const traces = configuration.withRuntimeClient
       ? await configuration.withRuntimeClient(readTrace)
       : await readTrace(client);
-    if (traceId) await withTrace({ traceId }, () => configuration.wake(c));
+    for (const { n, trace_id: traceId } of traces)
+      if (traceId) await withTrace({ traceId }, () => configuration.wake(turns[n]!));
   }
   function locator(c: Context, artifactId: string) {
     return {
@@ -688,13 +707,13 @@ export function composeResearch(configuration: ResearchConfiguration) {
         );
     });
   }
-  async function publish(client: PostgreSqlClient, c: Context) {
+  async function publish(client: PostgreSqlClient, c: Context, limit = 16) {
     const sweep = (runtime: PostgreSqlClient) =>
       sweepDispatches(
         {
           authorization: authorization(c),
           channel: "external-effects",
-          limit: 16,
+          limit,
           leaseOwner: `research:${crypto.randomUUID()}`,
           leaseMs: 300_000,
           maxAttempts: 4,
@@ -702,7 +721,10 @@ export function composeResearch(configuration: ResearchConfiguration) {
         },
         {
           store: new PostgreSqlDispatchStore(runtime),
-          publisher: { publish: configuration.publish },
+          publisher: {
+            publish: configuration.publish,
+            ...(configuration.publishBatch && { publishBatch: configuration.publishBatch }),
+          },
         },
       );
     if (configuration.withRuntimeClient) await configuration.withRuntimeClient(sweep);
@@ -1495,16 +1517,20 @@ export function composeResearch(configuration: ResearchConfiguration) {
   async function reconcileStale(
     client: PostgreSqlClient,
     intent: EffectIntentMetadata,
+    staleAtSweep = false,
   ): Promise<RecordedEffect | null> {
     const effects = new PostgreSqlEffects(client);
     const existing = await effects.reconcile(intent);
     if (existing?.disposition !== "started") return existing;
-    const stale = await client.query(
-      `SELECT 1 FROM clockgrove.effect_attempts WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND effect_id=$4
+    if (!existing.attemptId) return existing;
+    if (!staleAtSweep) {
+      const stale = await client.query(
+        `SELECT 1 FROM clockgrove.effect_attempts WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND effect_id=$4
       AND disposition='started' AND coalesce(heartbeat_at,started_at)<=statement_timestamp()-$5::integer*interval '1 millisecond'`,
-      [...scoped(intent), ATTEMPT_RECONCILIATION_MS],
-    );
-    if (stale.rows.length === 0 || !existing.attemptId) return existing;
+        [...scoped(intent), ATTEMPT_RECONCILIATION_MS],
+      );
+      if (stale.rows.length === 0) return existing;
+    }
     const c = await target(client, intent);
     let completion = {
       disposition: "uncertain" as "succeeded" | "failed" | "uncertain",
@@ -1631,28 +1657,57 @@ export function composeResearch(configuration: ResearchConfiguration) {
         if (c) await wake(client, c);
       }),
   });
+  // Four isolated transactions at a time leave room for the sweep connection.
+  async function pages<T>(rows: T[], run: (row: T) => Promise<void>) {
+    for (let offset = 0; offset < rows.length; offset += 4) {
+      const results = await Promise.allSettled(rows.slice(offset, offset + 4).map(run));
+      for (const result of results) if (result.status === "rejected") throw result.reason;
+    }
+  }
+  async function resume(sweepClient: PostgreSqlClient, turns: Context[], pending = false) {
+    const byGrant = new Map<string, Context[]>();
+    for (const c of turns) {
+      const key = JSON.stringify(authorization(c));
+      const group = byGrant.get(key);
+      if (group) group.push(c);
+      else byGrant.set(key, [c]);
+    }
+    await pages([...byGrant.values()], async (group) => {
+      const run = (client: PostgreSqlClient) =>
+        pending
+          ? publish(client, group[0]!, Math.min(1000, 16 * group.length))
+          : wakeTurns(client, group);
+      if (configuration.withRuntimeClient) {
+        // publish and wakeTurns acquire their own runtime client.
+        await run(sweepClient);
+      } else await configuration.withClient(run);
+    });
+  }
   async function sweep() {
     return configuration.withClient(async (client) => {
-      const waiting =
-        await client.query(`SELECT f.session_id AS "sessionId",f.message_id AS "messageId",f.actor_id AS "actorId",f.principal_id AS "principalId",f.persona_id AS "personaId",
+      const waiting = await client.query(`WITH waiting AS (
+        SELECT f.session_id AS "sessionId",f.message_id AS "messageId",f.actor_id AS "actorId",f.principal_id AS "principalId",f.persona_id AS "personaId",
         f.tenant_id AS "tenantId",f.world_id AS "worldId",f.timeline_id AS "timelineId",s.space_id AS "spaceId"
         FROM clockgrove.conversation_turn_fibers f JOIN clockgrove.conversation_sessions s USING(tenant_id,session_id)
-        WHERE f.phase='approval_waiting' ORDER BY f.updated_at LIMIT 1000`);
-      for (const value of waiting.rows) {
-        const row = value as Omit<ResearchResumeTarget, "scope"> & BrowserScope;
-        const c = await context(client, {
-          ...row,
-          scope: {
-            tenantId: row.tenantId,
-            worldId: row.worldId,
-            timelineId: row.timelineId,
-            spaceId: row.spaceId,
-          },
-        });
-        if (c) await wake(client, c);
-      }
+        WHERE f.phase='approval_waiting' ORDER BY f.updated_at LIMIT 1000)
+        SELECT w."tenantId",w."worldId",w."timelineId",w."spaceId",w."principalId",w."actorId", c.* FROM waiting w JOIN LATERAL (
+          ${contextQuery}
+          WHERE f.tenant_id=w."tenantId" AND f.world_id=w."worldId" AND f.timeline_id=w."timelineId"
+          AND s.space_id=w."spaceId" AND f.session_id=w."sessionId" AND f.message_id=w."messageId"
+          AND f.actor_id=w."actorId" AND s.actor_id=w."actorId" AND f.principal_id=w."principalId"
+          AND f.persona_id=w."personaId" AND s.state='active' AND m.privacy_ceiling->'allowedCategories' ? 'conversation'
+          LIMIT 1) c ON true`);
+      await resume(
+        client,
+        (waiting.rows as (Context & BrowserScope)[]).map(
+          ({ tenantId, worldId, timelineId, spaceId, ...row }) => ({
+            ...row,
+            scope: { tenantId, worldId, timelineId, spaceId },
+          }),
+        ),
+      );
       const due = await client.query(
-        `SELECT ${metadataColumns} FROM clockgrove.effect_intents i WHERE disposition IN ('pending','started') OR EXISTS (
+        `WITH due AS (SELECT ${metadataColumns},disposition FROM clockgrove.effect_intents i WHERE disposition IN ('pending','started') OR EXISTS (
           SELECT 1 FROM clockgrove.agent_runs r JOIN clockgrove.conversation_turn_fibers f ON f.tenant_id=r.tenant_id
             AND f.session_id=r.session_id AND f.message_id=r.input_message_id
           JOIN clockgrove.conversation_sessions s ON s.tenant_id=f.tenant_id AND s.session_id=f.session_id AND s.state='active'
@@ -1660,26 +1715,70 @@ export function composeResearch(configuration: ResearchConfiguration) {
             AND m.timeline_id=f.timeline_id AND m.space_id=s.space_id AND m.principal_id=f.principal_id AND m.persona_id=f.persona_id
             AND m.revoked_at IS NULL AND m.committed_at<=statement_timestamp() AND m.privacy_ceiling->'allowedCategories' ? 'conversation'
           WHERE r.tenant_id=i.tenant_id AND r.run_id=i.run_id AND f.phase='tool_waiting'
-        ) ORDER BY created_at LIMIT 1000`,
+        ) ORDER BY created_at LIMIT 1000)
+        SELECT i.*, row_to_json(c) AS participant, EXISTS (
+          SELECT 1 FROM clockgrove.event_dispatches d WHERE d.tenant_id=i."tenantId" AND d.world_id=i."worldId"
+          AND d.timeline_id=i."timelineId" AND channel='external-effects' AND payload=jsonb_build_object('effectId',i."effectId")
+          AND (status='failed' OR dead_lettered_at IS NOT NULL)) AS failed,
+          EXISTS (SELECT 1 FROM clockgrove.effect_attempts a WHERE a.tenant_id=i."tenantId" AND a.world_id=i."worldId"
+          AND a.timeline_id=i."timelineId" AND a.effect_id=i."effectId" AND (a.disposition<>'started'
+            OR coalesce(heartbeat_at,started_at)<=statement_timestamp()-$1::integer*interval '1 millisecond')) AS recover
+        FROM due i LEFT JOIN LATERAL (
+          ${contextQuery}
+          JOIN clockgrove.agent_runs r ON r.tenant_id=f.tenant_id AND r.session_id=f.session_id AND r.input_message_id=f.message_id
+          WHERE r.tenant_id=i."tenantId" AND r.world_id=i."worldId" AND r.timeline_id=i."timelineId" AND r.run_id=i."runId"
+          AND f.world_id=i."worldId" AND f.timeline_id=i."timelineId" AND s.space_id=i."spaceId"
+          AND f.actor_id=i."actorId" AND s.actor_id=f.actor_id AND f.principal_id=i."principalId"
+          AND s.state='active' AND f.phase NOT IN ('completed','failed','cancelled','rejected','abandoned')
+          AND m.privacy_ceiling->'allowedCategories' ? 'conversation' LIMIT 1) c ON true`,
+        [ATTEMPT_RECONCILIATION_MS],
       );
-      for (const value of due.rows) {
-        const intent = value as EffectIntentMetadata;
-        const dispatch = await client.query(
-          `SELECT 1 FROM clockgrove.event_dispatches WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
-          AND channel='external-effects' AND payload=jsonb_build_object('effectId',$4::text) AND (status='failed' OR dead_lettered_at IS NOT NULL)`,
-          scoped(intent),
-        );
-        if (dispatch.rows.length) await failUnsent(client, intent);
-        const result = await reconcileStale(client, intent);
-        const c = await target(client, intent);
-        if (!c) {
-          if (result?.disposition === "pending")
-            await failUnsent(client, intent, "context_revoked");
+      type Check = EffectIntentMetadata & {
+        participant: Omit<Context, "scope" | "principalId" | "actorId"> | null;
+        failed: boolean;
+        recover: boolean;
+        disposition: string;
+      };
+      const pending: Context[] = [];
+      const ready: Context[] = [];
+      const repairs: Check[] = [];
+      for (const row of due.rows as Check[]) {
+        if (row.disposition === "started") {
+          if (row.recover) repairs.push(row);
           continue;
         }
-        if (result?.disposition === "pending") await publish(client, c);
-        else if (result?.disposition !== "started") await wake(client, c);
+        if (row.disposition === "pending" && (row.failed || !row.participant)) {
+          repairs.push(row);
+          continue;
+        }
+        if (row.participant) {
+          const { tenantId, worldId, timelineId, spaceId, actorId, principalId } = row;
+          (row.disposition === "pending" ? pending : ready).push({
+            ...row.participant,
+            actorId,
+            principalId,
+            scope: {
+              tenantId: decodeOpaqueId(tenantId, "TenantId"),
+              worldId: decodeOpaqueId(worldId, "WorldId"),
+              timelineId: decodeOpaqueId(timelineId, "TimelineId"),
+              spaceId: decodeOpaqueId(spaceId, "SpaceId"),
+            },
+          });
+        }
       }
+      await pages(repairs, (intent) =>
+        configuration.withClient(async (runtime) => {
+          if (intent.disposition === "pending")
+            await failUnsent(runtime, intent, intent.failed ? "queue_failed" : "context_revoked");
+          const result = await reconcileStale(runtime, intent, intent.recover);
+          if (result?.disposition !== "started") {
+            const c = await target(runtime, intent);
+            if (c) ready.push(c);
+          }
+        }),
+      );
+      await resume(client, pending, true);
+      await resume(client, ready);
     });
   }
   async function deadLetter(

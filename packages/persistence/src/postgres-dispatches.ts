@@ -219,19 +219,27 @@ export class PostgreSqlDispatchStore implements DispatchStore {
     authorization: RuntimeAuthorizationContext,
     settlement: DispatchSettlement,
   ): Promise<boolean> {
-    const retryAfterMs =
-      settlement.outcome === "retry"
-        ? boundedInteger(settlement.retryAfterMs, 0, MAX_DELAY_MS, "retryAfterMs")
-        : null;
-    const attempt = boundedInteger(settlement.attempt, 1, MAX_ATTEMPT, "attempt");
-    const errorClass = settlement.outcome === "delivered" ? null : settlement.errorClass;
+    return (await this.settlePage(authorization, [settlement]))[0]!;
+  }
+
+  async settlePage(
+    authorization: RuntimeAuthorizationContext,
+    settlements: readonly DispatchSettlement[],
+  ): Promise<readonly boolean[]> {
+    for (const settlement of settlements) {
+      boundedInteger(settlement.attempt, 1, MAX_ATTEMPT, "attempt");
+      if (settlement.outcome === "retry")
+        boundedInteger(settlement.retryAfterMs, 0, MAX_DELAY_MS, "retryAfterMs");
+    }
     return this.transaction(authorization, async () => {
       const result = await this.client.query(
-        `SELECT clockgrove.settle_dispatch($1::text, $2::integer, $3::text, $4::text, $5::integer)
-                AS settled`,
-        [settlement.dispatchId, attempt, settlement.outcome, errorClass, retryAfterMs],
+        `SELECT clockgrove.settle_dispatch(item->>'dispatchId', (item->>'attempt')::integer,
+                item->>'outcome', item->>'errorClass', (item->>'retryAfterMs')::integer) AS settled
+           FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS page(item, position)
+          ORDER BY position`,
+        [JSON.stringify(settlements)],
       );
-      return record(result.rows[0], "dispatch settlement").settled === true;
+      return result.rows.map((row) => record(row, "dispatch settlement").settled === true);
     });
   }
 
