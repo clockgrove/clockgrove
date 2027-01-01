@@ -120,20 +120,30 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     return this.run(text, values);
   }
 
+  queryWithParts(parts: SetupStatement[], text: string, values: readonly unknown[]) {
+    return this.run(text, values, parts);
+  }
+
   private async run(
     text: string,
     values: readonly unknown[],
+    parts?: SetupStatement[],
   ): Promise<{ readonly rows: readonly unknown[] }> {
     if (this.closed) throw new Error("PostgreSQL operation client is closed");
     if (this.opening) await this.opening;
     const setup = this.setup;
     this.setup = undefined;
-    const result = this.execute(text, values, setup);
+    const result = this.execute(text, values, setup, parts);
     if (setup) this.opening = result;
     return result;
   }
 
-  private async execute(text: string, values: readonly unknown[], setup?: SetupStatement[]) {
+  private async execute(
+    text: string,
+    values: readonly unknown[],
+    setup?: SetupStatement[],
+    parts?: SetupStatement[],
+  ) {
     this.assertConnectionHealthy();
     let connected = false;
     try {
@@ -154,7 +164,9 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       this.assertConnectionHealthy();
       // pg preserves serialized JSON strings and binary views without another serializer.
       const prefix = setup ?? [];
-      if (this.readCommit) {
+      if (parts) prefix.push(...parts);
+      const committingRead = this.readCommit;
+      if (committingRead) {
         prefix.unshift({ text: "COMMIT", values: [] });
         this.readCommit = false;
       }
@@ -162,7 +174,7 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       const result = await playWait("databaseMs", () =>
         this.flights.send(this.client, prefix, text, values),
       );
-      if (!setup && prefix.length) this.transactionOpen = false;
+      if (!setup && committingRead) this.transactionOpen = false;
       // Any opening form (`BEGIN READ ONLY`, an isolation level) opens the transaction too.
       if (/^BEGIN\b/u.test(text.trim())) this.transactionOpen = true;
       if (/^(?:COMMIT|ROLLBACK)$/u.test(text.trim())) {
