@@ -1,0 +1,201 @@
+// test-tier: 1
+// test-seconds: 15
+// test-claim: Each referee reply costs one statement and survives an interrupted act save.
+// test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { adminSql } from "./admin-sql.js";
+import { guestWorlds, scratch, startWorld } from "./guest-shared-world.js";
+import { act, blanks, digits } from "./guest-word-case.js";
+import { distantDatabase } from "./world-owner/database-distance.js";
+import { type RoundTrip, wire } from "./world-owner/round-trips.js";
+
+const reservations =
+  "SELECT count(*) FROM clockgrove.usage_reservations WHERE source='private_referee'";
+const registerHook = `INSERT INTO clockgrove.usage_admission_hooks (tenant_id,world_id,timeline_id,space_id,principal_id,hook_id,url)
+        SELECT DISTINCT tenant_id,world_id,timeline_id,space_id,principal_id,'hook-'||space_id,'https://hooks.example.com/admit' FROM clockgrove.world_memberships WHERE 'owner'=ANY(roles)`;
+
+it("settles one and two calls and a hint on the wire", async ({ onTestFinished }) => {
+  const work = await mkdtemp(join(tmpdir(), "settlement-"));
+  onTestFinished(() => rm(work, { recursive: true, force: true }));
+  const worker = bundleLocalWorker(work);
+  const wait = "I'll just sit here for one minute.";
+  const nudge = "Look again.";
+  const pointer = "Look down.";
+  const say = "Good evening everyone!";
+  const holds: string[] = [];
+  const choices: string[] = [];
+  const trips: RoundTrip[] = [];
+  const logs: string[] = [];
+  await database.withDisposableDatabase(async (source: LocalDatabaseFixture) => {
+    const fixture: LocalDatabaseFixture = {
+      ...source,
+      withLoopbackTransport(operation, options) {
+        return source.withLoopbackTransport(async (port) => {
+          const proxy = await distantDatabase(port, { delayMs: 0, sent: wire(trips) });
+          try {
+            return await operation(proxy.port);
+          } finally {
+            await proxy.close();
+          }
+        }, options);
+      },
+    };
+    const { call, close } = await startWorld(work, worker, true, undefined, {
+      // Keep independent reaction workers off the wire measured for each request.
+      database: { fixture, mode: "provision", manualReactions: true },
+      onRuntimeLog: (line) => logs.push(line),
+      time: "play",
+      outbound: async () => {
+        holds.push(await adminSql(source.environment, reservations));
+        choices.push(
+          await adminSql(
+            source.environment,
+            `SELECT count(*) FROM clockgrove.command_receipts r
+          JOIN clockgrove.feature_model_calls c ON c.xmin=r.xmin WHERE r.status='pending'
+          AND r.referee_answer IS NULL AND r.result#>>'{reply,value,proposal,kind}'='act'`,
+          ),
+        );
+        return Response.json({ admit: true });
+      },
+      refereeScript: {
+        [wait]: act("wait", {}, blanks(digits(0, 1, 4))),
+        [say]: act("say"),
+        [nudge]: act("unused", {}, { first: "no" }),
+      },
+      policy: {
+        games: [
+          {
+            id: "guided",
+            name: "Guided",
+            about: "Look around.",
+            players: { min: 1, max: 2 },
+            start: { on: "players" },
+            endings: [
+              {
+                id: "late",
+                name: "Late",
+                how: "Five minutes pass.",
+                says: "Time is up.",
+                when: { is: "elapsed", ms: 300000 },
+                result: "neither",
+              },
+            ],
+            hints: [{ nudge, pointer, answer: "Try again." }],
+            hintFallback: "Think it over.",
+          },
+        ],
+      },
+    });
+    try {
+      const { token } = (await call("play_join")).value;
+      const sql = (query: string) => adminSql(source.environment, query);
+      const measure = async (tool: string, args: object, calls: number) => {
+        logs.length = trips.length = holds.length = 0;
+        const { value } = await call(tool, { token, ...args });
+        const summary = () => logs.find((line) => line.includes('"play_call"'));
+        await expect.poll(summary).toBeDefined();
+        const metrics = JSON.parse(summary()!);
+        expect(metrics).toMatchObject({ tool, modelCalls: calls });
+        if (holds.length) expect(metrics.usageHookMs).toBeGreaterThan(0);
+        else expect(metrics.usageHookMs).toBe(0);
+        const statements = trips.map((t) => t.statement.trim());
+        const admissions = statements.flatMap((sql, i) =>
+          sql.includes("clockgrove.admit_referee_usage(") ? [i] : [],
+        );
+        expect(admissions).toHaveLength(calls);
+        const finish = "SELECT clockgrove.finish_referee_call($1,$2,$3,$4,$5)";
+        for (const index of admissions) {
+          expect(statements.slice(index + 1, index + 3)).toEqual(["COMMIT", finish]);
+        }
+        expect(statements.filter((x) => x.includes("finish_referee_call"))).toHaveLength(calls);
+        expect(
+          statements.filter((x) =>
+            /settle_referee_usage|INSERT INTO clockgrove.feature_model_calls|record_hint\(|SET referee_answer/.test(
+              x,
+            ),
+          ),
+        ).toEqual([]);
+        expect(await sql(reservations)).toBe("0");
+        return value;
+      };
+      await sql(registerHook);
+      expect((await measure("play_act", { words: wait }, 2)).outcome.status).toBe("committed");
+      expect(
+        await sql(
+          "SELECT count(*) FROM clockgrove.feature_model_calls WHERE evidence->>'feature'='visitor-words'",
+        ),
+      ).toBe("2");
+      expect(choices).toEqual(["0", "1"]);
+      // Simulate loss after durable settlement by aborting every attempt to save the act.
+      await sql(`CREATE FUNCTION interrupt_save() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'interrupted act'; END $$;
+        CREATE TRIGGER interrupt_save BEFORE UPDATE ON clockgrove.command_receipts
+        FOR EACH ROW WHEN (OLD.referee_answer IS NOT NULL AND NEW.status='committed')
+        EXECUTE FUNCTION interrupt_save()`);
+      const words = { words: say, key: "speech" };
+      expect((await measure("play_act", words, 1)).outcome.status).toBe("pending");
+      expect(holds).toEqual(["1"]);
+      expect(
+        await sql(`SELECT count(*) FROM clockgrove.command_receipts r JOIN clockgrove.feature_model_calls c ON c.xmin=r.xmin
+        WHERE r.status='pending' AND r.referee_answer IS NOT NULL`),
+      ).toBe("1");
+      await sql("DROP TRIGGER interrupt_save ON clockgrove.command_receipts");
+      expect((await measure("play_act", words, 0)).outcome.status).toBe("committed");
+      expect(holds).toEqual([]);
+      await call("play_act", { token, action: { kind: "game-start", game: "guided" } });
+      expect((await measure("play_hint", { level: "nudge" }, 1)).hint.text).toBe(nudge);
+      expect(
+        await sql(
+          "SELECT count(*) FROM clockgrove.hint_requests h JOIN clockgrove.feature_model_calls c ON h.xmin=c.xmin WHERE c.evidence->>'feature'='hint-check'",
+        ),
+      ).toBe("1");
+    } finally {
+      await close();
+    }
+  });
+});
+
+it("leaves no act or reserve after refusal or model failure", async ({ onTestFinished }) => {
+  let hooks = 0;
+  const { call, fixture } = await (await guestWorlds(onTestFinished))("refusal", true, undefined, {
+    time: "play",
+    refereeScript: { "Lost.": { refused: "referee-unavailable", afterDispatch: true } },
+    outbound: async () => {
+      hooks++;
+      return Response.json({ admit: false, reason: "subscription_lapsed" });
+    },
+  });
+  const { token } = (await call("play_join")).value;
+  const sql = (query: string) => adminSql(fixture!.environment, query);
+  const refused = async (words: string, code: string) => {
+    expect((await call("play_act", { token, words })).value.outcome).toMatchObject({
+      status: "refused",
+      code,
+    });
+    expect(await sql(reservations)).toBe("0");
+    // Failed inference records an unchanged ruling. Neither refusal acts on the world.
+    expect(
+      await sql(`SELECT event_type,payload#>>'{outcome,changed}',payload#>'{effect,transition}'
+      FROM clockgrove.journal_events JOIN clockgrove.command_receipts USING (tenant_id,command_id)
+      WHERE referee_dispatch IS NOT NULL`),
+    ).toBe("visitor.referee|false|null");
+  };
+  await refused("Lost.", "unavailable");
+  await sql(registerHook);
+  await refused(scratch, "referee-paused");
+  expect(hooks).toBe(1);
+  await sql("UPDATE clockgrove.referee_budgets SET limit_microusd=spent_microusd");
+  await refused(scratch, "referee-budget");
+  expect(hooks).toBe(1);
+  expect(
+    await sql(
+      "SELECT count(*) FROM clockgrove.feature_model_calls WHERE evidence->>'feature' LIKE 'visitor-%'",
+    ),
+  ).toBe("1");
+});

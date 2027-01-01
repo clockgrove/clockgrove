@@ -94,8 +94,8 @@ function personalDetailsHold(error: unknown) {
 /**
  * Text the runtime may refuse as sensitive, or that the personal-details judge has not yet cleared
  * (every string the command's payload carries: speech, an emote, a whisper, an exit, a name or
- * description, an id the caller chose), is never kept before its answer: an empty marker stands in,
- * and a lost holder answers pending.
+ * description, an id the caller chose), is never kept before its answer: only a referee request can restore
+ * the payload from the matching retry. Other withheld requests keep an empty marker.
  */
 function withheldBytes(bytes: string) {
   if (holdsSensitiveText(bytes)) return true;
@@ -193,6 +193,7 @@ const RETRY_SECONDS = GUEST_RETRY_MS / 1000;
 export const encoder = new TextEncoder();
 export const retrySubject = (token: string, member?: string) =>
   sha256Hex(encoder.encode(member ? JSON.stringify([member, token]) : token));
+
 const GUEST_ACTIONS = "/internal/guest-actions";
 
 /** A keyed action's claim, held by the one call that runs it. */
@@ -600,8 +601,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       return command(token, scope, kind, payload, listener, ticket, claim, {
         attempt: outran.attempt + 1,
         leaveId: outran.leaveId,
-        // Of withheld text only a marker was kept, which gives way by itself.
-        ...(!withheldBytes(claimed.bytes) && { replaces: claimed.bytes }),
+        // A redacted envelope still names the command it replaces.
+        ...((guestCommands.get(type)?.keyEnvelope || !withheldBytes(claimed.bytes)) && {
+          replaces: claimed.bytes,
+        }),
       });
     // Committed, its text was cleared: a lost holder's successor may now resubmit it unchanged. Words
     // that can be erased are never kept, so after those the marker stays.
@@ -946,13 +949,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         result = await run({
           operation: String(claimed.operation),
           async keep(bytes, listener, { type, cleared = false, replaces } = {}) {
-            // Text not yet cleared is never kept: an empty marker stands in. Sensitive-looking
-            // text is never kept, cleared or not.
+            // A family may keep the command identity without any player text.
             const withheld = cleared ? holdsSensitiveText(bytes) : withheldBytes(bytes);
             const row = await step({
               step: "bytes",
               holder,
-              bytes: withheld ? "" : bytes,
+              bytes: guestCommands.get(type ?? "")?.keyEnvelope?.(bytes) ?? (withheld ? "" : bytes),
               ...(listener !== undefined && { listener }),
               ...(replaces !== undefined && { replaces }),
             });

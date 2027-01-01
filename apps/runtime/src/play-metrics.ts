@@ -8,6 +8,8 @@ function counters() {
     databaseMs: 0,
     placeMs: 0,
     modelMs: 0,
+    modelCalls: 0,
+    usageHookMs: 0,
     retryMs: 0,
     placeLoaded: false,
   };
@@ -69,12 +71,13 @@ export function playConnection(client: object): void {
 }
 
 export async function playWait<T>(
-  kind: "databaseMs" | "statements" | "modelMs" | "retryMs" | "placeMs",
+  kind: "databaseMs" | "statements" | "modelMs" | "usageHookMs" | "retryMs" | "placeMs",
   work: () => Promise<T>,
 ): Promise<T> {
   const call = current.getStore();
   if (!call) return work();
   const start = now();
+  if (kind === "modelMs") call.modelCalls++;
   if (kind === "statements") call.statements++;
   try {
     return await work();
@@ -105,6 +108,8 @@ export function includeOwnerMetrics({ playMetrics }: OwnerMetrics): void {
   call.statements += playMetrics.statements;
   call.databaseMs += playMetrics.databaseMs;
   call.modelMs += playMetrics.modelMs;
+  call.modelCalls += playMetrics.modelCalls;
+  call.usageHookMs += playMetrics.usageHookMs;
   call.retryMs += playMetrics.retryMs;
   call.placeLoaded ||= playMetrics.placeLoaded;
 }

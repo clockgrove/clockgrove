@@ -1,6 +1,7 @@
 // Internal MCP action receipts and public pass exchange use the same visitor identity.
-import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
+
 import { sha256Hex } from "@clockgrove/kernel";
+import { attemptEnvelope } from "./attempt-envelope.js";
 import { type GuestActionStep, type VisitorSql } from "./guest-actions.js";
 import {
   body,
@@ -28,25 +29,6 @@ const fingerprint = (text: string) => sha256Hex(new TextEncoder().encode(text));
 
 /** A keyed action's stored identity: a digest of its request, so no text a guest sent is kept. */
 const actionDigest = fingerprint;
-
-// A takeover needs the original envelope (including its command id and revision). The
-// request digest has already matched before we put the retrying player's words back.
-function attemptEnvelope(bytes: string, retry?: string) {
-  if (!bytes.includes("visitor.referee")) return bytes;
-  const envelope = JSON.parse(bytes);
-  const command = decodeCanonicalNode(envelope.command) as {
-    type: string;
-    payload: { action: string | null };
-  };
-  if (command.type !== "visitor.referee") return bytes;
-  const args = retry === undefined ? undefined : JSON.parse(retry);
-  const action = args?.text ?? args?.words ?? args?.action?.text ?? null;
-  if (retry !== undefined && typeof action !== "string") return "";
-  return JSON.stringify({
-    ...envelope,
-    command: encodeCanonicalNode({ ...command, payload: { ...command.payload, action } }),
-  });
-}
 
 export type VisitorBindings = GuestTransfers & {
   onGuestAction?: (step: "claim" | "bytes" | "check" | "answer" | "wait", key: string) => unknown;
@@ -184,10 +166,14 @@ export function visitorRequests(
             holder,
             bytes: attemptEnvelope(bytes),
             ...(typeof listener === "string" && { listener }),
-            ...(typeof replaces === "string" && { replaces }),
+            ...(typeof replaces === "string" && { replaces: attemptEnvelope(replaces) }),
           });
           await hook("bytes", key);
-          return json(state);
+          return json(
+            state.state === "run" && state.bytes
+              ? { ...state, bytes: attemptEnvelope(state.bytes, sent) }
+              : state,
+          );
         }
         if (step === "check" && typeof holder === "string") {
           // Just before the holder observes: it reads nothing unless it still holds its claim.
