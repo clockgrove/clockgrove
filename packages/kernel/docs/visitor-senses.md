@@ -4,6 +4,8 @@ Supply the persona and its timeline’s `VisitorSenses` to `lookAsVisitor`. Use 
 sight unless an exposed burning source is there or its room lists this neighbour in
 `lights`. A light in containers shines out while each of them stands open:
 by its declared lid, or without one by its archetype, as a shelf does.
+A look reports an open lid only for a container with a lid fastening. A shut or barred
+container still reads as closed. An unstated sky can show rain but never reads as clear.
 A floor cover blocks light through that passage. Light does not propagate again. Pass the current world state with the observer
 to `decideVisitorAction`. In darkness it allows a `lit` exit or a previously crossed
 passage in either direction, subject to ordinary entry checks. When there is just
@@ -170,5 +172,5 @@ Both are public signs, separate from `growth`.
 
 A resource shows `store` as empty, partly full or full against the smallest declared
 resource, rain collector or watering vessel limit. Without a limit it shows empty or
-not empty. Measured lamps already show this as `fuel`. Closed lids and another's
+not empty. Exactly half uses the partly full selector and says “half full”. Measured lamps already show this as `fuel`. Closed lids and another's
 supplies keep the level private. Secret readings and their source facts stay hidden.

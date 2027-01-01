@@ -3,7 +3,7 @@
 // exactly the record; otherwise the drawn picture is sent. Every call goes through the factory's making,
 // so it spends from the owner's one budget.
 
-import { AnswerHistory, describeBand, LIGHT, type TurnAnswer } from "@clockgrove/client";
+import { AnswerHistory, describeBand, placeSentence, type TurnAnswer } from "@clockgrove/client";
 import { type PaintingScene, paintingKey, paintingScene } from "@clockgrove/contracts";
 import { closeUp, picturePieces } from "../../../../infra/media-factory.js";
 import type { MakingJobs, PassHolder } from "../making.js";
@@ -195,7 +195,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       madeBy: "ai",
       type: media.mediaType,
       image: Buffer.from(media.bytes).toString("base64"),
-      alt: `${AI_LABEL} You are in ${scene.place}, ${view.lightWords ?? LIGHT[view.light]}. Ways out: ${scene.ways.join(", ") || "none"}. Here: ${things.join(", ") || "nothing"}. With you: ${people.join(", ") || "no one"}.${states.length ? ` ${states.join(" ")}` : ""}`,
+      alt: `${AI_LABEL} ${placeSentence(scene.place, view)} Ways out: ${scene.ways.join(", ") || "none"}. Here: ${things.join(", ") || "nothing"}. With you: ${people.join(", ") || "no one"}.${states.length ? ` ${states.join(" ")}` : ""}`,
       view,
     };
   }

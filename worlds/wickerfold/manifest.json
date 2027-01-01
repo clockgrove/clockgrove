@@ -765,6 +765,9 @@
   ],
   "dependencies": [],
   "engineCompatibility": ">=1.0.0 <2.0.0",
+  "facts": [
+    { "subject": "wick.village", "fact": "sky", "value": "clear", "status": "confirmed" }
+  ],
   "id": "sample.wickerfold",
   "migrations": [],
   "policies": [

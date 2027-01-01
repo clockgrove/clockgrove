@@ -96,7 +96,7 @@ it("paints only missing living scenes and repaints one by place or key", async (
     executable,
     `
  const board={light:"illuminated",pieces:[{kind:"place",words:"Long cave"},{kind:"way",words:"Bat hall"},{kind:"thing",words:"Coin",number:2},{kind:"thing",words:"Rope"},{kind:"thing",words:"Chest"},{kind:"thing",words:"Key",holder:"Chest"}]};
- const gallery={light:"daylight",pieces:[{kind:"place",words:"Chart gallery",states:["It is day. The light is bright.", "The sky is open overhead."]},{kind:"way",words:"south"},{kind:"way",words:"up"}]};
+ const gallery={light:"daylight",pieces:[{kind:"place",words:"Chart gallery",states:["It is day. The light is bright."]},{kind:"way",words:"south"},{kind:"way",words:"up"}]};
  let n=0;
  globalThis.fetch=async()=> {
  const providerMetadata={gateway:{generationId:"gen_"+(++n),cost:"0.001"}};

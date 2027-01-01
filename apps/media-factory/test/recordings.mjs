@@ -66,17 +66,13 @@ export function assetgroveMaker(config) {
     art.readings.lighthouse = JSON.stringify({
       light: "daylight",
       pieces: [
-        [
-          "place",
-          "Lighthouse hall",
-          ["It is day. The light is bright.", "The sky is open overhead."],
-        ],
+        ["place", "Lighthouse hall", ["It is day. The light is bright."]],
         ["way", "north"],
         ["way", "east"],
         ["person", "Keeper"],
         ["person", "Pilot"],
         ["thing", "Lamp"],
-        ["thing", "Larder", ["Its store is not empty."]],
+        ["thing", "Larder", ["There is some left."]],
       ].map(([kind, words, states]) => ({ kind, words, states })),
     });
   const queue =

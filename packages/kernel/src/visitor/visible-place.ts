@@ -34,7 +34,7 @@ function conditions(
   id: string,
   environment?: EnvironmentPolicy,
 ) {
-  const { sky, light, open, phaseLight, words } = exposure(policy, state, id);
+  const { sky, light, phaseLight, words } = exposure(policy, state, id);
   const conditions: { fact: string; value: string; words: string; values: readonly string[] }[] =
     [];
   if (!light?.secret && typeof light?.value === "string") {
@@ -56,19 +56,13 @@ function conditions(
   }
 
   const elements = placeElementFacts(policy, state, id, ["sight"]);
-  const currentSky =
-    elements.find(({ fact }) => fact === "sky")?.value ??
-    (open && state.environment ? "clear" : undefined);
+  const currentSky = elements.find(({ fact }) => fact === "sky")?.value;
   if (!sky?.secret && typeof currentSky === "string") {
-    const fixed =
-      sky?.value === "sun" ||
-      sky?.value === "rain" ||
-      state.elements?.fixedSkies?.some(([space]) => space === id);
     conditions.push({
       fact: "sky",
       value: currentSky,
       words: factInWords("sky", currentSky).words,
-      values: open && !fixed ? ["clear", "rain"] : [currentSky],
+      values: [currentSky],
     });
   }
   const water = elements.find(({ fact }) => fact === "water");
@@ -119,12 +113,23 @@ export function placeVocabulary(
   state: WorldState,
   environment?: EnvironmentPolicy,
 ): Record<string, Record<string, readonly string[]>> {
+  const rainy = environment?.weatherSegments?.some((segment) => (segment.rainIntensity ?? 0) > 0);
   return Object.fromEntries(
-    policy.spaces.map(({ id }) => [
-      id,
-      Object.fromEntries(
-        conditions(policy, state, id, environment).map(({ fact, values }) => [fact, values]),
-      ),
-    ]),
+    policy.spaces.map(({ id }) => {
+      const readings = conditions(policy, state, id, environment);
+      const vocabulary = Object.fromEntries(readings.map(({ fact, values }) => [fact, values]));
+      // An exposed place can get rain later even when there is no sky reading now.
+      const { sky, open } = exposure(policy, state, id);
+      if (
+        open &&
+        (sky?.value === undefined || sky.value === "clear") &&
+        !state.elements?.fixedSkies?.some(([space]) => space === id)
+      ) {
+        const wet = rainy || vocabulary.sky?.includes("rain");
+        if (sky?.value === "clear") vocabulary.sky = wet ? ["clear", "rain"] : ["clear"];
+        else if (wet) vocabulary.sky = ["rain"];
+      }
+      return [id, vocabulary];
+    }),
   );
 }

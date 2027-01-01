@@ -18,11 +18,24 @@ it("checks backdrop lettering and both lid states even though the chest starts o
   await installToolchain(cwd);
   await writePack(
     join(cwd, "pack"),
-    await elementSource([
-      ["chest", "material", "iron"],
-      ["hall", "weather", "rain"],
-      ["hall", "ground", "mud"],
-    ]),
+    await elementSource(
+      [
+        ["chest", "material", "iron"],
+        ["hall", "weather", "rain"],
+        ["hall", "ground", "mud"],
+      ],
+      {
+        fastenings: [
+          {
+            id: "catch",
+            kind: "latch",
+            on: { entityId: "beacon.chest" },
+            withstands: 60,
+            fastened: false,
+          },
+        ],
+      },
+    ),
   );
   await writeFile(
     join(cwd, "look.json"),

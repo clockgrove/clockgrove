@@ -67,7 +67,7 @@ it("previews Chart gallery and a text world with drawing, sound and capped paint
   expect(await readFile(join(cwd, "painted.png"))).toEqual(await readFile(join(cwd, "roller.png")));
 
   const place = "Chart gallery";
-  const here = "You are in Chart gallery, in ambient light.";
+  const here = "You are in Chart gallery.";
   expect
     .soft(guide)
     .toContain(
@@ -75,7 +75,7 @@ it("previews Chart gallery and a text world with drawing, sound and capped paint
     );
   expect((await run(["draw", place, "--out", "gallery.png"])).stdout).toBe(
     here +
-      " Ways out: south, up. Here: nothing you can see. You carry: nothing. With you: no one. Chart gallery: It is day. The light is bright. Chart gallery: The sky is open overhead.\nSaved gallery.png\n",
+      " Ways out: south, up. Here: nothing you can see. You carry: nothing. With you: no one. Chart gallery: It is day. The light is bright.\nSaved gallery.png\n",
   );
   const picture = await readFile(join(cwd, "gallery.png"));
   expect(picture.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");

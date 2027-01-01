@@ -178,7 +178,7 @@ export interface LightSource {
 export type PictureLight = "daylight" | "lantern" | "dark" | "ambient" | "illuminated";
 
 export const pictureLightWords: Record<PictureLight, string> = {
-  ambient: "in ambient light",
+  ambient: "",
   illuminated: "in the light",
   daylight: "in daylight",
   lantern: "by lantern light",
