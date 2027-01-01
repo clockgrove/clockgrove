@@ -90,6 +90,16 @@ it("npm releases only first or raised stable versions, even across a decimal bou
   expect(isNewRelease("0.9.0", published)).toBe(false);
 });
 
+it("npm stable releases require one explicit compatibility choice", () => {
+  const versions = { "1.9.9": {}, "1.10.2": {}, "2.0.0-rc.1": {} };
+  expect(nextRelease(versions, "major")).toBe("2.0.0");
+  expect(nextRelease(versions, "minor")).toBe("1.11.0");
+  expect(nextRelease(versions, "patch")).toBe("1.10.3");
+  for (const choice of [undefined, "auto", "1.0.0", "fix", "major,minor"])
+    expect(() => nextRelease(versions, choice)).toThrow("choose major, minor or patch");
+  expect(() => nextRelease({ "0.9.0": {} }, "major")).toThrow("Before 1.0");
+});
+
 it("npm releases raise the minor version only when contents beyond the stamped fields change", () =>
   inTemporary("clockgrove-npm-release-", async (directory) => {
     expect(nextRelease({})).toBe("0.1.0");
@@ -115,6 +125,85 @@ it("npm releases raise the minor version only when contents beyond the stamped f
     const changed = await archive("changed", { name: "clockgrove", version: "0.8.0" }, "2");
     expect(await sameContents(restamped, released, directory)).toBe(true);
     expect(await sameContents(changed, released, directory)).toBe(false);
+  }));
+
+it("npm publish resumes a partial launch only with identical archives", () =>
+  inTemporary("clockgrove-resume-", async (directory) => {
+    const file = (name) => path.join(directory, name);
+    const version = "1.0.0";
+    const staged = [
+      { name: "@clockgrove/client", version, file: "client.tgz" },
+      { name: "@clockgrove/media-factory", version, file: "factory.tgz" },
+    ];
+    await writeFile(file("release.json"), JSON.stringify(staged));
+    await mkdir(file("package"));
+    for (const entry of staged) {
+      const repository = { url: "git+https://github.com/clockgrove/clockgrove.git" };
+      await writeFile(
+        file("package/package.json"),
+        JSON.stringify({ name: entry.name, version, repository }),
+      );
+      execFileSync("tar", ["-czf", entry.file, "package"], { cwd: directory });
+      const checksum = createHash("sha256")
+        .update(await readFile(file(entry.file)))
+        .digest("hex");
+      await writeFile(file(entry.file + ".sha256"), checksum + "  " + entry.file + "\n");
+    }
+    await mkdir(file("packages/client/release"), { recursive: true });
+    await writeFile(file("packages/client/release/check.mjs"), "");
+    // Fake npm already accepted the client. Exercise the real publish CLI without network access.
+    await writeFile(
+      file("registry.mjs"),
+      `
+      import childProcess from "node:child_process";
+      import { syncBuiltinESMExports } from "node:module";
+      const run = childProcess.execFileSync;
+      let published = false;
+      childProcess.execFileSync = (command, args, options) => {
+        if (command !== "npm") return run(command, args, options);
+        console.log(args[0], args.at(-1));
+        published = true;
+      };
+      syncBuiltinESMExports();
+      globalThis.fetch = async (url, options) => {
+        if (options.method === "HEAD") return new Response();
+        const name = decodeURIComponent(new URL(url).pathname.slice(1));
+        const dist = { integrity: process.env.INTEGRITY, tarball: url + "/archive" };
+        const versions = published || name === "@clockgrove/client" ? { "1.0.0": { dist } } : {};
+        return Response.json({ name, versions });
+      };
+    `,
+    );
+    const resume = (integrity) =>
+      execFileSync(
+        process.execPath,
+        [
+          "--import",
+          "./registry.mjs",
+          path.join(root, "scripts/ci/npm-release.mjs"),
+          "publish",
+          directory,
+        ],
+        {
+          cwd: directory,
+          encoding: "utf8",
+          stdio: "pipe",
+          env: { ...process.env, INTEGRITY: integrity },
+        },
+      );
+    const digest = createHash("sha512")
+      .update(await readFile(file("client.tgz")))
+      .digest("base64");
+    expect(
+      resume("sha512-" + digest)
+        .trim()
+        .split("\n"),
+    ).toEqual([
+      "publish " + file("factory.tgz"),
+      "npm serves @clockgrove/client@1.0.0",
+      "npm serves @clockgrove/media-factory@1.0.0",
+    ]);
+    expect(() => resume("sha512-different")).toThrow("integrity mismatch");
   }));
 
 it("a release waits until npm lists its version and serves the archive", async () => {
