@@ -2,7 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 12
 // test-claim: An owner with more due work than it can run slows its place's time by itself, does or refuses each act with a time to retry, drops none, and shows its owner how often and how long
-import { decodeCanonicalNode } from "@clockgrove/application";
+import { decodeCanonicalNode, type RuntimeMetricPoint } from "@clockgrove/application";
 import type { CommandEnvelope } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import type { RuntimeStateView } from "../src/inspector.js";
@@ -63,6 +63,15 @@ it.skipIf(!isNativeWorldOwnerChild())(
         .poll(async () => (await clock()).placeSpeedPercent, { timeout: 30_000 })
         .toBe(50);
       expect(await clock()).toMatchObject({ slowestSpeedPercent: 50, slowed: { times: 1n } });
+
+      // Policy, resume and the alarm's speed change each led a clock batch.
+      const points = (await owner.request("/owner-metrics", { scope }))
+        .body as RuntimeMetricPoint[];
+      for (const metric of ["journal_latency_ms", "lock_wait_ms", "command_events_written"])
+        expect(
+          points.filter(({ name, label }) => name === metric && label === "clock"),
+          metric,
+        ).toHaveLength(3);
 
       // At the slowest speed every act sent is done, or refused with nothing run and a time to retry.
       const answers = new Map<string, Awaited<ReturnType<typeof rain>>>();

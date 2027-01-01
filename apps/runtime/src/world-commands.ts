@@ -3095,6 +3095,7 @@ export class PostgreSqlCommandOwner {
       ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
       ...(place?.stepped === undefined ? {} : { stepped: place.stepped }),
       onLoad: placeLoaded,
+      metrics: this.metrics,
       ...(place?.meter === undefined ? {} : { meter: place.meter }),
       ...place?.turn,
     };
@@ -3522,6 +3523,7 @@ export class PostgreSqlCommandOwner {
               stepped.resolve();
             },
             onLoad: placeLoaded,
+            metrics: this.metrics,
             ...(place.meter === undefined ? {} : { meter: place.meter }),
             ...(group === undefined ? {} : { group, followed: true }),
           },
@@ -3962,6 +3964,7 @@ export class PostgreSqlCommandOwner {
         {
           journal: journal.forAct(
             {
+              metrics: this.metrics,
               ...(place?.meter && { meter: place.meter }),
               fence: { routingEpoch: facts.routingEpoch, authorityEpoch: facts.routingEpoch },
               ...(this.notifier && { notifier: this.notifier }),
@@ -4419,6 +4422,7 @@ export class PostgreSqlCommandOwner {
                 }),
                 ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
                 onLoad: placeLoaded,
+                metrics: this.metrics,
                 ...(place.meter === undefined ? {} : { meter: place.meter }),
               },
               own.policy.version,

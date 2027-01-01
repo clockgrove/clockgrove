@@ -33,18 +33,18 @@ export const OWNER_ACTIVATION_BUDGET: OwnerActivationBudget = Object.freeze({
 
 /**
  * The resource counters of one owner activation: the work of one admitted mailbox entry (Wave 3
- * §19, §20). It forwards every point that work records to the sink and tallies the world-command
- * transactions among them; the entry's connections count the statements they send. Nothing is read
+ * §19, §20). It forwards every point that work records to the sink and tallies the world commands
+ * among them; the entry's connections count the statements they send. Nothing is read
  * or written to measure them.
  */
 export class OwnerActivation implements RuntimeMetrics {
   // A lingering journal writer can serve later batches from the first act's context.
   private readonly run = capturePlayMetrics();
 
-  /** World-command transactions that ran to a result, and the autonomous ones (advances) among them. */
+  /** Commands that ran to a result, including batched acts, and the autonomous ones (advances) among them. */
   commands = 0;
   advances = 0;
-  /** Their summed transaction time and the events they wrote. */
+  /** Their summed journal latency and the events they wrote. */
   journalMs = 0;
   events = 0;
   /** Transactions (each `BEGIN`, and each statement sent outside one) and statements sent. */

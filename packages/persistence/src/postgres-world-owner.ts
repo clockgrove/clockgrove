@@ -331,7 +331,6 @@ export class PostgreSqlWorldOwnerReader {
     const load = claim?.load && !scope.timelineId.startsWith("branch:");
     const query = `SELECT head.partition_id, head.space_id, stream.stream_id,
                 head.routing_epoch::text AS routing_epoch,
-                state.simulation_time::text AS simulation_time,
                 ${planningAlarm ? GAME_DEADLINE_SQL : ""}
                 state.revision::text AS revision,
                 greatest(state.clock_admitted_horizon, state.simulation_time)::text AS horizon,
@@ -339,7 +338,7 @@ export class PostgreSqlWorldOwnerReader {
                 state.clock_owner_generation::text AS generation,
                 state.continuation_command_id IS NOT NULL AS continuation,
                 CASE WHEN timeline.kind='branch' THEN NOT clockgrove.admit_preview_activity(head.tenant_id,head.world_id,head.timeline_id) ELSE false END AS preview_stopped,
-                state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
+                ${CLOCK_POLICY_COLUMNS},
                 ${
                   rules === undefined
                     ? ""
