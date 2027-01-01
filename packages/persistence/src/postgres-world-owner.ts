@@ -1381,5 +1381,5 @@ function decodeLookWait(value: unknown, policy: TimelineClockPolicy, player: str
   const { changes, facts } = record(value, "play wait");
   if (!Array.isArray(changes) || !Array.isArray(facts)) throw new TypeError("Invalid play wait");
   const clock = decodeWaitClocks(changes).get(commandId);
-  if (clock) return { commandId, clock, facts: decodeWaitFacts(facts) };
+  return clock ? { commandId, clock, facts: decodeWaitFacts(facts) } : undefined;
 }
