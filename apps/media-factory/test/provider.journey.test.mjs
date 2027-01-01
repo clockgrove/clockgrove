@@ -5,10 +5,14 @@ import sharp from "sharp";
 import { afterEach, expect, test, vi } from "vitest";
 import wavefile from "wavefile";
 import { assetgroveMaker, localMixer } from "../src/adapters/assetgrove.ts";
+import { rekognitionClassifier } from "../src/adapters/rekognition.ts";
 import { budget } from "../src/budget.ts";
+import { uploadJudge } from "../src/checks.ts";
+import { filterTranscript } from "../src/filters.ts";
 import { run } from "../src/jobs.ts";
 import { makingJobs } from "../src/making.ts";
 import { readMaking } from "../src/settings.ts";
+import { checksFor } from "../src/upload.ts";
 import { answer } from "./fixture.mjs";
 
 const making = {
@@ -71,6 +75,7 @@ function jobs(account, provider) {
   const maker = assetgroveMaker({
     ...readMaking(JSON.stringify(making)),
     bill: account.bill,
+    failure: account.failure,
     apiKey: "offline-key",
     provider,
   });
@@ -83,6 +88,108 @@ function jobs(account, provider) {
   );
 }
 const options = { signal: new AbortController().signal };
+
+test("classify reports an AWS access refusal", async () => {
+  const classifier = rekognitionClassifier({
+    region: "us-east-1",
+    credentials: { accessKeyId: "offline", secretAccessKey: "offline" },
+    requestHandler: {
+      async handle() {
+        return {
+          response: {
+            statusCode: 400,
+            headers: {},
+            body: Buffer.from(
+              JSON.stringify({ __type: "AccessDeniedException", message: "private" }),
+            ),
+          },
+        };
+      },
+    },
+  });
+  const messages = [];
+  const account = budget(5000, 4, (message) => messages.push(message));
+  const jpeg = Buffer.from("photo");
+  await expect(
+    account.paid(
+      options,
+      classifier,
+      { bytes: jpeg.length },
+      () => classifier.classify(jpeg, options),
+      () => null,
+      "classify",
+    ),
+  ).rejects.toMatchObject({ $metadata: { httpStatusCode: 400 } });
+  expect(messages).toEqual(["clockgrove-media: classify provider refused"]);
+});
+
+test("judge preserves HTTP refusals and timeouts", async () => {
+  vi.stubEnv("AI_GATEWAY_API_KEY", "offline-key");
+  for (const status of [401, 402, 403, 408, 504]) {
+    const send = vi.fn(async () => recorded(status));
+    vi.stubGlobal("fetch", send);
+    const messages = [];
+    await run(
+      "check",
+      { kind: "filters", judge: { model: "recorded", input: 1, output: 2 }, limitMicrousd: 1000 },
+      Buffer.alloc(0),
+      undefined,
+      (message) => messages.push(message),
+    );
+    expect(send).toHaveBeenCalled();
+    expect(messages).toEqual([
+      "clockgrove-media: judge provider " + ([408, 504].includes(status) ? "timed out" : "refused"),
+    ]);
+  }
+});
+
+test("reread reports only the failed speech operation", async () => {
+  const send = vi.fn(async () => recorded(429));
+  vi.stubGlobal("fetch", send);
+  const messages = [];
+  const desk = jobs(budget(25000, 2, (message) => messages.push(message)));
+  await desk.reread(
+    { speaker: "Narrator", voice: { model: "deepgram/aura-2", id: "luna" }, words: "Welcome." },
+    options,
+  );
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(messages).toEqual(["clockgrove-media: speech provider refused"]);
+});
+
+test("local rejections identify painter and judge input without submission", async () => {
+  vi.stubEnv("AI_GATEWAY_API_KEY", "offline-key");
+  const send = vi.fn(async () => recorded(503));
+  vi.stubGlobal("fetch", send);
+  const messages = [];
+  const report = (message) => messages.push(message);
+  const painter = { ...making.painter, model: "openai/gpt-image-2" };
+  const result = await run(
+    "paint",
+    { answer, ...paid, qualifiedReader: "google/gemini-3-flash", making: { ...making, painter } },
+    Buffer.alloc(0),
+    undefined,
+    report,
+  );
+  expect(result.calls).toBe(0);
+  const decider = uploadJudge(
+    { apiKey: "offline-key", model: "recorded", priceUsdPerMTok: { input: 1, output: 2 } },
+    "factory",
+  );
+  const { judge } = checksFor({ decider }, budget(1000, 1, report).paid, () => {}, true).budgeted(
+    options,
+  );
+  await filterTranscript(
+    "private ".repeat(2400),
+    { hate: true, violence: false, words: null },
+    judge,
+    options,
+  );
+  expect(send).not.toHaveBeenCalled();
+  expect(messages).toEqual([
+    "making.painter.model: invalid image request",
+    "judge.input: text and questions exceed the request size limit",
+  ]);
+});
 
 test("a refused sound costs nothing and stops later submissions in the same command", async () => {
   const account = budget(20000);

@@ -52,12 +52,16 @@ export function budget(
     }).then(
       (answer) => {
         const reason = failureOf?.(answer);
-        if (step && reason !== undefined) failure(step, reason);
+        if (step && reason !== undefined)
+          failure(typeof step === "string" ? step : step.current, reason);
         return answer;
       },
       (error: unknown) => {
         if (step && !(error instanceof Refused))
-          failure(step, item.signal.aborted ? "aborted" : error);
+          failure(
+            typeof step === "string" ? step : step.current,
+            item.signal.aborted ? "aborted" : error,
+          );
         throw error;
       },
     );

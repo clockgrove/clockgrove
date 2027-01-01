@@ -33,9 +33,16 @@ const line = {
   limitMicrousd: 360000,
 };
 
-function invoke(job, header, status = 503, response = {}, setup = "") {
+function invoke(job, header, status = 503, response = {}, failWrite = false) {
   // Exercise the actual SDK and command. Replace only HTTP, including on unexpected requests.
-  const transport = `globalThis.fetch = async () => Response.json(${JSON.stringify(response)}, {status:${status}})`;
+  const transport = `
+    globalThis.fetch = async () => Response.json(JSON.parse(process.env.TEST_BODY), {status:Number(process.env.TEST_STATUS)});
+    if (process.env.TEST_WRITE === "fail") process.stdout.write = () => {
+    class OutputError extends Error {}
+    const error = new OutputError("private-message");
+    error.name = "private-name";
+    throw error;
+  }`;
   const result = spawnSync(command, [job], {
     input: Buffer.concat([
       Buffer.from((typeof header === "string" ? header : JSON.stringify(header)) + "\n"),
@@ -44,9 +51,11 @@ function invoke(job, header, status = 503, response = {}, setup = "") {
     env: {
       PATH: process.env.PATH,
       AI_GATEWAY_API_KEY: marker,
+      TEST_BODY: JSON.stringify(response),
+      TEST_STATUS: String(status),
+      TEST_WRITE: failWrite ? "fail" : "pass",
       NODE_OPTIONS:
-        "--import=data:text/javascript;base64," +
-        Buffer.from(transport + "; " + setup).toString("base64"),
+        "--import=data:text/javascript;base64," + Buffer.from(transport).toString("base64"),
     },
     encoding: "utf8",
   });
@@ -119,13 +128,7 @@ test("private text stays out of errors and failed answers", () => {
 });
 
 test("unknown error reports the job and class alone", () => {
-  const failWrite = `process.stdout.write = () => {
-    class OutputError extends Error {}
-    const error = new OutputError("private-message");
-    error.name = "private-name";
-    throw error;
-  }`;
-  expect(invoke("draw", {}, 503, {}, failWrite)).toEqual({
+  expect(invoke("draw", {}, 503, {}, true)).toEqual({
     status: 1,
     stdout: "",
     stderr: "clockgrove-media: draw failed (OutputError)\n",

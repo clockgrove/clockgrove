@@ -41,6 +41,6 @@ export type Paid = <T>(
   size: CallSize,
   work: () => Promise<T>,
   cost: (result: T) => number | null,
-  step?: ProviderStep,
+  step?: ProviderStep | { readonly current: ProviderStep },
   failureOf?: (answer: T) => string | undefined,
 ) => Promise<T>;

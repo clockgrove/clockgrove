@@ -304,7 +304,7 @@ export async function run(
   };
   if (job === "check") {
     const { check } = await import("./check.js");
-    const result = await check(body, file, account.paid);
+    const result = await check(body, file, account.paid, account.failure);
     return { ...result, ...account.bill, spentMicrousd: account.spent() };
   }
   const look = body.look === undefined ? undefined : await parseLook(body.look, read);

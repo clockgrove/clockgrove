@@ -22,7 +22,11 @@ export interface UploadChecks {
   readonly decider: Judge;
 }
 
-export function uploadJudge(judge: JudgeConfig, worldId: string): Judge {
+export function uploadJudge(
+  judge: JudgeConfig,
+  worldId: string,
+  failure?: (error: unknown) => void,
+): Judge {
   const judgeAlias = decisionAlias({
     alias: MEDIA_WORDS_POLICY.modelAlias,
     model: judge.model,
@@ -35,8 +39,17 @@ export function uploadJudge(judge: JudgeConfig, worldId: string): Judge {
     adapters: {},
     decisionAliases: [judgeAlias],
     decisionAdapters: {
-      "vercel-ai-gateway": new AiSdkDecisionAdapter((reference) =>
-        reference === "AI_GATEWAY_API_KEY" ? judge.apiKey : undefined,
+      "vercel-ai-gateway": new AiSdkDecisionAdapter(
+        (reference) => (reference === "AI_GATEWAY_API_KEY" ? judge.apiKey : undefined),
+        // The gateway reduces several distinct HTTP errors to unavailable.
+        async (input, init) => {
+          const response = await fetch(input, init).catch((error: unknown) => {
+            failure?.(error);
+            throw error;
+          });
+          if (!response.ok) failure?.(response);
+          return response;
+        },
       ),
     },
     // The world sets the budget. The gateway limits each call to its reservation.
