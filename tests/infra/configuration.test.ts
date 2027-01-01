@@ -1440,7 +1440,7 @@ describe("artifact keyring", () => {
       ...fields,
     });
 
-  it("publishes a keyring the runtime accepts with the other Worker secrets, and nothing when it is absent or blank", () => {
+  it("publishes a keyring the runtime accepts with the other Worker secrets, and stops a deploy without one", () => {
     const valid = ring({ current: "kek-b" });
     const signing = "s".repeat(32);
     const url = (host: string) => `postgres://${host}.example.test/db`;
@@ -1453,10 +1453,7 @@ describe("artifact keyring", () => {
       ARTIFACT_KEYRING: valid,
     });
     for (const blank of [undefined, "", "  "])
-      expect(workerSecrets(signing, connections, undefined, artifactKeyring(blank))).toEqual({
-        RUNTIME_SIGNING_SECRET: signing,
-        ...connections,
-      });
+      expect(() => artifactKeyring(blank)).toThrow(/^missing ARTIFACT_KEYRING/u);
   });
 
   it("stops a deploy whose keyring the runtime would refuse, naming the rule and never a key or key ID", () => {
