@@ -1111,9 +1111,8 @@ export class PostgreSqlCommandOwner {
       routingEpoch: route.routingEpoch.toString(),
       authorityEpoch: route.routingEpoch.toString(),
       ...(revision && {
-        partitionRevision: (
-          place?.revision ?? (await this.reader.revision(authorization, scope))
-        ).toString(),
+        // Catch-up at the place can advance the partition after admission.
+        partitionRevision: (await this.reader.revision(authorization, scope)).toString(),
       }),
     };
   }

@@ -315,6 +315,23 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         expect(await townState()).toBe(before);
       };
       await visit();
+      // A move needs the revision after the place has lived through any rest.
+      executions.length = 0;
+      const move = await account("play_act", {
+        token: visitor.token,
+        action: { kind: "go", exit: "north" },
+      });
+      expect(move.outcome?.status, JSON.stringify(move.outcome)).toBe("committed");
+      const write = executions.findIndex(({ statement }) =>
+        statement.includes("clockgrove.commit_place_batch("),
+      );
+      expect(write).toBeGreaterThan(0);
+      expect(executions[0]?.statement).toContain("clockgrove.check_caller(");
+      expect(
+        executions
+          .slice(1, write)
+          .filter(({ statement }) => statement.includes("SELECT state.revision::text AS revision")),
+      ).toHaveLength(1);
       const look = () => account("play_look", { token: signed.token });
       const update = (fields: string) =>
         sql(
