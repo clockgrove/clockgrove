@@ -20,6 +20,7 @@ import {
   playerMap,
   settleHarm,
   type VisitorSenses,
+  visitorDark,
   visitorInventory,
   visitorQuestion,
   visitorsOf,
@@ -269,7 +270,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       );
     };
   },
-  offers: offersFrom(({ exits, policy, state, perceived, spaceId }) => {
+  offers: offersFrom(({ act, exits, policy, state, perceived, spaceId, words }) => {
     const ways = policy.spaces.find((room) => room.id === spaceId)?.exits;
     const blocked = burnedExitRequirements(state, ways ?? [], perceived);
     return [
@@ -285,12 +286,29 @@ export const movingFamily: VisitorFamily<"moving"> = {
             },
           ),
         ),
-      offer(
-        { kind: "leave" },
-        "leave this whole world and stop playing in it, which is never just going out of this room",
-        VISITOR_LEAVE,
-        {},
-      ),
+      ...(words && visitorDark(policy, spaceId, state, act.senses)
+        ? [
+            {
+              ...offer(
+                { kind: "unseen-way" },
+                "go on by a way not listed here, in any direction",
+                VISITOR_MOVE,
+                {},
+              ),
+              unseen: true as const,
+              refusal: { code: "too-dark", reason: "It is too dark to find that way." },
+            },
+          ]
+        : []),
+      {
+        ...offer(
+          { kind: "leave" },
+          "leave this whole world and stop playing in it, which is never just going out of this room",
+          VISITOR_LEAVE,
+          {},
+        ),
+        ending: "Leave this world and stop playing in it?",
+      },
     ];
   }),
   reads({ type, payload }, place) {
