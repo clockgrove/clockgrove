@@ -2294,20 +2294,24 @@ export class SpaceDO extends OwnerAdapter {
       measured.scope = scope;
       await this.assertAlarmRoute(scope);
       const generation = await this.claimAlarmGeneration(scope);
-      const plan = await this.withOwner(async (owner) => {
-        await this.keepPace(owner, scope, generation, {
-          journal,
-          meter: (client) => measured.counted(client),
-        });
-        const next = await owner.clockAlarmPlan(scope, this.now(), generation, journal);
-        const due = next.nextAlarmAt === null || next.nextAlarmAt <= clockNow();
-        return due ||
-          next.paced ||
-          next.gameDeadline !== undefined ||
-          !(await this.rests(owner, scope))
-          ? next
-          : { ...next, nextAlarmAt: null };
-      });
+      const plan = await this.withOwner(
+        async (owner) => {
+          await this.keepPace(owner, scope, generation, {
+            journal,
+            meter: (client) => measured.counted(client),
+          });
+          const next = await owner.clockAlarmPlan(scope, this.now(), generation, journal);
+          const due = next.nextAlarmAt === null || next.nextAlarmAt <= clockNow();
+          return due ||
+            next.paced ||
+            next.gameDeadline !== undefined ||
+            !(await this.rests(owner, scope))
+            ? next
+            : { ...next, nextAlarmAt: null };
+        },
+        false,
+        measured,
+      );
       // A deadline runs on the exclusive lane, after pending writes have drained.
       if (plan.gameDeadline !== undefined && plan.gameDeadline <= this.now()) return undefined;
       if (plan.nextAlarmAt !== null && plan.nextAlarmAt <= clockNow())
@@ -2737,13 +2741,15 @@ export class SpaceDO extends OwnerAdapter {
   private withOwner<T>(
     operation: (owner: PostgreSqlCommandOwner) => Promise<T>,
     journal: boolean | WorldCommandInput = false,
+    // Planning can commit a speed change after the submitting act has released its lane.
+    pacing?: OwnerActivation,
   ): Promise<T> {
     return withCommandOwner(
       this.environment.HYPERDRIVE?.connectionString ?? "",
       operation,
-      journal ? (this.activation ?? this.metrics) : undefined,
+      pacing ?? (journal ? (this.activation ?? this.metrics) : undefined),
       journal ? this.committed(typeof journal === "boolean" ? undefined : journal) : undefined,
-      this.activation,
+      pacing ?? this.activation,
       typeof journal === "object" && journal.command.type === "visitor.referee"
         ? refereeModel(this.environment)
         : undefined,
@@ -3616,8 +3622,10 @@ export class SpaceDO extends OwnerAdapter {
               if (input.freshWords && ("ask" in result || result.outcome === "rejected"))
                 return result;
               try {
-                const plan = await this.withOwner((owner) =>
-                  this.pacedPlan(owner, input.scope, generation, place),
+                const plan = await this.withOwner(
+                  (owner) => this.pacedPlan(owner, input.scope, generation, place),
+                  false,
+                  activation,
                 );
                 this.hydrated([result]);
                 if (joining) {
