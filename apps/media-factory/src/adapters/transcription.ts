@@ -1,6 +1,7 @@
 import { createGateway } from "@ai-sdk/gateway";
+import { BillingMismatch, ProviderOutputError } from "../diagnostics.js";
 import type { Transcriber } from "../ports.js";
-import { type TranscriptionBilling, transcriptionModel } from "../settings.js";
+import { ConfigError, type TranscriptionBilling, transcriptionModel } from "../settings.js";
 
 interface TranscriberOptions {
   readonly apiKey: string;
@@ -17,7 +18,7 @@ export function gatewayTranscriber(options: TranscriberOptions): Transcriber {
     !Number.isFinite(billing.microusdPerMinute) ||
     billing.microusdPerMinute < 0
   )
-    throw new Error("Duration billing must be stated for transcription");
+    throw new ConfigError("billing: Duration billing must be stated for transcription");
   const client = createGateway({
     apiKey: options.apiKey,
     ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -35,7 +36,9 @@ export function gatewayTranscriber(options: TranscriberOptions): Transcriber {
         : cost(durationS + 1),
     async transcribe(m4a, { signal }) {
       if (misbilled)
-        throw new Error("The transcription billing doesn't fit the answers; fix the configuration");
+        throw new BillingMismatch(
+          "billing: The transcription billing doesn't fit the answers; fix the configuration",
+        );
       // One SDK dispatch. A lost answer may already have spent the reservation.
       const { text, durationInSeconds, segments, words } = await client.doGenerate({
         audio: m4a,
@@ -49,7 +52,9 @@ export function gatewayTranscriber(options: TranscriberOptions): Transcriber {
         durationInSeconds <= 0
       ) {
         misbilled = true;
-        throw new Error("The transcription's usage doesn't fit the declared billing");
+        throw new BillingMismatch(
+          "billing: The transcription's usage doesn't fit the declared billing",
+        );
       }
       const costMicrousd = cost(durationInSeconds);
       if (!text.trim()) return { text, costMicrousd };
@@ -68,10 +73,10 @@ export function gatewayTranscriber(options: TranscriberOptions): Transcriber {
         for (const [character] of segment.text.matchAll(content)) {
           const match = transcript.next().value;
           if (!match || match[0].toLowerCase() !== character.toLowerCase())
-            throw new Error("Invalid transcript segment");
+            throw new ProviderOutputError("Invalid transcript segment");
           offset = match.index + match[0].length;
         }
-        if (offset === previous) throw new Error("Invalid transcript segment");
+        if (offset === previous) throw new ProviderOutputError("Invalid transcript segment");
         punctuation.lastIndex = offset;
         punctuation.exec(text);
         offset = punctuation.lastIndex;
@@ -85,11 +90,11 @@ export function gatewayTranscriber(options: TranscriberOptions): Transcriber {
           start < (times.at(-1)?.[1] ?? 0) ||
           end <= start
         )
-          throw new Error("Invalid transcript segment");
+          throw new ProviderOutputError("Invalid transcript segment");
         times.push([offset, start, end]);
       }
       if (!times.length || !transcript.next().done)
-        throw new Error("Incomplete transcript segments");
+        throw new ProviderOutputError("Incomplete transcript segments");
       times[times.length - 1]![0] = text.length;
       return { text, times, costMicrousd };
     },

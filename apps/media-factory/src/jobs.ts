@@ -1,4 +1,5 @@
 import { budget } from "./budget.js";
+import type { Report } from "./diagnostics.js";
 import { type MakingJobs, makingJobs } from "./making.js";
 import { BED_SOUNDS, type Look, parseLook } from "./picture/look.js";
 import type { Shown } from "./picture/painting.js";
@@ -23,6 +24,7 @@ async function makers(body: Header, account: ReturnType<typeof budget>): Promise
     maker = assetgroveMaker({
       ...config,
       bill: account.bill,
+      failure: account.failure,
       apiKey: required("AI_GATEWAY_API_KEY"),
     });
   }
@@ -283,6 +285,7 @@ export async function run(
   body: Header,
   file: Uint8Array,
   ready?: () => void,
+  report?: Report,
 ): Promise<Answer> {
   if (
     (job === "draw" || job === "paint") &&
@@ -293,7 +296,7 @@ export async function run(
   )
     throw new ConfigError("format");
   const free = job === "draw" || (job === "sound" && body.making === undefined);
-  const account = budget(free ? 0 : body.limitMicrousd, body.limitCalls);
+  const account = budget(free ? 0 : body.limitMicrousd, body.limitCalls, report);
   const read = async (name: string) => {
     const value = (body.files as Header | undefined)?.[name];
     if (typeof value !== "string") throw new ConfigError("files");

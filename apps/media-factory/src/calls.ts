@@ -1,3 +1,4 @@
+import type { ProviderStep } from "./diagnostics.js";
 import type { CallSize, CostCeiling } from "./ports.js";
 import type { RefusalCategory } from "./refusals.js";
 /** A check stopped with a category the world can explain to the sender. */
@@ -40,4 +41,6 @@ export type Paid = <T>(
   size: CallSize,
   work: () => Promise<T>,
   cost: (result: T) => number | null,
+  step?: ProviderStep,
+  failureOf?: (answer: T) => string | undefined,
 ) => Promise<T>;

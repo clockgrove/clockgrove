@@ -9,7 +9,7 @@ import {
   pictureStates,
 } from "@clockgrove/contracts";
 import { changes, changesIn, LIGHT, person, seen } from "./alt.js";
-import type { Look, Piece, Point } from "./look.js";
+import { type Look, LookError, type Piece, type Point, pieceField } from "./look.js";
 import { lightCategory, type SeenPerson, type SeenThing, type View } from "./view.js";
 
 const xmlText = (value: string) =>
@@ -69,7 +69,7 @@ function styled(
     `<image x="${x - (w >> 1)}" y="${y - (h >> 1)}" width="${w}" height="${h}" href="data:${piece.type};base64,${base64(piece.bytes)}"/>`;
   const piece = (key: string) => {
     const found = look.pieces.get(key);
-    if (found === undefined) throw new Error(`The look file has no piece ${key}`);
+    if (found === undefined) throw new LookError(`look.json ${pieceField(key)}: missing piece`);
     return found;
   };
   const body: string[] = [];

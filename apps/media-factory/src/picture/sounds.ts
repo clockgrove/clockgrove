@@ -1,8 +1,10 @@
 // The farm as sound: ten seconds mixed from the record a picture is drawn from and the look file's
 // sounds, with a transcript naming the fact each sound stands for.
+
 import type { MixedClip, Mixer, MixPart } from "../ports.js";
+import { ConfigError } from "../settings.js";
 import { LIGHT, person, seen } from "./alt.js";
-import { BED_SOUNDS, type Look, type LookSound } from "./look.js";
+import { BED_SOUNDS, type Look, type LookSound, soundField } from "./look.js";
 import {
   buildView,
   decodeAnswer,
@@ -38,7 +40,7 @@ export interface Clip {
   readonly transcript: readonly ClipLine[];
 }
 
-export class SoundError extends Error {}
+export class SoundError extends ConfigError {}
 
 /** A chosen sound: the look file's key, and the part that places it in the clip. */
 export interface Chosen {
@@ -127,24 +129,28 @@ export async function createSounds(
   // Several light levels can use one bed. Measure identical assets once per
   // invocation, still applying the role-specific duration check to every key.
   const measured = new Map<string, { bytes: Buffer; seconds: number }>();
+  let index = 0;
   for (const sound of sounds.values()) {
+    const field = soundField(sound.key, index++);
     const prior = measured.get(sound.path);
     const seconds = prior?.bytes.equals(sound.bytes)
       ? prior.seconds
-      : await mixer.seconds(sound.bytes, {
-          signal: AbortSignal.timeout(MIX_DEADLINE_MS),
-        });
+      : await mixer
+          .seconds(sound.bytes, {
+            signal: AbortSignal.timeout(MIX_DEADLINE_MS),
+          })
+          .catch(() => {
+            throw new SoundError(`look.json ${field}: cannot read sound file`);
+          });
     measured.set(sound.path, {
       bytes: Buffer.from(sound.bytes.buffer, sound.bytes.byteOffset, sound.bytes.byteLength),
       seconds,
     });
     const bed = (BED_SOUNDS as readonly string[]).includes(sound.key);
     if (bed && Math.abs(seconds - CLIP_SECONDS) > BED_TOLERANCE_S)
-      throw new SoundError(`look.json sounds.${sound.key}: must play for ${CLIP_SECONDS} seconds`);
+      throw new SoundError(`look.json ${field}: must play for ${CLIP_SECONDS} seconds`);
     if (!bed && seconds > EFFECT_MAX_S)
-      throw new SoundError(
-        `look.json sounds.${sound.key}: must play for at most ${EFFECT_MAX_S} seconds`,
-      );
+      throw new SoundError(`look.json ${field}: must play for at most ${EFFECT_MAX_S} seconds`);
   }
   let mixing = 0;
   return {

@@ -106,6 +106,8 @@ export function makingJobs(
           if (signal.aborted && late.ok) drop(late.value);
           return typeof late.costMicrousd === "number" ? late.costMicrousd : null;
         },
+        call,
+        (result) => (result.ok || result.error === "cap" ? undefined : result.error),
       );
       // The library's own forecast passed the route's most: no call went out.
       if (!signal.aborted)
