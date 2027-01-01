@@ -5,7 +5,8 @@ RETURNS jsonb LANGUAGE sql STABLE
 SET search_path TO pg_catalog AS $$
   SELECT jsonb_build_object('opening', policy->>'opening',
     'denied', ARRAY(SELECT room->>'id' FROM jsonb_array_elements(policy->'spaces') room
-      WHERE room ? 'denyEntry'))
+      -- Match KeptLooks for the occupant of a built or cleared commons lot.
+      WHERE room ? 'denyEntry' AND NOT (coalesce(policy#>'{commons,lots}','[]'::jsonb) ? (room->>'id'))))
   FROM clockgrove_birth.pack_installations i
   JOIN clockgrove_birth.pack_artifact_resources r USING (tenant_id,pack_id,pack_version)
   CROSS JOIN LATERAL (SELECT convert_from(r.content,'UTF8')::jsonb AS policy) decoded

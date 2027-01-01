@@ -70,12 +70,14 @@ export class KeptLooks implements GlancedPlace {
   /** Derive the seeds from this look's installation without retaining its salt. */
   forGlance(...[resources, facts]: Parameters<typeof installedVisitors>) {
     const installed = installedVisitors(resources, facts);
+    // As in commonsVisitorMap, a lot cannot deny its occupant a look, even after clearing.
+    const lots = new Set(installed.policy.commons?.lots);
     this.known = {
       entry: {
         ...("opening" in installed.policy &&
           typeof installed.policy.opening === "string" && { opening: installed.policy.opening }),
         denied: installed.policy.spaces
-          .filter((room) => room.denyEntry !== undefined)
+          .filter((room) => room.denyEntry !== undefined && !lots.has(room.id))
           .map((room) => room.id),
       },
       pack: resources.contentHash,
