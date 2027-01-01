@@ -21,11 +21,13 @@ it("destroys only the selected player's journal key across concurrent contributi
       INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id) VALUES ('tenant-j-a','farm','field');
       INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,
         membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-      SELECT 'tenant-j-a',w,t,'space',p,w||p,p,ARRAY['member'],ARRAY['runtime:world-command'],
-        '{"version":1,"allowedCategories":["conversation"]}',statement_timestamp()
+      SELECT 'tenant-j-a',w,t,'space',p,w||p,p,
+        CASE WHEN p='neighbour' THEN ARRAY['world-member','world-guest'] ELSE ARRAY['world-member'] END,ARRAY['runtime:world-command'],
+        jsonb_build_object('version',1,'allowedCategories',jsonb_build_array(
+          CASE WHEN w='farm' OR p='neighbour' THEN 'public_scene' ELSE 'conversation' END)),statement_timestamp()
       FROM (VALUES ('world-j-a','timeline-j-a','principal-j-a'),('world-j-a','timeline-j-a','neighbour'),
         ('farm','field','principal-j-a')) AS members(w,t,p)`);
-    const ring = await WebCryptoKeyring.fromJson(
+    let ring = await WebCryptoKeyring.fromJson(
       JSON.stringify({
         version: 1,
         current: "fixture",
@@ -46,7 +48,7 @@ it("destroys only the selected player's journal key across concurrent contributi
       who: typeof player,
       operation: (store: PostgreSqlPlayerJournalKeys) => Promise<T>,
       index = 0,
-      privateAccess = true,
+      privateAccess = who === player,
     ) => {
       const client = db.clients[index]!;
       const authorization: RuntimeAuthorizationContext = {
@@ -88,6 +90,33 @@ it("destroys only the selected player's journal key across concurrent contributi
     await expect(run(player, (s) => s.seal(player, first, words))).rejects.toMatchObject({
       code: "42501",
     });
+    const current = Buffer.alloc(32, 9).toString("base64url");
+    const rotating = await WebCryptoKeyring.fromJson(
+      JSON.stringify({
+        version: 1,
+        current: "next",
+        keys: { fixture: Buffer.alloc(32, 7).toString("base64url"), next: current },
+      }),
+    );
+    await db.withMigrator(async (client) => {
+      const store = new PostgreSqlPlayerJournalKeys(client, rotating);
+      for (const scope of [player, neighbour, farm]) {
+        expect(await store.rewrap(scope, "fixture")).toBe(scope !== player);
+        expect(await store.rewrap(scope, "fixture")).toBe(false);
+      }
+    });
+    expect(
+      await db.truth("SELECT count(*) FROM clockgrove.player_journal_keys WHERE kek_id='fixture'"),
+    ).toBe("0");
+    ring = await WebCryptoKeyring.fromJson(
+      JSON.stringify({
+        version: 1,
+        current: "next",
+        keys: { next: current },
+      }),
+    );
+    const fresh = await run(neighbour, (s) => s.seal(neighbour, second, words));
+    expect(await run(neighbour, (s) => s.open(neighbour, second, fresh))).toEqual(words);
     // Restore visibility to distinguish destruction from a hidden key.
     await db.truth(`UPDATE clockgrove.world_memberships SET revoked_at=NULL
       WHERE world_id='world-j-a' AND principal_id='principal-j-a'`);
