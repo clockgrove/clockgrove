@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 65
-// test-claim: Typed acts, exact phrases and unmatched words add only the model statements and any standalone ask save to a chosen act or look.
+// test-claim: Typed acts report speech, arrival, listening and pickup, adding only model statements and any standalone ask save to a chosen act or look.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,6 +24,8 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
     const write = "clockgrove.commit_place_batch(";
     let resume: (() => void) | undefined;
     const go = "Walk through the north door.";
+    const pick = "Bring the hammer along.";
+    const listen = "What can I hear?";
     const say = "Good evening everyone!";
     const examine = "What is that desk made of?";
     await database.withDisposableDatabase(async (source: LocalDatabaseFixture) => {
@@ -62,6 +64,8 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         time: "play",
         refereeScript: {
           [go]: act("move", { exit: "north" }),
+          [pick]: act("pickup", { objectId: "beacon.hammer" }),
+          [listen]: act("listen"),
           [say]: act("say"),
           [examine]: act("examine", {}, { first: "5" }),
         },
@@ -79,6 +83,17 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         steadyWeather: true,
         policy: ({ spaces }) => ({
           ...(mode === "dark" && { spaces: spaces.map((room) => ({ ...room, dark: true })) }),
+          carrying: true,
+          standingSounds: [
+            {
+              id: "wind",
+              spaceId: "beacon.hall",
+              radius: 0,
+              description: "The shutters rattle",
+              stopped: "The shutters stop.",
+              returned: "The shutters rattle again.",
+            },
+          ],
           actLengths: { move: 0, care: 0 },
           playerNeeds: {},
           ...(mode === "turns" && {
@@ -172,19 +187,29 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         const look = await measure();
         const none = await measure({ words: gold }, { status: "refused", code: "no-effect" });
         compare(gold, none, [...look, ...model, "SELECT clockgrove.save_ask($1::jsonb)"]);
-        const chosen = async (action: object) => measure({ action });
-        const typed = async (words: string, act: object) =>
-          measure({ words }, { status: "committed", ruling: { act } });
-        const spoken = await chosen({ kind: "say", text: say });
-        compare(say, await typed(say, { kind: "say" }), [...spoken, ...model]);
+        const chosen = async (action: object, text?: string) =>
+          measure({ action }, { status: "committed", ...(text && { text }) });
+        const typed = async (words: string, act: object, text?: string) =>
+          measure({ words }, { status: "committed", ruling: { act }, ...(text && { text }) });
+        const said = "You said: Good evening everyone!";
+        const spoken = await chosen({ kind: "say", text: say }, said);
+        compare(say, await typed(say, { kind: "say" }, said), [...spoken, ...model]);
         const desk = { kind: "examine", target: "beacon.desk" };
         const examined = await chosen(desk);
         compare(examine, await typed(examine, desk), [...examined, ...model, ...model]);
-        const moved = await chosen({ kind: "go", exit: "north" });
+        const arrived = "You arrive in Chart gallery.";
+        const moved = await chosen({ kind: "go", exit: "north" }, arrived);
         await chosen({ kind: "go", exit: "south" });
-        compare(go, await typed(go, { kind: "move", exit: "north" }), [...moved, ...model]);
+        compare(go, await typed(go, { kind: "move", exit: "north" }, arrived), [
+          ...moved,
+          ...model,
+        ]);
         if (mode === "one") {
           await chosen({ kind: "go", exit: "south" });
+          const heard = "You listen. The shutters rattle.";
+          await chosen({ kind: "listen" }, heard);
+          await typed(listen, { kind: "listen" }, heard);
+          await typed(pick, { kind: "pickup", objectId: "beacon.hammer" }, "You pick up Hammer.");
           const { personaId } = (await call("play_join", { name: "Ada" })).value;
           const words = "look at Ada";
           expect((await call("play_look", { token })).value.look.care).toContainEqual({

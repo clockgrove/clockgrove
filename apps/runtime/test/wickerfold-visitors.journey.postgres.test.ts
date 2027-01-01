@@ -82,13 +82,13 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
       const advance = advanceWickerfold(world);
       const commons = async (token: string, args: Record<string, unknown>) =>
         (await call("action", { token, ...args })).value.outcome;
-      const done = {
+      const done = (text: string) => ({
         status: "committed",
         changeNumber: expect.any(String),
         revision: expect.any(String),
         placeId: "wick.village",
-        text: "Done.",
-      };
+        text,
+      });
       const a = (await call("play_join")).value;
       const b = (await call("play_join")).value;
       expect(a.look.place.id).toBe("wick.village");
@@ -103,7 +103,9 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
         free: true,
       });
 
-      expect(await commons(a.token, { kind: "plot-claim", plotId: STILE })).toEqual(done);
+      expect(await commons(a.token, { kind: "plot-claim", plotId: STILE })).toEqual(
+        done("You claimed the Stile bed."),
+      );
       expect(await commons(b.token, { kind: "plot-claim", plotId: STILE })).toEqual({
         status: "refused",
         code: "held",
@@ -117,7 +119,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
         reason: "Bettany's quickcress plot on Lantern Lane belongs to a grower.",
       });
       expect(await commons(a.token, { kind: "plot-water", plotId: STILE, quantity: 4 })).toEqual(
-        done,
+        done("You watered the Stile bed with 4 water."),
       );
       expect(
         await commons(a.token, {
@@ -126,12 +128,14 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
           personaId: b.personaId,
           uses: ["water", "harvest"],
         }),
-      ).toEqual(done);
+      ).toEqual(
+        done(`You allowed ${visitor(b.personaId).name} to harvest and water the Stile bed.`),
+      );
 
       // A goes quiet. At first light B waters the bed again; it ripens by noon.
       await advance(6 * HOUR);
       expect(await commons(b.token, { kind: "plot-water", plotId: STILE, quantity: 4 })).toEqual(
-        done,
+        done("You watered the Stile bed with 4 water."),
       );
       await advance(13 * HOUR);
       const c = (await call("play_join")).value;
@@ -142,7 +146,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
           "The Stile bed, an open quickcress plot on the green is held by someone who has not allowed you to harvest it.",
       });
       expect(await commons(b.token, { kind: "plot-harvest", plotId: STILE, quantity: 3 })).toEqual(
-        done,
+        done("You harvested 3 food and 3 seeds from the Stile bed."),
       );
       expect((await call("plot", { token: c.token, plotId: STILE })).value).toEqual({
         ok: false,
@@ -206,8 +210,12 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
       expect(await commons(b.token, { kind: "plot-plant", plotId: STILE })).toMatchObject({
         code: "not-allowed",
       });
-      expect(await commons(a.token, { kind: "plot-clear", plotId: STILE })).toEqual(done);
-      expect(await commons(a.token, { kind: "plot-plant", plotId: STILE })).toEqual(done);
+      expect(await commons(a.token, { kind: "plot-clear", plotId: STILE })).toEqual(
+        done("You cleared the Stile bed."),
+      );
+      expect(await commons(a.token, { kind: "plot-plant", plotId: STILE })).toEqual(
+        done("You planted 1 seed in the Stile bed."),
+      );
       expect(await commons(a.token, { kind: "plot-plant", plotId: STILE })).toMatchObject({
         code: "occupied",
       });

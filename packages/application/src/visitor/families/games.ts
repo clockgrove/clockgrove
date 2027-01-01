@@ -34,6 +34,7 @@ import {
   witnessedSpeech,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
+import { commonsResults } from "../commons-results.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
@@ -57,6 +58,29 @@ const GAME_ACTION_FIELDS: Readonly<Record<GameAction["kind"], readonly string[]>
   "game-give-up": ["gameId"],
   "game-agree": ["gameId"],
 };
+
+function gameText(fact: GameFact, name: string, sealed?: SealedFact) {
+  switch (fact.action) {
+    case "game-start":
+    case "game-pass":
+    case "game-join":
+    case "game-agree":
+    case "game-give-up":
+    case "game-account":
+      return commonsResults[fact.action](name);
+    case "game-invite":
+      return commonsResults["game-invite"](name, fact.invited.length);
+    case "game-points":
+      return commonsResults["game-hint"](name, -fact.worth);
+    case "game-orders":
+      if (!fact.given) return commonsResults["game-withdraw"](name, fact.round);
+      return sealed?.action === "sealed-orders" && sealed.given.orders
+        ? commonsResults["game-orders"](name, fact.round, sealed.given.orders.length)
+        : commonsResults["game-choose"](name, fact.round);
+    default:
+      throw new Error("Unexpected player game fact");
+  }
+}
 
 /** What a player gave for a sealed round, as the world alone keeps it. */
 function sealing(by: GamePerson, action: GameAction): SealedFact | undefined {
@@ -261,19 +285,27 @@ export const gamesFamily: VisitorFamily<"games"> = {
         : decision.fact;
     const games = applyGameFact(state.games, fact, state.simulationTime);
     const accepted = { ...decision, fact, state: { ...state, games } };
-    if (fact.action === "game-points" && fact.credit)
-      return recordFact(act, accepted, {
-        receipt: { scoreChanges: [{ gameId: fact.gameId, ...fact.credit, worth: fact.worth }] },
-      });
-    if (commons.kind !== "game-start" && commons.kind !== "game-join") {
-      const holding = sealing(act, commons);
-      return recordFact(act, accepted, holding && { holding });
-    }
     const current = state.games?.open.find((one) => one.gameId === fact.gameId);
     const game = policy.games?.find(
-      (one) => one.id === (commons.kind === "game-start" ? commons.game : current?.game),
+      (one) => one.id === (fact.action === "game-start" ? fact.game : current?.game),
     );
-    if (!game?.starts) return recordFact(act, accepted);
+    const name = game?.name ?? "the game";
+    const holdingRecord = sealing(act, commons);
+    const receipt = { actText: gameText(fact, name, holdingRecord) };
+    if (fact.action === "game-points" && fact.credit)
+      return recordFact(act, accepted, {
+        receipt: {
+          ...receipt,
+          scoreChanges: [{ gameId: fact.gameId, ...fact.credit, worth: fact.worth }],
+        },
+      });
+    if (commons.kind !== "game-start" && commons.kind !== "game-join") {
+      return recordFact(act, accepted, {
+        receipt,
+        ...(holdingRecord && { holding: holdingRecord }),
+      });
+    }
+    if (!game?.starts) return recordFact(act, accepted, { receipt });
     const { allocation } = game.starts;
     const pool = availableStarts(game, current);
     const shuffled =
@@ -340,6 +372,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
         fact: physical ? { ...fact, placement } : fact,
       },
       {
+        receipt,
         ...(places && { places }),
         holding,
         ...(shuffled && { randomState: serializeNamedRandomState(shuffled.randomState) }),

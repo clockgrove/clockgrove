@@ -19,7 +19,8 @@ import { confirmationOf, confirming, withoutConfirmation } from "../confirming.j
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
-import { type Work, witnessedWork, work } from "../handling.js";
+import { thing, type Work, witnessedWork, work } from "../handling.js";
+import { lessonResults } from "../lesson-results.js";
 import { offer, offersFrom, type VisitorOffer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
@@ -127,7 +128,16 @@ export const elementsFamily: VisitorFamily<"elements"> = {
       return [];
     });
     return recordFact(act, decision, {
-      ...(elementOutcomesSeen.length && { receipt: { elementOutcomes: elementOutcomesSeen } }),
+      receipt: {
+        actText:
+          contact.kind === "hold"
+            ? lessonResults.hold(thing(act, contact.objectId), thing(act, contact.targetId))
+            : lessonResults.pour(
+                thing(act, contact.objectId),
+                contact.into ? thing(act, contact.into) : "the ground",
+              ),
+        ...(elementOutcomesSeen.length && { elementOutcomes: elementOutcomesSeen }),
+      },
       perceive: true,
       acts,
       ...((act.policy.standingSounds?.length || flame) && {

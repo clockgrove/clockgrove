@@ -3,6 +3,7 @@ import {
   type ObjectId,
   type PrincipalId,
   type SpaceId,
+  sentenceName,
   type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
@@ -73,7 +74,7 @@ import {
 import { actsOfMove, onDoer, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
-import { placedDetail } from "./handling.js";
+import { placedDetail, thing } from "./handling.js";
 import { heldSkillTarget } from "./skill.js";
 
 export interface VisitorHoldings {
@@ -540,6 +541,22 @@ export function guardedPickup(act: VisitorAct, objectId: string, taking?: Object
   return undefined;
 }
 
+function handlingResult(act: VisitorAct, action: LocalAction, name: string, accepted: boolean) {
+  switch (action.kind) {
+    case "pickup":
+      return `You pick up ${name}.`;
+    case "drop":
+      return `You drop ${name}.`;
+    case "placeInContainer":
+      return `You put ${name} into ${thing(act, action.containerId)}.`;
+    case "removeFromContainer":
+      return `You take ${name} out of ${thing(act, action.containerId)}.`;
+    case "give":
+      if (accepted) return `You accept ${name}.`;
+      return `You give ${name} to ${action.recipient.kind === "character" ? thing(act, action.recipient.objectId) : "another visitor"}.`;
+  }
+}
+
 /** Moves one thing within the visitor's room and records it. */
 export function moveThing(
   act: VisitorAct,
@@ -656,13 +673,34 @@ export function moveThing(
     },
   };
   const examined = lifted();
+  const observer = accepting?.recipient ?? act;
+  const item = visitorItemById(act.policy, action.objectId);
+  const view =
+    item &&
+    visitorItem(
+      act.policy,
+      receiptObserver(observer, action, payload.learnedBy),
+      item,
+      !visitorDark(act.policy, act.spaceId, movement.next, observer.senses),
+    );
+  const name =
+    view && !view.article && !view.proper && /^\p{Ll}/u.test(view.name)
+      ? `the ${view.name}`
+      : view
+        ? sentenceName(view)
+        : "something";
+  const actText = handlingResult(act, action, name, !!accepting);
+
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,
     ...(gone?.lifecycle && { lifecycle: gone.lifecycle, remaining: gone.remaining }),
     ...(moved.notices && { notices: moved.notices }),
-    ...(examined && { receipt: { examined } }),
-    ...(fell && { receipt: { fallen: true } }),
-    ...(placed && "barTarget" in hold && { receipt: { fastening: "barred" } }),
+    receipt: {
+      actText,
+      ...(examined && { examined }),
+      ...(fell && { fallen: true }),
+      ...(placed && "barTarget" in hold && { fastening: "barred" }),
+    },
     settlement: {
       ...settling(accepting?.recipient ?? act),
       action: { kind: action.kind, after: movement.next },

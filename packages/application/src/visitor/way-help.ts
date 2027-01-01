@@ -11,6 +11,7 @@ import {
 } from "@clockgrove/domain";
 import { decideVisitorAction, visitorTargetDenial, wayHelperDenial } from "@clockgrove/kernel";
 import { answeredNo, refused, type VisitorAct } from "./act.js";
+import { commonsResults } from "./commons-results.js";
 import { VISITOR_COMMONS } from "./events.js";
 import { recordFact, replayFact } from "./facts.js";
 import { findPerson, othersIn } from "./finding.js";
@@ -42,7 +43,17 @@ export function readWayAction(action: unknown) {
 export const replayWay = (state: WorldState, payload: unknown) =>
   replayFact(state, payload, parseWayFact, applyWayFact);
 function record(act: VisitorAct, fact: WayFact) {
-  return recordFact(act, { ok: true, state: applyWayFact(act.state, fact), fact });
+  const actText =
+    fact.action === "way-release"
+      ? commonsResults["let-go"]("your support at the crossing")
+      : fact.action === "way-answer"
+        ? commonsResults[fact.support.agreed ? "accept" : "decline"](`at ${fact.support.exit}`)
+        : commonsResults[fact.support.help](fact.support.exit);
+  return recordFact(
+    act,
+    { ok: true, state: applyWayFact(act.state, fact), fact },
+    { receipt: { actText } },
+  );
 }
 
 function involved({ state, personaId, spaceId }: VisitorAct) {

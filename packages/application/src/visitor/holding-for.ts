@@ -24,6 +24,7 @@ import {
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../journal-verification.js";
 import { answeredNo, refused, type VisitorAct } from "./act.js";
+import { commonsResults, knownThing } from "./commons-results.js";
 import { VISITOR_COMMONS } from "./events.js";
 import { recordFact, replayFact } from "./facts.js";
 import { findOperands, findPerson, othersIn } from "./finding.js";
@@ -77,11 +78,18 @@ function applyHold(state: WorldState, { action, hold }: HoldFact) {
 export const replayHold = (state: WorldState, payload: unknown) =>
   replayFact(state, payload, holdFact, applyHold);
 function tell(act: VisitorAct, hold: HoldFor, action: HoldFact["action"]) {
+  const name = knownThing(act, hold.objectId);
+  const actText =
+    action === "asked" || (action === "accepted" && hold.asker.personaId === act.personaId)
+      ? commonsResults["ask-hold"](name, hold.agreed)
+      : action === "accepted" || action === "declined"
+        ? commonsResults[action === "accepted" ? "accept-hold" : "decline-hold"](name)
+        : commonsResults["end-hold"](name, action);
   const fact: HoldFact = { kind: "holding-for", action, hold };
   return recordFact(
     act,
     { ok: true, state: applyHold(act.state, fact), fact },
-    { receipt: { holdId: hold.id, holding: action } },
+    { receipt: { actText, holdId: hold.id, holding: action } },
   );
 }
 export const keptDenial = {

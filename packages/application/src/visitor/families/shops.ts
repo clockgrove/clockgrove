@@ -19,6 +19,7 @@ import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { shopResult } from "../goods-results.js";
 import { handsMap } from "../mobility.js";
 import { offer, offersFrom, type VisitorOffer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
@@ -313,10 +314,13 @@ export const shopsFamily: VisitorFamily<"shops"> = {
     }
     return offers;
   }),
-  run: (act, { stall }) =>
-    recordFact(act, decide(act, stall), {
+  run(act, { stall }) {
+    const decision = decide(act, stall);
+    return recordFact(act, decision, {
+      ...(decision.ok && { receipt: { actText: shopResult(act, decision.fact) } }),
       perceive: stall.kind === "shop-buy" || stall.kind === "shop-sell",
-    }),
+    });
+  },
   recover(event) {
     const fact = isRecord(event.payload) && parseStallFact(event.payload.fact);
     if (!fact || (fact.action !== "shop-buy" && fact.action !== "shop-sell")) return;

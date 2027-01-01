@@ -18,7 +18,7 @@ type Handling = NonNullable<PerceivedEvent["handling"]>;
 
 // Discovery belongs to a visitor body. A watching character has only the public lit view,
 // including a group's appearance, never the handler's private handle.
-function thing(act: VisitorAct, id: string, released?: SettledAct["after"]) {
+export function thing(act: VisitorAct, id: string, released?: SettledAct["after"]) {
   const item = visitorItemById(act.policy, id);
   if (!item) return "something";
   let entity = (released ?? act.state).entities.find((one) => one.objectId === id);

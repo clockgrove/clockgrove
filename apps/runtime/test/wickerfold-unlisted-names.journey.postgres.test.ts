@@ -81,13 +81,13 @@ it("never names an id to Wickerfold guests trading things the visitor policy doe
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, workerScript, pack, path.join(directory, "games"));
     await serve("provision", async (world, call) => {
-      const done = {
+      const done = (text: string) => ({
         status: "committed",
         changeNumber: expect.any(String),
         revision: expect.any(String),
         placeId: "wick.village",
-        text: "Done.",
-      };
+        text,
+      });
       const commons = async (token: string, args: Record<string, unknown>) =>
         (await call("action", { token, ...args })).value.outcome;
       const advance = advanceWickerfold(world);
@@ -110,9 +110,11 @@ it("never names an id to Wickerfold guests trading things the visitor policy doe
         [b, HAWTHORN],
       ] as const;
       for (const [guest, plotId] of guests) {
-        expect(await commons(guest.token, { kind: "plot-claim", plotId })).toEqual(done);
+        expect(await commons(guest.token, { kind: "plot-claim", plotId })).toEqual(
+          done(`You claimed the ${plotId === STILE ? "Stile" : "Hawthorn"} bed.`),
+        );
         expect(await commons(guest.token, { kind: "plot-water", plotId, quantity: 4 })).toEqual(
-          done,
+          done(`You watered the ${plotId === STILE ? "Stile" : "Hawthorn"} bed with 4 water.`),
         );
       }
       // The hidden well is neither listed nor drawn from by its private id; a barrel is known, and dry.
@@ -134,12 +136,14 @@ it("never names an id to Wickerfold guests trading things the visitor policy doe
       await advance(6 * HOUR);
       for (const [guest, plotId] of guests)
         expect(await commons(guest.token, { kind: "plot-water", plotId, quantity: 4 })).toEqual(
-          done,
+          done(`You watered the ${plotId === STILE ? "Stile" : "Hawthorn"} bed with 4 water.`),
         );
       await advance(13 * HOUR);
       for (const [guest, plotId] of guests)
         expect(await commons(guest.token, { kind: "plot-harvest", plotId, quantity: 3 })).toEqual(
-          done,
+          done(
+            `You harvested 3 food and 3 seeds from the ${plotId === STILE ? "Stile" : "Hawthorn"} bed.`,
+          ),
         );
       const trade = (token: string, to: string) =>
         commons(token, {
@@ -151,14 +155,18 @@ it("never names an id to Wickerfold guests trading things the visitor policy doe
           wantQuantity: 1,
         });
       // A visitor's offer each way, each accepted by the other.
-      expect(await trade(a.token, b.personaId)).toEqual(done);
+      expect(await trade(a.token, b.personaId)).toEqual(done("You offered 1 food for 1 water."));
       const [toB] = (await read(b.token)).offers;
-      expect(await commons(b.token, { kind: "trade-accept", tradeId: toB!.id })).toEqual(done);
-      expect(await trade(b.token, a.personaId)).toEqual(done);
+      expect(await commons(b.token, { kind: "trade-accept", tradeId: toB!.id })).toEqual(
+        done("You traded 1 water for 1 food."),
+      );
+      expect(await trade(b.token, a.personaId)).toEqual(done("You offered 1 food for 1 water."));
       const [toA] = (await read(a.token)).offers;
-      expect(await commons(a.token, { kind: "trade-accept", tradeId: toA!.id })).toEqual(done);
+      expect(await commons(a.token, { kind: "trade-accept", tradeId: toA!.id })).toEqual(
+        done("You traded 1 water for 1 food."),
+      );
       // An offer to an unlisted grower, who is "Someone" until it answers through its own Talk.
-      expect(await trade(a.token, "wick.bettany")).toEqual(done);
+      expect(await trade(a.token, "wick.bettany")).toEqual(done("You offered 1 food for 1 water."));
       const [toBettany] = (await read(a.token)).offers;
       expect(toBettany!.to).toEqual({ id: "wick.bettany", name: "Someone" });
       const post = async (route: string, fields: object) => {

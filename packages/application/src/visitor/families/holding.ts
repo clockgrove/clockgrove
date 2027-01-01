@@ -13,6 +13,7 @@ import {
 import { computePayloadHash } from "../../journal-verification.js";
 import { checkActRules } from "../../world-command/game-turns.js";
 import { holdingFacts, visitorOf } from "../bodies.js";
+import { commonsResults, playerName } from "../commons-results.js";
 import { VISITOR_COMMONS, VISITOR_HOLDING } from "../events.js";
 import { commonsReceipt, recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
@@ -157,7 +158,15 @@ export const holdingFamily: VisitorFamily<"holding"> = {
       const append = recordFact(
         act,
         { ok: true, state, fact: { action: "play", says, spaceId } },
-        { holding: fact },
+        {
+          holding: fact,
+          receipt: {
+            actText:
+              fact.action === "laid"
+                ? commonsResults.lay(fact.pieces.length, fact.face)
+                : commonsResults["draw-card"](),
+          },
+        },
       );
       return visible && act.perception ? { ...append, perceptions: act.perception } : append;
     }
@@ -169,11 +178,19 @@ export const holdingFamily: VisitorFamily<"holding"> = {
     );
     if (!decision.ok) return recordFact(act, decision);
     const { fact } = decision;
+    const piece = sentenceName(holdingPiece(policy.holdings, fact, fact.piece));
+    const actText =
+      fact.action === "played"
+        ? commonsResults.play(piece)
+        : commonsResults[fact.action === "shown" ? "show" : "pass"](
+            piece,
+            playerName(act, fact.to.personaId),
+          );
     const told: PublicAct =
       commons.kind === "play"
         ? {
             action: "play",
-            says: `A visitor played ${sentenceName(holdingPiece(policy.holdings, fact, fact.piece))}.`,
+            says: `A visitor played ${piece}.`,
             spaceId,
           }
         : { action: commons.kind, to: commons.personId, spaceId };
@@ -182,6 +199,7 @@ export const holdingFamily: VisitorFamily<"holding"> = {
       { ok: true, state, fact: told },
       {
         holding: fact,
+        receipt: { actText },
         ...(fact.action !== "played" && {
           acts: display(act, {
             act: fact.action === "shown" ? "showed" : "passed",

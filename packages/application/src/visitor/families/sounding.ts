@@ -292,7 +292,19 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
       at?.kind === "character" && recorded.witnesses.includes(at.characterId)
         ? keepExchanges(act, at.characterId)
         : undefined;
-    const append = act.append(VISITOR_SOUND, recorded, kept);
+    const soundText = {
+      sing: "sang",
+      hum: "hummed",
+      whistle: "whistled",
+      call: "called out",
+      knock: "knocked",
+      clap: "clapped",
+      noise: "made a noise",
+    }[recorded.kind];
+    const append = act.append(VISITOR_SOUND, recorded, {
+      ...kept,
+      receipt: { actText: `You ${soundText}.` },
+    });
     if (kept) return act.perceiveEvents(append);
     return withPerceptions(act, append, state, (perceivers, options) =>
       perceiveVisitorSpeech(

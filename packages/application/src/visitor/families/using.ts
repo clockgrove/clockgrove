@@ -20,7 +20,7 @@ import { deedOfUse, perceiveUse, perceivingUse, type RecordedDeed } from "../dee
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { type Work, work } from "../handling.js";
+import { thing as actThing, type Work, work } from "../handling.js";
 import { afterSupportChange, guardedPickup, settlingGone } from "../mobility.js";
 import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
@@ -108,14 +108,34 @@ function recordUse(
     settlement: { ...settling(act), action: { kind: "use", after: next } },
     ...(result.notices.length ? settlingGone(act, next) : { changed: next }),
     notices: result.notices,
-    ...((facts.lost || facts.after) && {
-      receipt: {
-        ...(facts.lost && { lost: facts.lost }),
-        ...(facts.after && { after: facts.after }),
-      },
-    }),
+    receipt: {
+      ...(!facts.after && { actText: useResult(act, payload) }),
+      ...(facts.lost && { lost: facts.lost }),
+      ...(facts.after && { after: facts.after }),
+    },
   });
   return result.notices.length ? act.perceiveEvents(append) : perceivingUse(act, append, next);
+}
+
+function useResult(act: VisitorAct, facts: VisitorUsePayload) {
+  const target = facts.place ? "this place" : actThing(act, facts.targetId);
+  const tool = facts.toolId ? " with " + actThing(act, facts.toolId) : "";
+  switch (facts.use) {
+    case "tear":
+      return `You tore up ${target}.`;
+    case "shove":
+      return `You shoved ${target}.`;
+    case "strike":
+      return `You struck ${target}${tool}.`;
+    case "pry":
+      return `You pried at ${target}${tool}.`;
+    case "open":
+      return `You opened ${target}${tool}.`;
+    case "consume":
+      return `You consumed ${target}.`;
+    default:
+      return `You used ${target}${tool}.`;
+  }
 }
 
 /** Warned of first, whether named or found in a player's own words: nothing brings the file back. */

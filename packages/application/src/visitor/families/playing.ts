@@ -13,6 +13,7 @@ import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refused, withPerceptions } from "../act.js";
 import type { VisitorFamily } from "../family.js";
+import { thing as actThing } from "../handling.js";
 import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, joined, MEDIA_ITEM_ID, textsIn } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
@@ -121,6 +122,11 @@ export const playingFamily: VisitorFamily<"playing"> = {
       mediaId !== undefined
         ? { objectId, spaceId, kind, mediaId }
         : { objectId, spaceId, kind, text, ...(assetId !== undefined && { assetId }) },
+      {
+        receipt: {
+          actText: `You ${kind === "photograph" ? "looked at" : "played"} ${actThing(act, objectId)}.`,
+        },
+      },
     );
     return withPerceptions(act, append, state, (policy, options) =>
       perceiveVisitorUse(

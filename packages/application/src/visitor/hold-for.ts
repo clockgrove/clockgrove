@@ -11,6 +11,7 @@ import { applyHoldFact, decideHoldFor, endHoldFor, mannerOf } from "@clockgrove/
 import { answeredNo, refused, type VisitorAct } from "./act.js";
 import { recordTold } from "./bearing.js";
 import { causedEvents, followed } from "./causing.js";
+import { commonsResults, knownThing } from "./commons-results.js";
 import { VISITOR_COMMONS } from "./events.js";
 import { recordFact, replayFact } from "./facts.js";
 import { findOperands, findPerson, othersIn } from "./finding.js";
@@ -20,8 +21,19 @@ import { offer, type VisitorScene } from "./offers.js";
 export const replayHold = (state: WorldState, payload: unknown) =>
   replayFact(state, payload, parseHoldFact, applyHoldFact);
 
+function releasedText(act: VisitorAct, roots: readonly { objectId: string }[]) {
+  return commonsResults["let-go"](roots.map((root) => knownThing(act, root.objectId)).join(", "));
+}
 function record(act: VisitorAct, fact: ResidentHoldFact) {
-  return recordFact(act, { ok: true, state: applyHoldFact(act.state, fact), fact });
+  const actText =
+    fact.action === "hold-for"
+      ? commonsResults["hold-for"](knownThing(act, fact.objectId))
+      : releasedText(act, fact.roots);
+  return recordFact(
+    act,
+    { ok: true, state: applyHoldFact(act.state, fact), fact },
+    { receipt: { actText } },
+  );
 }
 
 function asker(act: VisitorAct) {
@@ -86,7 +98,7 @@ export function releaseHolds(act: VisitorAct, lift?: readonly PersonEventData[])
       eventAt: (i) => act.eventAt(i + 1),
     },
     lift,
-    {},
+    { receipt: { actText: releasedText(act, roots) } },
     fact,
   );
 }

@@ -84,7 +84,7 @@ function soundsAt(
     new Set(burningSpaces(state, visitor.senses, policy)),
     state,
     heard,
-  ).map((sound) => sound.text);
+  ).map(({ text }) => (/[.!?…]$/u.test(text.trimEnd()) ? text : `${text.trimEnd()}.`));
 }
 
 /** A broken hold can be felt without identifying the hidden thing it belongs to. */

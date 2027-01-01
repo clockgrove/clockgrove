@@ -33,12 +33,16 @@ export function enrichOutcome(outcome: Fields, fields: Fields) {
   return enriched;
 }
 
+export function receiptValue(outcome: Fields): Fields {
+  return receipts.get(outcome)?.value ?? {};
+}
+
 export function receiptId(outcome: Fields) {
   return receipts.get(outcome)?.commandId;
 }
 
 export function performedOf(command: GuestCommand | undefined, sent: SentCommand, outcome: Fields) {
-  return performedFromReceipt(command, sent, receipts.get(outcome)?.value ?? {});
+  return performedFromReceipt(command, sent, receiptValue(outcome));
 }
 
 export function performedFromReceipt(
@@ -78,7 +82,9 @@ export function committedOutcome(
     revision: value.revision,
     placeId: value.visitorSpaceId,
     ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
+    ...(typeof value.actText === "string" && { text: value.actText }),
     ...said,
+    ...(typeof value.after === "string" && { text: value.after }),
     ...(value.endings !== undefined && { endings: value.endings }),
     ...(value.scoreChanges !== undefined && { scoreChanges: value.scoreChanges }),
   };

@@ -5,7 +5,7 @@ import { guestFamilies, inOrder } from "./listed-families.js";
 import { refuse } from "./play.js";
 import { definePlayedAct, sharedRun } from "./played-acts.js";
 import { requestReplies } from "./request-reply.js";
-import { FILE_WORDS, type Fields, kind, message, text } from "./schema.js";
+import { FILE_WORDS, type Fields, kind, text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 const families = inOrder(
@@ -133,14 +133,10 @@ defineSharedTool<Args>({
         ...(confirm !== undefined && { confirmCommandId: confirm }),
       });
     }
-    const result: Fields = await perform(token, scope, "commons", {
+    return perform(token, scope, "commons", {
       action,
       ...(confirm !== undefined && { confirmCommandId: confirm }),
     });
-    const outcome = message(result.outcome);
-    return outcome?.status === "committed"
-      ? { ...result, outcome: { ...outcome, text: outcome.text ?? "Done." } }
-      : result;
   },
 });
 

@@ -58,6 +58,7 @@ import {
   performedOf,
   plain,
   receiptId,
+  receiptValue,
   waitingOutcome,
   withReceipt,
 } from "./outcomes.js";
@@ -846,7 +847,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const unread = await perceptions(token, scope, look, undefined, held);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
-      if (words?.seen) outcome = enrichOutcome(outcome, { text: words.seen(sent, outcome, look) });
+      const underlying = words?.underlying?.(sent, receiptValue(committed));
+      const seen = (underlying ? guestCommands.get(underlying.type) : words)?.seen;
+      if (seen && outcome.text === undefined)
+        outcome = enrichOutcome(outcome, {
+          text: seen(underlying ? { payload: underlying.payload, listener } : sent, outcome, look),
+        });
       const performed =
         outcome.status === "committed" && outcome.placeId === look.place.id
           ? performedOf(words, sent, committed)

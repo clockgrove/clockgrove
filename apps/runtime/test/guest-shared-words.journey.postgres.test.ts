@@ -115,10 +115,16 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
         ...one.confirm.fields,
         confirm: value.outcome.confirm,
       });
-      expect(accepted.structured).toMatchObject({ outcome: { status: "committed" } });
+      expect(accepted.structured).toMatchObject({
+        outcome: { status: "committed", text: expect.any(String) },
+      });
     } else
       expect(structured, `${family}: ${JSON.stringify(structured)}`).toMatchObject({
-        outcome: { status: "committed", ruling: { changed: true, disclosure } },
+        outcome: {
+          status: "committed",
+          text: expect.any(String),
+          ruling: { changed: true, disclosure },
+        },
       });
     const since = (await events()).slice(before);
     // Choosing the act took nothing: only the act itself did.
@@ -389,6 +395,7 @@ it("turns a guest's own words into one act of every family, or none", {
   const talked = (await lane.call("attempt", { token: farmer.token, text: TALK })).value;
   expect(talked.outcome).toMatchObject({
     status: "committed",
+    text: `You said to Bettany Crake: ${TALK}`,
     ruling: { act: { kind: "talk", to: "wick.bettany" } },
     reply: { speaker: { id: "wick.bettany" }, text: expect.any(String) },
   });

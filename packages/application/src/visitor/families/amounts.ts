@@ -24,6 +24,7 @@ import { VISITOR_COMMONS } from "../events.js";
 import { recordAmounts, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { applyGift, offerGift, propose } from "../gifts.js";
+import { goodsName, goodsResults, recipientName } from "../goods-results.js";
 import { keptDenial } from "../holding-for.js";
 import {
   guardedPickup,
@@ -254,33 +255,56 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       if (!confirmCommandId) return confirm.warn(fight.says);
       const settled = fight.commit(act.locked.document.randomState, act.locked.exploreOutcome);
       return recordAmounts(act, settled, {
-        receipt: { clash: settled.receipt },
+        receipt: {
+          clash: settled.receipt,
+          actText: goodsResults["amount-clash"](
+            goodsName(act, settled.receipt.left),
+            goodsName(act, settled.receipt.right),
+          ),
+        },
         ...(settled.randomState && { randomState: settled.randomState }),
       });
     }
     const decision = decideVisitorAmount(...judging(act), amount);
-    const made = decision.ok
-      ? decision.fact.changes.flatMap(({ type, payload }) =>
-          type === "amount.divided"
-            ? [payload.objectId]
-            : type === "amount.made"
-              ? [payload.made.objectId]
-              : [],
-        )[0]
-      : undefined;
-    // The receipt names the new thing, so the player can carry, put down or give it.
+    if (!decision.ok) return recordAmounts(act, decision);
+    const change = decision.fact.changes[0];
+    const [given] = decision.hands;
+    const units = change
+      ? change.type === "amount.made"
+        ? change.payload.made
+        : change.payload
+      : divisibleAmount(act.state.entities.find((e) => e.objectId === given!.objectId)!)!;
+    const made =
+      change?.type === "amount.divided"
+        ? change.payload.objectId
+        : change?.type === "amount.made"
+          ? change.payload.made.objectId
+          : undefined;
+    const goods = goodsName(act, units);
+    const actText =
+      given?.kind === "give"
+        ? goodsResults["amount-give"](
+            goods,
+            given.recipient.kind === "persona",
+            recipientName(act, given.recipient),
+          )
+        : change?.type === "amount.made"
+          ? goodsResults["amount-make"](goods)
+          : change?.type === "amount.joined"
+            ? goodsResults["amount-join"](goods)
+            : change?.type === "amount.divided" && change.payload.name
+              ? goodsResults["amount-single"](goods, change.payload.name)
+              : goodsResults["amount-divide"](goods);
     const record = {
-      ...(made !== undefined && { receipt: { made } }),
-      ...(decision.ok && {
-        acts: actsOfAmounts({ ...act, after: decision.state }, held, decision.fact.changes),
-      }),
+      receipt: { actText, ...(made !== undefined && { made }) },
+      acts: actsOfAmounts({ ...act, after: decision.state }, held, decision.fact.changes),
     };
     for (const deed of record.acts?.deeds ?? []) {
       if (deed.kind !== "took" || deed.allowed || !deed.thingId) continue;
       const denial = guardedPickup(act, deed.thingId);
       if (denial) return denial;
     }
-    if (decision.ok && amount.kind === "amount-make") {
+    if (amount.kind === "amount-make") {
       const last = confirming(act, amount, confirmCommandId !== undefined).usingUp(
         decision.fact.changes.flatMap(({ type, payload }) =>
           type === "amount.made" ? payload.used : [],
@@ -288,16 +312,21 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       );
       if (last) return last;
     }
-    const [given] = decision.ok ? decision.hands : [];
-    if (!decision.ok || given?.kind !== "give") return recordAmounts(act, decision, record);
+
+    if (given?.kind !== "give") return recordAmounts(act, decision, record);
     if (heldForSomeone(act.state, given.objectId)) return recordAmounts(act, keptDenial);
     // All of a thing is given as any other thing is.
     if (decision.fact.changes.length === 0) {
       const denial = missingRequirement(act, { kind: "pickup", objectId: given.objectId });
       if (denial) return denial;
+      const giving: VisitorAct = {
+        ...act,
+        append: (type, payload, record) =>
+          act.append(type, payload, { ...record, receipt: { ...record?.receipt, actText } }),
+      };
       return given.recipient.kind === "persona"
-        ? offerGift(act, held, given)
-        : moveThing(act, held, given);
+        ? offerGift(giving, held, given)
+        : moveThing(giving, held, given);
     }
     return recordAmounts(act, decision, record, (state) => {
       const holder = { kind: "persona", personaId } as const;

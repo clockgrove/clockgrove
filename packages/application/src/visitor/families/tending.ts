@@ -14,7 +14,7 @@ import { deedOfTending, perceivingUse } from "../deeds.js";
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { work } from "../handling.js";
+import { thing as actThing, work } from "../handling.js";
 import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 
@@ -134,7 +134,17 @@ export const tendingFamily: VisitorFamily<"tending"> = {
       revision: used.revision.toString(),
       simulationTime: used.simulationTime.toString(),
     };
+    const tool = actThing(act, payload.toolId);
+    const target = actThing(act, payload.targetId);
+    const actText = {
+      show: `You showed ${tool} to ${target}.`,
+      feed: `You fed ${tool} to ${target}.`,
+      lead: `You led ${target} with ${tool}.`,
+      unlead: `You stopped leading ${target}.`,
+      bind: `You bound ${target} with ${tool}.`,
+    }[tending.use];
     const append = act.append(VISITOR_USE, payload, {
+      receipt: { actText },
       simulationTime: next.simulationTime,
       settlement: { ...settling(act), action: { kind: "use", after: next } },
       lifecycle,

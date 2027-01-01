@@ -227,9 +227,10 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
       { kind: "pickup", objectId: payload.objectId },
     );
     // The receipt names the new thing, so the player can carry, hide, put down or give it.
+    const name = broughtItem(act.policy.bringing, payload).name;
     const acts = display(act, {
       act: "brought out",
-      thing: broughtItem(act.policy.bringing, payload).name,
+      thing: name,
     });
     return perceivingActs(
       act,
@@ -238,7 +239,7 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
         { ...payload, ...acts, ...(witnesses && { recallWitnesses: witnesses }) },
         {
           changed: next,
-          receipt: { brought: payload.objectId },
+          receipt: { brought: payload.objectId, actText: `You brought out ${name}.` },
         },
       ),
       next,

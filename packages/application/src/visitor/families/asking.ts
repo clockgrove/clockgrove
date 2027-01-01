@@ -32,6 +32,7 @@ import { actsOfMove, askerAppearance, deedOfUse, perceivingActs, perceivingUse }
 import { VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily, VisitorPayload } from "../family.js";
+import { thing as actThing } from "../handling.js";
 import {
   afterSupportChange,
   damageContact,
@@ -368,6 +369,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
       const denial = guardedPickup(act, decided.transition.targetId, characterId);
       if (denial) return denial;
     }
+    const who = actThing(act, characterId);
     if (decided.outcome === "switch") {
       if (asked.act.kind !== "light" && asked.act.kind !== "extinguish")
         throw new Error("Only a light request can produce a switch");
@@ -379,7 +381,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
           asked: characterId,
           processes: act.behavior.policy.processes,
         },
-        receipt: { answer: { characterId: asked.characterId, outcome: "done" } },
+        receipt: {
+          actText: `${who} ${asked.act.kind === "light" ? "lit" : "extinguished"} the light for you.`,
+          answer: { characterId: asked.characterId, outcome: "done" },
+        },
       });
     }
     if (decided.outcome === "later") {
@@ -429,6 +434,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
         remaining: act.locked.document.schedules,
         receipt: {
           answer: { characterId: asked.characterId, outcome: "done" },
+          actText: `${who} taught you a new skill.`,
           learned: decided.events.map(({ payload: { knowHow } }) => knowHow),
         },
       });
@@ -493,6 +499,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
           notices: result.notices,
           receipt: {
             ...receipt,
+            actText: `${who} used ${actThing(act, decided.transition.toolId!)} on ${actThing(act, decided.transition.targetId)} for you.`,
             ...(decided.transition.lost && { lost: decided.transition.lost }),
           },
         },
@@ -511,6 +518,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
         ? ({ kind: "pickup", objectId: named.asked.objectId } as const)
         : action;
     const giver = { kind: "character", objectId: characterId } as const;
+    const actText =
+      done.kind === "crossSpace"
+        ? `${who} went through ${done.exit}.`
+        : `${who} ${done.kind === "pickup" ? "picked up" : done.kind === "drop" ? "put down" : "handed over"} ${actThing(act, done.objectId)}.`;
     const passes = giftPasses(state, act.behavior.policy, giver, action);
     const marks =
       action.kind === "crossSpace" && action.exit
@@ -572,7 +583,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
         })),
       ...(settled.remaining && { remaining: settled.remaining }),
       settlement: { ...settling(act), action: { kind: "ask", after: settled.movement.next } },
-      receipt,
+      receipt: { ...receipt, actText },
     });
     return result.notices.length
       ? act.perceiveEvents(append)

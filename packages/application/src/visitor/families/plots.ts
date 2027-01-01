@@ -19,6 +19,7 @@ import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { plotResult } from "../goods-results.js";
 import { namedApart, offer, offersFrom, type VisitorOffer, visitorSight } from "../offers.js";
 import {
   decodeAction,
@@ -335,7 +336,11 @@ export const plotsFamily: VisitorFamily<"plots"> = {
       commons,
     );
     if (!decision.ok) return recordFact(act, decision);
-    return recordFact(act, { ...decision, fact: recordedVisitorFact(decision.fact) });
+    return recordFact(
+      act,
+      { ...decision, fact: recordedVisitorFact(decision.fact) },
+      { receipt: { actText: plotResult(act, decision.fact) } },
+    );
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>

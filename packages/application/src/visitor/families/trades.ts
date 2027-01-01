@@ -24,6 +24,7 @@ import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { tradeResult } from "../goods-results.js";
 import { keptDenial } from "../holding-for.js";
 import { handsMap } from "../mobility.js";
 import { carriedFinds, offer, offersFrom } from "../offers.js";
@@ -327,7 +328,14 @@ export const tradesFamily: VisitorFamily<"trades"> = {
     return visitorGoods(behavior, world, personaId, action);
   },
   // Trade actions need no commons policy or role: any joined visitor may trade what they have.
-  run: (act, { commons }) => recordFact(act, decideTrade(act, commons)),
+  run(act, { commons }) {
+    const decision = decideTrade(act, commons);
+    return recordFact(
+      act,
+      decision,
+      decision.ok ? { receipt: { actText: tradeResult(act, decision.fact) } } : {},
+    );
+  },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
       replayFact(state, payload, parseVisitorTradeFact, applyVisitorTradeFact),

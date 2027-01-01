@@ -9,6 +9,7 @@ import {
 import type { VisitorAct } from "../act.js";
 import { refused } from "../act.js";
 import type { VisitorFamily } from "../family.js";
+import { thing as actThing } from "../handling.js";
 import { offer, offersFrom } from "../offers.js";
 import { HELD_WORDS_ID, holdsOnly, joined, textsIn } from "../reading.js";
 
@@ -139,12 +140,16 @@ export const markingFamily: VisitorFamily<"marking"> = {
         spaceId,
         writingId: writing,
       };
-      return act.append(VISITOR_WRITTEN, payload);
+      return act.append(VISITOR_WRITTEN, payload, {
+        receipt: { actText: `You wrote on ${actThing(act, objectId)}.` },
+      });
     }
     const reply = replyOf(act, decided.reply);
     if (!reply.ok) return refused(reply);
     const { objectId, answers } = reply;
     const payload: RepliedPayload = { objectId, answers, personaId, spaceId };
-    return act.append(VISITOR_REPLIED, payload);
+    return act.append(VISITOR_REPLIED, payload, {
+      receipt: { actText: `You left ${actThing(act, objectId)} as an answer.` },
+    });
   },
 };

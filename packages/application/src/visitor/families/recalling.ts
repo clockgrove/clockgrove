@@ -13,7 +13,7 @@ import { heldBy } from "../act.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
-import { exchange } from "../handling.js";
+import { thing as actThing, exchange } from "../handling.js";
 import { handsMap } from "../mobility.js";
 import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, joined } from "../reading.js";
@@ -102,7 +102,14 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
             .filter((d) => d.personaId === act.personaId && moving.has(d.objectId))
             .map((d) => d.objectId),
         };
-        return recordFact(act, { ok: true, state: act.state, fact }, { announced: true });
+        return recordFact(
+          act,
+          { ok: true, state: act.state, fact },
+          {
+            announced: true,
+            receipt: { actText: `You called for ${actThing(act, fact.objectId)} to be returned.` },
+          },
+        );
       }
     }
     const decision = decideRecall(
@@ -115,7 +122,12 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
     return recordFact(
       act,
       decision,
-      decision.ok ? { acts: exchange(act, decision.fact.objectId) } : {},
+      decision.ok
+        ? {
+            acts: exchange(act, decision.fact.objectId),
+            receipt: { actText: `You recalled ${actThing(act, decision.fact.objectId)}.` },
+          }
+        : {},
     );
   },
   replay: {
