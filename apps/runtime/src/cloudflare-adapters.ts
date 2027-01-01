@@ -209,6 +209,7 @@ import {
   ruleExecutionEnabled,
   runtimeConnection,
   runtimeLogger,
+  statementRefused,
   submitOwnedWorldCommand,
   TalkContexts,
   withActivations,
@@ -1643,11 +1644,12 @@ export class SpaceDO extends OwnerAdapter {
     return this.assertOwner("space", scope);
   }
   private ownerClaim: Promise<bigint> | undefined;
-  private observedGeneration: bigint | undefined;
+  private claimMayHaveLanded = false;
+  private claimedAuthority: RuntimeAuthorizationContext | undefined;
+  private mayHaveCatchUp = true;
   /**
-   * Claims once per incarnation. The generation observed before the first attempt is kept for every
-   * retry, so a lost-response retry recovers this incarnation's claim, and an incarnation that a
-   * newer one superseded is refused at any delay. A fenced owner never claims again.
+   * The claim observes and takes the generation together. After a lost reply only recovery of
+   * this incarnation's own claim is permitted. A fenced owner never claims again.
    *
    * The local generation tells how the incarnation found its local storage: none or one from a
    * recreated database (`rehydrated`, a new owner or lost storage), an older generation
@@ -1655,30 +1657,83 @@ export class SpaceDO extends OwnerAdapter {
    *
    * An object that was replaced is refused by its seat, and then passes on what it still holds.
    */
-  private async claimAlarmGeneration(scope: RuntimeScope, first = false): Promise<bigint> {
+  private async claimAlarmGeneration(
+    scope: RuntimeScope,
+    read?: (state: ClockOwnerState) => void,
+    first = false,
+  ): Promise<bigint> {
     if (this.ownerClaim === undefined) {
       this.ownerClaim = this.withOwner(async (owner) => {
+        const retry = this.claimMayHaveLanded;
         const { route, seat } = this.seat;
-        if (first && this.observedGeneration === undefined) {
-          this.observedGeneration = 0n;
+        this.claimMayHaveLanded = true;
+        if (first && !retry) {
           const journal = this.placeJournal(scope, 1n);
           const loaded = await journal.loadFirstPlace(scope, this.instanceId, route, seat);
           if (loaded.observed === undefined) {
             placeLoaded();
             this.playedKnown = true;
             this.movesWithPlay = journal.clockFacts(scope)?.policy.time === "play";
-            if (!loaded.waiting) this.waiting.loadedEmpty();
+            if (!loaded.waiting) this.waiting.emptyAtClaim();
             return 1n;
           }
-          this.observedGeneration = loaded.observed;
+          // Keep the generation observed by the first load as the fence for this claim.
+          return owner.claimClockOwner(
+            scope,
+            this.instanceId,
+            loaded.observed,
+            route === undefined ? undefined : { route, seat },
+          );
         }
-        this.observedGeneration ??= await owner.clockOwnerGeneration(scope);
-        return owner.claimClockOwner(
-          scope,
-          this.instanceId,
-          this.observedGeneration,
-          route === undefined ? undefined : { route, seat },
-        );
+        return owner
+          .claimClockOwner(
+            scope,
+            this.instanceId,
+            {
+              retry,
+              load: read !== undefined,
+              acquired: (generation, state, town, empty, snapshot) => {
+                this.claimedAuthority = state.authorization;
+                this.mayHaveCatchUp = state.catchUp === true;
+                if (town) this.restCheckAt = Number.POSITIVE_INFINITY;
+                if (empty) this.waiting.emptyAtClaim();
+                this.placeJournal(scope, generation).remember(
+                  "clock-authorization",
+                  async () => state.authorization,
+                );
+                if (snapshot) {
+                  const journal = this.placeJournal(scope, generation);
+                  journal.loadAlarm(
+                    { ...scope, partitionId: state.partitionId, streamId: state.streamId },
+                    snapshot,
+                    state.policy,
+                  );
+                  if (snapshot.packContentHash)
+                    journal.remember("act-content:" + scope.tenantId + ":" + scope.worldId, () =>
+                      owner.reader.actContent(state.authorization, scope, {
+                        tenantId: scope.tenantId,
+                        worldId: scope.worldId,
+                        principalId: state.authorization.principalId,
+                        contentHash: String(snapshot.packContentHash),
+                        packId: String(snapshot.pack_id),
+                        packVersion: String(snapshot.pack_version),
+                        ...(typeof snapshot.shop_quote_salt === "string" && {
+                          shopQuoteSalt: snapshot.shop_quote_salt,
+                        }),
+                      }),
+                    );
+                }
+                read?.(state);
+              },
+            },
+            route === undefined ? undefined : { route, seat },
+          )
+          .catch((error: unknown) => {
+            // A refused retry tells us nothing about the earlier ambiguous attempt.
+            if (statementRefused(error) || error instanceof AuthorizationRefusedError)
+              this.claimMayHaveLanded = retry;
+            throw error;
+          });
       }).catch((error: unknown) => {
         this.ownerClaim = undefined;
         throw error;
@@ -1955,7 +2010,7 @@ export class SpaceDO extends OwnerAdapter {
    */
   private async rests(owner: PostgreSqlCommandOwner, scope: RuntimeScope): Promise<boolean> {
     if (clockNow() < this.restCheckAt) return false;
-    const unattended = await owner.unattended(scope);
+    const unattended = await owner.unattended(scope, this.claimedAuthority);
     if (unattended === true) {
       this.readWithoutCatchUpUntil = 0;
       return true;
@@ -2187,7 +2242,15 @@ export class SpaceDO extends OwnerAdapter {
     ) => {
       const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
       if (await waits(journal)) return { value: undefined };
-      if (scope === undefined || journal.alarmFacts(scope) === undefined) return undefined;
+      if (scope === undefined) return undefined;
+      if (journal.alarmFacts(scope) === undefined) {
+        if (!journal.idle || (await journal.ready(scope)) || !this.ownerClaim) return undefined;
+        // A lone command or a failed batch discarded the place after this incarnation
+        // claimed it. Reload only under that same claim, never superseding a newer one.
+        this.ownerClaim = undefined;
+        await work(measured);
+        return { value: undefined };
+      }
       // An alarm that failed part-way left its activation, which only a full one settles.
       if (await this.state.storage.get("clock-alarm-activation")) return undefined;
       measured.scope = scope;
@@ -2228,14 +2291,21 @@ export class SpaceDO extends OwnerAdapter {
       measured.scope = scope;
       const point = { tenantId: scope.tenantId, worldId: scope.worldId };
       await this.assertAlarmRoute(scope);
-      const generation = await this.claimAlarmGeneration(scope);
+      let claimed: ClockOwnerState | undefined;
+      let idle: AlarmPlan | undefined;
+      const generation = await this.claimAlarmGeneration(scope, (state) => {
+        claimed = state;
+      });
+      const cold = claimed && this.place?.journal;
+      if (cold?.alarmFacts(scope))
+        place = { journal: cold, meter: (client) => measured.counted(client) };
       await this.retainAlarm(scope, generation);
       await lateness(scope);
       let resting: AlarmPlan | undefined;
       let lives = false;
       const [catchUp, batch] = await this.withOwner(async (owner): Promise<AlarmOutcome> => {
         const wallTime = this.now();
-        let read: ClockOwnerState | undefined;
+        let read: ClockOwnerState | undefined = claimed;
         let plan = await owner.clockAlarmPlan(
           scope,
           wallTime,
@@ -2244,21 +2314,38 @@ export class SpaceDO extends OwnerAdapter {
           (clock) => {
             read = clock;
           },
+          claimed,
         );
         // With the place in memory, the quiet part above has looked at its pace already.
         if (
-          place === undefined &&
-          (await this.keepPace(owner, scope, generation, undefined, { read }))
+          (place === undefined || cold) &&
+          (await this.keepPace(owner, scope, generation, place, { read: read ?? claimed }))
         )
           plan = await owner.clockAlarmPlan(scope, wallTime, generation, undefined, (clock) => {
             read = clock;
           });
         if (read && plan.gameDeadline !== undefined && plan.gameDeadline <= wallTime) {
           this.hydrated([await owner.expireGames(scope, read, generation)]);
+          if (cold) cold.forget();
           lives = plan.played === true;
           return [undefined, undefined];
         }
-        if (plan.nextAlarmAt === null || plan.previewStopped) return [undefined, undefined];
+        if (
+          plan.nextAlarmAt === null ||
+          plan.previewStopped ||
+          (plan.nextAlarmAt > clockNow() && !plan.played)
+        ) {
+          idle = plan;
+          if (
+            plan.nextAlarmAt !== null &&
+            !plan.previewStopped &&
+            !plan.paced &&
+            plan.gameDeadline === undefined &&
+            (await this.rests(owner, scope))
+          )
+            idle = { ...plan, nextAlarmAt: null };
+          return [undefined, undefined];
+        }
         if (plan.played) {
           lives = true;
           return [undefined, undefined];
@@ -2270,7 +2357,7 @@ export class SpaceDO extends OwnerAdapter {
           };
           return [undefined, undefined];
         }
-        if (this.catchUpEnabled()) {
+        if (this.catchUpEnabled() && this.mayHaveCatchUp) {
           const current = await beside(owner.currentCatchUp(scope, generation));
           if (current !== undefined) return [current, undefined];
           // Client acts may have stepped meanwhile, a pause among them.
@@ -2303,7 +2390,7 @@ export class SpaceDO extends OwnerAdapter {
           wallTime,
           started,
           undefined,
-          place,
+          place && { ...place, freshAlarm: activation !== previous },
         );
         const ms = clockNow() - batchStarted;
         // Only a place really behind starts a catch-up Workflow; one that has only just fallen due
@@ -2313,6 +2400,7 @@ export class SpaceDO extends OwnerAdapter {
           this.catchUpEnabled() &&
           (await owner.catchUpBehind(scope, wallTime, generation, place?.journal))
         ) {
+          this.mayHaveCatchUp = true;
           const registered = await beside(
             owner.registerCatchUp(scope, generation, wallTime, plan.policyVersion),
           );
@@ -2345,6 +2433,7 @@ export class SpaceDO extends OwnerAdapter {
         scope,
         generation,
         resting ??
+          idle ??
           (place &&
             (await this.withOwner((owner) =>
               owner.clockAlarmPlan(scope, this.now(), generation, place.journal),
@@ -2457,6 +2546,7 @@ export class SpaceDO extends OwnerAdapter {
     const beside = place?.beside ?? (<T>(wait: Promise<T>) => wait);
     await this.retainAlarm(envelope, generation);
     const disposition = await this.withOwner(async (owner) => {
+      this.mayHaveCatchUp = true;
       const operation = await owner.registerCatchUp(
         envelope,
         generation,
@@ -2698,18 +2788,21 @@ export class SpaceDO extends OwnerAdapter {
             );
         }
         const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
-        const schedule = () =>
-          Promise.allSettled([
+        const transition = PostgreSqlPlaceJournal.transition(result);
+        const act = input && this.answering.get(input.command.commandId);
+        // Capture the transition while the journal still exposes it to this notification.
+        const schedule = async () => {
+          const hint = () => activationHintNotifier(this.environment, waitUntil).notify(result);
+          if (timelineKind !== "branch" && (transition?.facts.hints ?? true))
+            waitUntil(act ? act.answer.promise.then(hint) : hint());
+          await Promise.allSettled([
             worldReactionNotifier(this.environment, waitUntil).notify(result),
-            this.scheduleRulePass(result, unshown),
+            this.scheduleRulePass(result, unshown, act?.rules.promise, transition),
             ...(timelineKind === "branch"
               ? [this.schedulePerceptionPass(result, true)]
-              : [
-                  activationHintNotifier(this.environment, waitUntil).notify(result),
-                  this.schedulePerceptionPass(result),
-                  this.scheduleConsolidationPass(result),
-                ]),
+              : [this.schedulePerceptionPass(result), this.scheduleConsolidationPass(result)]),
           ]);
+        };
         if (after) waitUntil(after.then(schedule));
         else await schedule();
         if (
@@ -2933,23 +3026,40 @@ export class SpaceDO extends OwnerAdapter {
   protected async scheduleRulePass(
     result: JournalExecuteResult,
     unshown?: UnshownCommit,
+    rulesReady?: Promise<void>,
+    transition: RulePassTarget["transition"] = PostgreSqlPlaceJournal.transition(result),
   ): Promise<void> {
     if (result.outcome === "rejected") return;
     const last = result.events.at(-1);
     const target = unshown ?? (last && { scope: last, partitionSequence: last.partitionSequence });
+    if (transition?.facts.skip) return;
     if (target !== undefined)
-      this.queueRulePass(target, undefined, last?.commandId ?? unshown?.commandId);
+      this.queueRulePass(
+        { ...target, transition, result: result.value },
+        undefined,
+        last?.commandId ?? unshown?.commandId,
+        rulesReady,
+      );
   }
+  // An already queued transition may predate the failure of its predecessor.
+  // Recover from durable pending firings before trusting another delivered cut.
+  #recoverRules = false;
   /** The state this owner's last rule pass reached, so its next pass need not replay to it. */
   readonly #ruleReached: { state?: RulePassState } = {};
   private queueRulePass(
     target: RulePassTarget,
     beforeRecoveryWork?: () => void,
     commandId?: string,
+    rulesReady?: Promise<void>,
   ): void {
     const owner = {
       submit: (scope: RuntimeScope, firing: RuleFiringCommand) =>
-        this.submitRuleCommand(scope, firing, beforeRecoveryWork),
+        this.submitRuleCommand(
+          scope,
+          firing,
+          beforeRecoveryWork,
+          target.transition?.facts.principal,
+        ),
       beforeSettle: async () => {
         await this.ruleSettle();
         beforeRecoveryWork?.();
@@ -2957,12 +3067,19 @@ export class SpaceDO extends OwnerAdapter {
       reached: this.#ruleReached,
     };
     const pass = this.timedPass("rule", target.scope, commandId, async () => {
+      await rulesReady;
+      let next: RulePassTarget = this.#recoverRules
+        ? { scope: target.scope, partitionSequence: target.partitionSequence }
+        : target;
+      this.#recoverRules = true;
       for (;;) {
         beforeRecoveryWork?.();
         await this.rulePass();
         beforeRecoveryWork?.();
-        if (!(await recordRulePass(this.environment, target, owner)).continue) break;
+        if (!(await recordRulePass(this.environment, next, owner)).continue) break;
+        next = { scope: target.scope, partitionSequence: target.partitionSequence };
       }
+      this.#recoverRules = false;
     });
     this.#rules = this.#rules.then(pass);
     this.state.waitUntil(this.#rules);
@@ -2972,6 +3089,7 @@ export class SpaceDO extends OwnerAdapter {
     scope: RuntimeScope,
     firing: RuleFiringCommand,
     beforeRecoveryWork?: () => void,
+    principal?: string,
   ) {
     beforeRecoveryWork?.();
     return this.admit(
@@ -2982,13 +3100,18 @@ export class SpaceDO extends OwnerAdapter {
         const generation = await this.claimAlarmGeneration(scope);
         await this.retainAlarm(scope, generation);
         const [result, plan] = await this.withOwner(async (owner) => {
-          const result = await owner.submitRule(scope, firing, generation);
-          return [result, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
+          const journal = principal ? this.place?.journal : undefined;
+          const result = await owner.submitRule(scope, firing, generation, journal, principal);
+          return [
+            result,
+            await owner.clockAlarmPlan(scope, this.now(), generation, journal),
+          ] as const;
         }, true);
         this.hydrated([result]);
         await this.reconcile(scope, generation, plan);
         return result;
       },
+      principal !== undefined,
     );
   }
   /**
@@ -3384,6 +3507,7 @@ export class SpaceDO extends OwnerAdapter {
                 // An entry that leaves no time due may show its committed look before its rules run.
                 if (visiting && plan.played && (!joining || plan.nextAlarmAt !== null)) {
                   played = true;
+                  this.answering.get(input.command.commandId)?.rules.resolve();
                   this.livePlayed(input.scope);
                   return result;
                 }
@@ -3457,10 +3581,19 @@ export class SpaceDO extends OwnerAdapter {
       await this.reconcile(input.scope, generation, plan);
       return result;
     });
-    if (input.previewStep) await this.settledRules();
+    if (input.previewStep) {
+      this.answering.get(input.command.commandId)?.rules.resolve();
+      await this.settledRules();
+    }
     return result;
   }
 
+  // Due steps share the originating act's gate. Preview and played time need rules
+  // to settle before the answer, while hints always wait for the answer.
+  private readonly answering = new Map<
+    string,
+    { answer: PromiseWithResolvers<void>; rules: PromiseWithResolvers<void> }
+  >();
   async submitWorldCommand(
     input: WorldCommandInput,
     context: TrustedExecutionContext,
@@ -3469,32 +3602,45 @@ export class SpaceDO extends OwnerAdapter {
     measure = false,
   ) {
     const { worldId } = input.scope;
-    return measuredOwner(measure, () =>
-      tracedCommand(traceId, spanId, worldId, input.command.commandId, async () => {
-        const ids = {
-          ...ownerLogIds(
-            input.scope,
-            context,
-            input.command.commandId,
-            isVisitorCommand(input.command.type),
-          ),
-          traceId,
-        };
-        return worldCommandRpc(this.logger, ids, async () => {
-          // Authorization precedes enqueue (§8): a refused request never occupies the lane.
-          await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
-          if (!input.previewStep) await this.assertTakesActs(input);
-          if (
-            input.command.type === "visitor.join" &&
-            this.joining.getStore() &&
-            !input.scope.timelineId.startsWith("branch:")
-          ) {
-            await this.claimAlarmGeneration(input.scope, true);
-          }
-          return this.waiting.take(input, context);
-        });
-      }),
-    );
+    const key = input.command.commandId;
+    const gate = this.answering.has(key)
+      ? undefined
+      : { answer: Promise.withResolvers<void>(), rules: Promise.withResolvers<void>() };
+    if (gate) this.answering.set(key, gate);
+    try {
+      return await measuredOwner(measure, () =>
+        tracedCommand(traceId, spanId, worldId, input.command.commandId, async () => {
+          const ids = {
+            ...ownerLogIds(
+              input.scope,
+              context,
+              input.command.commandId,
+              isVisitorCommand(input.command.type),
+            ),
+            traceId,
+          };
+          return worldCommandRpc(this.logger, ids, async () => {
+            // Authorization precedes enqueue (§8): a refused request never occupies the lane.
+            await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
+            if (!input.previewStep) await this.assertTakesActs(input);
+            if (
+              input.command.type === "visitor.join" &&
+              this.joining.getStore() &&
+              !input.scope.timelineId.startsWith("branch:")
+            ) {
+              await this.claimAlarmGeneration(input.scope, undefined, true);
+            }
+            return this.waiting.take(input, context);
+          });
+        }),
+      );
+    } finally {
+      if (gate) {
+        this.answering.delete(key);
+        gate.answer.resolve();
+        gate.rules.resolve();
+      }
+    }
   }
   /**
    * Local clock advance (issue 679): the alarm's due work to the target as one command entry. Each

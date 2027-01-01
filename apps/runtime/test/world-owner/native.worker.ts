@@ -1514,10 +1514,16 @@ export class SpaceDO extends ProductionSpaceDO {
   private ruleSettleFault = false;
   private rulePassFault = false;
   private rulePassHeld = false;
+  private ruleOrder: string[] | undefined;
   private rulePassGate: ReturnType<typeof Promise.withResolvers<void>> | undefined;
   private readonly ruleResults = new Map<string, JournalExecuteResult>();
   /** A rule pass that decided a firing's command fails before settling it, as a crash would. */
   async ruleFaultTest(on: boolean, stage: string | null) {
+    if (stage === "order") {
+      const order = this.ruleOrder;
+      this.ruleOrder = on ? [] : undefined;
+      return { order };
+    }
     if (stage === "status") return { held: this.rulePassHeld };
     if (stage === "pass") this.rulePassFault = on;
     else if (stage === "hold") {
@@ -1542,13 +1548,20 @@ export class SpaceDO extends ProductionSpaceDO {
     await this.settledRules();
     return { settled: true };
   }
-  protected override async scheduleRulePass(result: JournalExecuteResult, unshown?: UnshownCommit) {
+  protected override async scheduleRulePass(
+    result: JournalExecuteResult,
+    unshown?: UnshownCommit,
+    rulesReady?: Promise<void>,
+    transition?: Parameters<ProductionSpaceDO["scheduleRulePass"]>[3],
+  ) {
     if ((this.environment as NativeEnvironment).NATIVE_SKIP_RULE_PASS) return;
     const commandId = result.events[0]?.commandId;
     if (commandId !== undefined) this.ruleResults.set(commandId, result);
-    await super.scheduleRulePass(result, unshown);
+    this.ruleOrder?.push(commandId ?? "unshown");
+    await super.scheduleRulePass(result, unshown, rulesReady, transition);
   }
   protected override async rulePass() {
+    this.ruleOrder?.push("pass");
     if (this.rulePassGate) {
       this.rulePassHeld = true;
       await this.rulePassGate.promise;

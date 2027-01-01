@@ -24,7 +24,11 @@ import {
   openWakeSession,
 } from "./postgres-conversations.js";
 import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
-import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import {
+  authorizedRead,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 import { holdConversationInPlay } from "./postgres-undo.js";
 
 type Row = Record<string, unknown>;
@@ -938,22 +942,22 @@ export class PostgreSqlActivations {
  * `eventTypes`, for the committing world's system principal (`authorization`). Answers each
  * actor's route only: its ID and the space of its policy.
  */
-export function activationEventSubscribers(
+export async function activationEventSubscribers(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: { readonly worldId: string; readonly timelineId: string },
   eventTypes: readonly string[],
 ): Promise<readonly { readonly actorId: string; readonly spaceId: string }[]> {
-  return withClientTransaction(client, { begin: "BEGIN READ ONLY", authorization }, async () => {
-    const result = await client.query(
-      "SELECT actor_id, space_id FROM clockgrove.activation_event_subscribers($1,$2,$3,$4::text[])",
-      [authorization.tenantId, scope.worldId, scope.timelineId, eventTypes],
-    );
-    return (result.rows as Row[]).map((r) => ({
-      actorId: String(r.actor_id),
-      spaceId: String(r.space_id),
-    }));
-  });
+  const { rows } = await authorizedRead(
+    client,
+    authorization,
+    "SELECT actor_id, space_id FROM clockgrove.activation_event_subscribers(caller.tenant,$1,$2,$3::text[])",
+    [scope.worldId, scope.timelineId, eventTypes],
+  );
+  return (rows as Row[]).map((r) => ({
+    actorId: String(r.actor_id),
+    spaceId: String(r.space_id),
+  }));
 }
 
 /**

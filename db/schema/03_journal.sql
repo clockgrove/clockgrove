@@ -948,6 +948,22 @@ BEGIN
       DETAIL = jsonb_build_object('generation', v_state.clock_owner_generation::text,
         'revision', v_state.revision::text, 'headSequence', v_head::text)::text;
   END IF;
+  IF p_place ? 'admission' THEN
+    IF greatest(v_state.clock_admitted_horizon,v_state.simulation_time) <> (p_place#>>'{admission,prior}')::bigint THEN
+      RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
+        DETAIL = jsonb_build_object('generation', v_state.clock_owner_generation::text,
+          'revision', v_state.revision::text, 'headSequence', v_head::text)::text;
+    END IF;
+    UPDATE clockgrove.partition_states SET clock_admitted_horizon = (p_place#>>'{admission,horizon}')::bigint
+      WHERE tenant_id=v_tenant AND timeline_id=v_timeline AND partition_id=v_partition;
+    DELETE FROM clockgrove.clock_admissions
+      WHERE tenant_id=v_tenant AND timeline_id=v_timeline AND partition_id=v_partition;
+    INSERT INTO clockgrove.clock_admissions
+      (tenant_id,timeline_id,partition_id,activation_id,policy_version,horizon,admitted,owner_generation)
+      VALUES (v_tenant,v_timeline,v_partition,p_place#>>'{admission,id}',(p_place#>>'{admission,version}')::bigint,
+        (p_place#>>'{admission,horizon}')::bigint,
+        (p_place#>>'{admission,horizon}')::bigint - (p_place#>>'{admission,prior}')::bigint,v_state.clock_owner_generation);
+  END IF;
   -- An actor's learned cognition changes only with one of these events, whose sequence only grows,
   -- or when the world forgets a deleted thing, whose count only grows: so their sum tells either.
   -- Read as the world's owner reads it; each act below installs its own caller again.

@@ -144,7 +144,14 @@ export const examiningFamily: VisitorFamily<"examining"> = {
               },
             },
           ),
-          hint: "to inspect or read something nearby",
+          hint: "to inspect or read a specific place, person or thing",
+          everywhere: true,
+        },
+        {
+          ...offer({ kind: "examine", target: "here" }, "look around", VISITOR_EXAMINE, {
+            target: "here",
+          }),
+          hint: "where am I, what is here, or look, listen or feel without naming a thing",
           everywhere: true,
         },
         ...choices,

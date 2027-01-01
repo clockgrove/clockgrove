@@ -82,6 +82,13 @@ async function loadContent(
   return decodePackContent(result.rows, facts);
 }
 
+export function alarmContent(hash: string, rows: unknown, facts: unknown) {
+  const held = heldContent(hash);
+  if (held) return held;
+  if (!Array.isArray(rows) || !rows.length) throw new Error("Missing alarm pack resources");
+  return holdContent(hash, decodePackContent(rows, facts));
+}
+
 export function decodePackContent(rows: readonly unknown[], facts: unknown): PackContent {
   const resources = rows.map((value) => {
     const stored = record(value, "installed resource");
@@ -127,6 +134,10 @@ export async function declaresGames(
     packVersion: text(installation, "pack_version"),
     contentHash: text(installation, "content_hash"),
   });
+  return packDeclaresGames(resources);
+}
+
+export function packDeclaresGames(resources: PackContent["resources"]) {
   return resources.some(({ kind, content }) => {
     if (kind !== "policies") return false;
     const policy = JSON.parse(new TextDecoder().decode(content));

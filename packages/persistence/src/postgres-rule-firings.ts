@@ -10,7 +10,11 @@ import { type CommandId, decodeOpaqueId, type RuleFiringView } from "@clockgrove
 import type { AuthoredRuleChange } from "@clockgrove/domain";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
-import { withClientTransaction } from "./postgres-transaction.js";
+import {
+  authorizedRead,
+  joinsWorldCommandGroup,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 import { lineName } from "./postgres-undo.js";
 
 function decodeAuthoredChange(row: unknown): AuthoredRuleChange {
@@ -245,90 +249,45 @@ export class PostgreSqlRuleFiringStore {
     carry: Readonly<Record<string, unknown>>,
     firings: readonly RuleFiringDraft[],
   ): Promise<"recorded" | "moved"> {
+    if (scope.tenantId !== authorization.tenantId) throw new Error("rule pass tenant mismatch");
     if (to < from.coveredSequence)
       throw new RangeError("the rule pass cursor does not move backward");
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const admission = await this.client.query(
-        `SELECT clockgrove.hold_line($1,$3)::text AS line,
-                clockgrove.admit_preview_activity($1,$2,$3) AS active`,
-        [scope.tenantId, scope.worldId, scope.timelineId],
-      );
-      const held = admission.rows[0] as { line: string | null; active: boolean | null };
-      if (held.active !== true || lineName(scope.timelineId, held.line) !== line) return "moved";
-      await this.client.query(
-        `INSERT INTO clockgrove.rule_pass_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence, carry)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb)
-         ON CONFLICT (tenant_id, timeline_id, partition_id) DO NOTHING`,
-        [
-          scope.tenantId,
-          scope.worldId,
-          scope.timelineId,
-          scope.partitionId,
-          from.coveredSequence.toString(),
-          JSON.stringify(from.carry),
-        ],
-      );
-      const locked = await this.client.query(
-        `SELECT 1 FROM clockgrove.rule_pass_cursors
-          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
-            AND covered_sequence = $4::bigint AND carry = $5::jsonb FOR UPDATE`,
-        [
-          scope.tenantId,
-          scope.timelineId,
-          scope.partitionId,
-          from.coveredSequence.toString(),
-          JSON.stringify(from.carry),
-        ],
-      );
-      if (locked.rows.length === 0) return "moved";
-      if (firings.length > 0)
-        await this.client.query(
-          `INSERT INTO clockgrove.rule_firings (
-             tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id, rule_version,
-             trigger_command_id, simulation_time, depth, trigger, evidence, intent, command_id,
-             disposition, reason, principal_id, settled_at)
-           SELECT $1, $2, $3, $4, firing.firing_id, firing.rule_id, firing.rule_version,
-                  firing.trigger_command_id, firing.simulation_time::bigint, firing.depth,
-                  firing.trigger, firing.evidence, firing.intent, firing.command_id,
-                  firing.disposition, firing.reason, $5,
-                  CASE WHEN firing.disposition = 'pending' THEN NULL ELSE statement_timestamp() END
-             FROM jsonb_to_recordset($6::jsonb) AS firing (
-                  firing_id text, rule_id text, rule_version integer, trigger_command_id text,
-                  simulation_time text, depth integer, trigger jsonb, evidence jsonb, intent jsonb,
-                  command_id text, disposition text, reason text)
-           ON CONFLICT (tenant_id, firing_id) DO NOTHING`,
-          [
-            scope.tenantId,
-            scope.worldId,
-            scope.timelineId,
-            scope.partitionId,
-            authorization.principalId,
-            JSON.stringify(
-              firings.map((firing, ordinal) => ({
-                firing_id: firing.firingId,
-                rule_id: firing.ruleId,
-                rule_version: firing.ruleVersion,
-                trigger_command_id: firing.triggerCommandId,
-                simulation_time: firing.simulationTime.toString(),
-                depth: firing.depth,
-                trigger: firing.trigger,
-                evidence: { ...firing.evidence, ordinal },
-                intent: firing.intent,
-                command_id: firing.commandId,
-                disposition: firing.disposition,
-                reason: firing.reason,
-              })),
-            ),
-          ],
-        );
-      await this.client.query(
-        `UPDATE clockgrove.rule_pass_cursors
-            SET covered_sequence = $4::bigint, carry = $5::jsonb, updated_at = DEFAULT
-          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
-        [scope.tenantId, scope.timelineId, scope.partitionId, to.toString(), JSON.stringify(carry)],
-      );
-      return "recorded";
-    });
+    const values = [
+      scope.worldId,
+      scope.timelineId,
+      scope.partitionId,
+      line,
+      from.coveredSequence.toString(),
+      JSON.stringify(from.carry),
+      to.toString(),
+      JSON.stringify(carry),
+      JSON.stringify(
+        firings.map((firing, ordinal) => ({
+          ...firing,
+          simulationTime: firing.simulationTime.toString(),
+          evidence: { ...firing.evidence, ordinal },
+        })),
+      ),
+    ];
+    const call = "clockgrove.record_place_rules(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8,$9)";
+    return (await this.write(authorization, call, values)) ? "recorded" : "moved";
+  }
+
+  private async write(
+    authorization: RuntimeAuthorizationContext,
+    call: string,
+    values: readonly unknown[],
+  ) {
+    const sql = `SELECT ${call} AS saved`;
+    const result = joinsWorldCommandGroup(this.client)
+      ? await withClientTransaction(this.client, { authorization }, () =>
+          this.client.query(`${sql} FROM (SELECT $${values.length + 1}::text AS tenant) caller`, [
+            ...values,
+            authorization.tenantId,
+          ]),
+        )
+      : await authorizedRead(this.client, authorization, sql, values);
+    return (result.rows[0] as { saved: boolean }).saved;
   }
 
   /** The partition's pending firings, oldest first, in the order each pass recorded them. */
@@ -371,17 +330,12 @@ export class PostgreSqlRuleFiringStore {
     disposition: "committed" | "refused",
     reason: string | null,
   ): Promise<boolean> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `UPDATE clockgrove.rule_firings
-            SET disposition = $3, reason = $4, settled_at = statement_timestamp()
-          WHERE tenant_id = $1 AND firing_id = $2 AND disposition = 'pending'
-            AND clockgrove.admit_preview_activity(tenant_id,world_id,timeline_id)
-         RETURNING firing_id`,
-        [tenantId, firingId, disposition, reason],
-      );
-      return result.rows.length === 1;
-    });
+    if (tenantId !== authorization.tenantId) return false;
+    return this.write(authorization, "clockgrove.settle_place_rule(caller.tenant,$1,$2,$3)", [
+      firingId,
+      disposition,
+      reason,
+    ]);
   }
 
   /**

@@ -30,7 +30,7 @@ const returnCaller = "e6db6685c0e8589b2a7b54a008f309cff82bdabf347912d354b32c3c1e
 const enter = "d69123ea40cf6a113458bdc59f1cbd30183ee19b8ce47211a35364bb21c90dad";
 const load = "SELECT clockgrove.load_first_place($1,$2,$3,$4,$5,$6,$7,$8) AS place";
 const save =
-  "SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::json, $5::text) AS written";
+  "SELECT clockgrove.place_pass_facts($1::jsonb, clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::json, $5::text)) AS written";
 const read = "4bb4f0961f0023f44d3093d61307471e1e0e242e46b4bb82eb239c4e8efd4f90";
 
 it.for(["single", "several"])(
@@ -101,7 +101,8 @@ it.for(["single", "several"])(
               : label === "join"
                 ? [admit, warmCaller, enter]
                 : [returnCaller, createWorld];
-          const place = [load, save, read];
+          // The first player’s rule now runs in the same live place. An invited player reuses it.
+          const place = label === "join" ? [save, read] : [load, save, read];
           const expected = [...door, ...place];
           const actual = executions.map(signature);
           const prepared = trips.map(signature);
