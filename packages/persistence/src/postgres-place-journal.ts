@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   DueSchedule,
   DueWorkReader,
@@ -13,6 +14,7 @@ import type {
   LockedPartitionState,
   PendingWorldWork,
   RuntimeAuthorizationContext,
+  RuntimeAuthorizationScope,
   RuntimeMetrics,
   TimelineClockPolicy,
   UnshownCommit,
@@ -39,6 +41,7 @@ import {
   namedByCommand,
   readsPossessions,
   recordMetric,
+  SpeechNeedsCheck,
   stateRowChanges,
   undoActionOf,
   VISITOR_ANSWER,
@@ -67,6 +70,7 @@ import {
   followingCaptures,
   forgetCapture,
 } from "./postgres-capture-chain.js";
+import { type ColdClaim, coldClaim } from "./postgres-clock-admissions.js";
 import { encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import { OwnerSeatTakenError } from "./postgres-owner-placements.js";
 import {
@@ -78,11 +82,7 @@ import {
   holdContent,
   packDeclaresGames,
 } from "./postgres-pack-content.js";
-import {
-  asWorldOwner,
-  decodePartitionCognitionRow,
-  readPartitionCognition,
-} from "./postgres-partition-cognition.js";
+import { asWorldOwner, decodePartitionCognitionRow } from "./postgres-partition-cognition.js";
 import { readSharedWorld } from "./postgres-place-elsewhere.js";
 import {
   type GlancedPlace,
@@ -101,25 +101,22 @@ import {
   writesVisitorEvidence,
 } from "./postgres-place-visitors.js";
 import {
+  DUE_ORDER,
   decodeContinuationRow,
   decodePendingScheduleRow,
   encodeSchedules,
-  readPendingSchedules,
+  SCHEDULE_COLUMNS,
 } from "./postgres-schedules.js";
 import { statementInParts } from "./postgres-statement-parts.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
+  authorizedRead,
   joinsWorldCommandGroup,
   withClientStatement,
   withClientTransaction,
 } from "./postgres-transaction.js";
 import { lineName, talkTakenBack } from "./postgres-undo.js";
-import {
-  decodeBrought,
-  namedMediaItem,
-  placeBrought,
-  readBringingItem,
-} from "./postgres-visitors.js";
+import { decodeBrought, namedMediaItem, readBringingItem } from "./postgres-visitors.js";
 import {
   CLOCK_POLICY_COLUMNS,
   clockPolicyOf,
@@ -267,6 +264,7 @@ interface PlaceTransition {
 const transitions = new WeakMap<JournalExecuteResult, PlaceTransition>();
 
 interface QueuedAct {
+  readonly writeBatch: (done: () => void, joining?: boolean) => Promise<void>;
   readonly before: LockedPartitionState;
   transition?: PlaceTransition;
   readonly request: JournalExecuteRequest;
@@ -362,6 +360,7 @@ type PlaceActArguments = [
 /** What one act brings beside its request: whom its commit notifies, the placement its caller was
  * routed under, a signal for the moment it is stepped into memory, and what counts its round trips. */
 export interface PlaceActOptions {
+  readonly audienceRevision?: bigint;
   readonly ask?: PendingAsk;
   readonly admission?: {
     readonly id: string;
@@ -426,6 +425,8 @@ export interface PlaceClockFacts {
 }
 
 export interface PostgreSqlPlaceJournalOptions {
+  /** A caller-owned session cannot linger past its answer. */
+  readonly turnScoped?: () => boolean;
   /** A lingering writer can outlive the request that pumped the queue. */
   readonly writerConnection?: PlaceConnection;
   readonly looked?: () => LookedPlace | undefined;
@@ -473,7 +474,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   readonly #glanced = new WeakMap<PlaceGlance, PlaceMemory>();
   /** Reads remembered while no memory is loaded: the memory loaded next keeps them. */
   #seeds = new Map<string, Promise<unknown>>();
-  #loading: Promise<{ memory: PlaceMemory; physicalLoad: boolean }> | undefined;
+  #loading: Promise<{ memory: PlaceMemory; physicalLoad: boolean; empty: boolean }> | undefined;
   #incarnation = 0;
   #queue: QueuedAct[] = [];
   /** Acts stepped and not yet answered, by command ID. */
@@ -978,6 +979,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         });
       } catch (error) {
         memory.live.settle(false);
+        // A listener only sends the words for screening. Never release unchecked speech on
+        // this evidence: an unheard act still needs its full batch fence at commit.
+        if (
+          error instanceof SpeechNeedsCheck &&
+          act.audienceRevision === memory.locked.revision &&
+          memory.written.revision === memory.locked.revision
+        )
+          throw error;
         if (error instanceof DecisionRead) {
           if (guards) return alone();
           for (const actor of error.actors) advanced.add(actor);
@@ -1056,6 +1065,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       };
       const queued = new Promise<JournalExecuteResult>((resolve, reject) => {
         this.#queue.push({
+          // The preceding writer may pump this batch while reading its own answer.
+          writeBatch: AsyncLocalStorage.bind((done, joining) => this.#writeQueued(done, joining)),
           before: locked,
           request,
           commandHex,
@@ -1474,7 +1485,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
 
   #load(request: JournalExecuteRequest, act: PlaceActOptions): Promise<PlaceMemory> {
     if (this.#memory) return Promise.resolve(this.#memory);
-    this.#loading ??= this.#read(request, act).finally(() => {
+    this.#loading ??= this.#read(
+      request.authorization,
+      request.command.target,
+      request.route!,
+      act,
+    ).finally(() => {
       this.#loading = undefined;
     });
     // Each waiter reports the shared read in its own call context.
@@ -1484,36 +1500,56 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     });
   }
 
-  /** Reads the place: what a lone command reads under its locks, in one read-only transaction whose
-   * one snapshot holds the place and every fact read with it. */
-  async #read(request: JournalExecuteRequest, act: PlaceActOptions) {
+  /** The first admitted act needs the clock and waiting queue before entering the lane. */
+  async warm(
+    authorization: RuntimeAuthorizationContext,
+    target: Pick<RuntimeAuthorizationScope, "worldId" | "timelineId">,
+    route: NonNullable<JournalExecuteRequest["route"]>,
+    claim?: ColdClaim,
+  ) {
+    if (this.#memory || this.#loading || this.#alone) throw new Error("Place already active");
+    this.#loading = this.#read(authorization, target, route, {}, claim).finally(() => {
+      this.#loading = undefined;
+    });
+    const { memory, empty } = await this.#loading;
+    return {
+      empty,
+      cut: {
+        partitionId: route.partitionId,
+        coveredHeadSequence: memory.headSequence,
+        packContentHash: memory.locked.packContentHash,
+        document: memory.locked.document,
+      },
+    };
+  }
+
+  /** One authorized statement holds the physical cut, schedules, private state and visitor rights.
+   * The step settings are local to that statement, as in asWorldOwner. */
+  async #read(
+    authorization: RuntimeAuthorizationContext,
+    target: Pick<RuntimeAuthorizationScope, "worldId" | "timelineId">,
+    route: NonNullable<JournalExecuteRequest["route"]>,
+    act: PlaceActOptions,
+    claim?: ColdClaim,
+  ) {
     let physicalLoad = false;
-    const route = request.route!;
+    let empty = false;
     const scope = {
-      tenantId: request.authorization.tenantId,
-      worldId: request.command.target.worldId,
-      timelineId: request.command.target.timelineId,
+      tenantId: authorization.tenantId,
+      worldId: target.worldId,
+      timelineId: target.timelineId,
       partitionId: route.partitionId,
       spaceId: route.spaceId,
       streamId: route.streamId,
     };
-    const key = {
-      tenantId: request.authorization.tenantId,
-      timelineId: request.command.target.timelineId,
-      partitionId: route.partitionId,
-    };
-    const memory = await this.#connect(act, (client) =>
-      withClientTransaction(
-        client,
-        {
-          authorization: request.authorization,
-          begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
-        },
-        async () => {
-          const seed = lookedRows(this.options.looked?.(), scope);
-          const read = (load: boolean) =>
-            client.query(
-              `SELECT jsonb_build_object(
+    const key = scope;
+    const memory = await this.#connect(act, async (client) => {
+      const seed = claim ? undefined : lookedRows(this.options.looked?.(), scope);
+      const read = (load: boolean) =>
+        authorizedRead(
+          client,
+          authorization,
+          `SELECT jsonb_build_object(
                     'revision', state.revision::text,
                     'coveredHeadSequence', state.covered_head_sequence::text,
                     'simulationTime', state.simulation_time::text,
@@ -1531,7 +1567,33 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
                   ${CLOCK_POLICY_COLUMNS},
                   state.continuation, state.continuation_hash, state.continuation_command_id,
                   installation.pack_id, installation.pack_version, installation.content_hash,
-                  state.clock_owner_generation::text AS generation,
+                  state.clock_owner_generation::text AS ${claim ? "prior_generation" : "generation"},
+                  (SELECT coalesce(jsonb_agg(pending),'[]') FROM (
+                     SELECT ${SCHEDULE_COLUMNS} FROM clockgrove.partition_schedules schedule
+                      WHERE tenant_id=head.tenant_id AND timeline_id=head.timeline_id
+                        AND partition_id=head.partition_id AND status='pending' ORDER BY ${DUE_ORDER}
+                  ) pending) AS schedules,
+                  (SELECT jsonb_build_object('document_version',document_version,'document',document,'cognition_hash',cognition_hash)
+                    FROM clockgrove.partition_cognition
+                    WHERE tenant_id=head.tenant_id AND timeline_id=step.timeline AND partition_id=head.partition_id) AS cognition,
+                  (SELECT coalesce(jsonb_agg(field#>>'{1,1}'),'[]')
+                    FROM clockgrove.partition_state_rows body CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
+                    WHERE body.tenant_id=head.tenant_id AND body.timeline_id=step.timeline
+                      AND body.partition_id=head.partition_id AND body.collection='visitor' AND field->>0='placedBy'
+                      AND clockgrove.visitor_authorized(head.tenant_id,step.world,step.timeline,head.partition_id,head.space_id,NULL,NULL,NULL,field#>>'{1,1}')
+                  ) AS admitted,
+                  (SELECT coalesce(jsonb_agg(jsonb_build_object('objectId',payload->>'objectId',
+                    'mediaId',payload->>'mediaId','mediaKind',payload->>'mediaKind','personaId',payload->>'personaId')
+                    ORDER BY partition_sequence),'[]')
+                   FROM clockgrove.journal_events events
+                   WHERE tenant_id=head.tenant_id AND world_id=step.world AND timeline_id=step.timeline AND partition_id=head.partition_id
+                     AND space_id=head.space_id AND event_type='visitor.brought'
+                     AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
+                       WHERE gone.tenant_id=head.tenant_id AND gone.timeline_id=step.timeline AND gone.partition_id=head.partition_id
+                       AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
+                     AND NOT EXISTS (SELECT FROM clockgrove.events gone WHERE gone.tenant_id=head.tenant_id AND gone.world_id=step.world
+                       AND gone.timeline_id=step.timeline AND gone.event_type='visitor.withdrawn'
+                       AND gone.payload->>'objectId'=events.payload->>'objectId')) AS brought,
                   state.clock_policy::text AS clock_policy_text,
                   greatest(state.clock_admitted_horizon, state.simulation_time)::text AS horizon,
                   head.head_sequence::text AS head_sequence, head.routing_epoch::text AS routing_epoch,
@@ -1547,86 +1609,94 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
              JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id, timeline_id)
              LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
              LEFT JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
-            WHERE state.tenant_id = $1 AND state.world_id = $2 AND state.timeline_id = $3
+            CROSS JOIN LATERAL (SELECT set_config('app.world_step',head.world_id,true) AS world,
+                 set_config('app.world_step_timeline',head.timeline_id,true) AS timeline,
+                 set_config('app.privacy_ceiling',${claim ? "$8" : "$7"},true) OFFSET 0) step
+            WHERE state.tenant_id=caller.tenant AND state.tenant_id = $1 AND state.world_id = $2 AND state.timeline_id = $3
               AND state.partition_id = $4 AND state.space_id = $5 AND stream.stream_id = $6
               AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
               AND timeline.kind = 'live'`,
-              [
-                key.tenantId,
-                request.command.target.worldId,
-                key.timelineId,
-                route.partitionId,
-                route.spaceId,
-                route.streamId,
-              ],
-            );
-          let row = (await read(!seed)).rows[0] as Record<string, unknown> | undefined;
-          if (row === undefined) throw new JournalRouteNotFoundError(route.partitionId);
-          const generation = BigInt(row.generation as string);
-          if (generation !== this.options.ownerGeneration)
-            throw new JournalRevisionConflictError(
-              "owner-generation",
-              this.options.ownerGeneration,
-              generation,
-            );
-          const routingEpoch = BigInt(row.routing_epoch as string);
-          for (const supplied of this.options.fence
-            ? [this.options.fence.routingEpoch, this.options.fence.authorityEpoch]
-            : [])
-            if (supplied !== routingEpoch)
-              throw new JournalRevisionConflictError("routing-epoch", supplied, routingEpoch);
-          // The act still reads its own owner fence, clock, schedules and private facts. Only
-          // immutable physical bytes cross from a look, checked in this repeatable-read snapshot.
-          const header = record(row.aggregate, "partition state");
-          if (
-            seed &&
-            seed.partitionId === route.partitionId &&
-            seed.streamId === route.streamId &&
-            seed.routingEpoch === routingEpoch &&
-            seed.head.toString() === header.coveredHeadSequence &&
-            seed.revision.toString() === header.revision &&
-            seed.pack === header.packContentHash &&
-            seed.stateHash === header.stateHash &&
-            seed.documentHash === header.documentHash
-          ) {
-            row.aggregate = { ...header, document: seed.document, rows: seed.rows };
-          } else {
-            physicalLoad = true;
-            if (seed) row = record((await read(true)).rows[0], "place load");
-          }
-          const schedules: readonly EncodedScheduleItem[] = await readPendingSchedules(client, key);
-          const place = {
-            ...key,
-            worldId: request.command.target.worldId,
-            spaceId: route.spaceId,
-          };
-          const [cognition, brought] = await asWorldOwner(
-            client,
-            request.authorization,
-            request.command.target,
-            async () =>
-              [
-                await readPartitionCognition(client, key),
-                await placeBrought(client, place),
-              ] as const,
-          );
-          return this.#loaded(
-            scope,
-            row,
-            clockPolicyOf(row),
-            routingEpoch,
-            schedules,
-            decodeContinuationRow(row),
-            cognition,
-            brought,
-            await declaresGames(client, key.tenantId, row),
-          );
-        },
-      ),
-    );
+          [
+            key.tenantId,
+            target.worldId,
+            key.timelineId,
+            route.partitionId,
+            route.spaceId,
+            route.streamId,
+            ...(claim ? [JSON.stringify({ ...claim, observed: String(claim.observed) })] : []),
+            ownerCeiling(authorization),
+          ],
+          claim ? (sql) => coldClaim(claim, sql) : undefined,
+        );
+      let row = (await read(!seed)).rows[0] as Record<string, unknown> | undefined;
+      if (!row && claim)
+        throw new JournalRevisionConflictError(
+          "owner-generation",
+          this.options.ownerGeneration,
+          claim.observed,
+        );
+      if (!row) throw new JournalRouteNotFoundError(route.partitionId);
+      // The act still reads its own owner fence, clock, schedules and private facts. Only
+      // immutable physical bytes cross from a look, checked in this statement.
+      const header = record(row.aggregate, "partition state");
+      if (
+        seed &&
+        seed.partitionId === route.partitionId &&
+        seed.streamId === route.streamId &&
+        seed.routingEpoch === BigInt(text(row, "routing_epoch")) &&
+        seed.head.toString() === header.coveredHeadSequence &&
+        seed.revision.toString() === header.revision &&
+        seed.pack === header.packContentHash &&
+        seed.stateHash === header.stateHash &&
+        seed.documentHash === header.documentHash
+      ) {
+        row.aggregate = { ...header, document: seed.document, rows: seed.rows };
+      } else {
+        physicalLoad = true;
+        if (seed) row = record((await read(true)).rows[0], "place load");
+      }
+      const generation = BigInt(row.generation as string);
+      if (generation !== this.options.ownerGeneration)
+        throw new JournalRevisionConflictError(
+          "owner-generation",
+          this.options.ownerGeneration,
+          generation,
+        );
+      const routingEpoch = BigInt(row.routing_epoch as string);
+      for (const supplied of this.options.fence
+        ? [this.options.fence.routingEpoch, this.options.fence.authorityEpoch]
+        : [])
+        if (supplied !== routingEpoch)
+          throw new JournalRevisionConflictError("routing-epoch", supplied, routingEpoch);
+      empty = row.empty === true;
+      if (
+        !Array.isArray(row.schedules) ||
+        !Array.isArray(row.brought) ||
+        !Array.isArray(row.admitted)
+      )
+        throw new TypeError("Malformed place load");
+      const schedules = row.schedules.map(decodePendingScheduleRow);
+      const continuation = decodeContinuationRow(row);
+      const clockPolicy = clockPolicyOf(row);
+      const cognition =
+        row.cognition == null ? undefined : decodePartitionCognitionRow(row.cognition);
+      const brought = decodeBrought(row.brought);
+      return this.#loaded(
+        scope,
+        row,
+        clockPolicy,
+        routingEpoch,
+        schedules,
+        continuation,
+        cognition,
+        brought,
+        await declaresGames(client, key.tenantId, row, authorization),
+        new Set<string>(row.admitted),
+      );
+    });
     this.#memory = memory;
     this.loads += 1;
-    return { memory, physicalLoad };
+    return { memory, physicalLoad, empty };
   }
 
   async loadFirstPlace(
@@ -1724,6 +1794,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     cognition: EncodedPartitionCognition | undefined,
     brought: ReturnType<typeof decodeBrought>,
     games: boolean,
+    admitted?: ReadonlySet<string>,
   ) {
     const locked = decodeLockedPartitionState(
       {
@@ -1767,6 +1838,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           },
         },
         brought,
+        admitted && { visitors: live.visitors, admitted },
       ),
       sharedWorld: false,
       emptyWorld: row.empty_world === true,
@@ -1801,14 +1873,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       written.resolve();
       this.#pump();
     };
+    const write = this.#queue[0]!.writeBatch;
     const open = this.#lingering;
     this.#lingering = undefined;
     // A join shares its place connection with the first look. Retire any idle rule writer.
     if (this.#queue.some(({ request }) => request.command.type === "visitor.join")) {
       open?.();
-      void this.#writeQueued(done, true);
+      void write(done, true);
     } else if (open) open(done);
-    else void this.#writeQueued(done);
+    else void write(done);
   }
 
   /** Hands the open connection to the next write, or `undefined` once none has come for a while. */
@@ -1837,7 +1910,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
    * waiting do not also wait for those answers.
    */
   async #writeQueued(done: () => void, joining = false): Promise<void> {
-    if (this.#client !== undefined || joining)
+    if (this.#client !== undefined || joining || this.options.turnScoped?.())
       return void (await this.#write(this.#open)
         .then((answer) => answer?.())
         .finally(done));
@@ -2416,17 +2489,22 @@ interface ScheduleWrite {
   readonly put?: EncodedScheduleItem & Readonly<{ by: CommandId; doneBy?: CommandId }>;
 }
 
-/** Whose rows an act writes: what `installAuthorization` installs for a lone command. */
-function callerJson({ authorization }: JournalExecuteRequest): string {
+function ownerCeiling(authorization: RuntimeAuthorizationContext) {
   // The world owner's ceiling `asWorldOwner` installs: the caller's, with private cognition.
   const own = authorization.privacyCeiling;
   const categories = own.allowedCategories.includes("private_cognition")
     ? own.allowedCategories
     : [...own.allowedCategories, "private_cognition"];
+  return JSON.stringify({ version: own.version, allowedCategories: categories });
+}
+
+/** Whose rows an act writes: what `installAuthorization` installs for a lone command. */
+function callerJson({ authorization }: JournalExecuteRequest): string {
+  const own = authorization.privacyCeiling;
   return JSON.stringify({
     principalId: authorization.principalId,
     privacyCeiling: JSON.stringify(own),
-    ownerCeiling: JSON.stringify({ version: own.version, allowedCategories: categories }),
+    ownerCeiling: ownerCeiling(authorization),
     callerKind: authorization.callerKind ?? "",
     authenticationMethod: authorization.authentication?.method ?? "",
   });

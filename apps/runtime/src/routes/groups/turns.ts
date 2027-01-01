@@ -8,7 +8,8 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { comicPlayers, story } from "../../turn-art.js";
-import type { rememberLook, TurnAudio, TurnChoices, TurnLook } from "../../turn-choices.js";
+import type { rememberLook, TurnAudio, TurnLook } from "../../turn-choices.js";
+import type { TurnChoices } from "../../turn-radio.js";
 import { guestTurns } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
 import type { RuntimeScope } from "../../types.js";
@@ -102,7 +103,9 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 choices[key] = value;
               }
               if (!server.bindings.turnChoices) return { answer: { content: [] }, ok: !change };
-              const saved = await server.bindings.turnChoices(scope, context, choices);
+              const saved =
+                (change ? undefined : guestTurns.get(request)?.choices) ??
+                (await server.bindings.turnChoices(scope, context, choices));
               if (change) return { answer: saved, ok: true };
               textOnly = !saved.pictures && !saved.sound;
               if (textOnly && (!server.bindings.worldMedia || !guestTurns.has(request)))

@@ -127,13 +127,19 @@ export async function declaresGames(
   client: PostgreSqlClient,
   tenantId: string,
   installation: Readonly<Record<string, unknown>>,
+  authorization?: RuntimeAuthorizationContext,
 ) {
   if (installation.content_hash == null) return false;
-  const { resources } = await contentFor(client, tenantId, {
-    packId: text(installation, "pack_id"),
-    packVersion: text(installation, "pack_version"),
-    contentHash: text(installation, "content_hash"),
-  });
+  const { resources } = await contentFor(
+    client,
+    tenantId,
+    {
+      packId: text(installation, "pack_id"),
+      packVersion: text(installation, "pack_version"),
+      contentHash: text(installation, "content_hash"),
+    },
+    authorization,
+  );
   return packDeclaresGames(resources);
 }
 

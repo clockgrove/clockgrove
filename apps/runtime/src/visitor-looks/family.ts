@@ -123,6 +123,8 @@ export interface Ordered {
 }
 
 export interface LookPart extends Ordered {
+  /** Only fields used to resolve an act before submission, from the admitted roster. */
+  targets?(look: Look, people: readonly string[]): Promise<Partial<LookFields>>;
   /** This part describes the visitor's own body or choices and requires a player. */
   readonly playerOnly?: true;
   /** Additional fields of the living play surface. */

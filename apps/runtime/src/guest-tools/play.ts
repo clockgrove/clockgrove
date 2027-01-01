@@ -4,6 +4,7 @@
 import type { LivingInputs } from "@clockgrove/contracts/client";
 import { PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
 import type { deletionReceipt } from "../player-history.js";
+import { answerChoices } from "../turn-radio.js";
 import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
 import { playedActs } from "./played-acts.js";
@@ -30,7 +31,7 @@ export async function lookForPlay(
   token: string,
   scope: Fields,
   placeId?: string,
-  includeNews = false,
+  entering?: boolean,
   includeEffect?: (id: unknown) => boolean,
   held?: Parameters<SharedPlay["lookAt"]>[7],
 ) {
@@ -44,7 +45,7 @@ export async function lookForPlay(
     (value) => {
       world = value;
     },
-    includeNews ? true : undefined,
+    entering,
     held,
   );
   if (world)
@@ -176,7 +177,7 @@ export async function tell(
       const first = list(look.things).find(({ id }) => targets.has(id));
       if (first) told.howTo += ` Try examining ${first.name} first.`;
     }
-    return {
+    const answer = {
       ...told,
       ...(world.assists === false && { assists: false }),
       ...(seen && {
@@ -196,6 +197,10 @@ export async function tell(
         undo: !stopped && world.undo === true,
       },
     };
+    const choices = message(world.turnChoices);
+    if (fresh && typeof choices?.pictures === "boolean" && typeof choices.sound === "boolean")
+      answerChoices.set(answer, { pictures: choices.pictures, sound: choices.sound });
+    return answer;
   } catch (error) {
     // A kept answer no longer belongs to a player who lost access.
     if (shared.refusalOf(error)?.error === "player-removed") throw error;

@@ -115,6 +115,8 @@ export interface LocalWorldOptions {
     mode: "provision" | "resume";
     /** The journey delivers pending dispatches through the place owner itself. */
     manualReactions?: boolean;
+    /** Isolate calls measured on a shared wire from independent work of earlier answers. */
+    manualPlayHints?: boolean;
     /** Let an independent snapshot writer use the same bucket as this fixture's Worker. */
     onArtifactBucket?: (bucket: R2BucketLike) => void;
   };
@@ -139,6 +141,8 @@ export interface LocalWorldOptions {
   }) => void;
   /** Test journeys: answers every request the world's Worker makes to the internet. */
   readonly outbound?: (request: Request) => Promise<Response>;
+  /** A scripted moderation judge on the in-process outbound transport. */
+  readonly testJudge?: boolean;
   /** Test journeys may reuse clean, reset PostgreSQL sessions on this world’s fixture bridge. */
   readonly reuseSessions?: boolean;
   /** The pack directory. */
@@ -873,6 +877,11 @@ export async function runLocalWorld(
                 LOCAL_TOWN_WORLD_ID: scope.worldId,
                 ...(memberPlay && { LOCAL_MEMBER_PLAY: "1" }),
                 ...(recorded && { LOCAL_REFEREE_SCRIPT: JSON.stringify(options.refereeScript) }),
+                ...(options.outbound &&
+                  options.testJudge && {
+                    MODERATION_SHADOW_CONFIG: JSON.stringify({ modelAlias: "judge", model: "j/j" }),
+                    VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex"),
+                  }),
                 ...telemetry,
                 WAKE_TRIAGE_CONFIG: JSON.stringify({ model: "scripted/wake-triage" }),
                 ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
@@ -903,6 +912,7 @@ export async function runLocalWorld(
                 ARTIFACT_KEYRING: keyring,
                 PROVIDER_ENVIRONMENT: "local",
                 LOCAL_LAUNCHER: launcher,
+                ...(provided?.manualPlayHints && { LOCAL_MANUAL_PLAY_HINTS: "on" }),
                 DURABLE_OBJECT_LOCATION_HINT: "wnam",
                 ...(divided && !provided?.manualReactions && { LOCAL_PLACE_RECOVERY: "on" }),
                 WORLD_REACTIONS_QUEUE_NAME: REACTIONS_QUEUE,

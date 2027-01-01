@@ -1145,13 +1145,14 @@ export class RuntimeWorker {
       const answered = await this.guestTalk(talk, note, spaceId, sound, ask);
       if (answered?.ok) {
         const value = { status: "committed", visitorSpaceId: spaceId, ...(ruling && { ruling }) };
-        const talked = { resident, answer: await answered.json() };
+        const { actText, ...answer } = (await answered.json()) as { actText?: string };
+        const talked = { resident, answer };
         return {
           answer: jsonResponse(
             encodeCanonicalNode({
               commandId: attemptId,
               outcome: "committed",
-              value: { ...value, talked },
+              value: { ...value, ...(actText && { actText }), talked },
               events: [],
             }),
             200,
@@ -1257,6 +1258,7 @@ export class RuntimeWorker {
     // What waits until the act has an answer, so that nothing but its question asks PostgreSQL
     // before its place does (issue 2051).
     const afterwards: (() => void)[] = [];
+    let resume: (() => void | Promise<void>) | undefined;
     try {
       const identified = options.readBody
         ? await this.authenticator.identifyWith(request, options.readBody)
@@ -1478,7 +1480,11 @@ export class RuntimeWorker {
       ) {
         try {
           const result = await bindings.submitUnheard(
-            { ...input, unheardOnly: judgement?.watchedEntry === false ? "players" : "watched" },
+            {
+              ...input,
+              unheardOnly: judgement?.watchedEntry === false ? "players" : "watched",
+              ...(judgement?.revision !== undefined && { audienceRevision: judgement.revision }),
+            },
             context,
             prepared.placed,
           );
@@ -1497,8 +1503,7 @@ export class RuntimeWorker {
         }
       }
       if (heard !== undefined) {
-        const resume = personalDetails?.defer?.();
-        if (resume !== undefined) afterwards.unshift(resume);
+        resume = personalDetails?.defer?.();
         const held = await this.personalDetails(
           heard,
           input.scope,
@@ -1565,7 +1570,14 @@ export class RuntimeWorker {
         input !== undefined && isVisitorCommand(input.command.type),
       );
     } finally {
-      for (const run of afterwards) run();
+      await resume?.();
+      if (afterwards.length) {
+        // A seen judgement takes its prepared grant before cleanup checks for an unused one.
+        const observe = async () => {
+          for (const run of afterwards) await run();
+        };
+        if (!this.bindings.personalDetails?.deferObservation?.(observe)) await observe();
+      }
     }
   }
 
@@ -1827,6 +1839,7 @@ export class RuntimeWorker {
           said: said === undefined ? null : { commandId: said.commandId },
           ...(referral && { referral: { text: referral.text, resource: referral.resource } }),
           ...(said?.value.status === "committed" && {
+            ...(sound && { actText: said.value.actText }),
             changeNumber: said.value.changeNumber,
             revision: said.value.revision,
           }),

@@ -24,6 +24,7 @@ declare module "../visitor-read.js" {
       onWorld?: PrivateRead["onWorld"],
       onLeader?: (leader: Leader | null) => void,
       news?: PrivateRead["news"],
+      targets?: true,
     ): Promise<VisitorLook>;
     visitorContext?(
       scope: RuntimeScope,
@@ -68,6 +69,7 @@ export const lookingRoutes: RouteGroup<"looking"> = {
                 snapshotLeader = value;
               },
               internal?.news,
+              internal?.targets,
             );
             if (!answer.ok) return { answer, ok: false };
             if (internal && writers) internal.writers = writers;

@@ -10,7 +10,11 @@ import {
 import { now } from "./clock.js";
 import { gatewayShadowDecider } from "./decision-shadow.js";
 import { engineGateway } from "./engine-telemetry.js";
-import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
+import {
+  type FeatureCallEntry,
+  type FeatureConnection,
+  featureAccounting,
+} from "./model-accounting.js";
 import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { playWait } from "./play-metrics.js";
@@ -27,7 +31,7 @@ export function personalDetailsDecider(
   attribution: { readonly principalId: string; readonly personaId?: string },
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
-  defer?: (write: () => Promise<void>) => void,
+  defer?: (write: () => Promise<void>, entry: FeatureCallEntry) => void,
 ): ShadowDecider | undefined {
   const choice = worldModelGateway(environment);
   if (!adapter && !choice.key) return undefined;

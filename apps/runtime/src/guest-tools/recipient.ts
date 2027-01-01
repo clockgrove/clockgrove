@@ -25,7 +25,7 @@ export function recipientOf(look: GuestLook, id: string) {
 }
 
 export async function resolveNames(
-  lookAt: (token: string, scope: Fields) => Promise<GuestLook>,
+  lookAt: (token: string, scope: Fields, selection: { targets: true }) => Promise<GuestLook>,
   token: string,
   scope: Fields,
   kind: string,
@@ -42,7 +42,7 @@ export async function resolveNames(
         ? "targetId"
         : ["personaId", "personId", "to"].find((key) => typeof target[key] === "string");
   if (field && typeof target[field] === "string" && !target[field].startsWith("persona-guest-")) {
-    const person = namedPersona(await lookAt(token, scope), target[field]);
+    const person = namedPersona(await lookAt(token, scope, { targets: true }), target[field]);
     if (person && person.id !== target[field]) {
       const named = { ...target, [field]: person.id };
       payload =

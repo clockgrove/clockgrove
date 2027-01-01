@@ -68,7 +68,7 @@ export interface PersonalDetailsPort<Caller extends PersonalDetailsCaller = Trus
    * Holds what is written beside an answer (accounting, settlement) until the returned function is
    * called, so that an act on its way to its place opens no connection for it.
    */
-  defer?(): () => void;
+  defer?(): () => void | Promise<void>;
   /**
    * Settles an admitted call once: releases its hold and adds what it used to the space's budget
    * tallies (no usage event). A call admission let through but never made settles `SHADOW_NO_CALL`.
@@ -93,6 +93,8 @@ export interface PersonalDetailsPort<Caller extends PersonalDetailsCaller = Trus
   readonly optOut: boolean;
   /** Signs confirmation and correction tickets. */
   readonly secret: string;
+  /** Queue observation and unused-grant cleanup together behind a play answer. */
+  deferObservation?(work: () => Promise<void>): boolean;
   /** Keeps background work alive after the response (the Worker's `waitUntil`). */
   readonly retain?: (work: Promise<unknown>) => void;
 }
@@ -131,6 +133,7 @@ export type PersonalDetailsAnswer =
 /** What the act's one question already read and admitted for the judge (issue 2051). */
 export interface PreparedJudgement {
   readonly watchedEntry: boolean;
+  readonly revision?: bigint;
   readonly players?: readonly ModelPlayer[];
   readonly call: string;
   /** Throws when the world could not be read, as `PersonalDetailsPort.world` does. */

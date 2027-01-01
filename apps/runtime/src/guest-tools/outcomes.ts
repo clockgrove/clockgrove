@@ -178,3 +178,11 @@ export function historyOutcome(id: string, outcome: Fields) {
     ? { status, code, reason, refusalId: id }
     : { status, placeId, performed, fastening, endings, scoreChanges };
 }
+
+export function actSummary(action: Fields | undefined, id: string, outcome: Fields, retry = false) {
+  return {
+    kind: String(action?.kind ?? (retry ? "retry" : "attempt")),
+    operands: actOperands(action ?? message(message(outcome.ruling)?.act)),
+    outcome: historyOutcome(id, outcome),
+  };
+}

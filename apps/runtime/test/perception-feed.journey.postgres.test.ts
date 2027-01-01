@@ -157,10 +157,10 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       await submit("take", "containment.put", contents);
       await expect
         .poll(() => local.perceptions.map((p) => p.description))
-        .toEqual(["containment.put: Hammer, Keeper."]);
+        .toEqual(["Hammer does something with Keeper."]);
       await expect
         .poll(() => samePersona.perceptions[0]?.description)
-        .toBe("containment.put: Hammer, Keeper.");
+        .toBe("Hammer does something with Keeper.");
       samePersona.socket.close();
       const adjacent = await open(nextDoor);
       expect(adjacent.room).toMatchObject(gallery);
@@ -258,7 +258,7 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       await expect
         .poll(() => listener.perceptions)
         .toMatchObject([
-          { description: "containment.put: Hammer, Keeper." },
+          { description: "Hammer does something with Keeper." },
           ...publicFrames,
           { ...spoken, speech: whisper, description: "A visitor whispers to you." },
           { description: `${drop} You hear a sound.` },
@@ -300,7 +300,7 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       const resumed = await open(undefined, local.perceptions[3]!.cursor);
       await expect
         .poll(() => resumed.perceptions.map((p) => p.description))
-        .toEqual(["containment.put: Hammer, Keeper.", drop]);
+        .toEqual(["Hammer does something with Keeper.", drop]);
       await submit("take-for-transfer", "containment.put", contents);
       await submit(
         "transfer",

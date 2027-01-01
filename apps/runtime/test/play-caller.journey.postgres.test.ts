@@ -43,7 +43,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
     };
     const { world, call, close } = await startWorld(work, worker, true, undefined, {
       // Keep independent reaction workers off the wire measured for each request.
-      database: { fixture, mode: "provision", manualReactions: true },
+      database: { fixture, mode: "provision", manualReactions: true, manualPlayHints: true },
       onRuntimeLog: (line) => logs.push(line),
       time: "play",
     });
@@ -331,7 +331,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         executions
           .slice(1, write)
           .filter(({ statement }) => statement.includes("SELECT state.revision::text AS revision")),
-      ).toHaveLength(1);
+      ).toHaveLength(0);
       const look = () => account("play_look", { token: signed.token });
       const update = (fields: string) =>
         sql(
