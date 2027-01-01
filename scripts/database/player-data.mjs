@@ -15,17 +15,27 @@ export function playerStores(manifest) {
   return stores.sort();
 }
 
-async function scanTables({ tools, environment }, markers) {
-  // Let PostgreSQL quote relation names and marker literals. A single snapshot sees
-  // even tables without a tenant or timeline, under every application schema.
+function encodedMarkers(markers) {
   const patterns = new Set();
   for (const marker of markers) {
     const bytes = Buffer.from(marker);
     patterns.add(bytes.toString("hex"));
     patterns.add(bytes.toString("base64"));
-    if (typeof marker === "string") patterns.add(JSON.stringify(marker).slice(1, -1));
+    patterns.add(bytes.toString("base64url"));
+    if (typeof marker === "string") {
+      const escaped = JSON.stringify(marker).slice(1, -1);
+      patterns.add(escaped);
+      // A JSON document stored as text is escaped again by to_jsonb(row).
+      patterns.add(JSON.stringify(escaped).slice(1, -1));
+    }
   }
-  const encoded = Buffer.from(JSON.stringify([...patterns])).toString("base64");
+  return [...patterns];
+}
+
+async function scanTables({ tools, environment }, patterns) {
+  // Let PostgreSQL quote relation names and marker literals. A single snapshot sees
+  // even tables without a tenant or timeline, under every application schema.
+  const encoded = Buffer.from(JSON.stringify(patterns)).toString("base64");
   const output = await psqlQuery(
     tools,
     environment,
@@ -106,11 +116,9 @@ export async function scanPlayerData(database, roots, markers) {
     markers.length && markers.every((marker) => marker.length),
     "supply nonempty fixture markers",
   );
-  const needles = markers.flatMap((marker) => {
-    const bytes = Buffer.from(marker);
-    return [bytes, Buffer.from(bytes.toString("hex")), Buffer.from(bytes.toString("base64"))];
-  });
-  const tables = await scanTables(database, markers);
+  const patterns = encodedMarkers(markers);
+  const needles = [...markers, ...patterns].map((marker) => Buffer.from(marker));
+  const tables = await scanTables(database, patterns);
   assert(tables.length, "empty database inventory");
   const files = {};
   const sqlite = new Set();

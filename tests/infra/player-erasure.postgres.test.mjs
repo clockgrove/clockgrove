@@ -84,6 +84,8 @@ it("finds unreviewed stores and player data outside the original schema", async 
       environment,
       `
       INSERT INTO clockgrove_management.principals (principal_id) VALUES ('visitor-fixture-3569');
+      CREATE TABLE public.encoded (attachment text);
+      INSERT INTO public.encoded VALUES ('_wCByv4J');
       CREATE TABLE public.extra (comment jsonb);
       INSERT INTO public.extra VALUES (jsonb_build_object('words', 'O''Brien said "fern"'));
       CREATE TABLE public.recordings (data bytea);
@@ -99,11 +101,21 @@ it("finds unreviewed stores and player data outside the original schema", async 
     }
     await writeFile(path.join(root, "copies", "unknown"), media);
     await writeFile(path.join(root, "visitor-fixture-3569"), "other");
+    await writeFile(
+      path.join(root, "copies", "receipt.json"),
+      JSON.stringify({ words: markers[1] }),
+    );
+    await writeFile(path.join(root, "copies", "attachment"), "_wCByv4J");
     expect(await scan()).toEqual({
       sqlite: [...sqlite, "unexpected"],
-      tables: [...reviewed, "public.extra", "public.recordings"],
-      matchingTables: ["clockgrove_management.principals", "public.extra", "public.recordings"],
-      files: { objects: 3 },
+      tables: [...reviewed, "public.encoded", "public.extra", "public.recordings"],
+      matchingTables: [
+        "clockgrove_management.principals",
+        "public.encoded",
+        "public.extra",
+        "public.recordings",
+      ],
+      files: { objects: 5 },
     });
   });
 });
