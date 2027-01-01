@@ -18,32 +18,10 @@ it("finds unreviewed stores and player data outside the original schema", async 
     "utf8",
   );
   const { manifest } = deploymentSurface(source);
-  expect(playerStores(manifest)).toEqual([
-    "analyticsEngine.METRICS",
-    "deadLetterQueues.COGNITIVE_INDEXING_DLQ",
-    "deadLetterQueues.EXTERNAL_EFFECTS_DLQ",
-    "deadLetterQueues.WORLD_REACTIONS_DLQ",
-    "durableObjects.ACTOR_AGENT_DO",
-    "durableObjects.SPACE_DO",
-    "durableObjects.WORLD_DO",
-    "hyperdrive.HYPERDRIVE",
-    "localDurableObjects.MCP_OPERATOR_DO",
-    "optionalDurableObjects.GUEST_DO",
-    "queues.COGNITIVE_INDEXING_QUEUE",
-    "queues.EXTERNAL_EFFECTS_QUEUE",
-    "queues.WORLD_REACTIONS_QUEUE",
-    "r2Buckets.ARTIFACTS_BUCKET",
-    "r2Buckets.ASSETS_BUCKET",
-    "workflows.AGENT_JOB_WORKFLOW",
-    "workflows.AUTHORING_WORKFLOW",
-    "workflows.CONSOLIDATION_WORKFLOW",
-    "workflows.INGESTION_WORKFLOW",
-    "workflows.TRANSFER_RECOVERY_WORKFLOW",
-    "workflows.WORLD_CATCH_UP_WORKFLOW",
-    "workflows.WORLD_PACK_UPGRADE_WORKFLOW",
-    "workflows.WORLD_PROVISIONING_WORKFLOW",
-    "workflows.WORLD_READINESS_WORKFLOW",
-  ]);
+  const stores = (await readFile(new URL("./player-stores.txt", import.meta.url), "utf8"))
+    .trim()
+    .split("\n");
+  expect.soft(playerStores(manifest, source)).toEqual(stores);
   const reviewed = (await readFile(new URL("./player-tables.txt", import.meta.url), "utf8"))
     .trim()
     .split("\n");
@@ -68,7 +46,7 @@ it("finds unreviewed stores and player data outside the original schema", async 
     "signing",
   ];
   const media = Buffer.from([0xff, 0x00, 0x81, 0xca, 0xfe, 0x09]);
-  const markers = ["visitor-fixture-3569", 'O\'Brien said "fern"', media];
+  const markers = ["visitor-fixture-3569", 'O\'Brien said "fern"', media, "path\\fern\nnext line"];
   await withDisposableDatabase(async (database) => {
     const { tools, environment } = database;
     await applyMigrations(tools, environment);
@@ -84,6 +62,10 @@ it("finds unreviewed stores and player data outside the original schema", async 
       environment,
       `
       INSERT INTO clockgrove_management.principals (principal_id) VALUES ('visitor-fixture-3569');
+      CREATE TABLE public.commands (command_bytes bytea);
+      INSERT INTO public.commands VALUES (
+        convert_to(json_build_object('words', 'O''Brien said "fern"')::text, 'UTF8')
+      );
       CREATE TABLE public.encoded (attachment text);
       INSERT INTO public.encoded VALUES ('_wCByv4J');
       CREATE TABLE public.extra (comment jsonb);
@@ -105,17 +87,28 @@ it("finds unreviewed stores and player data outside the original schema", async 
       path.join(root, "copies", "receipt.json"),
       JSON.stringify({ words: markers[1] }),
     );
+    await writeFile(
+      path.join(root, "copies", "message.json"),
+      JSON.stringify({ words: markers[3] }),
+    );
     await writeFile(path.join(root, "copies", "attachment"), "_wCByv4J");
     expect(await scan()).toEqual({
       sqlite: [...sqlite, "unexpected"],
-      tables: [...reviewed, "public.encoded", "public.extra", "public.recordings"],
-      matchingTables: [
-        "clockgrove_management.principals",
+      tables: [
+        ...reviewed,
+        "public.commands",
         "public.encoded",
         "public.extra",
         "public.recordings",
       ],
-      files: { objects: 5 },
+      matchingTables: [
+        "clockgrove_management.principals",
+        "public.commands",
+        "public.encoded",
+        "public.extra",
+        "public.recordings",
+      ],
+      files: { objects: 6 },
     });
   });
 });

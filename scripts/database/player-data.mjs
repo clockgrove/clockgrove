@@ -3,12 +3,28 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import ts from "typescript";
+import { environmentSchema, secretSchema } from "../../infra/environment-schema.ts";
+import { parseSource } from "../boundary-run.mjs";
 import { psqlQuery } from "./lib.mjs";
 
-export function playerStores(manifest) {
+export function playerStores(manifest, source) {
+  // Optional HTTP services can be absent from the deployed binding manifest.
+  // Review all configuration names, without reading configured values.
+  const file = parseSource("apps/runtime/src/cloudflare-entry.ts", source);
+  const runtime = file.statements.find(
+    (node) => ts.isInterfaceDeclaration(node) && node.name.text === "RuntimeEnvironment",
+  );
+  assert(runtime, "missing runtime environment declaration");
+  const inventory = {
+    ...manifest,
+    runtime: runtime.members.map((member) => member.name.getText(file)),
+    environment: Object.keys(environmentSchema.shape),
+    declaredSecrets: secretSchema.shape.secrets.element.shape.name.options,
+  };
   const stores = [];
-  for (const [kind, bindings] of Object.entries(manifest)) {
-    if (["variables", "crons", "secrets", "rateLimits"].includes(kind)) continue;
+  for (const [kind, bindings] of Object.entries(inventory)) {
+    if (["crons", "rateLimits"].includes(kind)) continue;
     for (const name of Array.isArray(bindings) ? bindings : Object.keys(bindings))
       stores.push(`${kind}.${name}`);
   }
@@ -17,14 +33,18 @@ export function playerStores(manifest) {
 
 function encodedMarkers(markers) {
   const patterns = new Set();
-  for (const marker of markers) {
-    const bytes = Buffer.from(marker);
+  function addEncodings(bytes) {
     patterns.add(bytes.toString("hex"));
     patterns.add(bytes.toString("base64"));
     patterns.add(bytes.toString("base64url"));
+  }
+  for (const marker of markers) {
+    addEncodings(Buffer.from(marker));
     if (typeof marker === "string") {
       const escaped = JSON.stringify(marker).slice(1, -1);
       patterns.add(escaped);
+      // Command receipts store serialized JSON as bytes, rendered as hex by PostgreSQL.
+      if (escaped !== marker) addEncodings(Buffer.from(escaped));
       // A JSON document stored as text is escaped again by to_jsonb(row).
       patterns.add(JSON.stringify(escaped).slice(1, -1));
     }
