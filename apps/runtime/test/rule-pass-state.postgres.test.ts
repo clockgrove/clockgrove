@@ -110,7 +110,10 @@ it.skipIf(parent)("starts each rule pass from the state the last one reached", a
           birth: new PostgreSqlWorldProvisioningStore(client),
           decodeResource,
         });
-        return replay.state;
+        // The fixture birth carries private cognition that must never reach the rule cursor.
+        const { scriptedCognition, ...physical } = replay.state;
+        expect(scriptedCognition).toEqual(owner.world.birth.state.scriptedCognition);
+        return { physical, hash: worldStateHash(replay.state) };
       });
 
     const start = owner.world.birth.state.simulationTime;
@@ -138,9 +141,9 @@ it.skipIf(parent)("starts each rule pass from the state the last one reached", a
       // The kept state is the replayed state at the cursor.
       const kept = reached.state!;
       expect(kept.coveredSequence).toBe(through);
-      const state = await replayed(through, kept.packHash);
-      expect(kept.state).toEqual(state);
-      expect(worldStateHash(kept.state)).toBe(worldStateHash(state));
+      const { physical, hash } = await replayed(through, kept.packHash);
+      expect(kept.state).toEqual(physical);
+      expect(worldStateHash(kept.state)).toBe(hash);
       // The first day's pass has no kept state and replays from the birth; so does the pass after
       // the other writer moved the cursor past the kept state.
       if (day === 5) afterOtherWriter = rows - Number(through - from);
@@ -152,7 +155,9 @@ it.skipIf(parent)("starts each rule pass from the state the last one reached", a
     const bare = await head();
     await passes(bare);
     expect(reached.state!.coveredSequence).toBe(bare);
-    expect(reached.state!.state).toEqual(await replayed(bare, reached.state!.packHash));
+    const rulelessReplay = await replayed(bare, reached.state!.packHash);
+    expect(reached.state!.state).toEqual(rulelessReplay.physical);
+    expect(worldStateHash(reached.state!.state)).toBe(rulelessReplay.hash);
     // An undo may take back more than a pass reads at once: the cursor goes on past it.
     const beyond = bare + 2_500n;
     await owner.sql(`INSERT INTO clockgrove.undo_lines (tenant_id, world_id, timeline_id)

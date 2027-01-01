@@ -395,6 +395,8 @@ export interface PlaceActOptions {
    * it decides nothing and fails with `PlaceTimeStaleError`.
    */
   readonly receiptOnly?: boolean;
+  /** The activation that submitted this act, even when another activation leads the batch. */
+  readonly metrics?: RuntimeMetrics;
   /**
    * Wraps each connection this act opens (the load it starts, the batch it leads, its lone run), so
    * its owner counts what the journal sends on its behalf.
@@ -2002,6 +2004,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       notified.resolve();
     };
     let results: JournalExecuteResult[];
+    let lockWaitMs: number | undefined;
     try {
       await this.options.testHooks?.beforeWrite?.(live.map((act) => act.request.command.commandId));
       // A batch and any provisional entries it settles commit together.
@@ -2049,7 +2052,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         ),
       );
       committed();
-      results = storedAnswers(live, memory.written.headSequence, rows[0]);
+      const written = record(record(rows[0], "place batch").written, "written batch");
+      results = storedAnswers(live, memory.written.headSequence, written);
+      if (typeof written.lockWaitMs === "number") lockWaitMs = written.lockWaitMs;
     } catch (error) {
       this.#failed(error, first, live);
       settle();
@@ -2070,7 +2075,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     this.batchesWritten += 1;
     this.actsWritten += live.length;
     const took = Date.now() - started;
-    return () => this.#answer(live, results, took).finally(settle);
+    return () => this.#answer(live, results, took, lockWaitMs).finally(settle);
   }
 
   /** Records and answers one committed batch's acts, in the order they were stepped. */
@@ -2078,8 +2083,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     live: readonly QueuedAct[],
     results: readonly JournalExecuteResult[],
     took: number,
+    lockWaitMs?: number,
   ): Promise<void> {
-    for (const act of live) withTrace(act.trace, () => this.#measure(act, took));
+    for (const act of live)
+      withTrace(act.trace, () =>
+        this.#measure(act, took, act === live[0] ? lockWaitMs : undefined),
+      );
     await this.options.testHooks?.afterCommit?.(live.map((act) => act.request.command.commandId));
     for (const [index, act] of live.entries()) {
       const result = answerOf(act, results[index]!);
@@ -2095,18 +2104,21 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   }
 
   /** The rows a committed act wrote and how long its batch took. */
-  #measure(act: QueuedAct, took: number): void {
+  #measure(act: QueuedAct, took: number, lockWaitMs?: number): void {
+    const metrics = act.act.metrics ?? this.#metrics;
     const point = {
       tenantId: act.request.authorization.tenantId,
       worldId: act.request.command.target.worldId,
       label: commandFamily(act.request.command),
     };
-    recordMetric(this.#metrics, {
+    recordMetric(metrics, {
       ...point,
       name: "journal_latency_ms",
       value: took,
     });
-    // The rows each act wrote, as today's journal counts them; a batch has no lock wait of its own.
+    // The leader owns the batch's one lock acquisition, just as it owns the SQL call.
+    if (lockWaitMs !== undefined)
+      recordMetric(metrics, { ...point, name: "lock_wait_ms", value: lockWaitMs });
     const { append } = act;
     const { done, put } = append.schedules ?? { done: [], put: [] };
     const inputs = append.inputs === undefined ? {} : { count: append.inputs };
@@ -2116,14 +2128,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       ["command_schedules_written", done.length + put.length],
       ["command_dispatches_written", append.dispatches?.length ?? 0],
     ] as const)
-      recordMetric(this.#metrics, {
+      recordMetric(metrics, {
         ...point,
         name,
         value,
         ...(name === "command_events_written" ? inputs : {}),
       });
     if (append.learnedReadFailure !== undefined)
-      recordMetric(this.#metrics, {
+      recordMetric(metrics, {
         ...point,
         name: "learned_read_failures",
         label: append.learnedReadFailure,
@@ -2173,7 +2185,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       act.fence,
       clockPolicyVersion,
       this.options.ownerGeneration,
-      this.#metrics,
+      act.metrics ?? this.#metrics,
       undefined,
       act.ask,
     );
@@ -2771,10 +2783,8 @@ function batchableAppend(request: JournalExecuteRequest, append: WorldCommandApp
 function storedAnswers(
   acts: readonly QueuedAct[],
   headSequence: bigint,
-  row: unknown,
+  { streamSequence, recordedAt, passes }: Record<string, unknown>,
 ): JournalExecuteResult[] {
-  const { streamSequence, recordedAt, passes } =
-    (row as { written?: Record<string, unknown> }).written ?? {};
   if (typeof streamSequence !== "string" || typeof recordedAt !== "string")
     throw new TypeError("PostgreSQL returned a malformed place batch");
   let stream = BigInt(streamSequence);

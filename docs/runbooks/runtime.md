@@ -779,8 +779,8 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 
 | Metric | Emitted at | Label | `value` / `count` |
 | --- | --- | --- | --- |
-| `journal_latency_ms` | world-command transaction end (`postgres-world-command.ts`) | family: `world`, `clock`, `autonomous` | ms / 0 |
-| `lock_wait_ms` | `begin_command` round trip (unbatched) | family | ms / 0 |
+| `journal_latency_ms` | each command result, including the shared save duration for each batched act | family: `world`, `clock`, `autonomous` | ms / 0 |
+| `lock_wait_ms` | unbatched `begin_command` round trip or one server-side lock interval per place batch, under the leading command | family | ms / 0 |
 | `command_events_written` | each command whose step committed (committed or rejected) | family | events / kernel inputs dispatched (none for clock or rejected commands) |
 | `command_projection_rows_written` | as above | family | 1, or 0 when rejected / 0 |
 | `command_schedules_written` | as above | family | schedule rows completed plus put / 0 |
@@ -808,13 +808,18 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | `owner_db_round_trip_ms` | each owner, once a day | `world`, `space`, `actor-agent` | median ms / 0 |
 | `mailbox_wait_ms` | each settled mailbox entry (`owner-activation.ts`) | `command`, `resume`, `inspect`, `alarm`, `reconcile-alarm`, `catch-up` | enqueue-to-start ms / 0 |
 | `mailbox_service_ms` | as above | entry kind | start-to-settle ms / 0 |
-| `activation_commands` | as above | entry kind | transactions run / autonomous ones |
+| `activation_commands` | as above | entry kind | command results including batched acts / autonomous ones |
 | `activation_journal_ms` | as above | entry kind | summed `journal_latency_ms` / events |
 | `activation_db_transactions` | as above, place journal connections included | entry kind | transactions (`BEGIN`s and lone statements) / statements sent |
 
 - Metrics add no queries/round trips. Alarm lateness reads local-storage `clock-alarm-at`, stored
   beside the owner’s alarm.
-- `activation_journal_ms` includes kernel time: Workers’ clocks stop during synchronous execution
+- A place batch reports elapsed time from taking the undo line through acquiring the head, stream,
+  state, world and timeline locks. This includes the reads that acquire them. The leader counts
+  the SQL call once in `activation_db_transactions`. Each act contributes its own command and
+  event counts to its submitting entry, even when a different entry leads the batch. Alarm and
+  catch-up command counts include autonomous advances saved with their admissions.
+- For unbatched commands, `activation_journal_ms` includes kernel time: Workers’ clocks stop during synchronous execution
   ([timers](https://developers.cloudflare.com/workers/runtime-apis/performance/)).
 - `recordMetric` drops points when sinks throw; recording never throws.
 - Analytics Engine samples under load; weight queries by `_sample_interval`.

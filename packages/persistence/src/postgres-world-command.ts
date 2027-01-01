@@ -2319,8 +2319,8 @@ export async function readTimelineClockPolicy(
  * The policy of a row with `clock_policy`, `genesis_clock_policy` and `simulation_time`. With
  * `journal_clock_event` (the latest ClockPolicyChanged payload) the journal is canonical and the
  * stored column must equal it. Without it the stored column is trusted, and null means genesis: the
- * journal writes the column in the transaction that appends the change. Read-only planning uses that
- * form; admission and every command transaction verify against the journal under the lock.
+ * journal writes the column in the transaction that appends the change. Clock owner reads and place loads
+ * include the journal event so a missing projection cannot reset the policy version.
  */
 export function clockPolicyOf(row: Readonly<Record<string, unknown>>): TimelineClockPolicy {
   try {

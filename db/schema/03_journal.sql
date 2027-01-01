@@ -928,6 +928,8 @@ CREATE FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_wri
     LANGUAGE plpgsql
     AS $$
 DECLARE
+  v_lock_start timestamptz;
+  v_lock_ms double precision;
   v_tenant text := p_place->>'tenantId';
   v_world text := p_place->>'worldId';
   v_timeline text := p_place->>'timelineId';
@@ -975,6 +977,7 @@ BEGIN
             coalesce(p_acts#>>'{0,correlationId}', current_setting('application_name')), true);
   PERFORM clockgrove.install_place_caller(p_writes#>ARRAY['callers', p_acts#>>'{0,by}']);
   -- As `begin_command`: before any other lock. An undo is never in a batch.
+  v_lock_start := clock_timestamp();
   PERFORM clockgrove.hold_line(v_tenant, v_timeline);
   SELECT head.head_sequence, head.routing_epoch INTO v_head, v_epoch
     FROM clockgrove.timeline_partitions AS head
@@ -1012,6 +1015,7 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'journal route not found' USING ERRCODE = 'CG005';
   END IF;
+  v_lock_ms := greatest(0, extract(epoch FROM clock_timestamp() - v_lock_start) * 1000);
   SELECT installation.content_hash INTO v_content
     FROM clockgrove_birth.pack_installations AS installation
    WHERE installation.tenant_id = v_tenant AND installation.world_id = v_world;
@@ -1610,7 +1614,8 @@ BEGIN
     RAISE EXCEPTION 'injected failure before place batch commit';
   END IF;
   -- What only this transaction knows of the receipts it stored: the owner has the rest of each answer.
-  RETURN jsonb_build_object('streamSequence', v_stream_head::text, 'recordedAt', v_recorded_at);
+  RETURN jsonb_build_object('streamSequence', v_stream_head::text, 'recordedAt', v_recorded_at,
+    'lockWaitMs', v_lock_ms);
 END;
 $$;
 

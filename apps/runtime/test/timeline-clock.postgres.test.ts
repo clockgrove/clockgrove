@@ -241,7 +241,8 @@ describe("journal-backed native timeline clock", () => {
           );
         }
         await owner.replace(true);
-        await configureAutonomousOwner(owner, undefined, 4, false);
+        // Recover the running policy at its anchor, before any work is due.
+        await configureAutonomousOwner(owner, runningWall, 4, false);
         expect((await inspect()).clockPolicy).toEqual(running);
         await sql("UPDATE clockgrove.partition_states SET clock_policy=NULL");
         expect((await inspect()).clockPolicy).toEqual(running);
@@ -264,6 +265,8 @@ describe("journal-backed native timeline clock", () => {
         expect(stopped.running).toBe(false);
         expect(stopped.version).toBe(4n);
         const stoppedPhysical = await sql(physical);
+        // Even a full cap of earned time under the previous rate cannot move a paused clock.
+        await configureAutonomousOwner(owner, stopped.wallAnchor + stopped.catchUpCapMs, 4, false);
         expect((await owner.request("/advance-clock", scope, "")).status).toBe(200);
         expect(await sql(physical)).toBe(stoppedPhysical);
         const incompleteCommand = advanceCommand(world, "clock-admitted-work", 1_200_000n, null, {

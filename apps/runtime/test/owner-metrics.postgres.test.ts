@@ -22,7 +22,7 @@ import {
 const FILE = "apps/runtime/test/owner-metrics.postgres.test.ts";
 const any = expect.any(Number);
 /**
- * One world command's journal points, as `postgres-world-command.ts` records them; a kernel call's
+ * One batch leader's journal points, including the batch lock interval. A kernel call's
  * events point counts the inputs it dispatched.
  */
 const journal = (
@@ -39,9 +39,6 @@ const journal = (
   ["command_schedules_written", family, schedules],
   ["command_dispatches_written", family, dispatches],
 ];
-/** A batched act's points (`postgres-place-journal.ts`): one batch call, so no lock wait of its own. */
-const batched = (family: string, events: number, schedules: number, dispatches: number) =>
-  journal(family, events, schedules, dispatches).filter(([name]) => name !== "lock_wait_ms");
 /** The points of one settled mailbox entry: wait, service and its resource counters. */
 const settled = (
   kind: string,
@@ -109,14 +106,8 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         )
           .split(",")
           .map(Number);
-        // Transactions and statements are literal: the claim adds 4 and 20 to the first entry, one of them its
-        // seat (issue 2072). The
-        // clock commands go into the place's batches (issue 1968). Each act's entry counts the
-        // place's load it starts (1 and 11) and the batch call it leads (1 and 1). Each
-        // kernel transaction reads the partition's private cognition record as the world owner: one
-        // SELECT between two transaction-local set_config calls, 3 statements (issue 483). The alarm's
-        // and catch-up step's routine decisions read the scripted memory, so each writes one more
-        // statement there: the decisions' private read records (issue 483, part 3).
+        // The cold command claims and loads together. Each clock command and due step
+        // leads one place save, including its own admission when due.
         const drained = await drain();
         // The Workflow records its own start, beside the alarm that launched it, in either order.
         const started = ([name]: (typeof drained)[number]) => name === "catch_up_starts";
@@ -124,22 +115,21 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         const points = drained.filter((point) => !started(point));
         expect(points).toEqual([
           ["owner_initializations", "rehydrated", 1],
-          ...batched("clock", policy!, 0, 0),
-          ...settled("command", 0, 0, 0, [7, 32]),
-          ...batched("clock", resume!, 0, 0),
-          ...settled("command", 0, 0, 0, [1, 1]),
+          ...journal("clock", policy!, 0, 0),
+          ...settled("command", 1, 0, policy!, [5, 8]),
+          ...journal("clock", resume!, 0, 0),
+          ...settled("command", 1, 0, resume!, [1, 1]),
           ...settled("reconcile-alarm", 0, 0, 0, [1, 5]),
           ["alarm_lateness_ms", "planned", any],
           ["projection_lag_ms", "partition-state", 1_100_000, 1_100_000],
           // Each advance completes one decision schedule and puts its next: one input dispatched.
           ...journal("autonomous", alarm!, 2, 1, 1),
           ["alarm_batch_ms", "catch-up", any, 1],
-          // Two of them ask, once for a town, whether this is a private world whose clock may rest.
-          ...settled("alarm", 1, 1, alarm!, [14, 78]),
+          ...settled("alarm", 1, 1, alarm!, [4, 11]),
           ["projection_lag_ms", "partition-state", 1_040_000, 1_040_000],
           ...journal("autonomous", step!, 2, 1, 1),
           ["catch_up_step_ms", "continue", any, 1],
-          ...settled("catch-up", 1, 1, step!, [11, 64]),
+          ...settled("catch-up", 1, 1, step!, [7, 31]),
         ]);
         // Delivered after the wall time its plan mapped it to.
         expect(points.find(([name]) => name === "alarm_lateness_ms")?.[2]).toBeGreaterThanOrEqual(
@@ -175,8 +165,8 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         await owner.hibernateSpace();
         expect(await drain()).toEqual([
           ["owner_initializations", "rehydrated", 1],
-          ...batched("clock", 1, 0, 0),
-          ...settled("command", 0, 0, 0, [7, 32]),
+          ...journal("clock", 1, 0, 0),
+          ...settled("command", 1, 0, 1, [5, 8]),
         ]);
       });
     },
@@ -239,6 +229,13 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
         expect(batches.map((batch) => batch.length)).toEqual([1, count]);
         expect(batches[0]).toEqual([writing.id]);
         expect([...batches[1]!].sort()).toEqual(arriving.map(({ id }) => id).sort());
+        const points = (await owner.request("/owner-metrics", { scope: owner.scope }))
+          .body as RuntimeMetricPoint[];
+        expect(points.filter(({ name }) => name === "lock_wait_ms")).toHaveLength(2);
+        expect(points.filter(({ name }) => name === "journal_latency_ms")).toHaveLength(count + 1);
+        expect(
+          points.filter(({ name, value }) => name === "activation_commands" && value === 1),
+        ).toHaveLength(count + 1);
       });
     },
     60_000,
