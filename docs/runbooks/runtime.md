@@ -900,6 +900,7 @@ Below, **response** means authorization, outcome, code, status and failure class
 | `partition_snapshot_failed` | snapshot sweep, per other partition failure | scope, `partitionId`, failure class, `disposition: retried-by-cron` |
 | `owner_far_from_database` | a far owner, once a day | `tenantId`, `worldId`, `timelineId`, `ownerKind`, `ownerRoute`, `colo`, `roundTripMs` |
 | `owner_measurement_failed`, `owner_hand_over_failed` | an owner; each is tried again | as above, without distance; failure class, error |
+| `place_turn_stalled` | a play call whose place had no answer within 40 s | `tool`, scope, `waitingOn`: the open steps (`place queue`, `guest store`, `database connect`, `database`, `database close`, `model`) |
 | `capability_adapter_called` | testkit's `runBoundedCapabilityFixture` and `ScriptedMcpTransport`, when given a logger | `runId`, `port`, `step`, `outcome` |
 
 - Six runtime routes log once per answer. Each failure logs once where caught.

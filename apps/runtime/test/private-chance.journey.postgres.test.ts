@@ -180,16 +180,7 @@ it.each(["fresh", "fixed"])("plays %s private hands and replays a recorded win",
         ending,
       );
       expect(await replay(fixture, town, before.first)).toEqual(before.one);
-      const sql = truthOf(fixture);
-      const townRow = `FROM clockgrove.worlds WHERE world_id='${town.scope.worldId}'`;
-      expect(await sql(`SELECT private_deal_cursor IS NULL ${townRow}`)).toBe("t");
-      // Simulate a town with an existing cursor whose next hand is already known.
-      const known = birthRandomState({ randomStreams: before.one.streams });
-      await sql(
-        `UPDATE clockgrove.worlds SET private_deal_cursor='${known}' WHERE world_id='${town.scope.worldId}'`,
-      );
       const three = await replay(fixture, town, await play(call, "first"));
-      expect(await sql(`SELECT private_deal_cursor ${townRow}`)).toBe(known);
       for (const field of ["cards", "rolls"] as const) {
         expect(
           new Set([before.one, before.two, three].map((run) => JSON.stringify(run[field]))).size,

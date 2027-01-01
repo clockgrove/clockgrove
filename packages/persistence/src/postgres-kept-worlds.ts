@@ -230,41 +230,25 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       ${join.play ? entryPlaySql(extra + 1) : "SELECT * FROM entered"}`
       : start;
     const auth = birthAuthority(authorization);
-    let input = request;
-    const deal = request.from && request.deal;
-    const values = (options: { takeDeal?: true; nextDeal?: string }, store = false) => [
+    const args = [
       auth,
-      birthSeed(input, options),
-      options.takeDeal ? null : input.journal.commandBytes,
-      options.takeDeal ? null : encodeRequest(input.journal),
-      store ? sharedPack(input.pack) : null,
+      birthSeed(request),
+      request.journal.commandBytes,
+      encodeRequest(request.journal),
+      join?.needsPack ? sharedPack(request.pack) : null,
       ...(traceId === undefined ? [] : [traceId]),
       ...(join ? [join.starter, ...playValues(join.play)] : []),
     ];
     const read = (row: unknown) => (row as { answer: BirthAnswer }).answer;
-    const next = deal
-      ? (row: unknown) => {
-          const held = read(row);
-          if (held.status !== "deal") return undefined;
-          const dealt = deal(held.cursor);
-          input = dealt.start;
-          return values({ nextDeal: dealt.next }, held.needsPack);
-        }
-      : undefined;
-    const send = async (args: readonly unknown[]) => {
-      if (!inTransaction) return withClientStatement(this.client, sql, args, next);
-      const first = await this.client.query(sql, args);
-      const more = next?.(first.rows[0]);
-      return more ? this.client.query(sql, more) : first;
-    };
+    const send = () =>
+      inTransaction ? this.client.query(sql, args) : withClientStatement(this.client, sql, args);
     let answer: BirthAnswer;
     try {
-      const args = values(deal ? { takeDeal: true } : {}, !deal && join?.needsPack);
-      let row = (await send(args)).rows[0];
+      let row = (await send()).rows[0];
       answer = read(row);
       if (answer.status === "pack") {
-        args[4] = sharedPack(input.pack);
-        row = (await send(args)).rows[0];
+        args[4] = sharedPack(request.pack);
+        row = (await send()).rows[0];
         answer = read(row);
       }
       if (join) join.row = row as EntryRow;
@@ -273,10 +257,10 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
         throw new AuthorizationRefusedError(
           "Only someone who may act in the shared world may start a world from it.",
         );
-      throw mapDatabaseError(error, input.journal);
+      throw mapDatabaseError(error, request.journal);
     }
     if (answer.status === "pack-conflict") {
-      const artifact = input.pack.genesis.artifact;
+      const artifact = request.pack.genesis.artifact;
       throw new PackVersionConflictError(
         artifact.packId,
         artifact.version,
@@ -295,13 +279,13 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       return answer.world;
     }
     if (answer.status !== "created") throw new Error("unexpected birth result");
-    if (input.from) openedTown(input.from.townWorldId);
-    const { packId, version, contentHash } = input.pack.genesis.artifact;
+    if (request.from) openedTown(request.from.townWorldId);
+    const { packId, version, contentHash } = request.pack.genesis.artifact;
     return {
       tenantId,
       caseId,
-      ...input.world,
-      installationId: input.installationId,
+      ...request.world,
+      installationId: request.installationId,
       packId,
       packVersion: version,
       contentHash,
@@ -529,8 +513,7 @@ type BirthAnswer =
   | { status: "started"; world: ProvisionedWorld }
   | { status: "created" | "conflict" | "no-rule" | "unknown" | "pack" }
   | { status: "limit"; worlds: string[] }
-  | { status: "pack-conflict"; installed: string | null }
-  | { status: "deal"; cursor: string | null; needsPack: boolean };
+  | { status: "pack-conflict"; installed: string | null };
 
 function birthAuthority(auth: RuntimeAuthorizationContext) {
   const { tenantId, principalId, privacyCeiling, callerKind, correlationId } = auth;
@@ -550,7 +533,7 @@ function birthAuthority(auth: RuntimeAuthorizationContext) {
   });
 }
 
-function birthSeed(input: WorldStart, deal: { takeDeal?: true; nextDeal?: string }) {
+function birthSeed(input: WorldStart) {
   const {
     pack,
     opening,
@@ -568,17 +551,6 @@ function birthSeed(input: WorldStart, deal: { takeDeal?: true; nextDeal?: string
   } = input;
   const { artifact, seedCommands } = pack.genesis;
   const { stateSchemaVersion, simulationEpoch } = pack.shared.birth;
-  if (deal.takeDeal)
-    return JSON.stringify({
-      ...world,
-      caseId,
-      keeper,
-      requestHash,
-      from,
-      artifact,
-      birthVersion: BIRTH_VERSION,
-      ...deal,
-    });
   if (opening) {
     decodeOpaqueId(`system:world:${world.worldId}`, "PrincipalId");
     verifyCognitiveEvents(opening.drafts, JOURNAL_EVENT_REGISTRY);
@@ -613,7 +585,6 @@ function birthSeed(input: WorldStart, deal: { takeDeal?: true; nextDeal?: string
       stateSchemaVersion,
       simulationEpoch,
       clock: encodeCanonicalNode(input.clock),
-      ...deal,
     },
     (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value),
   );
