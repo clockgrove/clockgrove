@@ -3551,7 +3551,15 @@ export class PostgreSqlCommandOwner {
   }
 
   /** When a player's wait ended and what roused them, from the clock changes on the record. */
-  async waited(scope: RuntimeScope, commandId: CommandId) {
+  async waited(
+    scope: RuntimeScope,
+    commandId: CommandId,
+    snapshot?: NonNullable<Parameters<typeof lookFields>[0]["requests"]>,
+  ) {
+    if (snapshot) {
+      const wait = snapshot.playWait;
+      return wait?.commandId === commandId ? this.waitResult(wait.clock, wait.facts) : undefined;
+    }
     const authorization = await this.clockAuthorization(scope);
     const clock = await this.reader.waitedClock(authorization, scope, commandId);
     if (!clock) return;
@@ -3562,6 +3570,13 @@ export class PostgreSqlCommandOwner {
       clock.simulationAnchor,
       clock.wait?.commandId,
     );
+    return this.waitResult(clock, facts);
+  }
+
+  private waitResult(
+    clock: TimelineClockPolicy,
+    facts: Awaited<ReturnType<PostgreSqlWorldOwnerReader["waitedGameFacts"]>>,
+  ) {
     const endings = [];
     const scoreChanges = [];
     for (const value of facts) {

@@ -1,8 +1,9 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 7
-// test-claim: Joined owner looks send one statement plus one for a cold pack or stale head in a single place, multiple places and sealed rounds. A mute hides a game inscription and suspension hides a visitor without moving the head.
-import { decodeOpaqueId } from "@clockgrove/contracts";
+// test-claim: Watcher inscriptions, play wait reports and joined owner looks send one statement plus one for a cold pack or stale head in a single place, multiple places and sealed rounds. A mute hides a game inscription and suspension hides a visitor without moving the head.
+import { visitorKey } from "@clockgrove/application";
+import { decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it, vi } from "vitest";
@@ -57,7 +58,7 @@ it.each(["two-players", "places", "places-rounds"] as const)(
       );
       const { tenantId, worldId, timelineId } = target;
       const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
-      const context = constructTrustedExecutionContext({
+      const caller = {
         version: 1,
         ...scope,
         ...identity,
@@ -69,7 +70,8 @@ it.each(["two-players", "places", "places-rounds"] as const)(
         requestId: "look",
         codeVersion: "test",
         protocolVersion: 1,
-      });
+      } as const;
+      const context = constructTrustedExecutionContext(caller);
       const other = {
         principalId: decodeOpaqueId("alice", "PrincipalId"),
         worldMembershipId: decodeOpaqueId("alice-member", "WorldMembershipId"),
@@ -113,11 +115,11 @@ it.each(["two-players", "places", "places-rounds"] as const)(
               ]);
               const kept = new KeptLooks(() => undefined);
               let attendance: boolean | null = null;
-              const look = async (...loads: boolean[]) => {
+              const lookAs = async (who: typeof context, ...loads: boolean[]) => {
                 executions.length = 0;
                 const seen = await owner.look(
                   scope,
-                  context,
+                  who,
                   kept,
                   true,
                   undefined,
@@ -134,6 +136,7 @@ it.each(["two-players", "places", "places-rounds"] as const)(
                 ).toEqual(loads.map((load) => [true, load]));
                 return seen;
               };
+              const look = (...loads: boolean[]) => lookAs(context, ...loads);
               const cold = await look(true);
               expect(cold).toEqual(first);
               expect(cold).toMatchObject({ people: [{ id: other.personaId }] });
@@ -157,11 +160,89 @@ it.each(["two-players", "places", "places-rounds"] as const)(
                 expect(await look(false)).toMatchObject({
                   description: expect.not.stringContaining("Lamp”"),
                 });
+                await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${tenantId}','watcher');
+                  INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+                  SELECT tenant_id,world_id,timeline_id,space_id,'watcher','watcher-member','watcher-persona','{world-guest,world-watcher}','{runtime:world-observe}',privacy_ceiling,now()
+                  FROM clockgrove.world_memberships WHERE principal_id='reader'`);
+                const watcher = constructTrustedExecutionContext({
+                  ...caller,
+                  roles: ["world-guest", "world-watcher"],
+                  grants: ["runtime:world-observe"],
+                  principalId: decodeOpaqueId("watcher", "PrincipalId"),
+                  worldMembershipId: decodeOpaqueId("watcher-member", "WorldMembershipId"),
+                  personaId: decodeOpaqueId("watcher-persona", "WorldPersonaId"),
+                });
+                expect(await lookAs(watcher, false)).toMatchObject({
+                  watching: true,
+                  description: expect.stringContaining("Written here: “Lamp”"),
+                });
               }
               await sql(`SELECT clockgrove.suspend_visitor('${tenantId}','${worldId}','alice')`);
               const alone = await look(false);
               expect(alone).toMatchObject({ ok: true });
               expect(alone).not.toHaveProperty("people");
+              if (variant === "places") {
+                // The last three events stand for a skip vote, its release and a clock award.
+                // Rebuild from the journal alone and leave the physical head unchanged.
+                const commandId = "skip-vote";
+                const clock = {
+                  schemaVersion: 1,
+                  version: 2n,
+                  running: true,
+                  time: "play",
+                  simulationAnchor: 123n,
+                  wallAnchor: 0n,
+                  simulationMillisecondsPerWallMillisecond: 1,
+                  catchUpCapMs: 86_400_000n,
+                };
+                const vote = encodeCanonicalNode({
+                  ...clock,
+                  skip: [{ ...identity, allowed: true, until: 200n, requestId: commandId }],
+                });
+                const released = encodeCanonicalNode({
+                  ...clock,
+                  reports: [{ player: visitorKey(identity), requestId: commandId, changes: [] }],
+                  wait: { commandId: "release" },
+                });
+                const credit = { at: "123", act: "wait", says: "Stood watch." };
+                const fact = {
+                  action: "game-points",
+                  gameId: "watch",
+                  ...identity,
+                  points: "guard",
+                  worth: 4,
+                  credit,
+                };
+                const here = `world_id='${worldId}' AND space_id='${scope.spaceId}'`;
+                const last = BigInt(
+                  await sql(`SELECT max(partition_sequence) FROM clockgrove.events WHERE ${here}`),
+                );
+                await sql(`SET session_replication_role=replica;
+                  UPDATE clockgrove.events SET event_type='ClockPolicyChanged',command_id='${commandId}',
+                    attribution='${JSON.stringify(identity)}',payload='{"clockPolicy":${JSON.stringify(vote)}}'
+                    WHERE ${here} AND partition_sequence=${last - 2n};
+                  UPDATE clockgrove.events SET event_type='ClockPolicyChanged',command_id='release',
+                    payload='{"clockPolicy":${JSON.stringify(released)}}'
+                    WHERE ${here} AND partition_sequence=${last - 1n};
+                  UPDATE clockgrove.events SET event_type='visitor.commons',command_id='award',simulation_time=123,
+                    payload='{"fact":${JSON.stringify(fact)}}' WHERE ${here} AND partition_sequence=${last};
+                  UPDATE clockgrove.partition_states SET clock_policy=NULL WHERE ${here}`);
+                const projected = await look(false);
+                expect(projected).toEqual(await owner.look(scope, context));
+                expect(projected).toMatchObject({
+                  acts: [
+                    {
+                      commandId,
+                      act: "wait",
+                      status: "committed",
+                      value: {
+                        waited: { simulationTime: "123" },
+                        scoreChanges: [{ ...credit, gameId: "watch", worth: 4 }],
+                      },
+                    },
+                  ],
+                });
+              }
             },
           );
         } finally {
