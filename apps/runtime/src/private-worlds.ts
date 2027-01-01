@@ -165,9 +165,12 @@ export interface PrivateWorldsPort {
   configure(context: TrustedExecutionContext, worldId: string, rule: WorldStartRule): Promise<void>;
 }
 
-/** The town whose birth this isolate last read, seeded once: a deployment serves one town. */
+/**
+ * The town whose birth this isolate last read: a deployment serves one town. Only a completed read
+ * is kept. A cancelled Worker request can leave its socket promise pending forever.
+ */
 type Prepared = { pack: PackBirth; needsPack: boolean };
-let prepared: { readonly town: string; readonly pack: Promise<Prepared> } | undefined;
+let prepared: { readonly town: string; readonly source: Prepared } | undefined;
 
 export function hasTownPack({ tenantId, worldId, timelineId }: RuntimeScope) {
   return prepared?.town === JSON.stringify([tenantId, worldId, timelineId]);
@@ -178,38 +181,31 @@ function entryPlay() {
   return checks?.entry && { ...checks.entry, install: checks.install.bind(checks) };
 }
 
-function townPack(client: PostgreSqlClient, town: RuntimeScope): Promise<Prepared> {
+async function townPack(client: PostgreSqlClient, town: RuntimeScope): Promise<Prepared> {
   const { tenantId, worldId, timelineId } = town;
   const name = JSON.stringify([tenantId, worldId, timelineId]);
-  if (prepared?.town !== name) {
-    const pack = (async () => {
-      const kept = new PostgreSqlKeptWorldStore(client);
-      const entry = playChecks()?.entry;
-      const scope = entry?.target.scope;
-      const read = async () => {
-        if (
-          entry?.townBirth &&
-          scope?.tenantId === tenantId &&
-          scope.worldId === worldId &&
-          scope.timelineId === timelineId
-        )
-          return kept.townInputs(entry.townBirth, { tenantId, worldId, timelineId });
-        const authorization = await new PostgreSqlWorldOwnerReader(client).autonomousAuthorization(
-          town,
-        );
-        if (!authorization) throw new Error("the world is not ready");
-        return kept.readTown(authorization, { worldId, timelineId });
-      };
-      const stored = await read();
-      return { pack: storedPackBirth(stored, decodeResource), needsPack: !stored.shared };
-    })();
-    const reading = { town: name, pack };
-    prepared = reading;
-    pack.catch(() => {
-      if (prepared === reading) prepared = undefined;
-    });
-  }
-  return prepared!.pack;
+  if (prepared?.town === name) return prepared.source;
+  const kept = new PostgreSqlKeptWorldStore(client);
+  const entry = playChecks()?.entry;
+  const scope = entry?.target.scope;
+  const read = async () => {
+    if (
+      entry?.townBirth &&
+      scope?.tenantId === tenantId &&
+      scope.worldId === worldId &&
+      scope.timelineId === timelineId
+    )
+      return kept.townInputs(entry.townBirth, { tenantId, worldId, timelineId });
+    const authorization = await new PostgreSqlWorldOwnerReader(client).autonomousAuthorization(
+      town,
+    );
+    if (!authorization) throw new Error("the world is not ready");
+    return kept.readTown(authorization, { worldId, timelineId });
+  };
+  const stored = await read();
+  const source = { pack: storedPackBirth(stored, decodeResource), needsPack: !stored.shared };
+  prepared = { town: name, source };
+  return source;
 }
 
 export function privateWorldsPort(

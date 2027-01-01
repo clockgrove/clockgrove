@@ -95,8 +95,8 @@ export interface PersonalDetailsPort<Caller extends PersonalDetailsCaller = Trus
   readonly secret: string;
   /** Queue observation and unused-grant cleanup together behind a play answer. */
   deferObservation?(work: () => Promise<void>): boolean;
-  /** Keeps background work alive after the response (the Worker's `waitUntil`). */
-  readonly retain?: (work: Promise<unknown>) => void;
+  /** Starts background work and keeps it alive after the response (the Worker's `waitUntil`). */
+  readonly retain?: (start: () => Promise<unknown>) => unknown;
 }
 
 const CONFIRM_REASON =
@@ -452,7 +452,7 @@ export function personalDetailsSeen<Caller extends PersonalDetailsCaller = Trust
   if (!personalDetailsJudged(port, door.scope, door.texts)) return;
   const judge = bound(port, door);
   if (judge === undefined) return;
-  const work = (async () => {
+  const work = async () => {
     const judgement = await judged(
       door,
       judge,
@@ -469,8 +469,9 @@ export function personalDetailsSeen<Caller extends PersonalDetailsCaller = Trust
         kinds: judgement.kinds,
       }),
     );
-  })().catch(() => undefined);
-  port.retain?.(work);
+  };
+  const seen = () => work().catch(() => undefined);
+  void (port.retain ? port.retain(seen) : seen());
 }
 
 interface TicketSubject {

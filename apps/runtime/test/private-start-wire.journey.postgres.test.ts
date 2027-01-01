@@ -1,6 +1,6 @@
 // test-tier: 1
-// test-seconds: 12
-// test-claim: Private starts and an invited join send only the expected statements over two runtime connections, return the opening and look, save one world per key and start its clock even after a refused name.
+// test-seconds: 16
+// test-claim: Private starts and an invited join send only the expected statements over two runtime connections, return the opening and look, save one world per key and start its clock even after a refused name. A start answers while the name check records its cost.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -201,3 +201,50 @@ it.for(["single", "several"])(
     });
   },
 );
+
+// Decision: 20 ms each way is the distance measured from a live place to its database.
+it("starts private worlds while the name check settles its cost", async ({ onTestFinished }) => {
+  const work = await mkdtemp(join(tmpdir(), "private-start-"));
+  onTestFinished(() => rm(work, { recursive: true, force: true }));
+  await database.withDisposableDatabase(async (source: LocalDatabaseFixture) => {
+    const fixture: LocalDatabaseFixture = {
+      ...source,
+      withLoopbackTransport(operation, options) {
+        return source.withLoopbackTransport(async (port) => {
+          const proxy = await distantDatabase(port, { delayMs: 20 });
+          try {
+            return await operation(proxy.port);
+          } finally {
+            await proxy.close();
+          }
+        }, options);
+      },
+    };
+    const { call, close } = await startWorld(work, bundleLocalWorker(work), true, undefined, {
+      database: { fixture, mode: "provision" },
+      testJudge: true,
+      outbound: async (request) => {
+        const { questions } = (await request.json()) as {
+          questions: Record<string, { type: string; criteria?: object }>;
+        };
+        return Response.json({
+          answers: Object.fromEntries(
+            Object.entries(questions).map(([name, { type, criteria }]) => [
+              name,
+              type === "boolean"
+                ? { type, probability: 0 }
+                : { type, choice: Object.keys(criteria ?? {})[0] },
+            ]),
+          ),
+        });
+      },
+    });
+    try {
+      const { value, error } = await call("play_start", { name: "River" });
+      expect(error, value.error).toBe(false);
+      expect(value.look.you.name).toBe("River");
+    } finally {
+      await close();
+    }
+  });
+});
