@@ -284,6 +284,8 @@ async function askApart<TResult>(
     ready: !decided && (await reader.isReady(authorization, scope)),
     mode: decided
       ? { mode: "active", reason: null }
-      : await withClientTransaction(client, { authorization }, () => worldMode(client, scope)),
+      : await withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, () =>
+          worldMode(client, scope),
+        ),
   };
 }

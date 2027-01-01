@@ -93,7 +93,7 @@ export class PostgreSqlOwnerPlacements {
     tenantId: string,
     route: string,
   ): Promise<string | null> {
-    return withClientTransaction(this.client, { authorization }, () =>
+    return withClientTransaction(this.client, { authorization, begin: "BEGIN READ ONLY" }, () =>
       readOwnerSeat(this.client, tenantId, route),
     );
   }
@@ -260,13 +260,16 @@ export class PostgreSqlOwnerPlacements {
   ): Promise<readonly OwnerPlacementRow[]> {
     const epochMs = (column: string) =>
       `(extract(epoch FROM ${column}) * 1000)::float8 AS ${column}`;
-    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query(
-        `SELECT route_name, kind, subject_id, seat::text AS seat, colo, round_trip_ms,
+    const { rows } = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      () =>
+        this.client.query(
+          `SELECT route_name, kind, subject_id, seat::text AS seat, colo, round_trip_ms,
                   ${epochMs("measured_at")}, ${epochMs("moved_at")}
              FROM clockgrove.owner_placements WHERE ${where}`,
-        values,
-      ),
+          values,
+        ),
     );
     return rows.map((value) => {
       const row = record(value, "owner placement");

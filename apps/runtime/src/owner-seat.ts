@@ -295,18 +295,17 @@ export class OwnerSeat {
     return this.#passing;
   }
 
-  /**
-   * Where this object runs, and its median round trip to PostgreSQL. Stores nothing. The data center
-   * is asked for twice; without an answer it is null.
-   */
+  /** Ask twice for the data center. Without an answer it is null. */
+  async measureColo(): Promise<string | null> {
+    return this.host
+      .colo()
+      .catch(() => this.host.colo())
+      .catch(() => null);
+  }
+
+  /** Where this object runs, and its median round trip to PostgreSQL. Stores nothing. */
   async measure(): Promise<SeatMeasurement> {
-    const [colo, roundTripMs] = await Promise.all([
-      this.host
-        .colo()
-        .catch(() => this.host.colo())
-        .catch(() => null),
-      this.host.roundTrip(),
-    ]);
+    const [colo, roundTripMs] = await Promise.all([this.measureColo(), this.host.roundTrip()]);
     return { seat: this.seat, colo, roundTripMs };
   }
 

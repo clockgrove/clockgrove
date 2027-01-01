@@ -202,7 +202,7 @@ export class PostgreSqlWorldOwnerReader {
   autonomousAuthorization(
     scope: RuntimeAuthorizationScope,
   ): Promise<RuntimeAuthorizationContext | undefined> {
-    return withClientTransaction(this.client, {}, () =>
+    return withClientTransaction(this.client, { begin: "BEGIN READ ONLY" }, () =>
       resolveAutonomousAuthorization(this.client, scope),
     );
   }
@@ -219,18 +219,19 @@ export class PostgreSqlWorldOwnerReader {
     correlationId?: RuntimeAuthorizationContext["correlationId"],
     planningAlarm = false,
   ): Promise<ClockOwnerState | undefined> {
-    return withClientTransaction(this.client, {}, async () => {
-      if (correlationId !== undefined)
-        await this.client.query("SELECT set_config('application_name', $1, true)", [correlationId]);
-      const resolved = await resolveAutonomousAuthorization(this.client, scope);
-      const authorization =
-        resolved === undefined
-          ? undefined
-          : { ...resolved, ...(correlationId === undefined ? {} : { correlationId }) };
-      if (authorization === undefined) return undefined;
-      await installAuthorization(this.client, authorization);
-      const result = await this.client.query(
-        `SELECT head.partition_id, head.space_id, stream.stream_id,
+    return withClientTransaction(
+      this.client,
+      correlationId === undefined ? {} : { settings: { application_name: correlationId } },
+      async () => {
+        const resolved = await resolveAutonomousAuthorization(this.client, scope);
+        const authorization =
+          resolved === undefined
+            ? undefined
+            : { ...resolved, ...(correlationId === undefined ? {} : { correlationId }) };
+        if (authorization === undefined) return undefined;
+        await installAuthorization(this.client, authorization);
+        const result = await this.client.query(
+          `SELECT head.partition_id, head.space_id, stream.stream_id,
                 head.routing_epoch::text AS routing_epoch,
                 state.simulation_time::text AS simulation_time,
                 ${planningAlarm ? GAME_DEADLINE_SQL : ""}
@@ -267,39 +268,40 @@ export class PostgreSqlWorldOwnerReader {
            }
            LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
           WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3 AND head.space_id = $4`,
-        [
-          scope.tenantId,
-          scope.worldId,
-          scope.timelineId,
-          scope.spaceId,
-          ...(rules === undefined ? [] : [rules.executionEnabled]),
-        ],
-      );
-      if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
-      const row = record(result.rows[0], "clock owner");
-      const generation = BigInt(text(row, "generation"));
-      if (ownerGeneration !== undefined && ownerGeneration !== generation)
-        throw new JournalRevisionConflictError("owner-generation", ownerGeneration, generation);
-      const nextDueAt = row.next_due_at;
-      return {
-        ...routeOf(row),
-        ...(typeof row.sealed_deadline === "string" && {
-          sealedDeadline: BigInt(row.sealed_deadline),
-        }),
-        ...(typeof row.game_deadline === "string" && { gameDeadline: BigInt(row.game_deadline) }),
-        authorization,
-        ...(typeof row.unsettled_rule_head === "string"
-          ? { unsettledRuleHead: BigInt(row.unsettled_rule_head) }
-          : {}),
-        ...(row.preview_stopped === true ? { previewStopped: true as const } : {}),
-        policy: clockPolicyOf(row),
-        simulationTime: BigInt(text(row, "simulation_time")),
-        revision: BigInt(text(row, "revision")),
-        horizon: BigInt(text(row, "horizon")),
-        continuation: row.continuation === true,
-        nextDueAt: typeof nextDueAt === "string" ? BigInt(nextDueAt) : null,
-      };
-    });
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.spaceId,
+            ...(rules === undefined ? [] : [rules.executionEnabled]),
+          ],
+        );
+        if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
+        const row = record(result.rows[0], "clock owner");
+        const generation = BigInt(text(row, "generation"));
+        if (ownerGeneration !== undefined && ownerGeneration !== generation)
+          throw new JournalRevisionConflictError("owner-generation", ownerGeneration, generation);
+        const nextDueAt = row.next_due_at;
+        return {
+          ...routeOf(row),
+          ...(typeof row.sealed_deadline === "string" && {
+            sealedDeadline: BigInt(row.sealed_deadline),
+          }),
+          ...(typeof row.game_deadline === "string" && { gameDeadline: BigInt(row.game_deadline) }),
+          authorization,
+          ...(typeof row.unsettled_rule_head === "string"
+            ? { unsettledRuleHead: BigInt(row.unsettled_rule_head) }
+            : {}),
+          ...(row.preview_stopped === true ? { previewStopped: true as const } : {}),
+          policy: clockPolicyOf(row),
+          simulationTime: BigInt(text(row, "simulation_time")),
+          revision: BigInt(text(row, "revision")),
+          horizon: BigInt(text(row, "horizon")),
+          continuation: row.continuation === true,
+          nextDueAt: typeof nextDueAt === "string" ? BigInt(nextDueAt) : null,
+        };
+      },
+    );
   }
 
   /**
@@ -312,10 +314,13 @@ export class PostgreSqlWorldOwnerReader {
     { tenantId, worldId, timelineId }: RuntimeAuthorizationScope,
     commandId: string,
   ): Promise<TimelineClockPolicy | undefined> {
-    return withClientTransaction(this.client, { authorization }, async () =>
-      (await waitClocks(this.client, { tenantId, worldId, timelineId }, [commandId])).get(
-        commandId,
-      ),
+    return withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () =>
+        (await waitClocks(this.client, { tenantId, worldId, timelineId }, [commandId])).get(
+          commandId,
+        ),
     );
   }
 
@@ -327,12 +332,16 @@ export class PostgreSqlWorldOwnerReader {
     through: bigint,
     releasedBy = commandId,
   ) {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const facts = await waitFacts(this.client, { tenantId, worldId, timelineId }, [
-        { commandId, through: through.toString(), releasedBy },
-      ]);
-      return facts.map(({ fact, player }) => ({ fact, player }));
-    });
+    return withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const facts = await waitFacts(this.client, { tenantId, worldId, timelineId }, [
+          { commandId, through: through.toString(), releasedBy },
+        ]);
+        return facts.map(({ fact, player }) => ({ fact, player }));
+      },
+    );
   }
 
   /** The games open in any place of the world, without the rest of the places' state documents. */
@@ -340,13 +349,16 @@ export class PostgreSqlWorldOwnerReader {
     authorization: RuntimeAuthorizationContext,
     { tenantId, worldId, timelineId }: Omit<RuntimeAuthorizationScope, "spaceId">,
   ): Promise<GamesState["open"]> {
-    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query(
-        `SELECT jsonb_path_query_first(document, 'strict ${OPEN_GAMES_PATH}') AS open
+    const { rows } = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      () =>
+        this.client.query(
+          `SELECT jsonb_path_query_first(document, 'strict ${OPEN_GAMES_PATH}') AS open
            FROM clockgrove.partition_states
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3`,
-        [tenantId, worldId, timelineId],
-      ),
+          [tenantId, worldId, timelineId],
+        ),
     );
     return (rows as { open: unknown }[]).flatMap(({ open }) =>
       open === null ? [] : (decodeCanonicalNode(open) as GamesState["open"]),
@@ -363,12 +375,15 @@ export class PostgreSqlWorldOwnerReader {
     { tenantId, worldId, timelineId, spaceId }: RuntimeAuthorizationScope,
   ): Promise<SpaceId | undefined> {
     if (timelineId.startsWith("branch:")) return spaceId;
-    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query("SELECT clockgrove.home_of_space($1, $2, $3) AS home", [
-        tenantId,
-        worldId,
-        spaceId,
-      ]),
+    const { rows } = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      () =>
+        this.client.query("SELECT clockgrove.home_of_space($1, $2, $3) AS home", [
+          tenantId,
+          worldId,
+          spaceId,
+        ]),
     );
     const { home } = record(rows[0], "home of a space");
     return home === null ? undefined : decodeOpaqueId(home, "SpaceId");
@@ -394,20 +409,24 @@ export class PostgreSqlWorldOwnerReader {
     scope: RuntimeAuthorizationScope,
     requireLive = false,
   ): Promise<WorldOwnerRoute> {
-    const stored = await withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT head.partition_id, head.space_id, stream.stream_id,
+    const stored = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          `SELECT head.partition_id, head.space_id, stream.stream_id,
                 head.routing_epoch::text AS routing_epoch
            ${ROUTE_FROM}
            JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
           WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3 AND head.space_id = $4
             ${requireLive ? "AND EXISTS (SELECT 1 FROM clockgrove.timelines t WHERE t.tenant_id=head.tenant_id AND t.world_id=head.world_id AND t.timeline_id=head.timeline_id AND t.kind='live')" : ""}`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
-      );
-      if (result.rows.length === 0) return undefined;
-      if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
-      return routeOf(record(result.rows[0], "owner route"));
-    });
+          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
+        );
+        if (result.rows.length === 0) return undefined;
+        if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
+        return routeOf(record(result.rows[0], "owner route"));
+      },
+    );
     if (stored !== undefined) return stored;
     const base = await this.branches?.readBase(authorization, scope);
     if (!base)
@@ -431,15 +450,18 @@ export class PostgreSqlWorldOwnerReader {
       })
     | undefined
   > {
-    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query(
-        `SELECT head.partition_id, state.revision::text AS revision,
+    const { rows } = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      () =>
+        this.client.query(
+          `SELECT head.partition_id, state.revision::text AS revision,
                 state.covered_head_sequence::text AS head, installation.content_hash AS pack
            ${ROUTE_FROM}
            JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
           WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3 AND head.space_id = $4`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
-      ),
+          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
+        ),
     );
     if (rows.length !== 1) return undefined;
     const row = record(rows[0], "partition head");
@@ -456,17 +478,21 @@ export class PostgreSqlWorldOwnerReader {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
   ): Promise<bigint> {
-    const stored = await withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT state.revision::text AS revision
+    const stored = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          `SELECT state.revision::text AS revision
            ${ROUTE_FROM}
           WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3 AND head.space_id = $4`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
-      );
-      if (result.rows.length === 0) return undefined;
-      if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
-      return BigInt(text(record(result.rows[0], "partition revision"), "revision"));
-    });
+          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
+        );
+        if (result.rows.length === 0) return undefined;
+        if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
+        return BigInt(text(record(result.rows[0], "partition revision"), "revision"));
+      },
+    );
     if (stored !== undefined) return stored;
     const base = await this.branches?.readBase(authorization, scope);
     if (!base) return this.revision(authorization, await this.homeScope(authorization, scope));
@@ -477,14 +503,18 @@ export class PostgreSqlWorldOwnerReader {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
   ): Promise<boolean> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT principal_id FROM clockgrove.tenant_principals
+    return withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          `SELECT principal_id FROM clockgrove.tenant_principals
           WHERE tenant_id = $1 AND principal_id = $2`,
-        [scope.tenantId, authorization.principalId],
-      );
-      return result.rows.length === 1;
-    });
+          [scope.tenantId, authorization.principalId],
+        );
+        return result.rows.length === 1;
+      },
+    );
   }
 
   /**
@@ -509,44 +539,52 @@ export class PostgreSqlWorldOwnerReader {
     scope: RuntimeAuthorizationScope,
     externalIdentityId: string | undefined,
   ): Promise<{ readonly tenantMember: boolean; readonly standing?: string }> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT EXISTS (SELECT 1 FROM clockgrove.tenant_principals
+    return withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          `SELECT EXISTS (SELECT 1 FROM clockgrove.tenant_principals
                          WHERE tenant_id = $1 AND principal_id = $2) AS tenant_member,
                 ${externalIdentityId === undefined ? "NULL::text" : "clockgrove.caller_membership_stamp($1, $3, $4, $5, $2, $6)"} AS standing`,
-        externalIdentityId === undefined
-          ? [scope.tenantId, authorization.principalId]
-          : [
-              scope.tenantId,
-              authorization.principalId,
-              scope.worldId,
-              scope.timelineId,
-              scope.spaceId,
-              externalIdentityId,
-            ],
-      );
-      const row = record(result.rows[0], "caller standing");
-      const standing = typeof row.standing === "string" ? row.standing : undefined;
-      return {
-        tenantMember: row.tenant_member === true,
-        ...(standing === undefined ? {} : { standing }),
-      };
-    });
+          externalIdentityId === undefined
+            ? [scope.tenantId, authorization.principalId]
+            : [
+                scope.tenantId,
+                authorization.principalId,
+                scope.worldId,
+                scope.timelineId,
+                scope.spaceId,
+                externalIdentityId,
+              ],
+        );
+        const row = record(result.rows[0], "caller standing");
+        const standing = typeof row.standing === "string" ? row.standing : undefined;
+        return {
+          tenantMember: row.tenant_member === true,
+          ...(standing === undefined ? {} : { standing }),
+        };
+      },
+    );
   }
 
   isReady(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
   ): Promise<boolean> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT lifecycle_status FROM clockgrove.worlds WHERE tenant_id = $1 AND world_id = $2`,
-        [scope.tenantId, scope.worldId],
-      );
-      return (
-        result.rows.length === 1 && record(result.rows[0], "world").lifecycle_status === "ready"
-      );
-    });
+    return withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          `SELECT lifecycle_status FROM clockgrove.worlds WHERE tenant_id = $1 AND world_id = $2`,
+          [scope.tenantId, scope.worldId],
+        );
+        return (
+          result.rows.length === 1 && record(result.rows[0], "world").lifecycle_status === "ready"
+        );
+      },
+    );
   }
 
   /** What visitors deleted from this timeline or the one it branched from. */
@@ -573,32 +611,36 @@ export class PostgreSqlWorldOwnerReader {
     readonly eventAt: Date | undefined;
   }> {
     const at = [scope.tenantId, scope.timelineId, partitionId];
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const changes = await this.client.query(
-        `SELECT payload -> 'clockPolicy' AS policy, recorded_at FROM clockgrove.events
+    return withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const changes = await this.client.query(
+          `SELECT payload -> 'clockPolicy' AS policy, recorded_at FROM clockgrove.events
           WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3 AND event_type = 'ClockPolicyChanged'
             AND partition_sequence >= coalesce((SELECT max(partition_sequence) FROM clockgrove.events
               WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
                 AND event_type = 'ClockPolicyChanged' AND recorded_at <= $4), 0)
           ORDER BY partition_sequence`,
-        [...at, since],
-      );
-      const events = await this.client.query(
-        `SELECT recorded_at FROM clockgrove.events
+          [...at, since],
+        );
+        const events = await this.client.query(
+          `SELECT recorded_at FROM clockgrove.events
           WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3 AND simulation_time >= $4
             AND privacy_class = 'public_scene'
           ORDER BY simulation_time, partition_sequence LIMIT 1`,
-        [...at, time.toString()],
-      );
-      const [first] = events.rows as { recorded_at: string }[];
-      return {
-        changes: (changes.rows as { policy: unknown; recorded_at: string }[]).map((row) => ({
-          policy: decodeTimelineClockPolicy(decodeCanonicalNode(row.policy)),
-          writtenAt: new Date(row.recorded_at),
-        })),
-        eventAt: first && new Date(first.recorded_at),
-      };
-    });
+          [...at, time.toString()],
+        );
+        const [first] = events.rows as { recorded_at: string }[];
+        return {
+          changes: (changes.rows as { policy: unknown; recorded_at: string }[]).map((row) => ({
+            policy: decodeTimelineClockPolicy(decodeCanonicalNode(row.policy)),
+            writtenAt: new Date(row.recorded_at),
+          })),
+          eventAt: first && new Date(first.recorded_at),
+        };
+      },
+    );
   }
 
   async hydrate(
@@ -663,7 +705,7 @@ export class PostgreSqlWorldOwnerReader {
     scope: RuntimeAuthorizationScope,
     partitionId: string,
   ): Promise<EncodedPartitionCognition | undefined> {
-    return withClientTransaction(this.client, { authorization }, () =>
+    return withClientTransaction(this.client, { authorization, begin: "BEGIN READ ONLY" }, () =>
       readPartitionCognition(this.client, {
         tenantId: scope.tenantId,
         timelineId: scope.timelineId,
@@ -683,25 +725,29 @@ export class PostgreSqlWorldOwnerReader {
       ["archetypes", "spaces", "traits", "actors", "policies", "rules"],
       forkPack,
     );
-    const metadata = await withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT asset_manifest_hash,migration_set_hash,
+    const metadata = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          `SELECT asset_manifest_hash,migration_set_hash,
                 authoring_declarations - 'openingRun' AS authoring_declarations FROM clockgrove_birth.pack_artifacts
          WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 AND content_hash=$4`,
-        [scope.tenantId, installed.packId, installed.packVersion, installed.contentHash],
-      );
-      const row = record(result.rows[0], "installed authoring declarations");
-      return {
-        assetManifestHash: text(row, "asset_manifest_hash"),
-        migrationSetHash: text(row, "migration_set_hash"),
-        ...(row.authoring_declarations
-          ? {
-              authoringDeclarations:
-                row.authoring_declarations as import("@clockgrove/application").PackAuthoringDeclarations,
-            }
-          : {}),
-      };
-    });
+          [scope.tenantId, installed.packId, installed.packVersion, installed.contentHash],
+        );
+        const row = record(result.rows[0], "installed authoring declarations");
+        return {
+          assetManifestHash: text(row, "asset_manifest_hash"),
+          migrationSetHash: text(row, "migration_set_hash"),
+          ...(row.authoring_declarations
+            ? {
+                authoringDeclarations:
+                  row.authoring_declarations as import("@clockgrove/application").PackAuthoringDeclarations,
+              }
+            : {}),
+        };
+      },
+    );
     return { ...installed, ...metadata };
   }
 
@@ -714,16 +760,20 @@ export class PostgreSqlWorldOwnerReader {
     scope: RuntimeAuthorizationScope,
     pack: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
   ): Promise<NonNullable<InstalledVisitorPolicy["facts"]>> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      // A caller-supplied hash alone never authorizes a cache hit.
-      const result = await this.client.query(
-        `SELECT 1 FROM clockgrove_birth.pack_artifacts
+    return withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        // A caller-supplied hash alone never authorizes a cache hit.
+        const result = await this.client.query(
+          `SELECT 1 FROM clockgrove_birth.pack_artifacts
          WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 AND content_hash=$4`,
-        [scope.tenantId, pack.packId, pack.packVersion, pack.contentHash],
-      );
-      if (!result.rows.length) return [];
-      return structuredClone((await contentFor(this.client, scope.tenantId, pack)).facts);
-    });
+          [scope.tenantId, pack.packId, pack.packVersion, pack.contentHash],
+        );
+        if (!result.rows.length) return [];
+        return structuredClone((await contentFor(this.client, scope.tenantId, pack)).facts);
+      },
+    );
   }
 
   /** The caller's visit as `read` holds it, and what was brought there; refused unless they may visit. */
@@ -806,38 +856,42 @@ export class PostgreSqlWorldOwnerReader {
     forkPack?: PackIdentity,
     visitor = false,
   ): Promise<{ installed: InstalledWorldResources; facts: PackFacts }> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT pack_id, pack_version, content_hash${visitor ? ", shop_quote_salt" : ""}
+    return withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          `SELECT pack_id, pack_version, content_hash${visitor ? ", shop_quote_salt" : ""}
            FROM ${forkPack ? "clockgrove_birth.pack_artifacts" : "clockgrove_birth.pack_installations"}
           WHERE tenant_id=$1 AND ${forkPack ? "(pack_id,pack_version,content_hash)=($2,$3,$4)" : "world_id=$2"}`,
-        [
-          scope.tenantId,
-          ...(forkPack
-            ? [forkPack.packId, forkPack.packVersion, forkPack.contentHash]
-            : [scope.worldId]),
-        ],
-      );
-      if (!result.rows.length) throw new JournalRouteNotFoundError(scope.worldId);
-      const first = record(result.rows[0], "installed pack");
-      const pack = {
-        packId: text(first, "pack_id"),
-        packVersion: text(first, "pack_version"),
-        contentHash: text(first, "content_hash"),
-      };
-      const content = await contentFor(this.client, scope.tenantId, pack);
-      return selectedContent(
-        scope.worldId,
-        {
-          ...pack,
-          ...(visitor &&
-            first.shop_quote_salt != null && { shopQuoteSalt: text(first, "shop_quote_salt") }),
-        },
-        content,
-        kind,
-        visitor,
-      );
-    });
+          [
+            scope.tenantId,
+            ...(forkPack
+              ? [forkPack.packId, forkPack.packVersion, forkPack.contentHash]
+              : [scope.worldId]),
+          ],
+        );
+        if (!result.rows.length) throw new JournalRouteNotFoundError(scope.worldId);
+        const first = record(result.rows[0], "installed pack");
+        const pack = {
+          packId: text(first, "pack_id"),
+          packVersion: text(first, "pack_version"),
+          contentHash: text(first, "content_hash"),
+        };
+        const content = await contentFor(this.client, scope.tenantId, pack);
+        return selectedContent(
+          scope.worldId,
+          {
+            ...pack,
+            ...(visitor &&
+              first.shop_quote_salt != null && { shopQuoteSalt: text(first, "shop_quote_salt") }),
+          },
+          content,
+          kind,
+          visitor,
+        );
+      },
+    );
   }
 }
 

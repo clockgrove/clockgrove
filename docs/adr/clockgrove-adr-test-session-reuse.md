@@ -29,9 +29,9 @@ A file keeps a session per connection when a reused session would change what it
 `act-preparation.journey.postgres.test.ts` (issue 2051) proves how many connections and round trips an act makes, and which statements, from what the runtime sends. A loopback proxy (`distantDatabase`) hands it each client chunk unchanged. The test reads the protocol 3 framing (the startup message's length, then a type and a length) and interprets only:
 
 - Parse and Query, for the statement's text;
-- Sync and Query, each of which ends one round trip.
+- Sync and Query, each of which ends a group of statements. A single write can contain several groups.
 
-It never answers, changes or withholds a byte, and a message it misread would fail the test's exact list of statements.
+The proxy forwards bytes unchanged. The transaction flight test holds replies before forwarding them to check which statements have arrived and whether the caller has continued.
 
 ## What we looked at
 

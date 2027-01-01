@@ -538,8 +538,10 @@ async function decide(
   const { client, authorization, visitor } = visit;
   // Settle a failed dispatch once, even if admission or the provider threw.
   try {
-    const identities = await withClientTransaction(client, { authorization }, () =>
-      playerMentions(client, { ...request, timelineId: visitor.timelineId }),
+    const identities = await withClientTransaction(
+      client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      () => playerMentions(client, { ...request, timelineId: visitor.timelineId }),
     );
     const players = modelPlayers([
       { ...request, worldMembershipId: visitor.worldMembershipId },

@@ -100,13 +100,16 @@ export class PostgreSqlJournal implements Journal, JournalOutcomeReader {
     commandId: CommandId,
     commandBytes: Uint8Array,
   ): Promise<StoredJournalOutcome<TResult> | undefined> {
-    const query = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query(
-        `SELECT status, result, attribution ${RETRY_RECEIPT}
+    const query = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      () =>
+        this.client.query(
+          `SELECT status, result, attribution ${RETRY_RECEIPT}
             AND command_bytes = $3::bytea
             AND status IN ('committed', 'rejected')`,
-        [authorization.tenantId, commandId, commandBytes],
-      ),
+          [authorization.tenantId, commandId, commandBytes],
+        ),
     );
     const row = query.rows[0];
     return row === undefined ? undefined : decodeStoredOutcome<TResult>(row);
@@ -117,11 +120,14 @@ export class PostgreSqlJournal implements Journal, JournalOutcomeReader {
     authorization: RuntimeAuthorizationContext,
     commandId: CommandId,
   ): Promise<Uint8Array | undefined> {
-    const query = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query(`SELECT command_bytes ${RETRY_RECEIPT}`, [
-        authorization.tenantId,
-        commandId,
-      ]),
+    const query = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      () =>
+        this.client.query(`SELECT command_bytes ${RETRY_RECEIPT}`, [
+          authorization.tenantId,
+          commandId,
+        ]),
     );
     const bytes = (query.rows[0] as { readonly command_bytes?: unknown } | undefined)
       ?.command_bytes;

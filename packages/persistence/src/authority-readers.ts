@@ -373,15 +373,7 @@ async function read<T>(
   operation: () => Promise<T>,
 ): Promise<T | undefined> {
   try {
-    return await withClientTransaction(client, { begin: "BEGIN READ ONLY" }, async () => {
-      const entries = Object.entries(settings);
-      if (entries.length > 0)
-        await client.query(
-          `SELECT ${entries.map((_, index) => `set_config($${2 * index + 1}, $${2 * index + 2}, true)`).join(", ")}`,
-          entries.flat(),
-        );
-      return operation();
-    });
+    return await withClientTransaction(client, { begin: "BEGIN READ ONLY", settings }, operation);
   } catch (error) {
     return malformedAuthority(error);
   }
@@ -433,16 +425,23 @@ export class PostgreSqlGuestAdmission {
     | "guest-signed-in"
   > {
     try {
-      const row = await withClientTransaction(this.client, {}, async () => {
-        if (scope.privateEntry) await this.client.query("SET LOCAL app.private_guest_entry = 'on'");
-        if (scope.activityOnly) await this.client.query("SET LOCAL app.guest_activity = 'on'");
-        return one(
-          this.client,
-          `SELECT admitted_principal_id, admitted_persona_id
+      const row = await withClientTransaction(
+        this.client,
+        {
+          settings: {
+            ...(scope.privateEntry && { "app.private_guest_entry": "on" }),
+            ...(scope.activityOnly && { "app.guest_activity": "on" }),
+          },
+        },
+        async () => {
+          return one(
+            this.client,
+            `SELECT admitted_principal_id, admitted_persona_id
           FROM clockgrove_management.admit_world_guest($1, $2, $3, $4, $5)`,
-          [issuer, subject, scope.tenantId, scope.worldId, scope.timelineId],
-        );
-      });
+            [issuer, subject, scope.tenantId, scope.worldId, scope.timelineId],
+          );
+        },
+      );
       if (row === undefined) throw new Error("malformed guest admission");
       return {
         principalId: decodeOpaqueId(row.admitted_principal_id, "PrincipalId"),

@@ -348,10 +348,14 @@ export async function readQuestions(
   readonly restart?: { readonly askedBy?: string };
 }> {
   const at = [scope.worldId, scope.timelineId, scope.spaceId];
-  const [undos, restarts] = await withClientTransaction(client, { authorization }, async () => [
-    (await client.query("SELECT * FROM clockgrove.asked_undo($1, $2, $3)", at)).rows,
-    (await client.query("SELECT asked_by FROM clockgrove.asked_restart($1, $2, $3)", at)).rows,
-  ]);
+  const [undos, restarts] = await withClientTransaction(
+    client,
+    { authorization, begin: "BEGIN READ ONLY" },
+    async () => [
+      (await client.query("SELECT * FROM clockgrove.asked_undo($1, $2, $3)", at)).rows,
+      (await client.query("SELECT asked_by FROM clockgrove.asked_restart($1, $2, $3)", at)).rows,
+    ],
+  );
   const restart = restarts?.[0] as { asked_by: string | null } | undefined;
   const row = undos?.[0] as
     | { undo_id: string; asked_by: string | null; saved: boolean; needs_you: boolean }

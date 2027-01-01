@@ -31,6 +31,13 @@ type StatementContinuation = (row: unknown) => readonly unknown[] | undefined;
 
 /** Adapter-local structural boundary; provider client types do not leak inward. */
 export interface PostgreSqlClient {
+  /** Drain a deferred read commit before returning a held connection to idle. */
+  releaseRead?(): Promise<void>;
+  /** A driver that can submit setup and the first statement under one error boundary. */
+  beginFlight?(
+    begin: string,
+    settings: { text: string; values: string[] }[],
+  ): (commit: boolean) => Promise<void>;
   /** Read one row, then optionally bind the statement again before releasing its locks. */
   queryThen?(
     text: string,
@@ -113,6 +120,8 @@ export async function afterWorldCommandCommit(
 export interface ClientTransactionOptions {
   /** Installed as transaction-local settings right after BEGIN. */
   readonly authorization?: RuntimeAuthorizationContext;
+  /** Additional transaction-local settings, installed before authorization. */
+  readonly settings?: Readonly<Record<string, string>>;
   /** The opening statement, for an isolation level or access mode. */
   readonly begin?: string;
 }
@@ -127,8 +136,16 @@ export async function withClientTransaction<T>(
   operation: () => Promise<T>,
 ): Promise<T> {
   if (inFlight.has(client)) throw new ConcurrentClientTransactionError();
-  inFlight.add(client);
   const group = commandGroups.get(client);
+  const setup = [];
+  const entries = Object.entries(options.settings ?? {});
+  if (entries.length)
+    setup.push({
+      text: `SELECT ${entries.map((_, i) => `set_config($${2 * i + 1}, $${2 * i + 2}, true)`).join(", ")}`,
+      values: entries.flat(),
+    });
+  if (options.authorization) setup.push(authorizationStatement(options.authorization));
+  inFlight.add(client);
   if (group) {
     try {
       if (group.failed) throw new Error("aborted world command transaction");
@@ -137,7 +154,7 @@ export async function withClientTransaction<T>(
         options.authorization?.correlationId !== undefined
           ? ((await client.query("SHOW application_name")).rows[0] as { application_name: string })
           : undefined;
-      if (options.authorization) await installAuthorization(client, options.authorization);
+      for (const { text, values } of setup) await client.query(text, values);
       const value = await operation();
       // A world owner read may have narrowed or temporarily elevated its own authority.
       await installAuthorization(client, group.authorization);
@@ -154,18 +171,23 @@ export async function withClientTransaction<T>(
       inFlight.delete(client);
     }
   }
+  let finish: ReturnType<NonNullable<PostgreSqlClient["beginFlight"]>> | undefined;
   let committed = false;
   try {
-    await client.query(options.begin ?? "BEGIN");
-    if (options.authorization !== undefined) {
-      await installAuthorization(client, options.authorization);
+    if (client.beginFlight) {
+      finish = client.beginFlight(options.begin ?? "BEGIN", setup);
+    } else {
+      await client.query(options.begin ?? "BEGIN");
+      for (const { text, values } of setup) await client.query(text, values);
     }
     const value = await operation();
-    await client.query("COMMIT");
+    if (finish) await finish(true);
+    else await client.query("COMMIT");
     committed = true;
     return value;
   } finally {
-    if (!committed) await client.query("ROLLBACK").catch(() => undefined);
+    if (!committed)
+      await (finish ? finish(false) : client.query("ROLLBACK")).catch(() => undefined);
     inFlight.delete(client);
   }
 }
@@ -207,6 +229,11 @@ export async function installAuthorization(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
 ): Promise<void> {
+  const { text, values } = authorizationStatement(authorization);
+  await client.query(text, values);
+}
+
+function authorizationStatement(authorization: RuntimeAuthorizationContext) {
   const authority = [
     authorization.tenantId,
     authorization.principalId,
@@ -218,15 +245,15 @@ export async function installAuthorization(
   const correlation = authorization.correlationId;
   if (correlation !== undefined) authority.push(correlation);
   if (traceId !== undefined) authority.push(traceId);
-  await client.query(
-    `SELECT set_config('app.tenant_id', $1, true), set_config('app.principal_id', $2, true),
+  return {
+    text: `SELECT set_config('app.tenant_id', $1, true), set_config('app.principal_id', $2, true),
             set_config('app.privacy_ceiling', $3, true), set_config('app.world_step', '', true),
             set_config('app.world_step_timeline', '', true),
             set_config('app.caller_kind', $4, true), set_config('app.authentication_method', $5, true)${
               correlation === undefined ? "" : ", set_config('application_name', $6, true)"
             }${traceId === undefined ? "" : `, set_config('app.trace_id', $${authority.length}, true)`}`,
-    authority,
-  );
+    values: authority,
+  };
 }
 
 export class PostgreSqlPersistenceTransactionPort implements PersistenceTransactionPort {

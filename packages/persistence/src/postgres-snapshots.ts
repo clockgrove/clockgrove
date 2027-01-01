@@ -249,7 +249,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
       // between its check and this insert, which then fails on the covered-head index (23505); the
       // committed row decides, in a fresh transaction. A different row at that head conflicts.
       if ((error as { readonly code?: unknown }).code !== "23505") throw error;
-      return this.transaction(authorization, "BEGIN", matches);
+      return this.transaction(authorization, "BEGIN READ ONLY", matches);
     });
     if (!stored) throw new SnapshotConflictError(ref.snapshotId);
     return ref;
@@ -259,7 +259,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
     authorization: RuntimeAuthorizationContext,
     ref: SnapshotRef,
   ): Promise<EncodedPartitionCognition | undefined> {
-    return this.transaction(authorization, "BEGIN", () =>
+    return this.transaction(authorization, "BEGIN READ ONLY", () =>
       readSnapshotCognition(this.client, ref.scope.tenantId, ref.snapshotId),
     );
   }
@@ -269,7 +269,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
     scope: WorldPartitionScope,
     through?: bigint,
   ): Promise<readonly SnapshotRef[]> {
-    return this.transaction(authorization, "BEGIN", async () => {
+    return this.transaction(authorization, "BEGIN READ ONLY", async () => {
       // Ordered by the bigint column; the bare name would sort by its text alias.
       const result = await this.client.query(
         `SELECT ${REF_COLUMNS} FROM clockgrove.snapshots
@@ -299,7 +299,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
     since: bigint,
     limit: number,
   ): Promise<readonly SnapshotRef[]> {
-    return this.transaction(authorization, "BEGIN", async () => {
+    return this.transaction(authorization, "BEGIN READ ONLY", async () => {
       const result = await this.client.query(
         `SELECT ${REF_COLUMNS} FROM clockgrove.snapshots
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND partition_id = $4

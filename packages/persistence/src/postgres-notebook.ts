@@ -111,7 +111,7 @@ export function keepsNotebook(
   declared: boolean | undefined,
 ): Promise<boolean> {
   if (declared !== undefined) return Promise.resolve(declared);
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { rows } = await client.query(
       "SELECT 1 FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2 AND NOT branch",
       [scope.tenantId, scope.worldId],
@@ -335,7 +335,7 @@ export function residentLinesBefore(
   actorId: string,
   claims: readonly string[],
 ): Promise<ResidentLines> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const before = BigInt(said.partitionSequence);
     const from = [said.tenantId, said.worldId, said.timelineId, said.partitionId, actorId];
     const { rows } = await client.query(

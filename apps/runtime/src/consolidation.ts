@@ -146,13 +146,17 @@ function systemAuthorization(scope: Space): RuntimeAuthorizationContext {
 
 export async function consolidationPolicies(client: PostgreSqlClient, scope: Space) {
   const authorization = systemAuthorization(scope);
-  const live = await withClientTransaction(client, { authorization }, async () => {
-    const result = await client.query(
-      "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
-      [scope.tenantId, scope.worldId, scope.timelineId],
-    );
-    return (result.rows[0] as { kind: string } | undefined)?.kind === "live";
-  });
+  const live = await withClientTransaction(
+    client,
+    { begin: "BEGIN READ ONLY", authorization },
+    async () => {
+      const result = await client.query(
+        "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+        [scope.tenantId, scope.worldId, scope.timelineId],
+      );
+      return (result.rows[0] as { kind: string } | undefined)?.kind === "live";
+    },
+  );
   if (!live) return undefined;
   const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
     authorization,

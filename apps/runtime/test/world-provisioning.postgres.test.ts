@@ -490,6 +490,16 @@ describe("world provisioning into PostgreSQL", () => {
 
       // Artifact, installation and birth rows cannot be changed, even by the owner role, and the
       // runtime role cannot even try.
+      // Probe on the reader first so its deferred commit releases locks before admin TRUNCATE.
+      for (const table of ["pack_artifacts", "pack_installations"]) {
+        expect(
+          await probe(
+            client,
+            lampTenant,
+            `UPDATE clockgrove_birth.${table} SET tenant_id = tenant_id`,
+          ),
+        ).toEqual({ state: "42501" });
+      }
       for (const statement of [
         `UPDATE clockgrove_birth.pack_artifacts SET build_tool_version = 'x' WHERE tenant_id = '${lampTenant}'`,
         `DELETE FROM clockgrove_birth.pack_artifacts WHERE tenant_id = '${lampTenant}'`,
@@ -500,15 +510,6 @@ describe("world provisioning into PostgreSQL", () => {
         `UPDATE clockgrove_birth.world_birth_states SET birth_version = 2 WHERE tenant_id = '${lampTenant}'`,
       ]) {
         await expect(truth(statement)).rejects.toThrow(/rows are immutable/u);
-      }
-      for (const table of ["pack_artifacts", "pack_installations"]) {
-        expect(
-          await probe(
-            client,
-            lampTenant,
-            `UPDATE clockgrove_birth.${table} SET tenant_id = tenant_id`,
-          ),
-        ).toEqual({ state: "42501" });
       }
 
       // PostgreSQL rejects out-of-set values (23514) and cross-scope references (23503): a birth row

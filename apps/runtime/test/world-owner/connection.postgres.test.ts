@@ -76,7 +76,7 @@ it("gives each production owner invocation one connection across canonical reads
       expect(
         await truth(`SELECT count(*) || '|' || count(DISTINCT pid) || '|' ||
         count(*) FILTER (WHERE backend_xid IS NULL) FROM pg_stat_activity
-        WHERE usename = 'clockgrove_runtime' AND state = 'idle'`),
+        WHERE usename = 'clockgrove_runtime' AND state = 'idle in transaction'`),
       ).toBe("2|2|2");
       cancelled.abort(new Error("owner invocation cancelled"));
     } finally {

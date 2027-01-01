@@ -944,7 +944,7 @@ export function activationEventSubscribers(
   scope: { readonly worldId: string; readonly timelineId: string },
   eventTypes: readonly string[],
 ): Promise<readonly { readonly actorId: string; readonly spaceId: string }[]> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { begin: "BEGIN READ ONLY", authorization }, async () => {
     const result = await client.query(
       "SELECT actor_id, space_id FROM clockgrove.activation_event_subscribers($1,$2,$3,$4::text[])",
       [authorization.tenantId, scope.worldId, scope.timelineId, eventTypes],
@@ -965,7 +965,7 @@ export function activationPerceptionSubscribers(
   authorization: RuntimeAuthorizationContext,
   scope: { readonly worldId: string; readonly timelineId: string },
 ): Promise<readonly { readonly actorId: string; readonly spaceId: string }[]> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { begin: "BEGIN READ ONLY", authorization }, async () => {
     const result = await client.query(
       "SELECT actor_id, space_id FROM clockgrove.activation_perception_subscribers($1,$2,$3)",
       [authorization.tenantId, scope.worldId, scope.timelineId],

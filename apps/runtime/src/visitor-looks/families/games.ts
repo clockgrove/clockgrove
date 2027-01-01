@@ -241,7 +241,7 @@ export const gamesLookFamily: LookFamily<"games"> = {
     async visitorHint(read, requested, gameId, backTo, model, preview) {
       const enabled = await withClientTransaction(
         read.client,
-        { authorization: read.authorization },
+        { authorization: read.authorization, begin: "BEGIN READ ONLY" },
         () => playerAssists(read.client, read.scope),
       );
       if (!enabled) return { ok: false as const, ...assistsOff };
@@ -307,12 +307,16 @@ export const gamesLookFamily: LookFamily<"games"> = {
       const tables = new Map<string, NonNullable<Awaited<ReturnType<typeof readGameTable>>>>();
       const forgotten = forgottenTables(games, state.games, player);
       if (forgotten.length)
-        await withClientTransaction(client, { authorization }, async () => {
-          for (const key of forgotten) {
-            const table = await readGameTable(client, visitor, key);
-            if (table) tables.set(key, table);
-          }
-        });
+        await withClientTransaction(
+          client,
+          { authorization, begin: "BEGIN READ ONLY" },
+          async () => {
+            for (const key of forgotten) {
+              const table = await readGameTable(client, visitor, key);
+              if (table) tables.set(key, table);
+            }
+          },
+        );
       const view = gamesView(
         games,
         state.games,
