@@ -2113,7 +2113,10 @@ export class SpaceDO extends OwnerAdapter {
       await this.assertAlarmRoute(scope);
       const generation = await this.claimAlarmGeneration(scope);
       const plan = await this.withOwner(async (owner) => {
-        await this.keepPace(owner, scope, generation, { journal });
+        await this.keepPace(owner, scope, generation, {
+          journal,
+          meter: (client) => measured.counted(client),
+        });
         const next = await owner.clockAlarmPlan(scope, this.now(), generation, journal);
         const due = next.nextAlarmAt === null || next.nextAlarmAt <= clockNow();
         return due ||
@@ -3124,7 +3127,7 @@ export class SpaceDO extends OwnerAdapter {
     let recovered: bigint | undefined;
     for (;;) {
       await this.settledRules();
-      const run = async (journal?: PostgreSqlPlaceJournal) => {
+      const run = async (place?: OwnedPlace) => {
         const generation = await this.claimAlarmGeneration(scope);
         await this.retainAlarm(scope, generation);
         const [step, plan] = await this.withOwner(async (owner) => {
@@ -3133,7 +3136,7 @@ export class SpaceDO extends OwnerAdapter {
             generation,
             { executionEnabled: ruleExecutionEnabled(this.environment), given: recovered },
             (commands) => this.hydrated(commands),
-            journal,
+            place,
           );
           return [
             step,
@@ -3148,8 +3151,10 @@ export class SpaceDO extends OwnerAdapter {
         scope,
         () => run(),
         false,
-        async (_, journal) =>
-          journal.idle && journal.clockFacts(scope) ? { value: await run(journal) } : undefined,
+        async (activation, journal) =>
+          journal.idle && journal.clockFacts(scope)
+            ? { value: await run({ journal, meter: (client) => activation.counted(client) }) }
+            : undefined,
       );
       if (lived) {
         this.playedKnown = true;
@@ -3255,7 +3260,7 @@ export class SpaceDO extends OwnerAdapter {
               );
               try {
                 const plan = await this.withOwner((owner) =>
-                  this.pacedPlan(owner, input.scope, generation, { journal }),
+                  this.pacedPlan(owner, input.scope, generation, place),
                 );
                 this.hydrated([result]);
                 // An act that takes no time may still have run due work before it, whose rules now
