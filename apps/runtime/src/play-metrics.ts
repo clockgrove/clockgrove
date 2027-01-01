@@ -68,6 +68,12 @@ export function playConnection(client: object): void {
   call.connections++;
 }
 
+/** Another execution during an already timed database wait. */
+export function playStatement(): void {
+  const call = current.getStore();
+  if (call) call.statements++;
+}
+
 export async function playWait<T>(
   kind: "databaseMs" | "statements" | "modelMs" | "retryMs" | "placeMs",
   work: () => Promise<T>,

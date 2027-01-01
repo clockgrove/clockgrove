@@ -3,7 +3,7 @@
 A kept world is an ordinary world, in the town's own tenant and tables, that one person keeps. Many
 are born from one stored pack version, and each is deleted once nobody has played it for long enough.
 Code: `packages/application/src/world-start.ts`, `packages/persistence/src/postgres-kept-worlds.ts`,
-`db/schema/27_kept_worlds.sql`. Who starts one, and who may enter: [private worlds](private-worlds.md).
+`db/schema/27_kept_worlds.sql` and `db/schema/48_private_birth.sql`. Who starts one, and who may enter: [private worlds](private-worlds.md).
 
 ## Birth
 
@@ -13,11 +13,18 @@ gives that pack. Each world has IDs of its own, derived from the tenant and case
 The replacement set includes genesis IDs and generated schedule IDs still present at arrival.
 The same case answers with the same world. Another person or pack is refused.
 
-Without an opening, birth takes 13 round trips regardless of pack size or scripted cognition.
-An opening also writes rule and perception cursors and projects the recorded drafts through
-the private actor journal writer in the same transaction. Its cost scales with the evidence.
-The first birth of a pack version takes two more, to store the pack's resources, birth state and
-birth graph (`clockgrove_birth.pack_births`). Every world of that version shares them.
+A prepared pack takes one statement, `clockgrove.start_private_world`, regardless of
+place count. It admits the keeper, records WorldReady and hands each place its state
+and pending schedules. An opening adds rule and perception cursors and projects
+the recorded drafts in actor order within that statement.
+
+Only a missing shared birth requests another call with the pack's resources, birth
+state and graph. The first call rolls back provisional admission. The second stores
+the pack and world atomically. Later births check only identity columns.
+A store caller supplying a deal callback takes one additional statement to read
+the town cursor under lock. The runtime holds the lock across the callback using
+a PostgreSQL portal and advances the cursor with the birth. Ordinary private
+starts sample independent streams as described below.
 `node scripts/measure-births.mjs [births] [pack]` measures time and bytes.
 
 For a pack declaring an opening run, install the checked directory with its private
