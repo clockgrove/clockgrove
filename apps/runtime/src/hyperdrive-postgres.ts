@@ -3,79 +3,11 @@ import { Socket } from "node:net";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { Client, type Connection, Query, type QueryResult } from "pg";
 import { observeBudgets } from "./engine-telemetry.js";
-import { bindPlayMetrics, playConnection, playFlight, playWait } from "./play-metrics.js";
+import { playConnection, playFlight, playStep, playWait } from "./play-metrics.js";
 
 import { PostgreSqlStatementRefused } from "./statement-refused.js";
 
 export { PostgreSqlStatementRefused };
-
-type Continuation = Parameters<NonNullable<PostgreSqlClient["queryThen"]>>[2];
-
-/**
- * pg's single-row portal flushes a result without Sync. Rebind the unnamed
- * statement at suspension, so the read lock lasts until the final Sync. Both
- * executions return one row. The first only obtains locks and reads inputs.
- */
-function continuedQuery(
-  client: Client,
-  text: string,
-  values: readonly unknown[],
-  next: Continuation,
-  commitRead: boolean,
-) {
-  return new Promise<{ rows: unknown[] }>((resolve, reject) => {
-    let row: unknown;
-    let cancelled = false;
-    // Socket callbacks can run under the call that opened this connection.
-    const countReplyFlight = bindPlayMetrics(playFlight);
-    const query = new Query(text, [...values], (error) => {
-      if (error) {
-        cancelled = true;
-        // A server error before suspension needs Sync to leave error recovery.
-        if (portal.rows && sqlState(error)) {
-          countReplyFlight(0);
-          client.connection.sync();
-        }
-        reject(error);
-      } else resolve({ rows: [row] });
-    });
-    query.on("row", (value) => {
-      row = value;
-    });
-    const portal = Object.assign(query, {
-      rows: 1,
-      handlePortalSuspended(connection: Connection) {
-        portal.rows = 0;
-        const more = cancelled ? undefined : next(row);
-        if (more) {
-          countReplyFlight(1);
-          Object.assign(portal, { values: [...more] });
-          collectWrites(client, () => portal.submit(connection));
-          return;
-        }
-        countReplyFlight(0);
-        connection.sync();
-      },
-    });
-    if (commitRead) {
-      // The deferred COMMIT shares the portal's first write. Its CommandComplete
-      // must not trigger pg's automatic Sync for a single-row portal.
-      Object.assign(portal, {
-        handleCommandComplete() {
-          Reflect.deleteProperty(portal, "handleCommandComplete");
-        },
-      });
-      const submitPortal = portal.submit.bind(portal);
-      portal.submit = (connection) => {
-        portal.submit = submitPortal;
-        sendPrefix(connection, [{ text: "COMMIT", values: [] }]);
-        return submitPortal(connection);
-      };
-    }
-    playFlight(commitRead ? 2 : 1);
-    collectWrites(client, () => client.query(portal));
-  });
-}
 
 /** One operation owns one connection, including all authorization and transaction SQL. */
 export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
@@ -188,77 +120,39 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     return this.run(text, values);
   }
 
-  async queryThen(text: string, values: readonly unknown[], next: Continuation) {
-    // Finish the read-only portal before propagating an application error.
-    let failure: { error: unknown } | undefined;
-    const result = await this.run(text, values, (row) => {
-      try {
-        return next(row);
-      } catch (error) {
-        failure = { error };
-        return undefined;
-      }
-    });
-    if (failure) throw failure.error;
-    return result;
-  }
-
   private async run(
     text: string,
     values: readonly unknown[],
-    next?: Continuation,
   ): Promise<{ readonly rows: readonly unknown[] }> {
     if (this.closed) throw new Error("PostgreSQL operation client is closed");
-    if (next && (this.setup || this.opening || (this.transactionOpen && !this.readCommit)))
-      throw new Error("PostgreSQL continuation requires its own transaction");
     if (this.opening) await this.opening;
     const setup = this.setup;
     this.setup = undefined;
-    const result = this.execute(text, values, setup, next);
+    const result = this.execute(text, values, setup);
     if (setup) this.opening = result;
     return result;
   }
 
-  private async execute(
-    text: string,
-    values: readonly unknown[],
-    setup?: SetupStatement[],
-    next?: Continuation,
-  ) {
+  private async execute(text: string, values: readonly unknown[], setup?: SetupStatement[]) {
     this.assertConnectionHealthy();
     let connected = false;
     try {
       playConnection(this);
-      this.connection ??= playWait("databaseMs", () => this.client.connect()).catch(
-        (error: unknown) => {
-          this.connectionFailed = true;
-          // The server's own refusal keeps its SQLSTATE (53300 too many connections, 28000 login
-          // refused); any other failure to connect is 08001, unable to establish a connection.
-          this.fatalCode ??= sqlState(error) ?? UNABLE_TO_CONNECT;
-          throw new Error("PostgreSQL connection failed");
-        },
-      );
+      this.connection ??= playWait(
+        "databaseMs",
+        () => this.client.connect(),
+        "database connect",
+      ).catch((error: unknown) => {
+        this.connectionFailed = true;
+        // The server's own refusal keeps its SQLSTATE (53300 too many connections, 28000 login
+        // refused); any other failure to connect is 08001, unable to establish a connection.
+        this.fatalCode ??= sqlState(error) ?? UNABLE_TO_CONNECT;
+        throw new Error("PostgreSQL connection failed");
+      });
       await this.connection;
       connected = true;
       this.assertConnectionHealthy();
       // pg preserves serialized JSON strings and binary views without another serializer.
-      if (next) {
-        // withClientStatement holds exclusive ownership. pg forbids a suspended
-        // portal in pipeline mode because later queries could consume its rows.
-        const commitRead = this.readCommit;
-        this.readCommit = false;
-        Object.assign(this.client, { pipeline: false });
-        try {
-          const result = await playWait("databaseMs", () =>
-            continuedQuery(this.client, text, values, next, commitRead),
-          );
-          this.transactionOpen = false;
-          this.assertConnectionHealthy();
-          return result;
-        } finally {
-          Object.assign(this.client, { pipeline: true });
-        }
-      }
       const prefix = setup ?? [];
       if (this.readCommit) {
         prefix.unshift({ text: "COMMIT", values: [] });
@@ -359,7 +253,7 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
         ).catch(() => undefined);
     } finally {
       try {
-        await this.opened?.end();
+        await playStep("database close", async () => this.opened?.end());
       } catch {
         if (!this.releasing) this.connectionFailed = true;
       }
