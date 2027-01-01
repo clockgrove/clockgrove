@@ -145,7 +145,8 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
                 : act === "tried to force"
                   ? "tried to force something but it held"
                   : `${act} something`;
-    const description = `I ${perception?.modality === "sound" ? "heard" : "saw"} someone who ${verb}.`;
+    // Only someone who saw the act is given its handling, also when the act was recorded as a sound.
+    const description = `I saw someone who ${verb}.`;
     if (!handling.name) return description;
     const quote = (value: unknown) => `${QUOTED_WORDS_MARKER} ${JSON.stringify(text(value))}`;
     const other = handling.tool
