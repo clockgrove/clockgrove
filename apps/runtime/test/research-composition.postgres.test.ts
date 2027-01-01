@@ -653,9 +653,14 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
                     const result = await target.query(text, values);
                     if (
                       interleave &&
-                      text.includes("coalesce(heartbeat_at,started_at)") &&
-                      !text.includes("UPDATE") &&
-                      result.rows.length > 0
+                      result.rows.some((row) => {
+                        const { checks } = row as {
+                          checks?: { effectId: string; recover: boolean }[];
+                        };
+                        return checks?.some(
+                          (check) => check.effectId === racing.call.effectId && check.recover,
+                        );
+                      })
                     ) {
                       interleaved++;
                       await interleave();

@@ -1658,7 +1658,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
       }),
   });
   // The executor holds a read cursor. Each fetch fits one concurrent round even
-  // when every row needs its own repair or participant transaction.
+  // when every group needs its own repair or participant transaction.
   async function scan<T>(
     client: PostgreSqlClient,
     query: string,
@@ -1671,7 +1671,8 @@ export function composeResearch(configuration: ResearchConfiguration) {
       const size = 4;
       for (;;) {
         const { rows } = await client.query(`FETCH FORWARD ${size} FROM research_checks`);
-        if (rows.length) await process(rows as T[]);
+        if (rows.length)
+          await process((rows as { checks: T[] }[]).flatMap((group) => group.checks));
         if (rows.length < size) break;
       }
     });
@@ -1707,14 +1708,16 @@ export function composeResearch(configuration: ResearchConfiguration) {
         SELECT f.session_id AS "sessionId",f.message_id AS "messageId",f.actor_id AS "actorId",f.principal_id AS "principalId",f.persona_id AS "personaId",
         f.tenant_id AS "tenantId",f.world_id AS "worldId",f.timeline_id AS "timelineId",s.space_id AS "spaceId"
         FROM clockgrove.conversation_turn_fibers f JOIN clockgrove.conversation_sessions s USING(tenant_id,session_id)
-        WHERE f.phase='approval_waiting' ORDER BY f.updated_at LIMIT 1000)
+        WHERE f.phase='approval_waiting' ORDER BY f.updated_at LIMIT 1000), participants AS (
         SELECT w."tenantId",w."worldId",w."timelineId",w."spaceId",w."principalId",w."actorId", c.* FROM waiting w JOIN LATERAL (
           ${contextQuery}
           WHERE f.tenant_id=w."tenantId" AND f.world_id=w."worldId" AND f.timeline_id=w."timelineId"
           AND s.space_id=w."spaceId" AND f.session_id=w."sessionId" AND f.message_id=w."messageId"
           AND f.actor_id=w."actorId" AND s.actor_id=w."actorId" AND f.principal_id=w."principalId"
           AND f.persona_id=w."personaId" AND s.state='active' AND m.privacy_ceiling->'allowedCategories' ? 'conversation'
-          LIMIT 1) c ON true`,
+          LIMIT 1) c ON true)
+        SELECT jsonb_agg(p) AS checks FROM participants p
+        GROUP BY "tenantId","principalId","personaId","privacyCeiling"`,
         [],
         (waiting) =>
           resume(
@@ -1741,8 +1744,8 @@ export function composeResearch(configuration: ResearchConfiguration) {
             AND m.timeline_id=f.timeline_id AND m.space_id=s.space_id AND m.principal_id=f.principal_id AND m.persona_id=f.persona_id
             AND m.revoked_at IS NULL AND m.committed_at<=statement_timestamp() AND m.privacy_ceiling->'allowedCategories' ? 'conversation'
           WHERE r.tenant_id=i.tenant_id AND r.run_id=i.run_id AND f.phase='tool_waiting'
-        ) ORDER BY created_at LIMIT 1000)
-        SELECT i.*, row_to_json(c) AS participant, EXISTS (
+        ) ORDER BY created_at LIMIT 1000), participants AS (
+        SELECT i.*, to_jsonb(c) AS participant, EXISTS (
           SELECT 1 FROM clockgrove.event_dispatches d WHERE d.tenant_id=i."tenantId" AND d.world_id=i."worldId"
           AND d.timeline_id=i."timelineId" AND channel='external-effects' AND payload=jsonb_build_object('effectId',i."effectId")
           AND (status='failed' OR dead_lettered_at IS NOT NULL)) AS failed,
@@ -1756,7 +1759,12 @@ export function composeResearch(configuration: ResearchConfiguration) {
           AND f.world_id=i."worldId" AND f.timeline_id=i."timelineId" AND s.space_id=i."spaceId"
           AND f.actor_id=i."actorId" AND s.actor_id=f.actor_id AND f.principal_id=i."principalId"
           AND s.state='active' AND f.phase NOT IN ('completed','failed','cancelled','rejected','abandoned')
-          AND m.privacy_ceiling->'allowedCategories' ? 'conversation' LIMIT 1) c ON true`,
+          AND m.privacy_ceiling->'allowedCategories' ? 'conversation' LIMIT 1) c ON true)
+        SELECT jsonb_agg(p) AS checks FROM participants p
+        WHERE disposition <> 'started' OR recover
+        GROUP BY "tenantId","principalId",participant->'personaId',participant->'privacyCeiling',
+          CASE WHEN disposition='started' OR (disposition='pending' AND (failed OR participant IS NULL))
+            THEN ARRAY["worldId","timelineId","effectId"] END`,
         [ATTEMPT_RECONCILIATION_MS],
         async (due) => {
           const pending: Context[] = [];
