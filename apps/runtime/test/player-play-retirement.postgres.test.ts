@@ -29,13 +29,20 @@ it("forgets private play across the family even when history can be taken back",
         ('tenant-j-b','town','principal-j-a','outside')
       ) AS seed(t,w,p,label);
       INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id) SELECT DISTINCT t,w,w FROM plays;
-      INSERT INTO clockgrove.undo_lines (tenant_id,world_id,timeline_id) SELECT DISTINCT t,w,w FROM plays;
       INSERT INTO clockgrove.player_history
         (tenant_id,world_id,timeline_id,principal_id,act_id,partition_id,through_sequence,summary)
         SELECT t,w,w,p,label,w,1,jsonb_build_object('text',label) FROM plays;
       INSERT INTO clockgrove.taken_back_rows (tenant_id,world_id,timeline_id,store,held,line)
-        SELECT tenant_id,world_id,timeline_id,'player_history',to_jsonb(h),1 FROM clockgrove.player_history h;
+        SELECT tenant_id,world_id,timeline_id,'player_history',to_jsonb(h),1 FROM clockgrove.player_history h WHERE world_id IN ('mine','shared');
       UPDATE clockgrove.player_history SET summary='{}';
+      -- The archived branch only has undo images left.
+      INSERT INTO clockgrove.timelines
+        (tenant_id,world_id,timeline_id,kind,state,parent_timeline_id,archived_at)
+        VALUES ('tenant-j-a','shared','copy','branch','archived','shared',now());
+      INSERT INTO clockgrove.player_history
+        (tenant_id,world_id,timeline_id,principal_id,act_id,partition_id,through_sequence,summary)
+        SELECT t,w,'copy',p,label,w,1,to_jsonb(label) FROM plays WHERE label='visitor';
+      DELETE FROM clockgrove.player_history WHERE timeline_id='copy';
       WITH receipts AS (
         INSERT INTO clockgrove.command_receipts (tenant_id,command_id,request_hash,command_bytes,target_address,
           status,provenance,attribution,action_id,correlation_id,expected,authority_decision_id,committed_at)
@@ -46,6 +53,17 @@ it("forgets private play across the family even when history can be taken back",
         SELECT t,label,command_id,'allow',w,w,label,jsonb_build_object('causalRootActionId',label),
           jsonb_build_object('principalId',p,'referee',jsonb_build_object('action',label))
           FROM receipts JOIN plays ON command_id='try-'||label;
+      WITH fork AS (INSERT INTO clockgrove.command_receipts (tenant_id,command_id,request_hash,command_bytes,target_address,
+        status,provenance,attribution,action_id,correlation_id,expected,authority_decision_id,committed_at)
+        VALUES ('tenant-j-a','trusted:fork:copy','','x'::bytea,'{}','committed','attributed','{}','copy','copy','{}','copy',now()) RETURNING command_id)
+      INSERT INTO clockgrove.authority_decisions
+        (tenant_id,authority_decision_id,command_id,outcome,world_id,timeline_id,action_id,attribution,inputs)
+        SELECT 'tenant-j-a','copy',command_id,'allow','shared','shared','copy','{"causalRootActionId":"copy"}','{}' FROM fork;
+      INSERT INTO clockgrove.fork_manifests (tenant_id,world_id,parent_timeline_id,branch_timeline_id,
+        fork_request_id,command_id,schema_version,manifest,manifest_hash,barrier_pause_ms,barrier_snapshot,
+        physical_members,principal_id,authority_decision_id)
+        VALUES ('tenant-j-a','shared','shared','copy','copy','trusted:fork:copy',1,'{}',repeat('c',64),0,
+          pg_current_snapshot(),'[]','friend','copy');
       INSERT INTO clockgrove.waiting_acts
         (tenant_id,world_id,timeline_id,space_id,command_id,principal_id,persona_id,act,takes,request_hash,request)
         SELECT t,w,w,w,label,p,label,'say',1,repeat('a',64),to_jsonb(label) FROM plays;
@@ -95,46 +113,59 @@ it("forgets private play across the family even when history can be taken back",
       "member_news_addresses",
       "member_news_signals",
     ];
-    const inspect = [
-      ...stores.map((store) => `SELECT principal_id,world_id,tenant_id FROM clockgrove.${store}`),
-      "SELECT held->>'principal_id',world_id,tenant_id FROM clockgrove.taken_back_rows",
-      "SELECT row_key->>'principal_id',row_key->>'world_id',tenant_id FROM clockgrove.undo_images",
-      "SELECT principal_id,world_id,tenant_id FROM clockgrove.player_mutes",
-      "SELECT principal_id,town_id,tenant_id FROM clockgrove.hint_rulings",
-    ];
-    const state = () =>
-      db.truth(
-        inspect
+    const inspect = {
+      ...Object.fromEntries(
+        stores.map((store) => [
+          store,
+          `SELECT principal_id,world_id,tenant_id FROM clockgrove.${store}`,
+        ]),
+      ),
+      taken_back_rows:
+        "SELECT held->>'principal_id',world_id,tenant_id FROM clockgrove.taken_back_rows",
+      undo_images:
+        "SELECT row_key->>'principal_id',row_key->>'world_id',tenant_id FROM clockgrove.undo_images",
+      player_mutes: "SELECT principal_id,world_id,tenant_id FROM clockgrove.player_mutes",
+      hint_rulings: "SELECT principal_id,town_id,tenant_id FROM clockgrove.hint_rulings",
+    };
+    const state = async () => {
+      const rows = await db.truth(
+        Object.entries(inspect)
           .map(
-            (sql, i) =>
-              `SELECT ${i},string_agg(p||'/'||w||'/'||right(t,1),',' ORDER BY p COLLATE "C",w COLLATE "C",t) FROM (${sql}) data(p,w,t)`,
+            ([store, sql]) =>
+              `SELECT '${store}',string_agg(p||'/'||w||'/'||right(t,1),',' ORDER BY p COLLATE "C",w COLLATE "C",t) FROM (${sql}) data(p,w,t)`,
           )
-          .join(" UNION ALL ") + " ORDER BY 1",
+          .join(" UNION ALL "),
       );
+      return Object.fromEntries(rows.split("\n").map((row) => row.split("|")));
+    };
+    const common = (players: string) => Object.fromEntries(stores.map((store) => [store, players]));
     const kept = "friend/shared/a,principal-j-a/other/a,principal-j-a/town/b";
     const all =
       "friend/shared/a,guest:one/shared/a,principal-j-a/mine/a,principal-j-a/other/a,principal-j-a/town/a,principal-j-a/town/b";
     const before = await state();
-    expect(before.split("\n").slice(0, stores.length + 1)).toEqual(
-      [...stores, "taken_back_rows"].map((_, i) => `${i}|${all}`),
-    );
-    expect(await db.truth("SELECT count(*) FROM clockgrove.undo_images")).toBe("12");
+    expect(before).toEqual({
+      ...common(all),
+      taken_back_rows: "friend/shared/a,guest:one/shared/a,principal-j-a/mine/a",
+      undo_images:
+        "friend/shared/a,friend/shared/a,guest:one/shared/a,guest:one/shared/a,guest:one/shared/a,guest:one/shared/a,principal-j-a/mine/a,principal-j-a/mine/a",
+      player_mutes: `friend/shared/a,${all}`,
+      hint_rulings: "principal-j-a/other/a,principal-j-a/town/a,principal-j-a/town/b",
+    });
     const retire = "SELECT clockgrove.retire_player_journal('tenant-j-a','town','guest:one')";
     await db.truth(`BEGIN; ${retire}; ROLLBACK`);
-    expect(await state()).toBe(before);
+    expect(await state()).toEqual(before);
     for (const operation of [retire, retire.replace("guest:one", "principal-j-a")]) {
       expect(await db.truth(operation)).toBe("f");
-      expect(await state()).toBe(
-        [
-          ...[...stores, "taken_back_rows"].map((_, i) => `${i}|${kept}`),
-          "14|friend/shared/a,friend/shared/a,principal-j-a/other/a,principal-j-a/other/a,principal-j-a/town/b,principal-j-a/town/b",
-          `15|${kept}`,
-          "16|principal-j-a/other/a,principal-j-a/town/b",
-        ].join("\n"),
-      );
+      expect(await state()).toEqual({
+        ...common(kept),
+        taken_back_rows: "friend/shared/a",
+        undo_images: "friend/shared/a,friend/shared/a",
+        player_mutes: kept,
+        hint_rulings: "principal-j-a/other/a,principal-j-a/town/b",
+      });
       expect(
         await db.truth("SELECT count(*) FROM clockgrove.authority_decisions WHERE outcome='allow'"),
-      ).toBe("6");
+      ).toBe("7");
     }
   } finally {
     await db.close();
