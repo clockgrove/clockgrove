@@ -89,7 +89,7 @@ type RefereeScene = {
 
 /**
  * A private game's referee as a decision alias. A menu lists every act and examination where the
- * player stands, so it takes more input than a shadow decision; its 5 s timeout and $0.001 ceiling are the defaults.
+ * player stands, so it takes more input than a shadow decision. The default $0.001 ceiling still applies.
  */
 export function privateRefereeAlias(
   options: {
@@ -108,7 +108,12 @@ export function privateRefereeAlias(
 }
 
 // Private referee input budget in UTF-8 bytes and Perplexity Choice's ceiling (#3486).
-const REFEREE_LIMITS = { maxInputBytes: 32_768, maxOptions: 255 };
+const REFEREE_LIMITS = {
+  maxInputBytes: 32_768,
+  maxOptions: 255,
+  // Cold calls took up to 8.5 s. Two calls plus admission still fit a 30 s command (#3527).
+  timeoutMs: 12_000,
+};
 
 /** Description lengths tried, longest first, until a decision fits; 0 leaves descriptions out. */
 const DESCRIPTION_LIMITS = [undefined, 1024, 512, 256, 128, 64, 0] as const;
