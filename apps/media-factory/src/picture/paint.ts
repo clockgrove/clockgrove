@@ -9,6 +9,7 @@ import sharp from "sharp";
 import type { MakeReference, MakeRequest, ReadRequest } from "../ports.js";
 import { sceneLayout } from "./draw.js";
 import type { Look } from "./look.js";
+import { type Expected, type Observed, thumbnail, withSamples } from "./samples.js";
 import { type Light, lightCategory } from "./view.js";
 
 type PieceKind = paintingFit.PieceKind;
@@ -33,20 +34,21 @@ export type Form =
   | "unexpected"
   | {
       readonly light: Light | typeof CANT_TELL;
-      readonly pieces: readonly PaintPiece[];
+      readonly pieces: readonly Observed[];
       readonly cantTell: boolean;
     };
 
 export const CANT_TELL = "cant-tell";
 
-const order = (pieces: readonly PaintPiece[]) =>
+const order = (pieces: readonly Observed[]) =>
   [...pieces].sort((a, b) => {
     const [x, y] = [JSON.stringify(canonical(a)), JSON.stringify(canonical(b))];
     return x < y ? -1 : x > y ? 1 : 0;
   });
-const canonical = (piece: PaintPiece): PaintPiece => ({
+const canonical = (piece: Observed): Observed => ({
   kind: piece.kind,
   words: tidy(piece.words),
+  ...(piece.sample === undefined ? {} : { sample: piece.sample }),
   ...(piece.states && { states: piece.states.map(tidy).sort() }),
   ...(piece.number === undefined ? {} : { number: piece.number }),
   ...(piece.holder === undefined ? {} : { holder: tidy(piece.holder) }),
@@ -74,7 +76,7 @@ export async function paintRequest(
       type: "image/svg+xml",
     }),
   };
-  const { referenceLabels, prompt } = instructions(scene, factsOf(scene));
+  const { referenceLabels, prompt } = instructions(scene, factsOf(scene), look);
   const pieces: MakeReference[] = [];
   for (const key of look === undefined ? [] : piecesFor(scene, look)) {
     const piece = look?.pieces.get(key);
@@ -102,12 +104,11 @@ export async function paintRequest(
 }
 
 const READ_PROMPT = [
-  "Read this picture into JSON, and answer only with that JSON:",
-  '{"light": "daylight" | "illuminated" | "dark" | "cant-tell", "pieces": [piece, …] | "nothing" | "cant-tell"}',
-  'Each piece: {"kind": "place" | "way" | "thing" | "person" | "cant-tell", "words": the words lettered on it exactly as written, or "cant-tell", "number": the whole JSON number painted with it, "holder": the words lettered on the piece it is in or on}.',
-  'If a piece has captions below its label, include "states" with the list of exact caption strings, separate from "words". Keep each caption on its own piece, preserving spelling and punctuation.',
-  "The place sign stands alone at the top edge. Ways are exit signs with arrows. Things lie here. People exclude the player. Check every edge and corner. For anything else answer cant-tell.",
-  'List each piece once. Omit any absent number, holder and states: absent is not "cant-tell". Include holder only for contact with the labelled holding piece, never mere proximity. Answer "nothing" for no pieces and "cant-tell" for anything uncertain. Never guess. Be exact. Read all states, including place conditions.',
+  'Read the picture. JSON only: {"light":"daylight"|"illuminated"|"dark"|"cant-tell","pieces":[piece,...]|"nothing"|"cant-tell"}.',
+  'Each piece: {"kind":"place"|"way"|"thing"|"person","words":exact label,"number":whole number painted with it,"holder":exact label of what it rests in or on,"states":list of exact captions under its label}.',
+  "Keep spelling, punctuation and all captions (including place conditions) with their own piece. Omit absent number, holder and states. Holder requires contact, never mere proximity.",
+  'Exclude the grey sample key below the picture. For every piece of a kind in that key add "sample": the integer under the matching art of that kind. Match the image at the label, ignoring what its words mean. Samples can repeat. Use 0 for no matching art. Omit sample for kinds without a key. Report "cant-tell" if you cannot verify which art belongs to a particular label.',
+  'Place sign alone at top. Ways are exit signs with arrows. Things lie here. People exclude the player. Check every edge and corner. List each piece once. Use "nothing" for no pieces and "cant-tell" for any uncertain field. Never guess.',
 ].join("\n");
 
 function field<T>(value: unknown, allowed: readonly T[], path: string): T | typeof CANT_TELL {
@@ -124,19 +125,22 @@ export function decodeForm(value: unknown): Form {
   let cantTell = false;
   const read = field(light, LIGHTS, "light");
 
-  const list: PaintPiece[] = [];
+  const list: Observed[] = [];
   if (pieces === CANT_TELL) cantTell = true;
   else if (pieces !== "nothing") {
     if (!Array.isArray(pieces)) throw new Error("The form's pieces are a list");
     for (const entry of pieces) {
       if (typeof entry !== "object" || entry === null) throw new Error("A piece is an object");
-      const { kind, words, number, holder, states, ...rest } = entry as Record<string, unknown>;
+      const { kind, words, number, holder, states, sample, ...rest } = entry as Record<
+        string,
+        unknown
+      >;
       if (Object.keys(rest).length > 0) return "unexpected";
       // Positive evidence of an extra piece is a failed check, never a malformed
       // response that the making service could retry and replace with a pass.
       if (kind === "carried" || kind === "gauge") return "unexpected";
       const k = field(kind, KINDS, "kind");
-      if (k === CANT_TELL || [words, number, holder, states].includes(CANT_TELL)) {
+      if (k === CANT_TELL || [words, number, holder, states, sample].includes(CANT_TELL)) {
         cantTell = true;
         continue;
       }
@@ -149,7 +153,10 @@ export function decodeForm(value: unknown): Form {
         (!Array.isArray(states) || !states.every((line: unknown) => typeof line === "string"))
       )
         throw new Error("A piece's captions are text");
+      if (sample !== undefined && (typeof sample !== "number" || !Number.isSafeInteger(sample)))
+        return "unexpected";
       list.push({
+        ...(sample === undefined ? {} : { sample }),
         kind: k,
         words,
         ...(states && { states }),
@@ -198,7 +205,7 @@ export function readRequest(
 export type Verdict = "match" | "mismatch" | "cant-tell";
 
 /** Code, not a model, decides: the form must hold exactly the facts, no piece more or less. */
-export function compare(facts: Facts, form: Form | null): Verdict {
+export function compare(facts: Expected, form: Form | null): Verdict {
   if (form === null || form === "unexpected") return "mismatch";
   if (form.cantTell || (!facts.captionedLight && form.light === CANT_TELL)) return "cant-tell";
   const pieces = form.pieces.filter(
@@ -207,7 +214,8 @@ export function compare(facts: Facts, form: Form | null): Verdict {
       facts.pieces.some((expected) => expected.words === tidy(piece.words)) ||
       piece.states !== undefined ||
       piece.number !== undefined ||
-      piece.holder !== undefined,
+      piece.holder !== undefined ||
+      (piece.sample !== undefined && piece.sample !== 0),
   );
   const want = JSON.stringify({
     light: lightCategory(facts.light),
@@ -227,15 +235,17 @@ const escapeXml = (text: string) =>
  * The facts of the board the reader is tried on: fixed by the factory, never a caller's, short enough
  * that every row fits, and with a count and a held thing among them.
  */
-export const BOARD_FACTS: Facts = {
+export const BOARD_FACTS: Expected = {
   light: "illuminated",
   pieces: [
     { kind: "place", words: "Long cave" },
     { kind: "way", words: "Bat hall" },
-    { kind: "thing", words: "Coin", number: 2 },
-    { kind: "thing", words: "Rope" },
-    { kind: "thing", words: "Chest" },
-    { kind: "thing", words: "Key", holder: "Chest" },
+    { kind: "thing", words: "Coin", number: 2, sample: 0 },
+    { kind: "thing", words: "Rope", sample: 0 },
+    { kind: "thing", words: "Chest", sample: 0 },
+    { kind: "thing", words: "Key", holder: "Chest", sample: 0 },
+    { kind: "thing", words: "Circle", sample: 2 },
+    { kind: "thing", words: "Square", sample: 1 },
   ],
 };
 
@@ -243,9 +253,10 @@ export const BOARD_FACTS: Facts = {
  * A board drawn by code where the truth is known: each piece's kind, words, number, state and
  * holder in a plain row. The reader must read it exactly before the factory trusts it with a painting.
  */
-export async function factBoard(
-  facts: Facts = BOARD_FACTS,
-): Promise<{ bytes: Uint8Array; mediaType: string }> {
+export async function factBoard(): Promise<{ bytes: Uint8Array; mediaType: string }> {
+  const facts = BOARD_FACTS;
+  const circle = '<circle cx="32" cy="32" r="30"/>';
+  const square = '<rect x="2" y="2" width="60" height="60"/>';
   const rows = [
     `light: ${facts.light}`,
     ...facts.pieces.map((piece) => {
@@ -263,10 +274,26 @@ export async function factBoard(
       (row, index) =>
         `<text x="24" y="${48 + index * 36}" font-family="sans-serif" font-size="24" fill="#000000">${escapeXml(row)}</text>`,
     ),
+    // The two names are deliberately exchanged. Read the shapes, not the nouns.
+    `<g transform="translate(200 ${height - 84}) scale(.5)">${square}</g>`,
+    `<g transform="translate(200 ${height - 48}) scale(.5)">${circle}</g>`,
     "</svg>",
   ].join("");
-  return {
-    bytes: await png({ bytes: new TextEncoder().encode(svg), type: "image/svg+xml" }),
-    mediaType: "image/png",
-  };
+  const samples = await Promise.all(
+    [circle, square].map(async (shape) => ({
+      kind: "thing" as const,
+      pixels: await thumbnail(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">${shape}</svg>`,
+        ),
+      ),
+    })),
+  );
+  return withSamples(
+    {
+      bytes: await png({ bytes: new TextEncoder().encode(svg), type: "image/svg+xml" }),
+      mediaType: "image/png",
+    },
+    samples,
+  );
 }

@@ -185,6 +185,13 @@ each piece. A selected place fact named `light` supplies the light through
 its required caption, even if the reader reports dark or cannot tell the
 category. Otherwise the category must match. A mismatch uses the drawing.
 
+When a look gives things, people or exit signs different artwork, the
+factory adds anonymous numbered samples below the painting for the same
+reading. The reader reports the sample at each name independently of the
+words. Identical rendered samples share a number. A missing or wrong match
+uses the drawing, as does an uncertain reading. Qualification includes
+two shapes with their names exchanged.
+
 Optional `backdropLettering` maps a backdrop key in `pieces` to a nonempty
 list of signs already painted there. Preserve those signs where visible.
 Only the selected backdrop's strings are exempt from piece counting.
