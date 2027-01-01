@@ -44,6 +44,9 @@ export function suggestLight(
   if (!isRecord(result) || !isRecord(result.refusal)) return answer;
   const { refusal } = result;
   if (refusal.code !== "too-dark" || typeof refusal.reason !== "string") return answer;
+  // A words-only refusal already gives the complete answer for an unlisted way.
+  if (answer.referee && "chosen" in answer.referee && answer.referee.chosen?.kind === "unseen-way")
+    return answer;
   for (const id of visitorInventory(possessions, visitor.personaId)) {
     if (visitor.senses.burning.includes(id)) continue;
     const light = identifiableItem(policy, visitor, id, false, true);
