@@ -155,6 +155,13 @@ function membershipOf(
   };
 }
 
+function stands({ refusal, membership, physical, recorded, conversation }: Row): boolean {
+  if (refusal) return false;
+  const row = membership as Row | null;
+  if (!row) return Boolean(physical ?? recorded ?? conversation);
+  return !row.banned_at && row.player_banned !== true && Boolean(row.player_membership);
+}
+
 export interface CallerTarget {
   readonly scope: RuntimeAuthorizationScope;
   readonly requestId?: string | undefined;
@@ -197,6 +204,8 @@ export async function checkCaller(
     scope,
     workspace: decodeAuthority(() => workspaceOf(facts.workspace as Row | null)),
     refusal: facts.refusal,
+    /** False for a caller with no standing in the scope: a join, a pass or an invitation can give it. */
+    stands: !scope || stands(facts),
     // Select the applicable projection only after the route has chosen its grant and branch use.
     world(
       use: "read" | "command" | "conversation" | "recorded-read" | "usage-callback" | undefined,

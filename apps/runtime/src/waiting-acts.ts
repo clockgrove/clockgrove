@@ -266,6 +266,8 @@ export class WaitingActs {
       } catch (error) {
         if (!(error instanceof VisitorBusyError)) throw error;
         if (line.acts.length >= MAX_WAITING) throw full();
+        // A queued act reads its installation again at its turn. Never store the quote salt.
+        const { installation: _installation, ...waitingInput } = input;
         const act: WaitingAct = {
           commandId,
           principalId: context.principalId,
@@ -273,7 +275,7 @@ export class WaitingActs {
           act: error.act.kind,
           takes: error.act.takes,
           requestHash,
-          request: encodeCanonicalNode({ input, context }),
+          request: encodeCanonicalNode({ input: waitingInput, context }),
         };
         let added: boolean;
         try {
