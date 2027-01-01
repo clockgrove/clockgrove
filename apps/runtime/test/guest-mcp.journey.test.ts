@@ -225,10 +225,14 @@ it("gives a guest who goes to another place of the world a token that plays ther
   const { tenantId, worldId, timelineId } = SCOPE;
   // Nothing is looked at with the token of the place they left; `may` is read where they are going.
   for (const [name, args, read] of [
-    ["play_act", { action: { kind: "go", exit: "up" } }, ["world", "state"]],
+    [
+      "play_act",
+      { action: { kind: "go", exit: "up" } },
+      ["/v1/runtime/visitors/world", "sceneView"],
+    ],
   ] as const) {
     expect(await call(name, { token, ...args }), name).toMatchObject({ ...on, outcome });
-    expect(reads.splice(0)).toEqual(read.map((path) => `/v1/runtime/visitors/${path}`));
+    expect(reads.splice(0)).toEqual(read);
     expect(minted.splice(0)).toEqual([
       ["Bearer guest-token", { world: { tenantId, worldId, timelineId, ...crossing } }],
     ]);

@@ -299,6 +299,23 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         compare(say, await typed(say, { kind: "say" }, said), [...spoken, ...model]);
         check("save", 1);
         await app({ token }, "beacon.hall", { words: say });
+        const operator = await member(world.origin, world.owner.credential);
+        const ora = await operator("play_join", { name: "Ora" });
+        expect(ora.token).toBeTypeOf("string");
+        const access = { token: ora.token, credential: async () => world.owner.credential };
+        for (const input of [
+          undefined,
+          { action: { kind: "say" as const, text: say } },
+          { words: say },
+        ]) {
+          executions.length = 0;
+          const result = await operator(input ? "play_act" : "play_look", {
+            token: ora.token,
+            ...input,
+          });
+          if (input) expect(result.outcome.status).toBe("committed");
+          await app(access, result.look.place.id, input);
+        }
         const desk = { kind: "examine", target: "beacon.desk" };
         const examined = await chosen(desk);
         check("save");
@@ -345,23 +362,6 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
           check("save");
           compare(words, await measure({ words }), observed);
           check("save");
-        }
-        const operator = await member(world.origin, world.owner.credential);
-        const ora = await operator("play_join", { name: "Ora" });
-        expect(ora.token).toBeTypeOf("string");
-        const access = { token: ora.token, credential: async () => world.owner.credential };
-        for (const input of [
-          undefined,
-          { action: { kind: "say" as const, text: say } },
-          { words: say },
-        ]) {
-          executions.length = 0;
-          const result = await operator(input ? "play_act" : "play_look", {
-            token: ora.token,
-            ...input,
-          });
-          if (input) expect(result.outcome.status).toBe("committed");
-          await app(access, result.look.place.id, input);
         }
         const account = await member(world.origin, world.player.credential);
         const { pass } = (await call("make_pass", { token })).value;
@@ -421,7 +421,7 @@ function compare(words: string, actual: string[], expected: string[]) {
     .soft(
       [...delta]
         .filter(([, count]) => count !== 0)
-        .map(([sql, count]) => [count, sql.replaceAll(/\s+/gu, " ").slice(0, 130)]),
+        .map(([sql, count]) => [count, sql.replaceAll(/\s+/gu, " ").slice(0, 640)]),
       `${words} sent ${actual.length}, expected ${expected.length}`,
     )
     .toEqual([]);

@@ -766,13 +766,17 @@ export class WorldClient {
   look(
     access: PlayAccess,
     signal: AbortSignal = new AbortController().signal,
-    options?: TraceOptions,
+    options?: TraceOptions & Pick<ActOptions, "turnMedia" | "presents">,
   ) {
     return traceCall(options, (trace) =>
       this.read(
         "/v1/runtime/play",
         access.credential ?? (async () => access.token),
-        access.credential ? { token: access.token } : {},
+        {
+          token: access.credential ? access.token : undefined,
+          turnMedia: options?.turnMedia,
+          presents: options?.presents,
+        },
         signal,
         (value) => appAnswer(value, "look", livingAnswers.play_look),
         trace,

@@ -126,14 +126,16 @@ it("settles before the first read when the alarm misses both reminder and deadli
           expect(await news()).toBe("opened,reminder,opened");
           const feed = await world.post("visitors/state", { consume: true }, PERSON);
           expect(feed.status).toBe(200);
-          expect(feed.body).toHaveProperty("news", {
-            items: expect.arrayContaining([
-              expect.objectContaining({ text: "Round 1 of Valleys closed: its time was up." }),
-              expect.objectContaining({
-                private: true,
-                text: expect.stringContaining("Round 1 closed"),
-              }),
-            ]),
+          expect(feed.body).toMatchObject({
+            news: {
+              items: expect.arrayContaining([
+                expect.objectContaining({ text: "Round 1 of Valleys closed: its time was up." }),
+                expect.objectContaining({
+                  private: true,
+                  text: expect.stringContaining("Round 1 closed"),
+                }),
+              ]),
+            },
           });
         }
         if (delivery === "look") {

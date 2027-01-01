@@ -189,14 +189,6 @@ export const lookingRoutes: RouteGroup<"looking"> = {
           remember: (q) => q.remember,
           ask: async (scope, context, q) => {
             const stored = q.revision !== true;
-            const command = isWorldWatcher(context)
-              ? undefined
-              : await requiredRead(server, "visitorContext")(
-                  scope,
-                  context,
-                  q.revision,
-                  historyRequests.get(request),
-                );
             const view = await stateView(server, request, scope, context, q.remember, stored);
             if (!view.ok && q.remember) return view;
             const feed = await requiredRead(server, "guestPerceptions")(
@@ -204,6 +196,16 @@ export const lookingRoutes: RouteGroup<"looking"> = {
               context,
               q.feed ?? (q.consume ? undefined : { peek: true, stored }),
             );
+            // Catch-up for the view can advance the revision. Read the command
+            // envelope last, without advancing the world a second time.
+            const command = isWorldWatcher(context)
+              ? undefined
+              : await requiredRead(server, "visitorContext")(
+                  scope,
+                  context,
+                  q.revision === false ? false : "stored",
+                  historyRequests.get(request),
+                );
             return {
               ok: true,
               answer: { ...view.answer, command, news: { ...feed, items: citeItems(feed.items) } },

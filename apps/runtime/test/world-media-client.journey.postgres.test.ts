@@ -76,7 +76,9 @@ it("reads a visitor's picture and sound at their play origin", async () => {
         status: "unavailable",
         message: expect.any(String),
       });
-      expect((await client.look({ token })).content).toEqual(kept.content);
+      expect((await client.look({ token }, signal, { presents: "pictures" })).content).toEqual(
+        kept.content,
+      );
       const acted = await client.turn(
         { token },
         {
