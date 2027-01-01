@@ -51,7 +51,7 @@ it("draws arrivals, departures, taking, lighting and movement between dark place
       await carry("pickup");
       expect(await picture()).toContain("no longer in view: Lamp");
       await carry("drop");
-      expect(await picture()).toContain("now in view: Lamp");
+      expect(await picture()).toContain("Now in view: Lamp.");
       await tool("play_act", { token: bo.token, action: { kind: "unfasten", target: "north" } });
       await tool("play_act", { token: bo.token, action: { kind: "go", exit: "north" } });
       expect(await picture()).toContain("Since your last look: left: Bo.");
