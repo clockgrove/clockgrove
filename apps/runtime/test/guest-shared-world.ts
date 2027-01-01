@@ -13,7 +13,7 @@ import {
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { build } from "esbuild";
-import { expect, type OnTestFinishedHandler } from "vitest";
+import { expect, type OnTestFinishedHandler, vi } from "vitest";
 import { livingRefusalCodes } from "../../../packages/client/src/living-refusals.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import {
@@ -415,13 +415,11 @@ export function journalOf({ world, fixture }: Pick<World, "world" | "fixture">) 
       let replay: Record<string, any>;
       // A resident may act between the two reads. Only a replay that ends at the live head says
       // whether they match.
-      await expect
-        .poll(async () => {
-          const replayTo = (await journal({ spaceId })).journalHead;
-          ({ replay } = await journal({ spaceId, replayTo }));
-          return replay.status !== "replayed" || replay.matchesLive !== undefined;
-        })
-        .toBe(true);
+      await vi.waitFor(async () => {
+        const replayTo = (await journal({ spaceId })).journalHead;
+        ({ replay } = await journal({ spaceId, replayTo }));
+        expect(replay.status !== "replayed" || replay.matchesLive !== undefined).toBe(true);
+      });
       expect(replay!).toMatchObject({ status: "replayed", matchesLive: true });
     },
   };

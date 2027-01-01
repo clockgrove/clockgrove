@@ -109,6 +109,7 @@ it.each(["town", "private", "own"])("counts factory turns in %s", async (mode) =
               expect(value.look.place.id).toBe("beacon.hall");
               if (name === "play_act") expect(value.outcome.status).toBe("committed");
               expect(content).toEqual([
+                ...(name === "play_act" && pictures ? ["You listen but hear nothing."] : []),
                 ...(pictures ? [expect.stringContaining("Picture description:"), undefined] : []),
                 ...(sound ? [expect.stringContaining("Clip transcript:"), undefined] : []),
               ]);
@@ -118,11 +119,13 @@ it.each(["town", "private", "own"])("counts factory turns in %s", async (mode) =
                 if (statement.includes("clockgrove.commit_place_batch(")) return "save";
                 if (statement.includes("clockgrove.look_hearing(")) return "look";
                 if (statement.includes("INSERT INTO clockgrove.turn_choices")) return "remember";
+                if (statement.includes("UPDATE clockgrove.turn_choices")) return "shown";
                 if (statement.startsWith("SELECT set_config(")) return "authorize";
                 if (statement.includes("clockgrove.shipped_media(")) return "bill";
                 return statement.slice(0, 45);
               });
-              // The same place statements as typed-acts. A delivered sound also records usage.
+              // The same place statements as typed-acts. A delivered sound also records usage. With both,
+              // the comparison moves on once the picture has arrived.
               expect
                 .soft(sql)
                 .toEqual([
@@ -131,6 +134,7 @@ it.each(["town", "private", "own"])("counts factory turns in %s", async (mode) =
                   "look",
                   "remember",
                   ...(sound ? ["BEGIN", "authorize", "bill", "COMMIT"] : []),
+                  ...(pictures && sound ? ["shown"] : []),
                 ]);
               expect(logs).toHaveLength(1);
               expect.soft(JSON.parse(logs[0]!)).toMatchObject({

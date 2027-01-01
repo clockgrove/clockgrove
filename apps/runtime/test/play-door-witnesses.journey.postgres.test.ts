@@ -4,7 +4,7 @@
 // test-claim: A witnessed opening or closing sounds once even when reversed before the next clip.
 
 import { expect, it } from "vitest";
-import { type Body, lighthouseWorld } from "./lighthouse-world.js";
+import { lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 
 it("sounds witnessed doors and lids once, including reversals and world openings", async () => {
@@ -12,7 +12,7 @@ it("sounds witnessed doors and lids once, including reversals and world openings
   const { factory, inputs, results, mixes } = recordedFactory({ clips: true });
   await lighthouseWorld(
     "",
-    async ({ tool, last }) => {
+    async ({ tool, answers, last }) => {
       const { token } = await tool("play_join", {});
       const other = await tool("play_join", {});
       const opened = await tool("play_act", {
@@ -75,10 +75,12 @@ it("sounds witnessed doors and lids once, including reversals and world openings
         expect(changed.outcome.status).toBe("committed");
       }
       const clip = async (player: string) => {
-        const start = results.length;
         await tool("play_look", { token: player, turnMedia: "sound", presents: "sound" });
         expect(last.carried).toMatchObject({ type: "audio", mimeType: "audio/mpeg" });
-        return results[start]!.transcript.filter((line: Body) => line.words === "A door.");
+        // A clip mixed before is delivered again. Its transcript tells which one this was.
+        const [, words] = JSON.parse(answers.at(-1)!).content;
+        expect(words.text).toContain("Clip transcript:");
+        return words.text.match(/A door\./gu) ?? [];
       };
       expect(await clip(token)).toHaveLength(1);
       expect(await clip(token)).toEqual([]);
