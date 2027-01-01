@@ -204,6 +204,26 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     input: ArtifactInput,
     admit?: () => Promise<void>,
   ): Promise<ArtifactRef> {
+    return (await this.putBatch(authorization, [input], admit))[0]!;
+  }
+
+  /** Fork artifacts share a tenant and contain public physical bytes only. */
+  async putForkArtifacts(
+    authorization: RuntimeAuthorizationContext,
+    inputs: readonly ArtifactInput[],
+  ) {
+    if (!inputs.length) return;
+    if (
+      inputs.some(
+        (input) =>
+          input.tenantId !== authorization.tenantId || input.privacyClass !== "public_scene",
+      )
+    )
+      throw new TypeError("expected public fork artifacts for one tenant");
+    await this.putBatch(authorization, inputs);
+  }
+
+  private async preparePut(authorization: RuntimeAuthorizationContext, input: ArtifactInput) {
     if (input.bytes.byteLength > ARTIFACT_MAX_BYTES) {
       throw new RangeError(`artifact exceeds ${ARTIFACT_MAX_BYTES} bytes`);
     }
@@ -242,76 +262,106 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
         });
     };
     await upload();
-    const find = async (): Promise<ArtifactRef | "hidden" | "tombstoned"> => {
-      const found = await this.client.query(
-        `SELECT ${REF_COLUMNS}, ${TOMBSTONED} FROM clockgrove.artifact_references AS artifact
-          WHERE tenant_id = $1 AND artifact_id = $2`,
-        [input.tenantId, input.artifactId],
-      );
-      const row = found.rows[0] as Row | undefined;
-      if (row === undefined) return "hidden";
-      return row.tombstoned === true ? "tombstoned" : decodeRef(row);
+    return {
+      input,
+      ref,
+      denied,
+      inline,
+      storageKey,
+      upload,
+      content: inline ? stored.bytes : null,
     };
-    let existing: ArtifactRef | "inserted" | "hidden" | "tombstoned";
+  }
+
+  private async putBatch(
+    authorization: RuntimeAuthorizationContext,
+    inputs: readonly ArtifactInput[],
+    admit?: () => Promise<void>,
+  ) {
+    const batch = await Promise.all(inputs.map((input) => this.preparePut(authorization, input)));
+    const first = batch[0]!;
+    const values: unknown[] = [];
+    const rows = batch.map(({ input, ref, content, storageKey }) => {
+      const fields = [
+        ...scope(input),
+        ref.contentHash,
+        ref.mediaType,
+        content,
+        ref.byteLength,
+        ref.privacyClass,
+        ref.retentionClass,
+        ref.encryption,
+        ref.dataKeyVersion ?? null,
+        storageKey,
+      ];
+      return "(" + fields.map((field) => "$" + values.push(field)).join(", ") + ")";
+    });
+    const inserted = new Set<string>();
+    const existingRows = new Map<string, Row>();
     try {
-      existing = await this.transaction(authorization, async () => {
+      await this.transaction(authorization, async () => {
         await admit?.();
-        const inserted = await this.client.query(
+        const result = await this.client.query(
           `INSERT INTO clockgrove.artifact_references (
              tenant_id, world_id, timeline_id, partition_id, space_id, artifact_id, content_hash,
              media_type, inline_content, byte_length, privacy_class, retention_class, encryption,
              data_key_version, storage_key
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-           ON CONFLICT (tenant_id, artifact_id) DO NOTHING
-           RETURNING artifact_id`,
-          [
-            ...scope(input),
-            ref.contentHash,
-            ref.mediaType,
-            inline ? stored.bytes : null,
-            ref.byteLength,
-            ref.privacyClass,
-            ref.retentionClass,
-            ref.encryption,
-            ref.dataKeyVersion ?? null,
-            storageKey,
-          ],
+           ) VALUES ${rows.join(", ")}
+           ON CONFLICT DO NOTHING RETURNING artifact_id`,
+          values,
         );
-        return inserted.rows.length === 1 ? "inserted" : find();
+        for (const row of result.rows) inserted.add(text(row as Row, "artifact_id"));
+        // A fresh statement sees competing inserts that won either unique index.
+        const missing = inputs.map((input) => input.artifactId).filter((id) => !inserted.has(id));
+        if (!missing.length) return;
+        const found = await this.client.query(
+          `SELECT ${REF_COLUMNS}, ${TOMBSTONED} FROM clockgrove.artifact_references AS artifact
+            WHERE tenant_id = $1 AND artifact_id = ANY($2::text[])`,
+          [first.input.tenantId, missing],
+        );
+        for (const row of found.rows) existingRows.set(text(row as Row, "artifact_id"), row as Row);
       });
     } catch (error) {
-      // ON CONFLICT arbitrates on the primary key only. A concurrent put of the same ID can commit
-      // between its check and this insert, which then fails on artifact_references_snapshot_target
-      // (23505); the committed row is compared below, read in a fresh transaction.
-      if ((error as { readonly code?: unknown }).code !== "23505")
-        throw writeRefusal(error, input.artifactId, denied);
-      existing = await this.transaction(authorization, find);
+      throw writeRefusal(error, first.input.artifactId, first.denied);
     }
-    // A retry with identical content returns the stored ref; anything else, including a row of the
-    // same ID that the ceiling hides, is a conflict.
-    if (existing === "inserted") {
-      // An expired world's copy of the same unsealed bytes may have been deleted between the upload
-      // and the row (`deleteExpiredObjects`). Nothing deletes them now that the row names them.
-      if (storageKey !== null && ref.encryption === "none")
-        if ((await bucket?.get(storageKey)) === null) await upload();
-      recordMetric(this.metrics, {
-        name: "artifact_bytes",
-        tenantId: input.tenantId,
-        worldId: input.worldId,
-        label: inline ? "inline" : "spill",
-        value: ref.byteLength,
-      });
-      return ref;
-    }
-    // A tombstoned ID is never reused, even with its original content.
-    if (existing === "tombstoned") throw new ArtifactTombstonedError(input.artifactId);
-    if (
-      existing !== "hidden" &&
-      (await this.sameContent(authorization, existing, ref, input.bytes))
-    ) {
-      return existing;
-    }
-    throw new ArtifactConflictError(input.artifactId);
+    const { bucket } = this;
+    return Promise.all(
+      batch.map(async ({ input, ref, storageKey, inline, upload }) => {
+        const row = existingRows.get(input.artifactId);
+        const existing = inserted.has(input.artifactId)
+          ? "inserted"
+          : row === undefined
+            ? "hidden"
+            : row.tombstoned === true
+              ? "tombstoned"
+              : decodeRef(row);
+        // A retry with identical content returns the stored ref; anything else, including a row of the
+        // same ID that the ceiling hides, is a conflict.
+        if (existing === "inserted") {
+          // An expired world's copy of the same unsealed bytes may have been deleted between the upload
+          // and the row (`deleteExpiredObjects`). Nothing deletes them now that the row names them.
+          if (storageKey !== null && ref.encryption === "none")
+            if ((await bucket?.get(storageKey)) === null) await upload();
+          recordMetric(this.metrics, {
+            name: "artifact_bytes",
+            tenantId: input.tenantId,
+            worldId: input.worldId,
+            label: inline ? "inline" : "spill",
+            value: ref.byteLength,
+          });
+          return ref;
+        }
+        // A tombstoned ID is never reused, even with its original content.
+        if (existing === "tombstoned") throw new ArtifactTombstonedError(input.artifactId);
+        if (
+          existing !== "hidden" &&
+          (await this.sameContent(authorization, existing, ref, input.bytes))
+        ) {
+          return existing;
+        }
+        throw new ArtifactConflictError(input.artifactId);
+      }),
+    );
   }
 
   async get(

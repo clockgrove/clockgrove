@@ -40,3 +40,26 @@ approval covers `@audio/encode-mp3`, `libheif-js` and `mpg123-decoder` only, not
 The radio play writes its ready-made sounds as WAV with
 [`wavefile`](https://github.com/rochars/wavefile) 11.0.0 (MIT), its own unmodified package in the
 factory's `node_modules`.
+
+## Picture lettering
+
+The TrueType faces in `fonts/` ship under the SIL Open Font License 1.1.
+Each has an adjacent copyright and licence file. The Expo Google Fonts
+packages supply their 400Regular face and LICENSE_FONT. GNU Unifont
+uses the OFL option in its embedded licence and the same OFL text.
+
+- `@expo-google-fonts/literata@0.4.3`
+- `@expo-google-fonts/noto-emoji@0.4.8`
+- `@expo-google-fonts/noto-sans-adlam@0.4.1`
+- `@expo-google-fonts/noto-sans-arabic@0.4.3`
+- `@expo-google-fonts/noto-sans-armenian@0.4.2`
+- `@expo-google-fonts/noto-sans-devanagari@0.4.2`
+- `@expo-google-fonts/noto-sans-georgian@0.4.4`
+- `@expo-google-fonts/noto-sans-gothic@0.4.1`
+- `@expo-google-fonts/noto-sans-hebrew@0.4.1`
+- `@expo-google-fonts/noto-sans-jp@0.4.4`
+- `@expo-google-fonts/noto-sans-kr@0.4.4`
+- `@expo-google-fonts/noto-sans-math@0.4.2`
+- `@expo-google-fonts/noto-sans-sc@0.4.4`
+- `@expo-google-fonts/noto-sans-thai@0.4.2`
+- `@fontpkg/unifont@15.0.1`

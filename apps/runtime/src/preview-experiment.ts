@@ -1,9 +1,4 @@
-import {
-  type ArtifactStore,
-  BranchRefusedError,
-  canonicalBytes,
-  isExperimentalPreview,
-} from "@clockgrove/application";
+import { BranchRefusedError, canonicalBytes, isExperimentalPreview } from "@clockgrove/application";
 import type { PairedPreviewAdvanceRequest, PreviewRuleExperiment } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { experimentalRuleSelection, type RuleDefinition } from "@clockgrove/domain";
@@ -14,6 +9,7 @@ import {
   worldRuleCommandEffects,
 } from "@clockgrove/kernel";
 import {
+  type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlTimelineForks,
@@ -27,7 +23,7 @@ import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 /** Reapply the same accepted operations. Only the named signed rule version changes. */
 export async function preparePreviewExperiment(
   client: PostgreSqlClient,
-  artifacts: ArtifactStore,
+  artifacts: PostgreSqlArtifactStore,
   input: PreviewRuleExperiment,
   parent: TrustedExecutionContext,
 ) {

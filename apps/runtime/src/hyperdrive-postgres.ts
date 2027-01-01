@@ -120,20 +120,30 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     return this.run(text, values);
   }
 
+  queryWithParts(parts: SetupStatement[], text: string, values: readonly unknown[]) {
+    return this.run(text, values, parts);
+  }
+
   private async run(
     text: string,
     values: readonly unknown[],
+    parts?: SetupStatement[],
   ): Promise<{ readonly rows: readonly unknown[] }> {
     if (this.closed) throw new Error("PostgreSQL operation client is closed");
     if (this.opening) await this.opening;
     const setup = this.setup;
     this.setup = undefined;
-    const result = this.execute(text, values, setup);
+    const result = this.execute(text, values, setup, parts);
     if (setup) this.opening = result;
     return result;
   }
 
-  private async execute(text: string, values: readonly unknown[], setup?: SetupStatement[]) {
+  private async execute(
+    text: string,
+    values: readonly unknown[],
+    setup?: SetupStatement[],
+    parts?: SetupStatement[],
+  ) {
     this.assertConnectionHealthy();
     let connected = false;
     try {
@@ -154,7 +164,9 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       this.assertConnectionHealthy();
       // pg preserves serialized JSON strings and binary views without another serializer.
       const prefix = setup ?? [];
-      if (this.readCommit) {
+      if (parts) prefix.push(...parts);
+      const committingRead = this.readCommit;
+      if (committingRead) {
         prefix.unshift({ text: "COMMIT", values: [] });
         this.readCommit = false;
       }
@@ -162,7 +174,7 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       const result = await playWait("databaseMs", () =>
         this.flights.send(this.client, prefix, text, values),
       );
-      if (!setup && prefix.length) this.transactionOpen = false;
+      if (!setup && committingRead) this.transactionOpen = false;
       // Any opening form (`BEGIN READ ONLY`, an isolation level) opens the transaction too.
       if (/^BEGIN\b/u.test(text.trim())) this.transactionOpen = true;
       if (/^(?:COMMIT|ROLLBACK)$/u.test(text.trim())) {
@@ -309,8 +321,8 @@ export function withPlaceSession<T>(connectionString: string, work: () => Promis
 const playing = new AsyncLocalStorage<
   | {
       connectionString: string;
-      active: () => boolean;
-      client?: PostgreSqlClient;
+      active: (() => boolean) | "media";
+      client?: HyperdrivePostgreSqlClient;
     }
   | undefined
 >();
@@ -322,9 +334,9 @@ export function outsidePlaySession<T>(work: () => T): T {
 export function withPlayConnection<T>(
   connectionString: string,
   work: () => Promise<T>,
-  active = () => true,
+  active: (() => boolean) | "media" = () => true,
 ): Promise<T> {
-  return openClient(connectionString, async (client) => {
+  const serve = async (client: HyperdrivePostgreSqlClient) => {
     const call: NonNullable<ReturnType<typeof playing.getStore>> = {
       connectionString,
       active,
@@ -335,7 +347,24 @@ export function withPlayConnection<T>(
     } finally {
       delete call.client;
     }
-  });
+  };
+  if (active !== "media") return openClient(connectionString, serve);
+  const client = new HyperdrivePostgreSqlClient(connectionString);
+  return serve(client).finally(() => closeAdmission(client));
+}
+
+// Admission uses independently committed statements. A failed session has
+// already reported its query error to the route. Preserve its HTTP response.
+function closeAdmission(client: HyperdrivePostgreSqlClient) {
+  return client.close().catch(() => undefined);
+}
+
+export async function releaseMediaAdmission() {
+  const call = playing.getStore();
+  if (call?.active !== "media" || !call.client) return;
+  const client = call.client;
+  delete call.client;
+  await closeAdmission(client);
 }
 
 export async function withHyperdrivePostgreSqlClient<T>(
@@ -347,7 +376,11 @@ export async function withHyperdrivePostgreSqlClient<T>(
   if (session?.client && session.connectionString === connectionString)
     return operation(session.client);
   const call = lifetime === "dedicated" ? undefined : playing.getStore();
-  if (call?.client && call.active() && call.connectionString === connectionString) {
+  if (
+    call?.client &&
+    (call.active === "media" || call.active()) &&
+    call.connectionString === connectionString
+  ) {
     return operation(call.client);
   }
   return openClient(connectionString, operation);
@@ -355,7 +388,7 @@ export async function withHyperdrivePostgreSqlClient<T>(
 
 async function openClient<T>(
   connectionString: string,
-  operation: (client: PostgreSqlClient) => Promise<T>,
+  operation: (client: HyperdrivePostgreSqlClient) => Promise<T>,
 ): Promise<T> {
   const client = new HyperdrivePostgreSqlClient(connectionString);
   let result: T;

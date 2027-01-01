@@ -29,7 +29,7 @@ const { before, after } = JSON.parse(
 
 /** The picture's words in order, its wrapped lines joined. */
 const textOf = (svg: string) =>
-  [...svg.matchAll(/<text [^>]*>([^<]*)</gu)].map(([, words]) => words).join(" ");
+  [...svg.matchAll(/<title>([^<]*)</gu)].map(([, words]) => words).join(" ");
 
 /** Each image in the picture, named by the look file's key for its bytes, at its centre. */
 async function tokens(svg: string): Promise<[string, number, number][]> {

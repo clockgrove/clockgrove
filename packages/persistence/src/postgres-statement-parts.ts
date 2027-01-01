@@ -52,7 +52,7 @@ export async function queryInParts(
 ): Promise<{ readonly rows: readonly unknown[] }> {
   let text = statement;
   const sent = [...values];
-  let part = 0;
+  const parts: { text: string; values: string[] }[] = [];
   while (needsParts(sent)) {
     const longest = sent.reduce<number>(
       (best, value, index) => (bytesOf(value) > bytesOf(sent[best]) ? index : best),
@@ -60,13 +60,13 @@ export async function queryInParts(
     );
     const value = sent[longest];
     if (typeof value !== "string") throw new TypeError("only text is sent in parts");
-    const first = part;
+    const first = parts.length;
     for (const piece of pieces(value))
-      await client.query("SELECT set_config('clockgrove.part_' || $1::text, $2, true) IS NULL", [
-        String(part++),
-        piece,
-      ]);
-    sent[longest] = `${first}-${part - 1}`;
+      parts.push({
+        text: "SELECT set_config('clockgrove.part_' || $1::text, $2, true) IS NULL",
+        values: [String(parts.length), piece],
+      });
+    sent[longest] = `${first}-${parts.length - 1}`;
     const range = `$${longest + 1}::text`;
     text = text.replace(
       new RegExp(`\\$${longest + 1}(?!\\d)(::text)?`, "gu"),
@@ -76,6 +76,8 @@ export async function queryInParts(
                                  split_part(${range}, '-', 2)::integer) AS n)`,
     );
   }
+  if (parts.length && client.queryWithParts) return client.queryWithParts(parts, text, sent);
+  for (const part of parts) await client.query(part.text, part.values);
   return client.query(text, sent);
 }
 

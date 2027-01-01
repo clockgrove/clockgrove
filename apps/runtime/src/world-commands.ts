@@ -209,7 +209,7 @@ import {
   wallMsBehind,
 } from "./place-pace.js";
 import { placeWords } from "./place-words.js";
-import { playChecks, playDestination } from "./play-caller.js";
+import { playChecks, playDestination, visitorQuestion } from "./play-caller.js";
 import {
   includeOwnerMetrics,
   type OwnerMetrics,
@@ -1062,18 +1062,46 @@ export class PostgreSqlCommandOwner {
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     placeRead(name, !stored);
-    const state = stored ?? (await this.reader.hydrate(authorization, scope, keepRows));
-    const { installed: resources, facts } = await this.reader.visitorContent(
-      authorization,
-      scope,
-      purpose === "hint" || (purpose === "look" && !watching) ? ["policies", "spaces"] : "policies",
-      onPack,
-    );
+    // Read personal evidence and the physical head together. Branches retain their fork-aware reader.
+    const question = name === "visitorMap" || name === "visitorHint" ? name : undefined;
+    const snapshot =
+      !stored &&
+      !scope.timelineId.startsWith("branch:") &&
+      (question || name === "visitorGames" || name === "visitorPlot")
+        ? await this.reader.lookSnapshot(
+            authorization,
+            scope,
+            { worldMembershipId, personaId },
+            watching,
+            true,
+            KeptLooks.pack,
+            false,
+            false,
+            undefined,
+            undefined,
+            undefined,
+            question,
+            visitorQuestion.getStore(),
+          )
+        : undefined;
+    const state =
+      stored ?? snapshot?.stored ?? (await this.reader.hydrate(authorization, scope, keepRows));
+    const { installed: resources, facts } =
+      snapshot ??
+      (await this.reader.visitorContent(
+        authorization,
+        scope,
+        purpose === "hint" || (purpose === "look" && !watching)
+          ? ["policies", "spaces"]
+          : "policies",
+        onPack,
+      ));
     const installed = installedVisitors(resources, facts);
     if (installed.contentHash !== state.packContentHash)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     return {
       reader: this.reader,
+      ...(snapshot && { snapshot }),
       authorization,
       state,
       installed,
@@ -1363,12 +1391,13 @@ export class PostgreSqlCommandOwner {
   }
 
   async visitorMap(scope: RuntimeScope, context: TrustedExecutionContext) {
-    const { authorization, state, installed, visitor } = await this.visitorRead(
+    const { authorization, state, installed, visitor, snapshot } = await this.visitorRead(
       scope,
       context,
       "visitorMap",
     );
-    const earlier = await readEarlierPlaces(this.client, authorization, visitor);
+    const earlier =
+      snapshot?.earlier ?? (await readEarlierPlaces(this.client, authorization, visitor));
     const { principalId } = authorization;
     const visitors = visitorsOf(state.document.state);
     const body = visitors.body({ ...visitor, principalId });
@@ -1410,6 +1439,7 @@ export class PostgreSqlCommandOwner {
     );
     const { authorization, state, installed, resources, visitor } = read;
     return {
+      hint: read.snapshot?.hint,
       roles: context.roles,
       client: this.client,
       scope,
@@ -1897,8 +1927,10 @@ export class PostgreSqlCommandOwner {
   /** Where the visitor is, what they hold and what they have found, at the read's partition head. */
   private async visitorSight(read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>) {
     const { authorization, state, installed, visitor } = read;
-    const view = await this.reader.visitorView(authorization, visitor, state);
     const self = { ...visitor, principalId: authorization.principalId };
+    const view =
+      read.snapshot?.viewFor(visitor) ??
+      (await this.reader.visitorView(authorization, visitor, state));
     return sightOf(installed, state.document.state, view, self, view.brought);
   }
 
@@ -4087,63 +4119,54 @@ export class PostgreSqlCommandOwner {
     firing: RuleFiringCommand,
     ownerGeneration?: bigint,
     place?: OwnedPlace,
-    principal?: string,
   ) {
     const journal = place?.journal;
-    const facts = journal?.clockFacts(scope);
-    if (journal && facts && principal === `system:world:${scope.worldId}`) {
-      const authorization: RuntimeAuthorizationContext = {
-        tenantId: scope.tenantId,
-        principalId: decodeOpaqueId(principal, "PrincipalId"),
-        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
-      };
-      return executeRuleCommand(
-        {
-          authorization,
-          target: scope,
-          route: {
-            partitionId: decodeOpaqueId(facts.partitionId, "PartitionId"),
-            spaceId: scope.spaceId,
-            streamId: decodeOpaqueId(facts.streamId, "StreamId"),
-          },
-        },
-        firing,
-        {
-          journal: journal.forAct(
-            {
-              metrics: this.metrics,
-              ...(place?.meter && { meter: place.meter }),
-              fence: { routingEpoch: facts.routingEpoch, authorityEpoch: facts.routingEpoch },
-              ...(this.notifier && { notifier: this.notifier }),
-            },
-            facts.policy.version,
-          ),
-          ...this.behaviorPorts(authorization, scope, journal),
-        },
-      );
-    }
-    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    const facts = journal && (await journal.ready(scope)) ? journal.clockFacts(scope) : undefined;
+    const owner = facts ?? (await this.reader.clockOwner(scope, ownerGeneration));
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
-    const { authorization } = owner;
+    const authorization: RuntimeAuthorizationContext =
+      "authorization" in owner
+        ? owner.authorization
+        : {
+            tenantId: scope.tenantId,
+            principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+            privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+          };
+    const fence = { routingEpoch: owner.routingEpoch, authorityEpoch: owner.routingEpoch };
     return executeRuleCommand(
       {
         authorization,
         target: scope,
-        route: { partitionId: owner.partitionId, spaceId: scope.spaceId, streamId: owner.streamId },
+        route: {
+          partitionId: decodeOpaqueId(owner.partitionId, "PartitionId"),
+          spaceId: scope.spaceId,
+          streamId: decodeOpaqueId(owner.streamId, "StreamId"),
+        },
       },
       firing,
       {
-        journal: new PostgreSqlWorldCommandJournal(
-          this.client,
-          this.notifier,
-          {},
-          undefined,
-          { routingEpoch: owner.routingEpoch, authorityEpoch: owner.routingEpoch },
-          undefined,
-          ownerGeneration,
-          this.metrics,
-        ),
-        ...this.behaviorPorts(authorization, scope),
+        journal: journal
+          ? journal.forAct(
+              {
+                metrics: this.metrics,
+                ...(place?.meter && { meter: place.meter }),
+                ...(place?.stepped && { stepped: place.stepped }),
+                fence,
+                ...(this.notifier && { notifier: this.notifier }),
+              },
+              owner.policy.version,
+            )
+          : new PostgreSqlWorldCommandJournal(
+              this.client,
+              this.notifier,
+              {},
+              undefined,
+              fence,
+              undefined,
+              ownerGeneration,
+              this.metrics,
+            ),
+        ...this.behaviorPorts(authorization, scope, journal),
       },
     );
   }
@@ -5052,11 +5075,6 @@ export class PostgreSqlCommandOwner {
   ): Promise<ReadonlySet<string>> {
     const installed = await this.reader.installedResources(authorization, scope);
     return authoredValues(installed.resources);
-  }
-  /** Media intake uses the pack's guest policy independently of player entry. */
-  async mediaIntakeMode(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
-    const installed = await this.reader.installedResources(authorization, scope, "policies");
-    return screeningPolicy(installed.resources)?.sharedGuests === true ? "open" : "invited";
   }
   /** The pack supplies the story names. The world's entry determines who can hear them. */
   async personalDetailsWorld(

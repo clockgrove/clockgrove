@@ -347,16 +347,20 @@ key, `fallback: true` when only the caption shows this value, and
 `illuminated` when a place uses a different
 piece by lamplight. For example, a chest in the `boxes` family might use
 `family:boxes@lid=open` when open and `thing` when closed. The check reads
-piece keys without opening image files.
+piece keys without opening image files. It opens and checks the optional
+caption font. Set `"font": "fonts/Regular.ttf"` in `look.json` to replace
+Literata with one outline font inside the look directory. Its licence must
+allow shipping the font with the world.
 
 From the directory containing your trusted `look.json`, build `style.json` with the look and all its
-assets. Each key in `files` is the relative path used in `pieces` or `sounds`.
+assets. Each key in `files` is the relative path used in `pieces`, `sounds` or `font`.
 
 ```sh
 node --input-type=module <<'JS'
 import { readFileSync, writeFileSync } from "node:fs";
 const look = JSON.parse(readFileSync("look.json", "utf8"));
 const paths = [...Object.values(look.pieces), ...Object.values(look.sounds ?? {})];
+if (look.font) paths.push(look.font);
 const files = Object.fromEntries(paths.map(p => [p, readFileSync(p, "base64")]));
 writeFileSync("style.json", JSON.stringify({ look, files }));
 JS

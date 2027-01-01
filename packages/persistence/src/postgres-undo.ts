@@ -18,8 +18,14 @@ import type {
   StancesState,
   WorldEntity,
 } from "@clockgrove/domain";
+import {
+  DUE_ORDER,
+  decodeContinuationRow,
+  decodePendingScheduleRow,
+  SCHEDULE_COLUMNS,
+} from "./postgres-schedules.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
-import { clockPolicyOf, record, text } from "./postgres-world-command.js";
+import { CLOCK_POLICY_COLUMNS, clockPolicyOf, record, text } from "./postgres-world-command.js";
 import { KEPT_ON_WAY } from "./undo-crossing.js";
 
 type Undone = Extract<TakenBack, { readonly acts: number }>;
@@ -50,9 +56,6 @@ export async function takeBack(
   { closures = [], ...before }: Pick<Undone, "revision" | "clock" | "places" | "closures">,
   memberRoom?: string,
 ): Promise<{ readonly takenBack: TakenBack; readonly aggregate?: unknown }> {
-  const closedElsewhere = async () =>
-    before.places.length > 0 ? await subjectsClosedElsewhere(client, scope) : [];
-  const closed = [...closures, ...(await closedElsewhere()).flatMap(({ effective }) => effective)];
   const { rows } = await client.query("SELECT clockgrove.take_back($1::jsonb, $2) AS answer", [
     JSON.stringify({ ...action, memberRoom }),
     clockRunsOnItsOwn(before.clock),
@@ -70,20 +73,23 @@ export async function takeBack(
   let reached = BigInt(text(record(aggregate, "partition state"), "simulationTime"));
   let line: bigint | undefined;
   let places = before.places;
+  let restored: ReturnType<typeof decodeSubjects> = [];
   if (places.length > 0) {
     // Only a place whose games changed can have points to carry into the reply.
     const changed = Object.entries(answer.elsewhere ?? {})
       .filter(([, values]) => values.length)
       .map(([id]) => id);
     const furthest = await client.query(
-      `SELECT max(simulation_time)::text AS reached,
+      `SELECT ${subjectsClosedElsewhere} AS subjects,
+              max(simulation_time)::text AS reached,
               coalesce(jsonb_object_agg(partition_id, jsonb_path_query_first(document,
-                'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "games")[1]')) FILTER (WHERE partition_id = ANY($3::text[])), '{}') AS games,
+                'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "games")[1]')) FILTER (WHERE partition_id = ANY($5::text[])), '{}') AS games,
               (SELECT line::text FROM clockgrove.undo_lines WHERE tenant_id = $1 AND timeline_id = $2) AS line
          FROM clockgrove.partition_states WHERE tenant_id = $1 AND timeline_id = $2`,
-      [scope.tenantId, scope.timelineId, changed],
+      [scope.tenantId, scope.timelineId, scope.partitionId, scope.worldId, changed],
     );
     const row = record(furthest.rows[0], "time reached");
+    restored = decodeSubjects(row.subjects);
     const games = record(row.games, "restored games");
     places = places.map((left) => {
       const id = left.route.partitionId;
@@ -101,11 +107,11 @@ export async function takeBack(
   }
   // Delivery reads only the latest undo. Carry forward the restored departure's earlier
   // closures even if the discarded arrival reopened them. A newer closing takes precedence.
-  const restored = await closedElsewhere();
+
   const there = new Set(restored.flatMap(({ original }) => original.map(({ id }) => id)));
   const key = ({ actorId, subjectId }: StancesState["closed"][number]) =>
     JSON.stringify([actorId, subjectId]);
-  const current = new Set(closed.map(key));
+  const current = new Set(closures.map(key));
   const carried = restored.flatMap(({ effective }) =>
     effective.filter((one) => !there.has(one.id) && !current.has(key(one))),
   );
@@ -123,7 +129,7 @@ export async function takeBack(
                AND back.journal_position > gone.journal_position)`,
     [scope.tenantId, scope.timelineId],
   );
-  const lost = [...closed.filter(({ id }) => !there.has(id)), ...carried];
+  const lost = [...closures.filter(({ id }) => !there.has(id)), ...carried];
   const taken = {
     acts,
     players,
@@ -180,21 +186,17 @@ export async function restoreElsewhere(
  * The subjects closed to players by characters who are in another place or on the way to or from one. A message
  * is consumed only once it is answered, so who is on the way is found without reading old crossings.
  */
-async function subjectsClosedElsewhere(
-  client: PostgreSqlClient,
-  { tenantId, worldId, timelineId, partitionId }: Parameters<typeof takeBack>[1],
-) {
-  const { rows } = await client.query(
-    `SELECT jsonb_path_query(state.document,
+const subjectsClosedElsewhere = `ARRAY(SELECT row_to_json(subject) FROM (
+     SELECT jsonb_path_query(state.document,
          'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "stances")[1]') AS node, false AS travelling, NULL::jsonb AS undo
        FROM clockgrove.partition_states AS state
       WHERE (state.tenant_id, state.timeline_id) = ($1, $2) AND state.partition_id <> $3
      UNION ALL
      SELECT jsonb_path_query(event.payload -> 'kernelEvent',
          'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "cargo")[1]'), true, ${KEPT_ON_WAY}
-       ${unansweredCargo}`,
-    [tenantId, timelineId, partitionId, worldId],
-  );
+       ${unansweredCargo}) subject)`;
+
+function decodeSubjects(rows: unknown) {
   return (rows as { node: CanonicalNode; travelling: boolean; undo: unknown }[]).map(
     ({ node, travelling, undo }) => {
       const value = decodeCanonicalNode(node);
@@ -211,23 +213,45 @@ async function subjectsClosedElsewhere(
   );
 }
 
-/** Every other place of a world, as it is before an undo that nobody else writes beside. */
-export async function otherPlaces(
+const queue = `state.continuation, state.continuation_hash, state.continuation_command_id,
+ (SELECT coalesce(jsonb_agg(pending),'[]') FROM (
+   SELECT ${SCHEDULE_COLUMNS} FROM clockgrove.partition_schedules schedule
+    WHERE tenant_id=state.tenant_id AND timeline_id=state.timeline_id
+      AND partition_id=state.partition_id AND status='pending' ORDER BY ${DUE_ORDER}
+ ) pending) AS schedules`;
+
+function stateInputs(row: Readonly<Record<string, unknown>>) {
+  return {
+    clock: clockPolicyOf(row),
+    schedules: (row.schedules as unknown[]).map(decodePendingScheduleRow),
+    continuation: decodeContinuationRow(row),
+  };
+}
+
+/** Before take_back only the caller needs its queue. Keep each other place's old clock and revision. */
+export async function beforeUndo(
   client: PostgreSqlClient,
   { tenantId, worldId, timelineId, partitionId }: WorldPartitionScope,
-): Promise<Undone["places"]> {
+) {
   const { rows } = await client.query(
-    `SELECT state.partition_id, state.space_id, stream.stream_id, state.revision::text AS revision,
-            state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
-            state.simulation_time::text AS simulation_time
-       FROM clockgrove.partition_states AS state
-       JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
-       LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
-      WHERE (state.tenant_id, state.world_id, state.timeline_id) = ($1, $2, $3) AND state.partition_id <> $4
-      ORDER BY state.partition_id`,
-    [tenantId, worldId, timelineId, partitionId],
+    `SELECT ${CLOCK_POLICY_COLUMNS}, ${queue}, ${subjectsClosedElsewhere} AS subjects,
+            ARRAY(SELECT row_to_json(place) FROM (
+              SELECT state.partition_id, state.space_id, stream.stream_id, state.revision::text AS revision,
+                     state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
+                     state.simulation_time::text AS simulation_time
+                FROM clockgrove.partition_states AS state
+                JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
+                LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
+               WHERE (state.tenant_id, state.world_id, state.timeline_id) = ($1, $4, $2) AND state.partition_id <> $3
+               ORDER BY state.partition_id
+            ) place) AS places
+       FROM clockgrove.partition_states state
+       LEFT JOIN clockgrove_birth.world_birth_states birth USING (tenant_id, world_id, timeline_id)
+      WHERE (state.tenant_id, state.timeline_id, state.partition_id) = ($1, $2, $3)`,
+    [tenantId, timelineId, partitionId, worldId],
   );
-  return rows.map((value) => {
+  const here = record(rows[0], "place before undo");
+  const places = (here.places as unknown[]).map((value) => {
     const row = record(value, "place");
     return {
       route: {
@@ -239,6 +263,40 @@ export async function otherPlaces(
       clock: clockPolicyOf(row),
     };
   });
+  return {
+    ...stateInputs(here),
+    places,
+    closed: decodeSubjects(here.subjects).flatMap(({ effective }) => effective),
+  };
+}
+
+/** The exclusive undo lock still covers all restored places. take_back already returned the caller's document. */
+export async function restoredPlaces(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId, partitionId }: WorldPartitionScope,
+) {
+  const { rows } = await client.query(
+    `SELECT state.partition_id, ${CLOCK_POLICY_COLUMNS}, ${queue},
+            CASE WHEN state.partition_id <> $4 THEN jsonb_build_object(
+              'revision', state.revision::text, 'coveredHeadSequence', state.covered_head_sequence::text,
+              'simulationTime', state.simulation_time::text, 'documentVersion', state.document_version,
+              'document', state.document,
+              'rows', clockgrove.read_partition_rows(state.tenant_id, state.timeline_id, state.partition_id),
+              'documentHash', state.document_hash, 'stateHash', state.state_hash) END AS aggregate
+       FROM clockgrove.partition_states state
+       LEFT JOIN clockgrove_birth.world_birth_states birth USING (tenant_id, world_id, timeline_id)
+      WHERE (state.tenant_id, state.world_id, state.timeline_id) = ($1, $2, $3)`,
+    [tenantId, worldId, timelineId, partitionId],
+  );
+  return new Map(
+    rows.map((value) => {
+      const row = record(value, "restored place");
+      return [
+        text(row, "partition_id"),
+        { ...stateInputs(row), aggregate: row.aggregate },
+      ] as const;
+    }),
+  );
 }
 
 /** Whether the words a guest's Talk began with were taken back, by the id of the Talk or of a part of it. */

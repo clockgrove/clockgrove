@@ -75,6 +75,7 @@ import {
   atPlace,
   defineGuestTool,
   type GuestToolContext,
+  joinsCurrentWorld,
   type PlayAnswer,
   type PlayVisit,
   placeTools,
@@ -1459,7 +1460,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         // This tool always authorizes its read and must not spend its wait in a catch-up retry.
         name !== "play_view_perceptions" &&
         !(name === "play_start" && checks && !context.member && !given.operation) &&
-        !(name === "play_join" && given.invitation !== undefined)
+        !(name === "play_join" && given.invitation !== undefined) &&
+        // The join admits the guest before the place verifies the current membership.
+        !(context.visit && checks && joinsCurrentWorld(name, given))
       ) {
         try {
           const scope = await context.shared.authorizedScope(given.token);
@@ -1655,7 +1658,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         // A valid invitation can reach visitor.join and fail there. Restoring
         // an earlier removal must not mask the reason this join failed.
         refusal.error !== "sensitive-text" &&
-        refusal.error !== "world-full" &&
+        (refusal.error !== "world-full" || joinsCurrentWorld(name, message(args))) &&
         refusal.error !== "name-taken" &&
         refusal.error !== "personal-details" &&
         refusal.error !== "personal-details-unavailable" &&
