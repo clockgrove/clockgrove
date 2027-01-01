@@ -326,7 +326,7 @@ import {
   bindPlayMetrics,
   countPlay,
   measuredOwner,
-  placeLoaded,
+  placeRead,
   playStep,
   unstalled,
 } from "./play-metrics.js";
@@ -1725,7 +1725,7 @@ export class SpaceDO extends OwnerAdapter {
           const journal = this.placeJournal(scope, 1n);
           const loaded = await journal.loadFirstPlace(scope, this.instanceId, route, seat);
           if (loaded.observed === undefined) {
-            placeLoaded();
+            placeRead("claim", true);
             this.playedKnown = true;
             this.movesWithPlay = journal.clockFacts(scope)?.policy.time === "play";
             if (!loaded.waiting) this.waiting.emptyAtClaim();
@@ -3585,7 +3585,7 @@ export class SpaceDO extends OwnerAdapter {
                     generation,
                     loaded.observed,
                   );
-                placeLoaded();
+                placeRead("act", true);
               }
               // An earlier act in this batch may have just closed the round. Check here,
               // before stepping this act, and give each due wake its own admission.
@@ -3978,6 +3978,7 @@ export class SpaceDO extends OwnerAdapter {
           let world: Awaited<ReturnType<PostgreSqlCommandOwner["visitorWorld"]>> | undefined;
           let leader: Leader | null | undefined;
           let news: LookNews | undefined;
+          let turn: import("./visitor-turn.js").JoinedTurn | undefined;
           const read = (checkDeadline: boolean) =>
             this.withOwner((owner) => {
               // A claim and the decision to deliver it must use the same readiness.
@@ -4012,7 +4013,11 @@ export class SpaceDO extends OwnerAdapter {
                 undefined,
                 includeWorld
                   ? (value, turnChoices) => {
-                      world = { ...value, ...(turnChoices && { turnChoices }) };
+                      world = {
+                        ...value,
+                        ...(turnChoices && { turnChoices }),
+                        ...(turn && { turn }),
+                      };
                     }
                   : undefined,
                 (value) => {
@@ -4037,6 +4042,9 @@ export class SpaceDO extends OwnerAdapter {
                           ...request,
                           ...(this.environment.WORLD_MEDIA !== undefined && {
                             worldMedia: this.environment.WORLD_MEDIA,
+                            present(value) {
+                              turn = value;
+                            },
                           }),
                           receive(value: LookNews) {
                             news = value;

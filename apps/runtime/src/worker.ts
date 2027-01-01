@@ -1709,11 +1709,16 @@ export class RuntimeWorker {
   }
 
   /** The media kinds the installed pack allows, and those the caller was granted. */
-  async mediaGrant(scope: RuntimeScope, context: TrustedContext) {
-    const allowed = (await this.bindings.allowedMedia?.(scope, context)) ?? [];
+  async mediaGrant(
+    scope: RuntimeScope,
+    context: TrustedContext,
+    policy?: { allowedMedia: readonly MediaKind[]; guestMedia: readonly MediaKind[] },
+  ) {
+    const allowed =
+      policy?.allowedMedia ?? (await this.bindings.allowedMedia?.(scope, context)) ?? [];
     // No issuer grants a guest anything: the world's owner does, in the pack.
     const granted = context.roles.some((role) => role === "world-guest")
-      ? await this.bindings.guestMedia?.(scope, context)
+      ? (policy?.guestMedia ?? (await this.bindings.guestMedia?.(scope, context)))
       : context.facts.media;
     return { allowed, granted };
   }

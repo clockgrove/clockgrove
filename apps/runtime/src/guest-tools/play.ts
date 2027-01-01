@@ -4,14 +4,13 @@
 import type { LivingInputs } from "@clockgrove/contracts/client";
 import { PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
 import type { deletionReceipt } from "../player-history.js";
-import { answerChoices } from "../turn-radio.js";
 import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
 import { playedActs } from "./played-acts.js";
-
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, list, message, text } from "./schema.js";
 import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
+import { answerChoices } from "./turn-content.js";
 
 const WORLD_ROUTE = "/v1/runtime/visitors/world";
 
@@ -199,7 +198,13 @@ export async function tell(
     };
     const choices = message(world.turnChoices);
     if (fresh && typeof choices?.pictures === "boolean" && typeof choices.sound === "boolean")
-      answerChoices.set(answer, { pictures: choices.pictures, sound: choices.sound });
+      answerChoices.set(answer, {
+        pictures: choices.pictures,
+        sound: choices.sound,
+        ...(typeof choices.observedAt === "string" && { observedAt: choices.observedAt }),
+        previous: choices.previous as import("../turn-choices.js").SavedLook | null,
+        turn: world.turn as import("../visitor-turn.js").JoinedTurn | undefined,
+      });
     return answer;
   } catch (error) {
     // A kept answer no longer belongs to a player who lost access.

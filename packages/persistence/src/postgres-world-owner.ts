@@ -750,7 +750,8 @@ export class PostgreSqlWorldOwnerReader {
           withWorld
             ? `coalesce((SELECT guest_assists FROM clockgrove.member_feed_cursors
            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()),true) AS assists,
-          (SELECT jsonb_build_object('pictures', pictures, 'sound', sound) FROM clockgrove.turn_choices
+          extract(epoch FROM statement_timestamp())::text AS observed_at,
+          (SELECT jsonb_build_object('pictures', pictures, 'sound', sound, 'previous', last_look) FROM clockgrove.turn_choices
            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()) AS turn_choices,
           clockgrove.look_company($1,$2,$3,head.partition_id,$4,$5,$6) AS company,
           CASE WHEN EXISTS (SELECT FROM clockgrove.timeline_partitions other
@@ -894,7 +895,8 @@ export class PostgreSqlWorldOwnerReader {
       !row.inscriptions.every((line) => typeof line === "string")
     )
       throw new TypeError("Missing game inscriptions");
-    if (!Array.isArray(row.heard)) throw new TypeError("Missing listener changes");
+    const hearing = record(row.heard, "hearing");
+    if (!Array.isArray(hearing.changes)) throw new TypeError("Missing listener changes");
     if (!Array.isArray(row.admitted) || !row.admitted.every((id) => typeof id === "string"))
       throw new TypeError("Missing visitor rights");
     const admitted = new Set<string>(row.admitted);
@@ -945,9 +947,16 @@ export class PostgreSqlWorldOwnerReader {
         world: withWorld
           ? {
               assists: row.assists === true,
-              turnChoices: (row.turn_choices as { pictures: boolean; sound: boolean } | null) ?? {
-                pictures: false,
-                sound: false,
+              turnChoices: {
+                observedAt: text(row, "observed_at"),
+                ...((row.turn_choices as {
+                  pictures: boolean;
+                  sound: boolean;
+                  previous?: unknown;
+                } | null) ?? {
+                  pictures: false,
+                  sound: false,
+                }),
               },
               undo: (clockRunsOnItsOwn(clockPolicy) ? row.running_undo : row.stopped_undo) === true,
               restore: row.restore === null ? undefined : row.restore === true,
@@ -971,7 +980,8 @@ export class PostgreSqlWorldOwnerReader {
         present: (beside: Parameters<typeof presentPersonas>[0]) =>
           presentPersonas(beside.filter((body) => admitted.has(body.placedBy))),
         visit: decodeRecognitionVisit(row.visit),
-        heard: decodeHeard(row.heard, { ...member, principalId: authorization.principalId }),
+        doorSequence: text(hearing, "door"),
+        heard: decodeHeard(hearing.changes, { ...member, principalId: authorization.principalId }),
         position: decodeScenePosition(row.position),
         muted: new Set<string>(row.muted),
         questions: decodeQuestions(row.undo, row.restart),

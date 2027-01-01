@@ -11,6 +11,9 @@ export async function distantDatabase(
   port: number,
   delay: {
     readonly delayMs: number;
+    /** Model a local pooler with a distant backend. Enabled per session from the first SQL write. */
+    readonly distant?: (connection: number) => boolean;
+    readonly beforeSend?: (connection: number, send: () => void) => void;
     readonly beforeReply?: (send: () => void) => void;
     readonly sent?: (connection: number, chunk: Buffer) => void;
   },
@@ -44,8 +47,9 @@ export async function distantDatabase(
       };
       const later = (send: () => void) => {
         // No distance now, and nothing still under way: a timer would add its own millisecond.
-        if (delay.delayMs === 0 && queue.length === 0) return send();
-        const at = Math.max(queue.at(-1)?.at ?? 0, performance.now() + delay.delayMs);
+        const ms = delay.distant?.(connection) === false ? 0 : delay.delayMs;
+        if (ms === 0 && queue.length === 0) return send();
+        const at = Math.max(queue.at(-1)?.at ?? 0, performance.now() + ms);
         queue.push({ at, send });
         timer ??= setTimeout(flush, at - performance.now());
       };
@@ -55,6 +59,7 @@ export async function distantDatabase(
             if (!to.destroyed) to.write(chunk);
           };
           if (from === upstream && delay.beforeReply) delay.beforeReply(send);
+          else if (from === client && delay.beforeSend) delay.beforeSend(connection, send);
           else send();
         }),
       );

@@ -31,7 +31,7 @@ const enter = "d69123ea40cf6a113458bdc59f1cbd30183ee19b8ce47211a35364bb21c90dad"
 const load = "SELECT clockgrove.load_first_place($1,$2,$3,$4,$5,$6,$7,$8) AS place";
 const save =
   "SELECT clockgrove.place_pass_facts($1::jsonb, clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::json, $5::text)) AS written";
-const read = "3962cd99bc9f86e6cae7c4388dd13b53900586b8d32f8841cd49d6f857a42758";
+const read = "a5fb4617ddeeb36cee9d611af97520976475f2f35ca699eadb886543cfd9d2f6";
 
 it.for(["single", "several"])(
   "measures private world entry in %s",

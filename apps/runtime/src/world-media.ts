@@ -102,6 +102,7 @@ type Turn = {
   seen?: readonly string[];
   bandHistory?(): Pick<Turn, "before" | "seen"> | undefined;
   door?: boolean;
+  beforeClip?(): Promise<boolean>;
   radio?: object;
   sourceEvents?: readonly string[];
   board?: object;
@@ -781,6 +782,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
         );
         continue;
       }
+      if (form === "sound" && turn.beforeClip) turn = { ...turn, door: await turn.beforeClip() };
       // Free results have no shelf. Allow cold starts up to the cold command bound
       // (10 s total per form), even if the host never signals readiness. Paid jobs are collectible.
       timer = setTimeout(() => controller.abort(), free ? freeCommandMs : foregroundMs);

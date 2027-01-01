@@ -13,7 +13,7 @@ import {
   type PlaceGlance,
   type PostgreSqlWorldOwnerReader,
 } from "@clockgrove/persistence";
-import { lookMemory, placeLoaded } from "./play-metrics.js";
+import { lookMemory, placeRead } from "./play-metrics.js";
 import { installedVisitors } from "./visitors.js";
 
 /**
@@ -61,6 +61,7 @@ export class KeptLooks implements GlancedPlace {
   constructor(private readonly acts: () => GlancedPlace | undefined) {}
 
   static used(placeInMemory: boolean) {
+    if (placeInMemory) placeRead("look", false);
     lookMemory({ placeInMemory });
   }
 
@@ -177,7 +178,7 @@ export class KeptLooks implements GlancedPlace {
     brought: PlaceGlance["brought"],
     visitor: VisitorLooker,
   ) {
-    placeLoaded();
+    placeRead("look", true);
     const view = visitorView(read.document.state, visitor, brought);
     this.looked(scope, read, brought);
     return view;
