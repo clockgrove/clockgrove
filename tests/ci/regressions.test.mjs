@@ -90,6 +90,16 @@ it("npm releases only first or raised stable versions, even across a decimal bou
   expect(isNewRelease("0.9.0", published)).toBe(false);
 });
 
+it("npm stable releases require one explicit compatibility choice", () => {
+  const versions = { "1.9.9": {}, "1.10.2": {}, "2.0.0-rc.1": {} };
+  expect(nextRelease(versions, "major")).toBe("2.0.0");
+  expect(nextRelease(versions, "minor")).toBe("1.11.0");
+  expect(nextRelease(versions, "patch")).toBe("1.10.3");
+  for (const choice of [undefined, "auto", "1.0.0", "fix", "major,minor"])
+    expect(() => nextRelease(versions, choice)).toThrow("choose major, minor or patch");
+  expect(() => nextRelease({ "0.9.0": {} }, "major")).toThrow("Before 1.0");
+});
+
 it("npm releases raise the minor version only when contents beyond the stamped fields change", () =>
   inTemporary("clockgrove-npm-release-", async (directory) => {
     expect(nextRelease({})).toBe("0.1.0");

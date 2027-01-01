@@ -97,7 +97,8 @@ No Git, Git LFS or Chromium installation is required for the SDK.
 
 ## Stability
 
-Before 1.0, APIs can change between minor releases.
+In 0.x, APIs can change between minor releases.
+From 1.0.0 onward, breaking changes require a new major version.
 
 [SDK documentation](https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme) ·
 [clockgrove](https://www.npmjs.com/package/clockgrove) ·

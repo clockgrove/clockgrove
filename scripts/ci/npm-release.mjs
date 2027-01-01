@@ -1,8 +1,9 @@
-// Releases @clockgrove/client, clockgrove and create-clockgrove from main (docs/runbooks/release.md).
-//   build <dir>    pack each package, keep those whose contents differ from npm's latest release,
+// Releases the public npm packages from main (docs/runbooks/release.md).
+//   build <dir> [release]  pack each package, keep those whose contents differ from npm's latest release,
 //                  give each the next version and record them in <dir>/release.json
 //   publish <dir>  verify and publish what build recorded, then wait until npm serves it
 //   dry-run <dir>  pack at the source versions and preview each npm publish (pull requests)
+//   dry-run <dir> <release>  preview the actual build selection without setting publish outputs
 // Only this script sets released versions; the source manifests keep 0.0.0.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -42,13 +43,25 @@ export function latestRelease(versions) {
     .at(-1);
 }
 
-/** Before 1.0 any change may break a caller, so every release raises the minor version. */
-export function nextRelease(versions) {
+/** A single maintainer classification covers the largest change in the release. */
+export function nextRelease(versions, release = "auto") {
   const latest = latestRelease(versions);
-  if (!latest) return "0.1.0";
-  const [major, minor] = latest.split(".").map(Number);
-  assert.equal(major, 0, `${latest}: releases after 1.0 need their own versioning rule`);
-  return `0.${minor + 1}.0`;
+  const [major, minor, patch] = (latest ?? "0.0.0").split(".").map(Number);
+  if (major === 0) {
+    if (release === "1.0.0") return release;
+    assert.equal(release, "auto", "Before 1.0 use auto or request 1.0.0");
+    return `0.${minor + 1}.0`;
+  }
+  switch (release) {
+    case "major":
+      return `${major + 1}.0.0`;
+    case "minor":
+      return `${major}.${minor + 1}.0`;
+    case "patch":
+      return `${major}.${minor}.${patch + 1}`;
+    default:
+      throw new Error(`${latest}: choose major, minor or patch`);
+  }
 }
 
 export function registryPackageUrl(name) {
@@ -258,21 +271,31 @@ async function dryRun(output) {
   }
 }
 
-async function build(output, scratch) {
+async function build(output, scratch, release, preview) {
+  // Validate the entire registry snapshot before stamping even the first package.
+  const candidates = await Promise.all(
+    PACKAGES.map(async ([name, directory]) => {
+      const versions = await publishedVersions(name);
+      return {
+        name,
+        directory,
+        latest: latestRelease(versions),
+        version: nextRelease(versions, release),
+      };
+    }),
+  );
   const staged = [];
   let previousMedia;
   let toolchain;
   let media;
-  for (const [name, directory] of PACKAGES) {
-    const versions = await publishedVersions(name);
-    const latest = latestRelease(versions);
-    const version = nextRelease(versions);
+  for (const { name, directory, latest, version } of candidates) {
     await stamp(directory, version);
     const file = join(output, archiveName(name, version));
     pack(name, directory, output, toolchain);
     if (name === generator)
       await writeFile(`${file}.sha256`, `${await digest(file)}  ${basename(file)}\n`);
-    const previous = latest && (await publishedArchive(name, latest, scratch));
+    const previous =
+      release !== "1.0.0" && latest && (await publishedArchive(name, latest, scratch));
     // Decide the factory and CLI together. A change in either needs both stamped
     // from this HEAD, even when the two npm version sequences differ.
     if (name === factory) {
@@ -318,6 +341,10 @@ async function build(output, scratch) {
     console.log(`${name}@${version} will be published (npm's latest is ${latest ?? "none"})`);
     staged.push({ name, version, file: basename(file) });
   }
+  if (preview) {
+    console.log("Dry run:", JSON.stringify(staged, null, 2));
+    return;
+  }
   await writeFile(join(output, "release.json"), `${JSON.stringify(staged, null, 2)}\n`);
   if (staged.length) await appendFile(process.env.GITHUB_OUTPUT, "ready=true\n");
 }
@@ -354,15 +381,32 @@ async function publish(output, scratch) {
 }
 
 if (import.meta.main) {
-  const [mode, directory] = process.argv.slice(2);
+  const [mode, directory, release, ...extra] = process.argv.slice(2);
+  assert.ok(
+    !extra.length && !(mode === "publish" && release !== undefined),
+    "Unexpected release arguments",
+  );
   assert.ok(["dry-run", "build", "publish"].includes(mode) && directory);
   const output = resolve(directory);
   if (mode !== "publish") await mkdir(output, { recursive: true });
   const scratch = await mkdtemp(join(tmpdir(), "npm-release-"));
   try {
-    if (mode === "dry-run") await dryRun(output);
-    else if (mode === "build") await build(output, scratch);
-    else await publish(output, scratch);
+    if (mode === "publish") await publish(output, scratch);
+    else if (mode === "build") await build(output, scratch, release, false);
+    else if (release === undefined) await dryRun(output);
+    else {
+      const originals = await Promise.all(
+        PACKAGES.map(async ([, directory]) => {
+          const file = join(directory, "package.json");
+          return [file, await readFile(file)];
+        }),
+      );
+      try {
+        await build(output, scratch, release, true);
+      } finally {
+        await Promise.all(originals.map(([file, contents]) => writeFile(file, contents)));
+      }
+    }
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
