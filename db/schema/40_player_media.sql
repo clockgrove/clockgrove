@@ -86,7 +86,7 @@ BEGIN
   RETURN id;
 END $$;
 
--- Lock just this intake before writing the clean object. The caller commits
+-- Lock just this intake before attaching the clean object. The caller commits
 -- finish and the player's record together. A rollback leaves a pending job.
 CREATE FUNCTION clockgrove.lock_player_media(t text,w text,id uuid,player text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$

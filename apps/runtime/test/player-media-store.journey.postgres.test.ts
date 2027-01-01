@@ -9,7 +9,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { installAuthorization, type PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { sweepPlayerMedia } from "../src/expired-media.js";
-import { playerMediaStore } from "../src/player-media-store.js";
+import { playerMediaKey, playerMediaStore } from "../src/player-media-store.js";
 import { worldMediaStore } from "../src/world-media-store.js";
 import { startPrivateWorld } from "./private-world-fixture.js";
 import { withClient } from "./world-fixture.js";
@@ -76,11 +76,11 @@ it("keeps clean files only with their records and retries unconfirmed removals",
       sweepPlayerMedia(connect, { delete: (key) => rm(join(root, key), { force: true }) });
     try {
       await mkdir(directory);
-      const accept = (job: string) =>
-        store.finish(job, "principal-outsider", 5, {
+      const accept = async (job: string) => {
+        await writeFile(join(root, playerMediaKey(job)), "clean");
+        return store.finish(job, "principal-outsider", 5, {
           result: "file",
-          async record(client, key) {
-            await writeFile(join(root, key), "clean");
+          async record(client) {
             if (job === orphan) throw new Error("lost before attachment");
             await installAuthorization(client, {
               tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
@@ -95,6 +95,7 @@ it("keeps clean files only with their records and retries unconfirmed removals",
             );
           },
         });
+      };
       await expect(accept(orphan)).rejects.toThrow("lost before attachment");
       expect(await accept(kept)).toBe(true);
       expect(await accept(kept)).toBe(false);

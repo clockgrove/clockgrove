@@ -24,7 +24,7 @@ import {
   validTimes,
   type WorldMode,
 } from "./player-media.js";
-import { playerMediaStore } from "./player-media-store.js";
+import { playerMediaKey, playerMediaStore } from "./player-media-store.js";
 import { countCall, holdSpaceCall, type JobCalls, type SpaceCaller } from "./space-spend.js";
 import type { RuntimeScope } from "./types.js";
 import { callsOf } from "./world-media.js";
@@ -42,7 +42,7 @@ function checkCalls(kind: MediaKind, { violence, hate }: MediaFilters): JobCalls
 
 export interface Intake {
   connect: Parameters<typeof playerMediaStore>[0];
-  bucket: Pick<R2BucketLike, "put">;
+  bucket: Pick<R2BucketLike, "put"> & R2ObjectEraser;
   slot(): Parameters<typeof checkUpload>[0];
   allowanceMicrousd: number;
   limitMicrousd: number;
@@ -238,9 +238,17 @@ export async function takePlayerMedia(
   const current = await input.current();
   const retain = keep === "file" && current?.keep === "file";
   const state = retain ? "kept" : "words";
-  await store.finish(job, sender, result.cost, {
+  // begin committed the pending job before checking. A failed put or settlement
+  // leaves that job for the sweep, including when storage lost its reply.
+  const key = playerMediaKey(job);
+  if (retain)
+    await intake.bucket.put(key, result.bytes, {
+      sha256: await sha256Hex(result.bytes),
+      httpMetadata: { contentType: result.contentType },
+    });
+  const attached = await store.finish(job, sender, result.cost, {
     result: retain ? "file" : "words",
-    async record(client, key) {
+    async record(client) {
       await installAuthorization(client, authorization);
       if (!current) {
         await answer(client, { state: "refused", outcome: "not-allowed" });
@@ -266,14 +274,12 @@ export async function takePlayerMedia(
         return "discard";
       }
       await answer(client, { state: "passed", kind, item: job });
-      if (retain)
-        await intake.bucket.put(key, result.bytes, {
-          sha256: await sha256Hex(result.bytes),
-          httpMetadata: { contentType: result.contentType },
-        });
       return undefined;
     },
   });
+  // A sweep or world retirement can overtake a slow put. Only a definitive
+  // refusal permits deletion here: a lost commit reply may mean it is live.
+  if (!attached && retain) await intake.bucket.delete(key);
   return {};
 }
 
