@@ -27,6 +27,8 @@ import {
   ProvisioningCaseConflictError,
   ProvisioningStageError,
   renameBirth,
+  WORLD_GENESIS_CREATED,
+  WORLD_SEED_COMMAND_APPLIED,
 } from "@clockgrove/application";
 import { executeJournalStatement, mapDatabaseError } from "./postgres-journal.js";
 import { contentFor } from "./postgres-pack-content.js";
@@ -866,7 +868,10 @@ function decodeBirthState(state: Row): BirthState {
   };
 }
 
-function storedBirth(state: Row, resources: InstalledWorldResources["resources"]): StoredBirth {
+export function storedBirth(
+  state: Row,
+  resources: InstalledWorldResources["resources"],
+): StoredBirth {
   const birth = decodeBirthState(state);
   const seedResource = ({
     id,
@@ -897,4 +902,34 @@ function storedBirth(state: Row, resources: InstalledWorldResources["resources"]
       kind === "policies" && declaresPlaces(JSON.parse(new TextDecoder().decode(content))),
   );
   return { birth, seedResources, ...(places && { placesPolicy: seedResource(places) }) };
+}
+
+/** Read the immutable town inputs alongside the first admission on a cold isolate. */
+export function townBirthSql(tenant: string, world: string, timeline: string, space?: string) {
+  const state = birthStateSql.replace(
+    /\$(\d)/gu,
+    (_, n: string) => [tenant, world, timeline][Number(n) - 1]!,
+  );
+  return `(SELECT jsonb_build_object(
+    'state', ${state}, 'artifact', to_jsonb(a),
+    'shared', EXISTS (SELECT FROM clockgrove_birth.pack_births p
+      WHERE (p.tenant_id,p.pack_id,p.pack_version)=(a.tenant_id,a.pack_id,a.pack_version)),
+    'resources', (SELECT jsonb_agg(jsonb_build_object('resource_kind',resource_kind,'resource_id',resource_id,
+        'resource_version',resource_version,'path',path,'sha256',sha256,'content',encode(content,'base64'))
+        ORDER BY path)
+      FROM clockgrove_birth.pack_artifact_resources r
+      WHERE (r.tenant_id,r.pack_id,r.pack_version)=(a.tenant_id,a.pack_id,a.pack_version)),
+     'journal', ${
+       space
+         ? `clockgrove.town_genesis(${tenant},${world},${timeline},${space})`
+         : `(SELECT jsonb_agg(jsonb_build_object('event_type',event_type,
+        'correlation_id',correlation_id,'payload',payload) ORDER BY journal_position)
+      FROM clockgrove.events e WHERE (e.tenant_id,e.world_id,e.timeline_id)=
+        (birth.tenant_id,birth.world_id,birth.timeline_id)
+        AND event_type IN ('${WORLD_GENESIS_CREATED}','${WORLD_SEED_COMMAND_APPLIED}'))`
+     })
+    FROM clockgrove_birth.world_birth_states birth
+    JOIN clockgrove_birth.pack_artifacts a USING (tenant_id,pack_id,pack_version)
+    WHERE (birth.tenant_id,birth.world_id,birth.timeline_id,birth.birth_version)=
+      (${tenant},${world},${timeline},${BIRTH_VERSION}))`;
 }

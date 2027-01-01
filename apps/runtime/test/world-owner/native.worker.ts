@@ -1552,12 +1552,13 @@ export class SpaceDO extends ProductionSpaceDO {
     result: JournalExecuteResult,
     unshown?: UnshownCommit,
     rulesReady?: Promise<void>,
+    transition?: Parameters<ProductionSpaceDO["scheduleRulePass"]>[3],
   ) {
     if ((this.environment as NativeEnvironment).NATIVE_SKIP_RULE_PASS) return;
     const commandId = result.events[0]?.commandId;
     if (commandId !== undefined) this.ruleResults.set(commandId, result);
     this.ruleOrder?.push(commandId ?? "unshown");
-    await super.scheduleRulePass(result, unshown, rulesReady);
+    await super.scheduleRulePass(result, unshown, rulesReady, transition);
   }
   protected override async rulePass() {
     this.ruleOrder?.push("pass");

@@ -51,7 +51,7 @@ import {
   WorldRousedEarlierError,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
-import type { CommandId, EventEnvelope } from "@clockgrove/contracts";
+import { type CommandId, decodeOpaqueId, type EventEnvelope } from "@clockgrove/contracts";
 import {
   gameDeadline,
   leastDue,
@@ -68,10 +68,14 @@ import {
   forgetCapture,
 } from "./postgres-capture-chain.js";
 import { encodeRequest, mapDatabaseError } from "./postgres-journal.js";
+import { OwnerSeatTakenError } from "./postgres-owner-placements.js";
 import {
   alarmContent,
   declaresGames,
+  decodePackContent,
   heldContent,
+  heldPacks,
+  holdContent,
   packDeclaresGames,
 } from "./postgres-pack-content.js";
 import {
@@ -102,11 +106,11 @@ import {
   encodeSchedules,
   readPendingSchedules,
 } from "./postgres-schedules.js";
-import { queryInParts, statementInParts } from "./postgres-statement-parts.js";
+import { statementInParts } from "./postgres-statement-parts.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
-  installAuthorization,
   joinsWorldCommandGroup,
+  withClientStatement,
   withClientTransaction,
 } from "./postgres-transaction.js";
 import { lineName, talkTakenBack } from "./postgres-undo.js";
@@ -167,6 +171,7 @@ interface PlaceMemory {
   readonly visitors: PlaceVisitors;
   /** Whether another place has said that two players have been in the world, which holds until an undo ends this memory. */
   sharedWorld: boolean;
+  emptyWorld: boolean;
   /** The learned cognition acts have read, by actor, each fenced by its version. */
   readonly learned: Map<string, HeldLearnedCognition>;
   /** The same place with its world live, which `locked` hands each act's step. */
@@ -421,6 +426,8 @@ export interface PlaceClockFacts {
 }
 
 export interface PostgreSqlPlaceJournalOptions {
+  /** A lingering writer can outlive the request that pumped the queue. */
+  readonly writerConnection?: PlaceConnection;
   readonly looked?: () => LookedPlace | undefined;
   /** The owner's generation (`partition_states.clock_owner_generation`); every batch names it. */
   readonly ownerGeneration: bigint;
@@ -477,7 +484,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   /** Resolves when the next batch commits or the memory is thrown away: `#writing` spans batches. */
   #settled = Promise.withResolvers<void>();
   /** Set while the last write's connection stays open: gives it the next write. */
-  #lingering: ((done: () => void) => void) | undefined;
+  #lingering: ((done?: () => void) => void) | undefined;
   /**
    * The database has no `commit_place_batch` (42883): code deployed ahead of its schema upgrade
    * (docs/runbooks/database.md, "Schema upgrades"). Every act then runs alone, as before the batch.
@@ -933,6 +940,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         append = step({
           ...locked,
           ...visiting?.locked,
+          // Nobody can have reached another place before this world's first entry. A concurrent
+          // entry must change this same first place, whose head and state the batch fences.
+          ...(memory.emptyWorld &&
+          memory.live.head.place?.first &&
+          request.command.type === "visitor.join"
+            ? { elsewhere: { players: 0, present: false, memberships: [] } }
+            : {}),
           ...(learning?.guardsProperty && {
             guardEvidenceFor: (ids: readonly string[]) => {
               const watching = ids.filter((id) => learning.guardsProperty?.(id));
@@ -1016,6 +1030,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const held = memory.rows;
       try {
         applyAppend(memory, append);
+        if (request.command.type === "visitor.join") memory.emptyWorld = false;
       } catch {
         // Some of the act may already be in the memory, so nothing more steps on it.
         this.forget();
@@ -1580,8 +1595,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             if (seed) row = record((await read(true)).rows[0], "place load");
           }
           const schedules: readonly EncodedScheduleItem[] = await readPendingSchedules(client, key);
-          const continuation = decodeContinuationRow(row);
-          const clockPolicy = clockPolicyOf(row);
           const place = {
             ...key,
             worldId: request.command.target.worldId,
@@ -1600,10 +1613,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           return this.#loaded(
             scope,
             row,
-            clockPolicy,
+            clockPolicyOf(row),
             routingEpoch,
             schedules,
-            continuation,
+            decodeContinuationRow(row),
             cognition,
             brought,
             await declaresGames(client, key.tenantId, row),
@@ -1614,6 +1627,68 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     this.#memory = memory;
     this.loads += 1;
     return { memory, physicalLoad };
+  }
+
+  async loadFirstPlace(
+    scope: Omit<PlaceScope, "partitionId" | "streamId">,
+    ownerId: string,
+    route: string | undefined,
+    seat: string | null,
+  ) {
+    if (this.options.ownerGeneration !== 1n || this.#memory)
+      throw new Error("Expected a new place journal");
+    const packs = heldPacks();
+    return this.#open(async (client) => {
+      const { rows } = await withClientStatement(
+        client,
+        "SELECT clockgrove.load_first_place($1,$2,$3,$4,$5,$6,$7,$8) AS place",
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.spaceId,
+          ownerId,
+          route ?? null,
+          seat,
+          [...packs.keys()],
+        ],
+      );
+      const place = record(rows[0], "first place").place;
+      if (!place) throw new JournalRouteNotFoundError(scope.spaceId);
+      const row = record(place, "first place");
+      if ("seat" in row && route !== undefined)
+        throw new OwnerSeatTakenError(route, row.seat as string | null);
+      if ("observed" in row) return { observed: BigInt(text(row, "observed")) };
+      const hash = text(row, "content_hash");
+      const pack = holdContent(
+        hash,
+        packs.get(hash) ?? decodePackContent(row.resources as unknown[], row.facts),
+      );
+      const full = {
+        ...scope,
+        partitionId: text(row, "partition_id"),
+        streamId: text(row, "stream_id"),
+      };
+      this.#memory = this.#loaded(
+        full,
+        row,
+        clockPolicyOf(row),
+        BigInt(text(row, "routing_epoch")),
+        (row.schedules as unknown[]).map(decodePendingScheduleRow),
+        decodeContinuationRow(row),
+        row.cognition === null ? undefined : decodePartitionCognitionRow(row.cognition),
+        decodeBrought(row.brought as unknown[]),
+        packDeclaresGames(pack.resources),
+      );
+      this.#memory.visitors.loadedRights(new Set(row.admitted as string[]));
+      this.loads++;
+      this.remember<RuntimeAuthorizationContext>("clock-authorization", async () => ({
+        tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
+        principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
+        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+      }));
+      return { waiting: row.waiting === true };
+    });
   }
 
   /** Install the complete live cut supplied by a cold alarm claim. */
@@ -1694,6 +1769,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         brought,
       ),
       sharedWorld: false,
+      emptyWorld: row.empty_world === true,
       learned: new Map(),
       rows: () => decodeStateRows((row.aggregate as { rows: unknown }).rows),
       admittedHorizon: BigInt(row.horizon as string),
@@ -1727,7 +1803,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     };
     const open = this.#lingering;
     this.#lingering = undefined;
-    if (open) open(done);
+    // A join shares its place connection with the first look. Retire any idle rule writer.
+    if (this.#queue.some(({ request }) => request.command.type === "visitor.join")) {
+      open?.();
+      void this.#writeQueued(done, true);
+    } else if (open) open(done);
     else void this.#writeQueued(done);
   }
 
@@ -1756,14 +1836,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
    * A committed batch's acts are answered, in order, while the next batch is written: the acts already
    * waiting do not also wait for those answers.
    */
-  async #writeQueued(done: () => void): Promise<void> {
-    if (this.#client !== undefined)
+  async #writeQueued(done: () => void, joining = false): Promise<void> {
+    if (this.#client !== undefined || joining)
       return void (await this.#write(this.#open)
         .then((answer) => answer?.())
         .finally(done));
     let began = false;
     try {
-      await this.#open(async (client) => {
+      const connect = this.options.writerConnection ?? this.#open;
+      await connect(async (client) => {
         began = true;
         for (let settled: (() => void) | undefined = done; settled !== undefined; ) {
           let next: Promise<(() => void) | undefined> | undefined;
@@ -1855,9 +1936,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const { meter } = live[0]!.act;
       const [acts, writes, captures, committed] = encodeBatch(memory.scope, live, this.#captures);
       const { rows } = await connect((client) =>
-        writePlaceBatch(
+        statementInParts(
           meter?.(client) ?? client,
-          live,
           `SELECT clockgrove.place_pass_facts($1::jsonb, clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::json, $5::text)) AS written`,
           [
             JSON.stringify({
@@ -2205,32 +2285,6 @@ function learnedFence(acts: readonly QueuedAct[]) {
     for (const [actorId, { version }] of fences.learned ?? [])
       learned.set(`${version}:${actorId}`, { actor_id: actorId, version: version.toString() });
   return learned.size === 0 ? {} : { learned: [...learned.values()] };
-}
-
-async function writePlaceBatch(
-  client: PostgreSqlClient,
-  batch: readonly QueuedAct[],
-  statement: string,
-  values: readonly unknown[],
-) {
-  const joins = batch.filter(({ request }) => request.command.type === "visitor.join");
-  if (!joins.length) return statementInParts(client, statement, values);
-
-  return withClientTransaction(client, {}, async () => {
-    const result = await queryInParts(client, statement, values);
-    // The batch can end under a different caller. Settle each join as its own principal,
-    // just as the single-command journal does before releasing the membership locks.
-    for (const { request, append } of joins) {
-      await installAuthorization(client, request.authorization);
-      await client.query("SELECT clockgrove.settle_entry($1,$2,$3,$4)", [
-        request.authorization.tenantId,
-        request.command.target.worldId,
-        request.command.target.timelineId,
-        append.outcome === "committed",
-      ]);
-    }
-    return result;
-  });
 }
 
 /**

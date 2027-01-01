@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { VerifiedToken } from "@clockgrove/application";
-import type { CheckedCaller } from "@clockgrove/persistence";
+import type { TimelineClockPolicy, VerifiedToken } from "@clockgrove/application";
+import type { CallerTarget, CheckedCaller } from "@clockgrove/persistence";
 import { withGuestCitations } from "./guest-citations.js";
 import { withPlayMetrics } from "./play-metrics.js";
 import type { RuntimeScope } from "./types.js";
@@ -38,6 +38,15 @@ class PlayChecks {
   request?: Request;
   prefix?: Uint8Array;
   visiting = false;
+  answered?: ReturnType<typeof Promise.withResolvers<void>>;
+  townClock?: TimelineClockPolicy;
+  recoverClock?: () => Promise<void>;
+  created = false;
+  joined = false;
+  joinGames?: Record<string, unknown>;
+  town?: RuntimeScope;
+  entering?: "start" | "join";
+  entry?: { issuer: string; subject: string; target: CallerTarget; townBirth?: unknown };
   guestBytes?: number;
   door?: CheckedCaller;
   commandId?: string;
@@ -47,6 +56,22 @@ class PlayChecks {
     this.door = caller;
     const { scope, play } = caller;
     if (scope && play?.home) {
+      if (this.entry) {
+        const { issuer, subject } = this.entry;
+        this.caller.seed([
+          [
+            JSON.stringify([
+              issuer,
+              subject,
+              scope.tenantId,
+              scope.worldId,
+              scope.timelineId,
+              scope.spaceId,
+            ]),
+            caller,
+          ],
+        ]);
+      }
       this.commandId = play.commandId;
       this.played.seed([
         [JSON.stringify([scope.tenantId, scope.worldId, play.player]), play.played],
@@ -94,26 +119,55 @@ export async function guestLookup(token: string, read: () => Promise<Response>):
   return checks ? (await checks.guest([token], read)).clone() : read();
 }
 
-export function withPlayCalls<E extends { readonly RUNTIME_SIGNING_SECRET?: string }>(
-  fetch: (request: Request, env: E) => Promise<Response>,
+export function withPlayCalls<
+  E extends { readonly RUNTIME_SIGNING_SECRET?: string; HYPERDRIVE?: { connectionString: string } },
+>(
+  withPlayConnection: (
+    connection: string,
+    serve: () => Promise<Response>,
+    active: () => boolean,
+  ) => Promise<Response>,
 ) {
-  const serve = withGuestCitations(fetch);
-  return (request: Request, env: E) => {
-    if (
-      request.method !== "POST" ||
-      new URL(request.url).pathname !== "/mcp" ||
-      exchange.getStore()
-    )
-      return serve(request, env);
-    const call: { checks?: PlayChecks } = { checks: new PlayChecks() };
-    return exchange.run(call, async () => {
-      try {
-        return await withPlayMetrics(() => serve(request, env));
-      } finally {
-        // Background tasks can outlive the response. Drop all credentials and reader results.
-        delete call.checks;
-      }
-    });
+  return function wrapPlayRequest<T extends E>(
+    fetch: (request: Request, env: T) => Promise<Response>,
+  ) {
+    const serve = withGuestCitations(fetch);
+    return (request: Request, env: T): Promise<Response> => {
+      if (
+        request.method !== "POST" ||
+        new URL(request.url).pathname !== "/mcp" ||
+        exchange.getStore()
+      )
+        return serve(request, env);
+      const call: { checks?: PlayChecks } = { checks: new PlayChecks() };
+      return exchange.run(call, async () => {
+        try {
+          const response = await withPlayMetrics(() =>
+            withPlayConnection(
+              env.HYPERDRIVE?.connectionString ?? "",
+              () => serve(request, env),
+              () => !!call.checks?.entering,
+            ),
+          );
+          const gate = call.checks?.answered;
+          if (!response.body || !gate) return response;
+          // Start independent work only after the response body is handed off, including
+          // when a disconnected client cancels the stream before reading the answer.
+          const pipe = new TransformStream<Uint8Array, Uint8Array>();
+          // The HTTP transport has no client acknowledgement. Give its final chunk
+          // a turn to flush before background sockets compete for the same host.
+          // Decision: 25 ms off the answer path (local MCP delivery took 4–9 ms).
+          const release = () => setTimeout(gate.resolve, 25);
+          void response.body.pipeTo(pipe.writable).then(release, release);
+          delete call.checks?.answered;
+          return new Response(pipe.readable, response);
+        } finally {
+          call.checks?.answered?.resolve();
+          // Background tasks can outlive the response. Drop all credentials and reader results.
+          delete call.checks;
+        }
+      });
+    };
   };
 }
 
@@ -123,8 +177,11 @@ export async function playAdmission() {
   const checks = admissionChecks();
   if (!checks) throw new Error("Missing play exchange");
   return {
+    ...(checks.townClock && { townClock: checks.townClock }),
     token: await checks.token.snapshot(),
-    caller: await checks.caller.snapshot(),
+    caller: (await checks.caller.snapshot()).filter(
+      ([, caller]) => !checks.entry || caller === checks.door,
+    ),
   };
 }
 
@@ -133,6 +190,7 @@ export async function withPlayAdmission<T>(
   work: () => Promise<T>,
 ) {
   const checks = new PlayChecks();
+  if (values.townClock) checks.townClock = values.townClock;
   checks.token.seed(values.token);
   checks.caller.seed(values.caller);
   for (const [, caller] of values.caller) if (caller?.play) checks.install(caller);

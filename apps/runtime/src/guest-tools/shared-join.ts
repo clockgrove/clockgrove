@@ -1,5 +1,7 @@
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
-import { gameGoals } from "./game-goals.js";
+import { playChecks } from "../play-caller.js";
+import { gameGoals, goalsOf } from "./game-goals.js";
+import { lookForPlay } from "./play.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, message } from "./schema.js";
 import { type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
@@ -14,6 +16,7 @@ export async function join(
   allowSkip?: boolean,
   name?: string,
   member?: GuestToolContext["member"],
+  entered?: { personaId: string; fresh: boolean },
 ) {
   const { required, charge, command, lookAt, perceptions } = shared;
   const existing = typeof resume === "object" ? resume.passToken : resume;
@@ -28,13 +31,13 @@ export async function join(
       : await required("games", GUEST_PATH, existing);
   const token = existing ?? String(identity.token);
   const scope = sharedScope(identity.scope);
-  const admitted = await required("runtime", GUEST_JOIN_ROUTE, token, scope).catch(
-    (error: unknown) => {
+  const admitted =
+    entered ??
+    (await required("runtime", GUEST_JOIN_ROUTE, token, scope).catch((error: unknown) => {
       if (error instanceof SharedRefusal && error.body.error === "guests-not-shared")
         throw new SharedRefusal(error.body, token);
       throw error;
-    },
-  );
+    }));
   try {
     // A private pass can belong to a watcher, who cannot issue visitor.join.
     if (
@@ -74,15 +77,22 @@ export async function join(
           correction: joined.correction,
         }),
       });
-    const look = await lookAt(token, scope);
-    const playing = await gameGoals(shared.observe, token, scope);
+    const look = entered
+      ? await lookForPlay(shared, token, scope, undefined, true)
+      : await lookAt(token, scope);
+    const games = entered && playChecks()?.joinGames;
+    const playing = games ? goalsOf(games) : await gameGoals(shared.observe, token, scope);
     const question = message(look.condition)?.harmQuestion;
-    const { opening, ...unread } = await perceptions(token, scope, undefined, { entering: true });
+    const { opening, ...unread } = await perceptions(token, scope, entered ? look : undefined, {
+      entering: true,
+    });
     // Someone new has nothing here yet. A return stands even when its account cannot be read.
+    const checks = playChecks();
     const back: Fields =
-      existing === undefined && !member
+      entered?.fresh || (existing === undefined && !member)
         ? {}
         : await shared.observe("/v1/runtime/visitors/away", token, scope).catch((): Fields => ({}));
+    if (entered && checks) checks.joined = false;
     return {
       ...(opening !== undefined && { opening }),
       token,

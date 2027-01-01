@@ -1,13 +1,38 @@
+import { decodeBrowserScope } from "@clockgrove/contracts";
 import type { LivingInputs } from "@clockgrove/contracts/client";
 import { jwtVerify, SignJWT } from "jose";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
+import { admissionChecks } from "../play-caller.js";
 import { inWorld, playerWorlds } from "./player-worlds.js";
 import type { GuestToolContext } from "./registry.js";
-import { type Fields, list } from "./schema.js";
+import { type Fields, list, message } from "./schema.js";
 import { join } from "./shared-join.js";
 import { encoder, SharedRefusal, sharedScope } from "./shared-play.js";
 
-type Player = Pick<GuestToolContext, "shared" | "member">;
+type Player = Pick<GuestToolContext, "shared" | "member" | "visit">;
+
+async function joinPrivate(
+  context: Player,
+  token: string,
+  fresh: boolean,
+  allowSkip?: boolean,
+  name?: string,
+) {
+  const checks = admissionChecks();
+  if (!context.visit || !checks?.entry || !checks.door?.play?.home)
+    return join(context.shared, token, allowSkip, name, context.member);
+  const reply = await context.visit("private_join", {
+    token,
+    name,
+    allowSkip,
+    fresh,
+    remember: checks.entering === "join",
+  });
+  const value = message(reply.structuredContent) ?? {};
+  if (reply.isError) throw new SharedRefusal(value);
+  checks.joined = true;
+  return value;
+}
 
 /** A guest of the town, new or `resume`d, before they start or enter a world of their own. */
 async function townGuest(context: Player, resume?: string, destination?: Fields) {
@@ -32,7 +57,16 @@ async function townGuest(context: Player, resume?: string, destination?: Fields)
   // A private token in the target tenant already has town membership.
   if (town.tenantId !== scope.tenantId || sameTown)
     await required("runtime", GUEST_JOIN_ROUTE, token, { ...town, privateEntry: true });
+  const checks = admissionChecks();
+  if (checks?.entering) checks.town = decodeBrowserScope(town);
   await charge(token);
+  if (checks?.door?.play?.removed)
+    throw new SharedRefusal({
+      ok: false,
+      status: 403,
+      error: "player-removed",
+      reason: "You were removed from this world.",
+    });
   return { token, town };
 }
 
@@ -112,7 +146,13 @@ export async function enterWorld(
                 "If time moves with play, may the others skip ahead without you? Use `sleep` with allowSkip to answer.",
             }
           : {}),
-        ...(await join(shared, bound, allowSkip, name, context.member).catch((error: unknown) => {
+        ...(await joinPrivate(
+          context,
+          bound,
+          resume === undefined && !context.member,
+          allowSkip,
+          name,
+        ).catch((error: unknown) => {
           if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });
           throw error;
         })),
@@ -217,10 +257,15 @@ export async function startWorld(
       entry: started.entry,
       ...(invitation !== undefined && { invitation, validUntil: started.validUntil }),
     };
-    const bound = await inWorld(context, token, started);
+    let bound = token;
     try {
-      return { ...own, ...(await join(shared, bound, undefined, name, context.member)) };
+      bound = await inWorld(context, token, started);
+      return {
+        ...own,
+        ...(await joinPrivate(context, bound, !!admissionChecks()?.created, undefined, name)),
+      };
     } catch (error) {
+      await admissionChecks()?.recoverClock?.();
       // The world stands without its starter: they go on in it, rather than start another.
       if (error instanceof SharedRefusal)
         throw new SharedRefusal({ ...own, token: bound, ...error.body });

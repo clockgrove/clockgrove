@@ -68,7 +68,10 @@ export function ending({ by, who, fewerThan, when, how, result, others }: Fields
 
 /** Only games this visitor plays, without seats, orders or private ending operands. */
 export async function gameGoals(observe: GuestPlay["observe"], token: string, scope: Fields) {
-  const { playing, over } = await observe("/v1/runtime/visitors/games", token, scope);
+  return goalsOf(await observe("/v1/runtime/visitors/games", token, scope));
+}
+
+export function goalsOf({ playing, over }: Fields) {
   const goals = list(playing).map(({ id, game, endsWhen }) => ({
     id,
     game,

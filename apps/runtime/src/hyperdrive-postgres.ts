@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Socket } from "node:net";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { Client, type Connection, Query, type QueryResult } from "pg";
@@ -391,7 +392,44 @@ function sqlState(error: unknown): string | undefined {
 /**
  * Scope sockets to an invocation; no client or request authority survives in isolate state.
  */
+const playing = new AsyncLocalStorage<{
+  connectionString: string;
+  active: () => boolean;
+  client?: PostgreSqlClient;
+}>();
+
+export function withPlayConnection<T>(
+  connectionString: string,
+  work: () => Promise<T>,
+  active = () => true,
+): Promise<T> {
+  return openClient(connectionString, async (client) => {
+    const call: NonNullable<ReturnType<typeof playing.getStore>> = {
+      connectionString,
+      active,
+      client,
+    };
+    try {
+      return await playing.run(call, work);
+    } finally {
+      delete call.client;
+    }
+  });
+}
+
 export async function withHyperdrivePostgreSqlClient<T>(
+  connectionString: string,
+  operation: (client: PostgreSqlClient) => Promise<T>,
+  lifetime?: "dedicated",
+): Promise<T> {
+  const call = lifetime === "dedicated" ? undefined : playing.getStore();
+  if (call?.client && call.active() && call.connectionString === connectionString) {
+    return operation(call.client);
+  }
+  return openClient(connectionString, operation);
+}
+
+async function openClient<T>(
   connectionString: string,
   operation: (client: PostgreSqlClient) => Promise<T>,
 ): Promise<T> {

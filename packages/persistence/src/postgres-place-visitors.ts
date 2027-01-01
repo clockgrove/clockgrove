@@ -140,6 +140,11 @@ export class PlaceVisitors {
     this.#admitted.add(admission(caller));
   }
 
+  loadedRights(admitted: ReadonlySet<string>): void {
+    for (const body of this.world.visitors.all())
+      this.#authorized.set(visitorKey(body), admitted.has(body.placedBy));
+  }
+
   /** Reads the rights `asked` needs and the memory lacks, in the caller's open transaction. */
   async read(
     client: PostgreSqlClient,
