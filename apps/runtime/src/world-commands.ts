@@ -1724,7 +1724,7 @@ export class PostgreSqlCommandOwner {
     inLine?: InLine,
   ): Promise<WorldCommandResult> {
     // Work that writes outside a batch runs once every queued act is written, and the place's
-    // memory is read afresh after it.
+    // memory is checked afterwards.
     if (input.previewStep) {
       const preview = () => this.submitAt(input, context, trustedWallTime, ownerGeneration);
       return place ? place.journal.exclusive(preview) : preview();
@@ -2747,7 +2747,7 @@ export class PostgreSqlCommandOwner {
    * and `withEarnedClock` steps both again.
    * A refusal does wait: it is an answer, so the steps it stands on are written first, and if the
    * place had moved on without this memory the act decides again (`movedOn`).
-   * `undefined` once the memory cannot say (a step ran alone and the memory was thrown away), so the
+   * `undefined` once the memory cannot say (a step changed the place outside the batch), so the
    * caller catches up through PostgreSQL.
    */
   private async earnedInPlace(
@@ -3092,6 +3092,7 @@ export class PostgreSqlCommandOwner {
     /** `given`: the partition head whose rules have had their second pass; time goes on past it. */
     rules: { readonly executionEnabled: boolean; readonly given: bigint | undefined },
     onStep: (commands: readonly WorldCommandResult[]) => void,
+    place?: OwnedPlace,
   ): Promise<{ readonly owner: ClockOwnerState; readonly lived: boolean }> {
     const read = async () => {
       const owner = await this.reader.clockOwner(scope, ownerGeneration, rules);
@@ -3109,7 +3110,21 @@ export class PostgreSqlCommandOwner {
       const due = owner.continuation || (owner.nextDueAt !== null && owner.nextDueAt <= until);
       const through = due ? nextThrough(owner) : until;
       try {
-        const step = await this.dueWorkStep(owner, scope, ownerGeneration, through, !due);
+        // Keep the rule-head read above. A move's final clock step can use the same live
+        // partition as the move, with the usual batch fence and one deadline per commit.
+        const facts = place?.journal.clockFacts(scope);
+        const lone = () => this.dueWorkStep(owner, scope, ownerGeneration, through, !due);
+        const step =
+          place &&
+          facts &&
+          facts.revision === owner.revision &&
+          facts.routingEpoch === owner.routingEpoch &&
+          facts.policy.version === policy.version &&
+          facts.continuation === owner.continuation &&
+          facts.simulationTime === simulationTime
+            ? await (await this.dueWorkInPlace(place, scope, facts, through, undefined, !due))
+                .answer
+            : await (place ? place.journal.exclusive(lone) : lone());
         onStep(step.commands);
         if (step.status === "refused" || (step.status === "idle" && simulationTime >= until))
           throw new WorldCatchingUpError();

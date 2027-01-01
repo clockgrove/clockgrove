@@ -609,10 +609,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       return alone();
     const caller = callerOf(request);
     if (isVisitorCommand(request.command.type) && caller === undefined) return alone();
-    // A withdrawal is rare and reads what no act before it left in memory, which is read afresh after.
+    // A withdrawal is rare and reads what no act before it left in memory, which it reads afresh.
     // So are writing on a thing and answering one.
     if (READ_AFRESH.has(request.command.type)) return alone();
-    // An undo changes the whole place at once, which is read afresh after.
+    // An undo changes the whole place at once, which it reads afresh.
     if (request.recallElsewhere || undoActionOf(request.command.type, request.command.payload))
       return alone();
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
@@ -864,7 +864,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           throw error;
         // Memory may be ahead of the committed place or behind it, so nothing thrown while stepping
         // on it is an answer: the act runs alone, after the writes before it, on committed rows, and
-        // the memory is read afresh after it. A decided refusal is a result, not a throw, and batches.
+        // the memory is checked afterwards. A decided refusal is a result, not a throw, and batches.
         return alone();
       }
       if (!batchableAppend(request, append)) {
@@ -1092,8 +1092,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
 
   /**
    * Runs `operation` once every act stepped before it is written, with no act stepped, loaded or
-   * written beside it, and throws the memory away before it, since it may change the place: the
-   * next act reads the place afresh.
+   * written beside it. Keep the drained memory only while the saved place still matches.
    */
   exclusive<T>(operation: () => Promise<T>): Promise<T> {
     return this.#serialized(operation);
@@ -1757,18 +1756,55 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     );
   }
 
-  /**
-   * Runs `operation` alone: once every act stepped before it is written, with nothing beside it,
-   * and with the memory thrown away, since it may change the place. With `keepOnThrow` (a lone act),
-   * an operation that throws and that `keepOnThrow` says wrote nothing (it sent no `COMMIT` and no
-   * statement outside a transaction, so PostgreSQL rolled back everything it sent) leaves the memory
-   * it found, as current as it was; a change by any other writer still refuses the next batch as
-   * stale. A throw after a `COMMIT` was sent (its reply lost, or a claim committed before a
-   * `RefereePrepared`) may have changed the place: the memory stays thrown away.
-   *
-   * Due steps still held for another caller's act are dropped with the memory, and that caller steps
-   * them again. With `basis`, a write that failed meanwhile took the act's time with it.
-   */
+  /** Check the same facts commit_place_batch locks, without reading any partition documents.
+   * The check protects looks and clock reads. The save fence still rejects a change that races this check. */
+  async #current({ scope, written, routingEpoch, locked }: PlaceMemory): Promise<boolean> {
+    const { tenantId, worldId, timelineId, partitionId, spaceId } = scope;
+    const authorization: RuntimeAuthorizationContext = {
+      tenantId: tenantId as RuntimeAuthorizationContext["tenantId"],
+      principalId: `system:world:${worldId}` as RuntimeAuthorizationContext["principalId"],
+      privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+    };
+    return this.#open((client) =>
+      withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
+        const { rows } = await client.query(
+          `SELECT 1 FROM clockgrove.partition_states AS state
+           JOIN clockgrove.timeline_partitions AS head
+             USING (tenant_id, world_id, timeline_id, partition_id, space_id)
+           JOIN clockgrove.worlds AS world USING (tenant_id, world_id)
+           JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id, timeline_id)
+           LEFT JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
+          WHERE state.tenant_id=$1 AND state.world_id=$2 AND state.timeline_id=$3
+            AND state.partition_id=$4 AND state.space_id=$5
+            AND world.lifecycle_status='ready' AND timeline.state='active' AND timeline.kind='live'
+            AND head.head_sequence=$6 AND state.revision=$7 AND state.clock_owner_generation=$8
+            AND head.routing_epoch=$9 AND installation.content_hash IS NOT DISTINCT FROM $10
+            AND state.continuation_hash IS NOT DISTINCT FROM $11
+            AND state.continuation_command_id IS NOT DISTINCT FROM $12
+            AND state.clock_policy IS NOT DISTINCT FROM $13::jsonb`,
+          [
+            tenantId,
+            worldId,
+            timelineId,
+            partitionId,
+            spaceId,
+            written.headSequence.toString(),
+            written.revision.toString(),
+            this.options.ownerGeneration.toString(),
+            routingEpoch.toString(),
+            locked.packContentHash ?? null,
+            written.continuation?.hash ?? null,
+            written.continuation?.commandId ?? null,
+            written.clockPolicyText,
+          ],
+        );
+        return rows.length === 1;
+      }),
+    );
+  }
+
+  /** Drain writes and exclude readers and steppers until the operation and check finish.
+   * Held steps are speculative. Their caller must earn time again on a fresh place. */
   async #serialized<T>(
     operation: () => Promise<T>,
     keepOnThrow?: () => boolean,
@@ -1783,16 +1819,22 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       await this.#loading?.catch(() => undefined);
       if (basis !== undefined && basis !== this.#incarnation) throw new PlaceTimeStaleError(false);
       const dropped = this.#queue.splice(0);
-      const kept = keepOnThrow && dropped.length === 0 ? this.#memory : undefined;
-      this.forget();
+      // Without a loaded place there is no saved basis for any seeded lookups.
+      if (!this.#memory || dropped.length || (this.#client && joinsWorldCommandGroup(this.#client)))
+        this.forget();
       for (const step of dropped) step.reject(new PlaceBatchStaleError());
+      let result: T;
       try {
-        return await followingCaptures(this.#captures, operation);
+        result = await followingCaptures(this.#captures, operation);
       } catch (error) {
-        if (kept !== undefined && this.#memory === undefined && keepOnThrow?.() === true)
-          this.#memory = { ...kept, incarnation: this.#incarnation };
+        // A proven rollback left the place alone. A lost commit reply is ambiguous.
+        if (!keepOnThrow?.()) this.forget();
         throw error;
       }
+      // A failed cache check must never turn an already committed operation into a failure.
+      const memory = this.#memory;
+      if (memory && !(await this.#current(memory).catch(() => false))) this.forget();
+      return result;
     })();
     this.#alone = run;
     try {

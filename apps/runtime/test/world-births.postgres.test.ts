@@ -1,21 +1,23 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 12
-// test-claim: one stored pack is born many times, each world with today's first state and events, its own identity and a fixed number of round trips
+// test-claim: one stored pack is born many times, each world with today's first state and events, its own identity and one wire statement, with atomic admission and distinct concurrent deals
 import {
   executeWorldCommand,
   reconstructBirthState,
   reconstructSeedProjectionHash,
+  startWorld,
 } from "@clockgrove/application";
-import { decodeCanonicalNode } from "@clockgrove/contracts";
+import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
 import { canonicalSerialize } from "@clockgrove/kernel";
 import {
-  type PostgreSqlClient,
+  PostgreSqlKeptWorldStore,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import type { LocalDatabaseFixture } from "../local/world.js";
 import {
   fingerprint,
   openTown,
@@ -24,17 +26,21 @@ import {
   start,
   TOWN,
 } from "./kept-world-fixture.js";
+import { placesWorld } from "./places-fixture.js";
 import {
   advanceCommand,
   commandRequest,
   countingKernel,
   type DatabaseFixture,
   holdCluster,
+  provisioningRequest,
   provisionTestWorld,
   testWorld,
   truthOf,
   withClient,
 } from "./world-fixture.js";
+import { distantDatabase } from "./world-owner/database-distance.js";
+import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
 let cluster: Awaited<ReturnType<typeof holdCluster>>;
 let fixture: DatabaseFixture;
@@ -150,29 +156,183 @@ it("reads back the clock a starter chose, before anything has moved it", async (
   }
 });
 
-it("takes the same round trips for a small pack and a large one", async () => {
+const birthStatement = "SELECT clockgrove.start_private_world($1,$2,$3,$4,$5) AS answer";
+
+async function onWire(
+  run: (environment: DatabaseFixture["environment"], statements: RoundTrip[]) => Promise<void>,
+) {
+  await (fixture as LocalDatabaseFixture).withLoopbackTransport(async (port) => {
+    const trips: RoundTrip[] = [];
+    const proxy = await distantDatabase(port, { delayMs: 0, sent: wire([], undefined, trips) });
+    const environment = {
+      ...fixture.environment,
+      PGPORT: String(proxy.port),
+      PGPASSWORD: fixture.environment.PGPASSWORD ?? ["local", "fixture"].join("-"),
+    };
+    try {
+      await run(environment, trips);
+    } finally {
+      await proxy.close();
+    }
+  });
+}
+
+it("reads one warm birth on the wire without access to pack content", async () => {
   const counts: number[][] = [];
-  // The Lamp Hall has no private cognition.
-  for (const name of ["lamp-hall", "mirror-room+lookalikes", "wickerfold"]) {
-    const world = await testWorld(name);
-    const pack = packBirth(world);
-    await withClient(fixture.environment, async (client) => {
-      let trips = 0;
-      const counted: PostgreSqlClient = {
-        query: (text, values) => {
-          trips += 1;
-          return client.query(text, values);
-        },
-      };
-      await start(counted, pack, `count-1-${pack.genesis.artifact.packId}`, "person-2");
-      trips = 0;
-      await start(counted, pack, `count-2-${pack.genesis.artifact.packId}`, "person-2");
-      counts.push([world.birth.resources.length, world.birth.seedCommands.length, trips]);
-    });
-  }
+  const truth = truthOf(fixture);
+  await onWire(async (environment, trips) => {
+    for (const name of ["lamp-hall", "mirror-room+lookalikes", "wickerfold", "places"]) {
+      const world = name === "places" ? await placesWorld({ places: 3 }) : await testWorld(name);
+      const pack = packBirth(world);
+      await withClient(environment, async (client) => {
+        trips.length = 0;
+        await start(client, pack, `count-1-${name}`, "person-2");
+        if (name === "places")
+          expect(trips.map((t) => t.statement)).toEqual([birthStatement, birthStatement]);
+        // Reading the identity columns is enough. A resource or shared document read must fail.
+        await truth(`REVOKE SELECT ON clockgrove_birth.pack_artifact_resources,clockgrove_birth.pack_births,clockgrove_birth.pack_artifacts FROM clockgrove_runtime;
+            GRANT SELECT (tenant_id,pack_id,pack_version) ON clockgrove_birth.pack_births TO clockgrove_runtime;
+            GRANT SELECT (tenant_id,pack_id,pack_version,content_hash) ON clockgrove_birth.pack_artifacts TO clockgrove_runtime`);
+        try {
+          trips.length = 0;
+          const born = await start(client, pack, `count-2-${name}`, "person-2");
+          expect(trips.map((t) => t.statement)).toEqual([birthStatement]);
+          expect(
+            await truth(
+              `SELECT count(*) FROM clockgrove.partition_states WHERE world_id='${born.worldId}'`,
+            ),
+          ).toBe(name === "places" ? "3" : "1");
+          if (name !== "places")
+            counts.push([
+              world.birth.resources.length,
+              world.birth.seedCommands.length,
+              trips.length,
+            ]);
+        } finally {
+          await truth(
+            "GRANT SELECT ON clockgrove_birth.pack_artifact_resources,clockgrove_birth.pack_births,clockgrove_birth.pack_artifacts TO clockgrove_runtime",
+          );
+        }
+      });
+    }
+  });
   expect(counts).toEqual([
-    [9, 2, 13],
-    [25, 0, 13],
-    [138, 48, 13],
+    [9, 2, 1],
+    [25, 0, 1],
+    [138, 48, 1],
   ]);
+});
+
+it("checks rollback after a late refusal and replays a concurrent key once", async () => {
+  const world = await testWorld("fixture");
+  const pack = packBirth(world);
+  const authorization = {
+    ...provisioningRequest(world, "host", "").authorization,
+    tenantId: decodeOpaqueId(TOWN, "TenantId"),
+  };
+  const truth = truthOf(fixture);
+  const counts = () =>
+    truth(`SELECT concat_ws(' ',${["worlds", "timelines", "timeline_partitions", "partition_states", "partition_schedules", "journal_events"].map((table) => `(SELECT count(*) FROM clockgrove.${table} WHERE tenant_id='${TOWN}')`)},
+    ${["pack_births", "pack_artifacts", "pack_artifact_resources", "kept_worlds", "provisioning_cases", "pack_installations", "world_birth_states"].map((table) => `(SELECT count(*) FROM clockgrove_birth.${table} WHERE tenant_id='${TOWN}')`)})`);
+  const before = await counts();
+  await expect(
+    withClient(fixture.environment, (client) =>
+      startWorld(
+        {
+          authorization,
+          caseId: "rollback",
+          pack,
+          keeper: { personId: "host", guest: false },
+          from: { townWorldId: "missing", entry: "one" },
+        },
+        new PostgreSqlKeptWorldStore(client),
+      ),
+    ),
+  ).rejects.toThrow("Only someone who may act");
+  expect(await counts()).toBe(before);
+  const retry = () =>
+    withClient(fixture.environment, (client) => start(client, pack, "rollback", "retry"));
+  const [a, b] = await Promise.all([retry(), retry()]);
+  expect(a).toEqual(b);
+  expect(
+    await truth(
+      `SELECT count(*) FROM clockgrove_birth.kept_worlds WHERE tenant_id='${TOWN}' AND person_id='retry'`,
+    ),
+  ).toBe("1");
+});
+
+it("returns the caller's worlds at the limit and still replays the key", async () => {
+  const pack = packBirth(await testWorld("lamp-hall"));
+  const truth = truthOf(fixture);
+  await truth(
+    `UPDATE clockgrove_birth.world_start_rules SET worlds_per_person=1 WHERE tenant_id='${TOWN}'`,
+  );
+  try {
+    await withClient(fixture.environment, async (client) => {
+      const born = await start(client, pack, "only", "host");
+
+      await expect(start(client, pack, "extra", "host")).rejects.toMatchObject({
+        code: "WORLD_LIMIT_REACHED",
+        worlds: [born.worldId],
+        message: `You already keep as many worlds as this world allows one person. You keep ${born.worldId}. You can give up a world to make room.`,
+      });
+      expect(await start(client, pack, "only", "host")).toEqual(born);
+    });
+  } finally {
+    await truth(
+      `UPDATE clockgrove_birth.world_start_rules SET worlds_per_person=10 WHERE tenant_id='${TOWN}'`,
+    );
+  }
+});
+
+it("takes distinct deals under the town lock and never deals on replay", async () => {
+  const world = await testWorld("fixture");
+  const pack = packBirth(world);
+  const { authorization, partition } = await provisionTestWorld(fixture, world, "dealer");
+  const { tenantId, worldId, timelineId } = partition.target;
+  const truth = truthOf(fixture);
+  await truth(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${tenantId}','other');
+    INSERT INTO clockgrove_birth.world_start_rules(tenant_id,worlds_per_person) VALUES ('${tenantId}',2);
+    INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+    SELECT '${tenantId}','${worldId}','${timelineId}','${partition.route.spaceId}',id,'member-'||id,'player-'||id,ARRAY['player'],ARRAY['runtime:world-command'],'{"version":1,"allowedCategories":["public_scene"]}',now()
+    FROM unnest(ARRAY['dealer','other']) id`);
+  const deals: (string | null)[] = [];
+  await onWire(async (environment, statements) => {
+    const deal = (caseId: string, person: string) =>
+      withClient(environment, (client) =>
+        startWorld(
+          {
+            authorization: { ...authorization, principalId: decodeOpaqueId(person, "PrincipalId") },
+            caseId,
+            pack,
+            keeper: { personId: person, guest: false },
+            from: { townWorldId: worldId, entry: "one" },
+          },
+          {
+            start: (input) =>
+              new PostgreSqlKeptWorldStore(client).start({
+                ...input,
+                deal: (cursor) => {
+                  deals.push(cursor);
+                  return { start: input, next: String(Number(cursor) + 1) };
+                },
+              }),
+          },
+        ),
+      );
+    const [a, b] = await Promise.all([deal("first-deal", "dealer"), deal("second-deal", "other")]);
+    expect(a.worldId).not.toEqual(b.worldId);
+    const perClient = Map.groupBy(statements, (item) => item.connection);
+    expect([...perClient.values()].map((rows) => rows.map((r) => r.statement))).toEqual([
+      [birthStatement, birthStatement],
+      [birthStatement, birthStatement],
+    ]);
+    statements.length = 0;
+    expect(await deal("first-deal", "dealer")).toEqual(a);
+    expect(statements.map((r) => r.statement)).toEqual([birthStatement]);
+  });
+  expect(deals).toEqual([null, "1"]);
+  expect(
+    await truth(`SELECT private_deal_cursor FROM clockgrove.worlds WHERE world_id='${worldId}'`),
+  ).toBe("2");
 });

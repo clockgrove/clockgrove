@@ -1,8 +1,76 @@
 import { Socket } from "node:net";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
-import { Client, Query, type QueryResult } from "pg";
+import { Client, type Connection, Query, type QueryResult } from "pg";
 import { observeBudgets } from "./engine-telemetry.js";
-import { playConnection, playFlight, playWait } from "./play-metrics.js";
+import { bindPlayMetrics, playConnection, playFlight, playWait } from "./play-metrics.js";
+
+type Continuation = Parameters<NonNullable<PostgreSqlClient["queryThen"]>>[2];
+
+/**
+ * pg's single-row portal flushes a result without Sync. Rebind the unnamed
+ * statement at suspension, so the read lock lasts until the final Sync. Both
+ * executions return one row. The first only obtains locks and reads inputs.
+ */
+function continuedQuery(
+  client: Client,
+  text: string,
+  values: readonly unknown[],
+  next: Continuation,
+  commitRead: boolean,
+) {
+  return new Promise<{ rows: unknown[] }>((resolve, reject) => {
+    let row: unknown;
+    let cancelled = false;
+    // Socket callbacks can run under the call that opened this connection.
+    const countReplyFlight = bindPlayMetrics(playFlight);
+    const query = new Query(text, [...values], (error) => {
+      if (error) {
+        cancelled = true;
+        // A server error before suspension needs Sync to leave error recovery.
+        if (portal.rows && sqlState(error)) {
+          countReplyFlight(0);
+          client.connection.sync();
+        }
+        reject(error);
+      } else resolve({ rows: [row] });
+    });
+    query.on("row", (value) => {
+      row = value;
+    });
+    const portal = Object.assign(query, {
+      rows: 1,
+      handlePortalSuspended(connection: Connection) {
+        portal.rows = 0;
+        const more = cancelled ? undefined : next(row);
+        if (more) {
+          countReplyFlight(1);
+          Object.assign(portal, { values: [...more] });
+          collectWrites(client, () => portal.submit(connection));
+          return;
+        }
+        countReplyFlight(0);
+        connection.sync();
+      },
+    });
+    if (commitRead) {
+      // The deferred COMMIT shares the portal's first write. Its CommandComplete
+      // must not trigger pg's automatic Sync for a single-row portal.
+      Object.assign(portal, {
+        handleCommandComplete() {
+          Reflect.deleteProperty(portal, "handleCommandComplete");
+        },
+      });
+      const submitPortal = portal.submit.bind(portal);
+      portal.submit = (connection) => {
+        portal.submit = submitPortal;
+        sendPrefix(connection, [{ text: "COMMIT", values: [] }]);
+        return submitPortal(connection);
+      };
+    }
+    playFlight(commitRead ? 2 : 1);
+    collectWrites(client, () => client.query(portal));
+  });
+}
 
 /** One operation owns one connection, including all authorization and transaction SQL. */
 export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
@@ -111,20 +179,47 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     };
   }
 
-  async query(
+  query(text: string, values: readonly unknown[] = []) {
+    return this.run(text, values);
+  }
+
+  async queryThen(text: string, values: readonly unknown[], next: Continuation) {
+    // Finish the read-only portal before propagating an application error.
+    let failure: { error: unknown } | undefined;
+    const result = await this.run(text, values, (row) => {
+      try {
+        return next(row);
+      } catch (error) {
+        failure = { error };
+        return undefined;
+      }
+    });
+    if (failure) throw failure.error;
+    return result;
+  }
+
+  private async run(
     text: string,
-    values: readonly unknown[] = [],
+    values: readonly unknown[],
+    next?: Continuation,
   ): Promise<{ readonly rows: readonly unknown[] }> {
     if (this.closed) throw new Error("PostgreSQL operation client is closed");
+    if (next && (this.setup || this.opening || (this.transactionOpen && !this.readCommit)))
+      throw new Error("PostgreSQL continuation requires its own transaction");
     if (this.opening) await this.opening;
     const setup = this.setup;
     this.setup = undefined;
-    const result = this.execute(text, values, setup);
+    const result = this.execute(text, values, setup, next);
     if (setup) this.opening = result;
     return result;
   }
 
-  private async execute(text: string, values: readonly unknown[], setup?: SetupStatement[]) {
+  private async execute(
+    text: string,
+    values: readonly unknown[],
+    setup?: SetupStatement[],
+    next?: Continuation,
+  ) {
     this.assertConnectionHealthy();
     try {
       playConnection(this);
@@ -140,6 +235,23 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       await this.connection;
       this.assertConnectionHealthy();
       // pg preserves serialized JSON strings and binary views without another serializer.
+      if (next) {
+        // withClientStatement holds exclusive ownership. pg forbids a suspended
+        // portal in pipeline mode because later queries could consume its rows.
+        const commitRead = this.readCommit;
+        this.readCommit = false;
+        Object.assign(this.client, { pipeline: false });
+        try {
+          const result = await playWait("databaseMs", () =>
+            continuedQuery(this.client, text, values, next, commitRead),
+          );
+          this.transactionOpen = false;
+          this.assertConnectionHealthy();
+          return result;
+        } finally {
+          Object.assign(this.client, { pipeline: true });
+        }
+      }
       const prefix = setup ?? [];
       if (this.readCommit) {
         prefix.unshift({ text: "COMMIT", values: [] });
@@ -291,6 +403,15 @@ interface SetupStatement {
   values: string[];
 }
 
+function sendPrefix(connection: Connection, prefix: SetupStatement[]) {
+  for (const statement of prefix) {
+    connection.parse({ name: "", text: statement.text, types: [] }, true);
+    connection.bind({ values: statement.values }, true);
+    connection.describe({ type: "P" }, true);
+    connection.execute({}, true);
+  }
+}
+
 // pg's standard pipeline puts Sync after each query. BEGIN must share the first
 // statement's Sync, or a refused BEGIN could let a write run in autocommit.
 function submit(
@@ -308,12 +429,7 @@ function submit(
     });
     const submitLast = query.submit.bind(query);
     query.submit = (connection) => {
-      for (const statement of prefix) {
-        connection.parse({ name: "", text: statement.text, types: [] }, true);
-        connection.bind({ values: statement.values }, true);
-        connection.describe({ type: "P" }, true);
-        connection.execute({}, true);
-      }
+      sendPrefix(connection, prefix);
       return submitLast(connection);
     };
     client.query(query);
@@ -342,25 +458,31 @@ class PostgreSqlFlights {
     this.pending = [];
     playFlight(this.statements);
     this.statements = 0;
-    const stream = client.connection.stream;
-    const write = stream.write;
-    const chunks: Buffer[] = [];
-    // pg submits synchronously on a connected pipeline. Only collect the driver's
-    // serialized messages during submission, leaving TLS and startup untouched.
-    stream.write = (chunk: Buffer) => {
-      chunks.push(chunk);
-      return true;
-    };
-    try {
+    collectWrites(client, () => {
       for (const send of submissions) send();
-    } finally {
-      stream.write = write;
-      if (chunks.length) {
-        try {
-          stream.write(chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks));
-        } catch {
-          stream.destroy(new Error("PostgreSQL write failed"));
-        }
+    });
+  }
+}
+
+function collectWrites(client: Client, submit: () => void) {
+  const stream = client.connection.stream;
+  const write = stream.write;
+  const chunks: Buffer[] = [];
+  // pg submits synchronously on a connected pipeline. Only collect the driver's
+  // serialized messages during submission, leaving TLS and startup untouched.
+  stream.write = (chunk: Buffer) => {
+    chunks.push(chunk);
+    return true;
+  };
+  try {
+    submit();
+  } finally {
+    stream.write = write;
+    if (chunks.length) {
+      try {
+        stream.write(chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks));
+      } catch {
+        stream.destroy(new Error("PostgreSQL write failed"));
       }
     }
   }

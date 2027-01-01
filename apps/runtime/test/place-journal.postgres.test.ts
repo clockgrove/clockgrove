@@ -665,6 +665,8 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         expect(answer.value).toMatchObject({ status: "committed", revision });
         expect(a.statements.filter((text) => text.includes(LOAD))).toHaveLength(2);
         expect(a.statements.filter((text) => text.includes(BATCH))).toHaveLength(3);
+        expect(ownerA.staleBatches).toBe(1);
+        expect(await commandCounts(truth, two!.commandId)).toBe("1|1|1");
 
         // Owner B takes the place while A still holds its memory; both write at once.
         const second = await claim(fixture, provisioned, "owner-b");
@@ -794,7 +796,7 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         ).rejects.toThrow("Missing utility dispatch");
       });
 
-      // The batch function refuses a changed continuation or clock policy, and an act elsewhere.
+      // Change one saved fact at a time. Each mismatch must win before the invalid act.
       const call = (override: string, acts: string) =>
         truth(`SELECT clockgrove.commit_place_batch(jsonb_build_object(
             'tenantId', s.tenant_id, 'worldId', s.world_id, 'timelineId', s.timeline_id,
@@ -809,6 +811,18 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
           JOIN clockgrove.streams AS t ON t.tenant_id = s.tenant_id AND t.partition_id = s.partition_id
           LEFT JOIN clockgrove_birth.pack_installations AS i ON i.tenant_id = s.tenant_id AND i.world_id = s.world_id`);
       const elsewhere = `[{"by":0,"target":{},"route":{"partitionId":"elsewhere"},"events":[],"stableResult":null,"projectionDelta":null}]`;
+      for (const field of [
+        "headSequence",
+        "revision",
+        "generation",
+        "routingEpoch",
+        "packContentHash",
+        "continuationCommandId",
+      ]) {
+        await expect(call(JSON.stringify({ [field]: "-1" }), elsewhere), field).rejects.toThrow(
+          "place_stale",
+        );
+      }
       await expect(call(`{"continuationHash":"${"0".repeat(64)}"}`, elsewhere)).rejects.toThrow(
         "place_stale",
       );
@@ -918,6 +932,66 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
       });
     });
   });
+  it("keeps a drained place across unchanged exclusive work and drops it after a lone change", async () => {
+    const world = await testWorld();
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+      const truth = truthOf(fixture);
+      const generation = await claim(fixture, provisioned, "owner-a");
+      const { target, route } = provisioned.partition;
+      const scope = { ...target, spaceId: route.spaceId };
+      await withClient(fixture.environment, async (client) => {
+        const journal = new PostgreSqlPlaceJournal(client, { ownerGeneration: generation });
+        const [first, change, next] = weather(world, "exclusive", 3);
+        const answer = await submit(provisioned, journal, first!);
+        const initial = journal.clockFacts(scope);
+        await journal.exclusive(async () => {
+          expect(journal.clockFacts(scope)).toBeUndefined();
+          expect(await commandCounts(truth, first!.commandId)).toBe("1|1|3");
+        });
+        expect(journal.clockFacts(scope)).toEqual(initial);
+        // A retry reads its receipt alone, without moving the place.
+        const alone = journal.forAct({ alone: true });
+        expect(untimed(await submit(provisioned, alone, first!))).toBe(untimed(answer));
+        expect(journal.clockFacts(scope)).toEqual(initial);
+        await submit(provisioned, alone, change!);
+        expect(journal.clockFacts(scope)).toBeUndefined();
+        const revision = BigInt(await truth("SELECT revision FROM clockgrove.partition_states"));
+        expect(revision).toBeGreaterThan(initial!.revision);
+        const following = await submit(provisioned, journal, {
+          ...next!,
+          expected: { partitionRevision: revision },
+        });
+        expect(following.value).toMatchObject({
+          status: "committed",
+          revision: String(revision + 1n),
+        });
+        // Cross the existing 64-batch history limit. Every answer is durable on idle.
+        for (let index = 0; index < 64; index++) {
+          await submit(
+            provisioned,
+            journal,
+            act(world, `idle-${index}`, "world.weather.set", {
+              schemaVersion: 2,
+              rainIntensity: index,
+            }),
+          );
+        }
+        await journal.exclusive(async () => {
+          expect(journal.idle).toBe(true);
+          expect(await commandCounts(truth, "idle-63")).toBe("1|1|1");
+        });
+        expect(journal.batches).toHaveLength(64);
+        expect(journal.batchesWritten).toBe(66);
+        expect(journal.loads).toBe(2);
+        expect(journal.clockFacts(scope)?.revision).toBe(
+          BigInt(await truth("SELECT revision FROM clockgrove.partition_states")),
+        );
+      });
+    });
+  });
+
   it("keeps the memory after a lone act only when it rolled back: a lost COMMIT reply drops it", async () => {
     const world = await testWorld();
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {

@@ -2503,7 +2503,7 @@ export class SpaceDO extends OwnerAdapter {
             );
           const run = () => traced(() => work(activation, entry, release));
           // Work beside the batches (an alarm, catch-up, a preview) runs once every queued act is
-          // written, and the place's memory is read afresh after it.
+          // written. The journal checks the saved place before exposing its memory again.
           const place = this.place;
           const settled =
             place &&
@@ -3139,27 +3139,34 @@ export class SpaceDO extends OwnerAdapter {
     let recovered: bigint | undefined;
     for (;;) {
       await this.settledRules();
+      const run = async (place?: OwnedPlace) => {
+        const generation = await this.claimAlarmGeneration(scope);
+        await this.retainAlarm(scope, generation);
+        const [step, plan] = await this.withOwner(async (owner) => {
+          const step = await owner.livePlayed(
+            scope,
+            generation,
+            { executionEnabled: ruleExecutionEnabled(this.environment), given: recovered },
+            (commands) => this.hydrated(commands),
+            place,
+          );
+          return [
+            step,
+            step.lived ? await owner.clockAlarmPlan(scope, this.now(), generation) : undefined,
+          ] as const;
+        }, true);
+        if (plan) await this.reconcile(scope, generation, plan);
+        return step;
+      };
       const { owner, lived } = await this.admit(
         { kind: "command", scope, commandId: `played:${crypto.randomUUID()}` },
         scope,
-        async () => {
-          const generation = await this.claimAlarmGeneration(scope);
-          await this.retainAlarm(scope, generation);
-          const [step, plan] = await this.withOwner(async (owner) => {
-            const step = await owner.livePlayed(
-              scope,
-              generation,
-              { executionEnabled: ruleExecutionEnabled(this.environment), given: recovered },
-              (commands) => this.hydrated(commands),
-            );
-            return [
-              step,
-              step.lived ? await owner.clockAlarmPlan(scope, this.now(), generation) : undefined,
-            ] as const;
-          }, true);
-          if (plan) await this.reconcile(scope, generation, plan);
-          return step;
-        },
+        () => run(),
+        false,
+        async (activation, journal) =>
+          journal.idle && journal.clockFacts(scope)
+            ? { value: await run({ journal, meter: (client) => activation.counted(client) }) }
+            : undefined,
       );
       if (lived) {
         this.playedKnown = true;
