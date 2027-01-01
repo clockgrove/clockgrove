@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 15
 // test-reason: Observe PostgreSQL frontend statements from the running Worker.
-// test-claim: Looks, acts and typed words share pack reads across places and worlds until a hash changes or leaves the FIFO.
+// test-claim: Looks, acts and typed words share pack reads across places and worlds until a hash changes or leaves the FIFO. Typed menus read eligible media only inside the place look.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,7 +87,21 @@ it.each([false, true])(
                 ),
             ).toBe(true);
             for (const input of [{ action: { kind: "touch" } }, { words }]) {
+              const before = trips.length;
               const { value } = await call("play_act", { token, ...input });
+              if ("words" in input) {
+                // The head can move while the model answers. Both reads and any reload
+                // must include the uploads in the fenced statement.
+                const menus = trips
+                  .slice(before)
+                  .filter(({ statement }) =>
+                    /FROM\s+clockgrove\.media_items\b[\s\S]*ORDER BY\s+recorded_at\s+DESC/iu.test(
+                      statement,
+                    ),
+                  );
+                expect(menus.length).toBeGreaterThanOrEqual(2);
+                for (const { statement } of menus) expect(statement).toContain("look_hearing");
+              }
               expect(value.outcome).toMatchObject({
                 status: "committed",
                 ...("words" in input && { ruling: { act: { kind: "listen" } } }),

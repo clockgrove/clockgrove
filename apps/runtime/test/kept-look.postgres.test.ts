@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 12
-// test-claim: A visitor's look answered from the place its owner keeps is the look of the whole partition read from PostgreSQL, in the dark and the light, after every kind of visitor act and for each visitor and a watcher, who sees who is there, what they hold and the light they made, and reads no partition row, with one physical load across the first look, act and look; it shows the committed receipt of a queued act, waits for the write of the acts it shows and of no later one, never shows one whose write failed, and reads the place whole once when another writer moved it
+// test-claim: A visitor's look answered from the place its owner keeps is the look of the whole partition read from PostgreSQL, in the dark and the light, after every kind of visitor act and for each visitor and a watcher, who sees who is there, what they hold and the light they made, and reads no partition row, with one physical load across the first look, act and look; it shows the committed receipt of a queued act, waits for the write of the acts it shows and of no later one, never shows one whose write failed, reads typed surroundings from saved rows while a step waits for its act, and reads the place whole once when another writer moved it
 import { KeptState, LivePartition } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -300,6 +300,12 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         journal.forAct({ group, followed: true, stepped: () => heldStep.resolve() }),
       );
       await heldStep.promise;
+      const beforeMenu = whole;
+      // The typed act needs its menu before it can follow the held step. Only the
+      // ordinary look waits for the light. The menu still sees the saved dark room.
+      const saved = await reference.surroundings(scope, contextOf(alice));
+      expect(await owner.surroundings(scope, contextOf(alice), kept)).toEqual(saved);
+      expect(whole - beforeMenu).toBe(1);
       const wholeBefore = whole;
       const held = owner.look(scope, contextOf(alice), kept);
       await vi.waitFor(() => expect(committed).toHaveBeenCalledTimes(2));
