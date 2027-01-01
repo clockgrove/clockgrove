@@ -5,6 +5,10 @@ import { Client, type Connection, Query, type QueryResult } from "pg";
 import { observeBudgets } from "./engine-telemetry.js";
 import { bindPlayMetrics, playConnection, playFlight, playWait } from "./play-metrics.js";
 
+import { PostgreSqlStatementRefused } from "./statement-refused.js";
+
+export { PostgreSqlStatementRefused };
+
 type Continuation = Parameters<NonNullable<PostgreSqlClient["queryThen"]>>[2];
 
 /**
@@ -72,10 +76,6 @@ function continuedQuery(
     collectWrites(client, () => client.query(portal));
   });
 }
-
-/** The connection never opened or PostgreSQL explicitly rejected the statement.
- * A broken connection after dispatch cannot establish this. */
-export class PostgreSqlStatementRefused extends Error {}
 
 /** One operation owns one connection, including all authorization and transaction SQL. */
 export class HyperdrivePostgreSqlClient implements PostgreSqlClient {

@@ -131,7 +131,7 @@ export async function tell(
       (await shared.observe(WORLD_ROUTE, token, scope, {}, receipt));
     // A look would wait as long again.
     const catchingUp = message(result.unobserved)?.error === CATCHING_UP;
-    const stopped = fresh && (seen?.mode === "paused" || seen?.mode === "read_only");
+    const stopped = seen?.mode === "paused" || seen?.mode === "read_only";
     const offered =
       stopped || catchingUp || world.assists === false
         ? []

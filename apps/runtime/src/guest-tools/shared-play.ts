@@ -58,6 +58,7 @@ import {
   actSummary,
   committedOutcome,
   enrichOutcome,
+  isActSentence,
   lookedAct,
   performedOf,
   plain,
@@ -933,12 +934,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       refusal,
       refresh,
       commandId,
+      actSentence,
     } = JSON.parse(answer) as {
       writers?: WritingSources;
       result?: Fields;
       refusal?: Fields;
       refresh?: string;
       commandId?: string;
+      actSentence?: boolean;
     };
     let result = original;
     if (refusal !== undefined) throw new SharedRefusal(refusal);
@@ -970,7 +973,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     // The command link travels beside the saved answer, never in the guest projection.
     const linked = message(result.outcome);
-    if (linked && commandId) withReceipt(linked, {}, commandId);
+    if (linked && commandId) withReceipt(linked, {}, commandId, actSentence);
     // A private mute can change between an act and a retry with its key. Recheck
     // speech against the same evidence as play_why without consuming new events.
     const spoken = list(result.items).filter((item) => "speech" in item);
@@ -1053,12 +1056,14 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (claimed.state !== "run") return settled(claimed);
     const holder = String(claimed.holder);
     const keep = async ({ result, refusal }: { result?: Fields; refusal?: Fields }) => {
+      const outcome = message(result?.outcome);
       const kept = JSON.stringify(
         result === undefined
           ? { refusal }
           : {
               writers: writingSources.get(message(result.look) ?? {}),
-              commandId: receiptId(message(result.outcome) ?? {}),
+              commandId: receiptId(outcome ?? {}),
+              ...(outcome && isActSentence(outcome) && { actSentence: true }),
               result: broughtWords(result, (item) => String(withheldWords(item))),
               ...(refresh?.needed(message(result.outcome) ?? {}) && { refresh: refresh.bytes }),
             },
