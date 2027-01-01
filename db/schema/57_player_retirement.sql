@@ -76,6 +76,52 @@ BEGIN
   DELETE FROM clockgrove.player_journal_keys
     WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
 
+  -- A take-back can move a receipt between live history, a before-image
+  -- and a discarded row. Wait for that move before reading any of them.
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || t || '/' || l.timeline_id, 2172))
+    FROM clockgrove.undo_lines l WHERE l.tenant_id=t AND l.world_id=ANY(family)
+    AND (EXISTS (SELECT FROM clockgrove.player_history h WHERE h.tenant_id=t AND h.world_id=l.world_id
+           AND h.timeline_id=l.timeline_id AND h.principal_id=ANY(subjects))
+      OR EXISTS (SELECT FROM clockgrove.undo_images i WHERE i.tenant_id=t AND i.timeline_id=l.timeline_id
+           AND i.store='player_history' AND i.row_key->>'principal_id'=ANY(subjects))
+      OR EXISTS (SELECT FROM clockgrove.taken_back_rows r WHERE r.tenant_id=t AND r.timeline_id=l.timeline_id
+           AND r.store='player_history' AND r.held->>'principal_id'=ANY(subjects)))
+    ORDER BY l.timeline_id;
+
+  DELETE FROM clockgrove.player_history
+    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
+  -- DELETE itself records a before-image. Include insert markers (was IS NULL).
+  DELETE FROM clockgrove.undo_images
+    WHERE tenant_id=t AND store='player_history' AND row_key->>'world_id'=ANY(family)
+      AND row_key->>'principal_id'=ANY(subjects);
+  DELETE FROM clockgrove.taken_back_rows
+    WHERE tenant_id=t AND world_id=ANY(family) AND store='player_history'
+      AND held->>'principal_id'=ANY(subjects);
+
+  -- An attempt can have a ruling without a history row. Keep the ruling.
+  DELETE FROM clockgrove.player_attempt_words
+    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
+  DELETE FROM clockgrove.waiting_acts
+    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
+  -- Report words and news places, addresses and signals cascade.
+  DELETE FROM clockgrove.living_reports
+    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
+  DELETE FROM clockgrove.member_news
+    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
+  DELETE FROM clockgrove.member_feed_cursors
+    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
+  DELETE FROM clockgrove.turn_choices
+    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
+  DELETE FROM clockgrove.earlier_places
+    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
+  DELETE FROM clockgrove.hint_requests
+    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
+  DELETE FROM clockgrove.hint_rulings
+    WHERE tenant_id=t AND town_id=town AND principal_id=ANY(subjects);
+  DELETE FROM clockgrove.player_mutes
+    WHERE tenant_id=t AND world_id=ANY(family)
+      AND (principal_id=ANY(subjects) OR muted_id=ANY(subjects));
+
   FOR evidence IN
     SELECT DISTINCT world_id, principal_id FROM clockgrove.moderation_cases
     WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects)
