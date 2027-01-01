@@ -25,6 +25,12 @@ import {
   type StreamId,
 } from "@clockgrove/contracts";
 import type { GamesState } from "@clockgrove/domain";
+import {
+  contentFor,
+  heldContent,
+  type PackFacts,
+  type PackIdentity,
+} from "./postgres-pack-content.js";
 import { readPartitionCognition } from "./postgres-partition-cognition.js";
 import {
   DUE_ORDER,
@@ -36,6 +42,7 @@ import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js"
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
 import { authorizeReader, visitorBrought, withdrawnThings } from "./postgres-visitors.js";
+import type { ActInstallation } from "./postgres-world-act.js";
 import {
   clockPolicyOf,
   decodeLockedPartitionState,
@@ -670,7 +677,7 @@ export class PostgreSqlWorldOwnerReader {
     scope: RuntimeAuthorizationScope,
     forkPack?: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
   ) {
-    const installed = await this.resources(
+    const installed = await this.installedResources(
       authorization,
       scope,
       ["archetypes", "spaces", "traits", "actors", "policies", "rules"],
@@ -708,24 +715,14 @@ export class PostgreSqlWorldOwnerReader {
     pack: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
   ): Promise<NonNullable<InstalledVisitorPolicy["facts"]>> {
     return withClientTransaction(this.client, { authorization }, async () => {
+      // A caller-supplied hash alone never authorizes a cache hit.
       const result = await this.client.query(
-        `SELECT authoring_declarations->'facts' AS facts FROM clockgrove_birth.pack_artifacts
+        `SELECT 1 FROM clockgrove_birth.pack_artifacts
          WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 AND content_hash=$4`,
         [scope.tenantId, pack.packId, pack.packVersion, pack.contentHash],
       );
-      const facts = (result.rows[0] as { facts?: unknown } | undefined)?.facts;
-      if (!Array.isArray(facts)) return [];
-      return facts.flatMap((value) => {
-        const fact = record(value, "installed plain fact");
-        return [
-          {
-            subject: text(fact, "subject"),
-            fact: text(fact, "fact"),
-            value: fact.value,
-            ...(fact.secret === true && { secret: true as const }),
-          },
-        ];
-      });
+      if (!result.rows.length) return [];
+      return structuredClone((await contentFor(this.client, scope.tenantId, pack)).facts);
     });
   }
 
@@ -752,7 +749,7 @@ export class PostgreSqlWorldOwnerReader {
     kind?: string | readonly string[],
     forkPack?: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
   ): Promise<InstalledWorldResources> {
-    return this.resources(authorization, scope, kind, forkPack);
+    return this.resources(authorization, scope, kind, forkPack).then(({ installed }) => installed);
   }
 
   /** Keep the private quote salt out of authoring and general resource reads. */
@@ -761,62 +758,106 @@ export class PostgreSqlWorldOwnerReader {
     scope: RuntimeAuthorizationScope,
     kind: "policies" | readonly ["policies", "spaces"],
   ): Promise<InstalledWorldResources> {
+    return this.visitorContent(authorization, scope, kind).then(({ installed }) => installed);
+  }
+
+  /** Visitor resources and plain facts from one authorized installation read. */
+  visitorContent(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    kind: "policies" | readonly ["policies", "spaces"],
+  ) {
     return this.resources(authorization, scope, kind, undefined, true);
+  }
+
+  /** The act's caller has already read this installation under row security. A different
+   * isolate or eviction falls back to the ordinary authorized installation read. */
+  async actContent(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    installation?: ActInstallation,
+  ) {
+    const kinds = ["policies", "spaces", "archetypes"];
+    if (
+      installation &&
+      installation.tenantId === authorization.tenantId &&
+      installation.tenantId === scope.tenantId &&
+      installation.worldId === scope.worldId &&
+      installation.principalId === authorization.principalId
+    ) {
+      const { packId, packVersion, contentHash, shopQuoteSalt } = installation;
+      const content = heldContent(contentHash);
+      if (content)
+        return selectedContent(
+          scope.worldId,
+          { packId, packVersion, contentHash, ...(shopQuoteSalt && { shopQuoteSalt }) },
+          content,
+          kinds,
+          true,
+        );
+    }
+    return this.resources(authorization, scope, kinds, undefined, true);
   }
 
   private resources(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
     kind?: string | readonly string[],
-    forkPack?: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
+    forkPack?: PackIdentity,
     visitor = false,
-  ): Promise<InstalledWorldResources> {
+  ): Promise<{ installed: InstalledWorldResources; facts: PackFacts }> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        `SELECT installation.pack_id, installation.pack_version, installation.content_hash,
-                ${visitor ? "installation.shop_quote_salt," : ""}
-                resource.resource_kind, resource.resource_id, resource.resource_version,
-                resource.path, resource.sha256, resource.content
-           FROM ${forkPack ? "clockgrove_birth.pack_artifacts" : "clockgrove_birth.pack_installations"} AS installation
-           JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
-          WHERE installation.tenant_id = $1 AND ($2::text[] IS NULL OR resource.resource_kind = ANY($2::text[]))
-            AND ${forkPack ? "(installation.pack_id,installation.pack_version,installation.content_hash)=($3,$4,$5)" : "installation.world_id=$3"}
-          ORDER BY resource.path`,
+        `SELECT pack_id, pack_version, content_hash${visitor ? ", shop_quote_salt" : ""}
+           FROM ${forkPack ? "clockgrove_birth.pack_artifacts" : "clockgrove_birth.pack_installations"}
+          WHERE tenant_id=$1 AND ${forkPack ? "(pack_id,pack_version,content_hash)=($2,$3,$4)" : "world_id=$2"}`,
         [
           scope.tenantId,
-          typeof kind === "string" ? [kind] : (kind ?? null),
           ...(forkPack
             ? [forkPack.packId, forkPack.packVersion, forkPack.contentHash]
             : [scope.worldId]),
         ],
       );
-      if (result.rows.length === 0) throw new JournalRouteNotFoundError(scope.worldId);
+      if (!result.rows.length) throw new JournalRouteNotFoundError(scope.worldId);
       const first = record(result.rows[0], "installed pack");
-      return {
+      const pack = {
         packId: text(first, "pack_id"),
         packVersion: text(first, "pack_version"),
         contentHash: text(first, "content_hash"),
-        ...(visitor &&
-          first.shop_quote_salt != null && { shopQuoteSalt: text(first, "shop_quote_salt") }),
-        resources: result.rows.map((value) => {
-          const stored = record(value, "installed resource");
-          const content = stored.content;
-          const version = stored.resource_version;
-          if (!(content instanceof Uint8Array) || typeof version !== "number") {
-            throw new TypeError("PostgreSQL returned a malformed installed resource");
-          }
-          return {
-            kind: text(stored, "resource_kind"),
-            id: text(stored, "resource_id"),
-            version,
-            path: text(stored, "path"),
-            sha256: text(stored, "sha256"),
-            content,
-          };
-        }),
       };
+      const content = await contentFor(this.client, scope.tenantId, pack);
+      return selectedContent(
+        scope.worldId,
+        {
+          ...pack,
+          ...(visitor &&
+            first.shop_quote_salt != null && { shopQuoteSalt: text(first, "shop_quote_salt") }),
+        },
+        content,
+        kind,
+        visitor,
+      );
     });
   }
+}
+
+/** Return detached bytes and fact values. A readonly resource still has a mutable byte array. */
+function selectedContent(
+  worldId: string,
+  pack: Omit<InstalledWorldResources, "resources">,
+  content: Awaited<ReturnType<typeof contentFor>>,
+  kind: string | readonly string[] | undefined,
+  withFacts: boolean,
+) {
+  const kinds = typeof kind === "string" ? [kind] : kind;
+  const resources = kinds
+    ? content.resources.filter((r) => kinds.includes(r.kind))
+    : content.resources;
+  if (!resources.length) throw new JournalRouteNotFoundError(worldId);
+  return {
+    installed: { ...pack, resources: resources.map((r) => ({ ...r, content: r.content.slice() })) },
+    facts: withFacts ? structuredClone(content.facts) : [],
+  };
 }
 
 const OPEN_GAMES_PATH = `$[1][*] ? (@[0] == "header")[1][1][*]

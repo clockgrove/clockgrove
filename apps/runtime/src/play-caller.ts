@@ -4,7 +4,7 @@ import type { CheckedCaller } from "@clockgrove/persistence";
 import { withGuestCitations } from "./guest-citations.js";
 import { withPlayMetrics } from "./play-metrics.js";
 
-function once<T>() {
+function once<T>(keep: (value: T) => boolean = (value) => value !== undefined) {
   const answers = new Map<string, Promise<T>>();
   const lookup = (key: readonly unknown[], read: () => Promise<T>) => {
     const id = JSON.stringify(key);
@@ -15,13 +15,14 @@ function once<T>() {
     // A join can establish a missing identity or membership during this very exchange.
     void answer.then(
       (value) => {
-        if (value === undefined) answers.delete(id);
+        if (!keep(value)) answers.delete(id);
       },
       () => answers.delete(id),
     );
     return answer;
   };
   return Object.assign(lookup, {
+    forget: () => answers.clear(),
     snapshot: () =>
       Promise.all([...answers].map(async ([key, value]) => [key, await value] as const)),
     seed(entries: readonly (readonly [string, T])[]) {
@@ -35,7 +36,7 @@ function once<T>() {
 class PlayChecks {
   readonly token = once<VerifiedToken>();
   readonly guest = once<Response>();
-  readonly caller = once<CheckedCaller | undefined>();
+  readonly caller = once<CheckedCaller | undefined>((caller) => caller?.stands === true);
   readonly played = once<boolean>();
 }
 

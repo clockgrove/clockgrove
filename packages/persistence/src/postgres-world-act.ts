@@ -7,6 +7,7 @@ import {
 import type { CommandId, PrincipalId, WorldModeState } from "@clockgrove/contracts";
 import type { PlayerMention } from "./postgres-actor-documents.js";
 import { decodeStoredOutcome, PostgreSqlJournal } from "./postgres-journal.js";
+import { heldContent, type PackIdentity } from "./postgres-pack-content.js";
 import {
   type PostgreSqlClient,
   withClientStatement,
@@ -59,10 +60,19 @@ export interface WorldActReceipt<TResult> {
   readonly outcome?: StoredJournalOutcome<TResult>;
 }
 
+/** Trusted, transient result of this caller's preparation, never part of a command receipt. */
+export interface ActInstallation extends PackIdentity {
+  readonly tenantId: RuntimeAuthorizationScope["tenantId"];
+  readonly worldId: RuntimeAuthorizationScope["worldId"];
+  readonly principalId: PrincipalId;
+  readonly shopQuoteSalt?: string;
+}
+
 export type WorldActAnswer<TResult> =
   | { readonly tenantMember: false }
   | {
       readonly tenantMember: true;
+      readonly installation?: ActInstallation;
       /** The caller's membership stamp (issue 1970); absent, nothing is remembered. */
       readonly standing?: string;
       readonly receipt?: WorldActReceipt<TResult>;
@@ -101,7 +111,14 @@ export async function askForWorldAct<TResult>(
   const { scope, principalId, commandId } = question;
   const asked = withClientStatement(
     client,
-    "SELECT * FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10, $11, $12::text[])",
+    // Correlate with the invoker function so its transaction-local caller is installed first.
+    // Pass NULL for resource kinds: screening also uses the shared pack reader.
+    `SELECT act.*, (SELECT jsonb_build_object(
+       'pack_id', pack_id, 'pack_version', pack_version, 'content_hash', content_hash,
+       'shop_quote_salt', shop_quote_salt)
+       FROM clockgrove_birth.pack_installations
+       WHERE act.tenant_member AND act.status IS NULL AND tenant_id=$1 AND world_id=$2) AS installation
+     FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10, $11, NULL::text[]) AS act`,
     [
       scope.tenantId,
       scope.worldId,
@@ -114,7 +131,6 @@ export async function askForWorldAct<TResult>(
       question.neededCommandId ?? null,
       question.correlationId ?? null,
       question.judgeCall ?? null,
-      question.resourceKinds ?? null,
     ],
   );
   let rows: readonly unknown[];
@@ -126,6 +142,33 @@ export async function askForWorldAct<TResult>(
   }
   const row = record(rows[0], "world act preparation");
   if (row.tenant_member !== true) return { tenantMember: false };
+  const identity =
+    row.installation == null ? undefined : record(row.installation, "act installation");
+  const installation = identity && {
+    tenantId: scope.tenantId,
+    worldId: scope.worldId,
+    principalId,
+    packId: text(identity, "pack_id"),
+    packVersion: text(identity, "pack_version"),
+    contentHash: text(identity, "content_hash"),
+    ...(identity.shop_quote_salt != null && { shopQuoteSalt: text(identity, "shop_quote_salt") }),
+  };
+  const kinds = question.resourceKinds;
+  let resources: readonly WorldActResource[] | undefined;
+  if (installation && kinds) {
+    const content = heldContent(installation.contentHash);
+    resources = content
+      ? content.resources
+          .filter((r) => !kinds.length || kinds.includes(r.kind))
+          .map(({ kind, path, content }) => ({ kind, path, content: content.slice() }))
+      : (
+          await new PostgreSqlWorldOwnerReader(client).installedResources(
+            { tenantId: scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+            scope,
+            kinds.length ? kinds : undefined,
+          )
+        ).resources;
+  }
   return {
     tenantMember: true,
     ...(typeof row.standing === "string" ? { standing: row.standing } : {}),
@@ -158,7 +201,8 @@ export async function askForWorldAct<TResult>(
       ? { players: (row.player_mentions ?? []) as PlayerMention[] }
       : {}),
     ...(row.admission === null ? {} : { admission: record(row.admission, "usage admission") }),
-    ...(row.resource_paths === null ? {} : { resources: resourcesOf(row) }),
+    ...(installation && { installation }),
+    ...(resources?.length && { resources }),
   };
 }
 
@@ -169,17 +213,6 @@ function receiptOf<TResult>(row: Readonly<Record<string, unknown>>): WorldActRec
       ? { outcome: decodeStoredOutcome<TResult>(row) }
       : {}),
   };
-}
-
-function resourcesOf(row: Readonly<Record<string, unknown>>): readonly WorldActResource[] {
-  const { resource_kinds: kinds, resource_paths: paths, resource_contents: contents } = row;
-  if (!Array.isArray(kinds) || !Array.isArray(paths) || !Array.isArray(contents))
-    throw new TypeError("PostgreSQL returned malformed installed resources");
-  return paths.map((path, at) => ({
-    kind: String(kinds[at]),
-    path: String(path),
-    content: bytesOf(contents[at]),
-  }));
 }
 
 function bytesOf(value: unknown): Uint8Array {

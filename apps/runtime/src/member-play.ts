@@ -10,6 +10,7 @@ import { placeVisitor } from "./guest-tools/registry.js";
 import type { Fields } from "./guest-tools/schema.js";
 import { listedFeatures } from "./guest-tools/shared-features.js";
 import { retrySubject, sharedPlay, sharedScope } from "./guest-tools/shared-play.js";
+import { admissionChecks } from "./play-caller.js";
 
 export type MemberPlay = Pick<GuestMcp, "visit" | "apps" | "citations" | "entryHome"> & {
   games(request: Request): Promise<Response>;
@@ -63,14 +64,18 @@ export function memberPlay(
     home,
     bind,
     subject,
-    claimPass: (pass: string) =>
-      port.games(
+    claimPass: async (pass: string) => {
+      const claimed = await port.games(
         new Request(new URL("/internal/member-pass", origin), {
           method: "POST",
           headers: { authorization: `Bearer ${credential}` },
           body: JSON.stringify({ account: principal, pass }),
         }),
-      ),
+      );
+      // From here on the account plays as the guest it claimed: what was read before is stale.
+      if (claimed.ok) admissionChecks()?.caller.forget();
+      return claimed;
+    },
   };
   return {
     member,
