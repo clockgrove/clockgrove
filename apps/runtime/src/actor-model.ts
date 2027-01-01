@@ -189,7 +189,7 @@ export interface SceneReference {
 function residentLabel(policy: VisitorPolicy | undefined, id: string) {
   if (!policy) return;
   const item = visitorItemById(policy, id);
-  if (item) return visitorItem(policy, undefined, item, true)?.name ?? "something";
+  return item ? (visitorItem(policy, undefined, item, true)?.name ?? "something") : undefined;
 }
 
 /**
