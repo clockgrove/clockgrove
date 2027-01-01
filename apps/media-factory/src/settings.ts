@@ -14,11 +14,16 @@ export interface MakingConfig {
 }
 
 export class ConfigError extends Error {
-  constructor(
-    message: string,
-    readonly diagnostic = message,
-  ) {
+  readonly #diagnostic: string;
+
+  constructor(message: string, diagnostic = message) {
     super(message);
+    this.#diagnostic = diagnostic;
+  }
+
+  /** Only schema fields and fixed reasons may reach stderr. */
+  get diagnostic() {
+    return this.#diagnostic;
   }
 }
 
