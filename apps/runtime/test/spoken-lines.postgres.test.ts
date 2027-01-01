@@ -4,9 +4,9 @@
 // test-claim: In a talk aloud, a character answers only for the claims in the lines that were
 //   journaled, and a refused command stays refused when its owner is lost before the reply commits
 import type {
+  ClaimedTurnInput,
   ConversationParticipant,
   ConversationResponse,
-  TurnInput,
 } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, type ReplySource } from "@clockgrove/contracts";
 import {
@@ -18,6 +18,7 @@ import { expect, it } from "vitest";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helpers have no declaration file.
 import { applyMigrations, applySqlFile, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { TurnFibers } from "../src/actor-agent.js";
 import { aloud, guestThread } from "../src/guest-talk.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
 
@@ -76,7 +77,7 @@ it("answers for the claims that were journaled, and keeps a refused command refu
       const running = async (
         messageId: string,
         text: string,
-        onInput?: (input: TurnInput) => void,
+        onInput?: (input: ClaimedTurnInput) => void,
       ) => {
         const { fiber } = await store.acceptTurn(participant, {
           scope,
@@ -91,7 +92,7 @@ it("answers for the claims that were journaled, and keeps a refused command refu
       let asked = 0;
       const heard = async () => {
         const messageId = `ask-${++asked}`;
-        const inputs: TurnInput[] = [];
+        const inputs: ClaimedTurnInput[] = [];
         const fiber = await running(messageId, "How do you know?", (input) => inputs.push(input));
         const durable = await store.turnInput(participant, fiber);
         expect(inputs).toEqual([durable]);
@@ -116,6 +117,43 @@ it("answers for the claims that were journaled, and keeps a refused command refu
       // The worker was interrupted before its first line, then before its second.
       expect(await heard()).toEqual([]);
       await journaled(0);
+      // Damage the sealed sources for the next claim, then restore them for the same turn's retry.
+      const flipSourceByte = () =>
+        sql(`UPDATE clockgrove.artifact_references
+              SET inline_content = set_byte(inline_content, 1, get_byte(inline_content, 1) # 1),
+                  content_hash = 'sha256:' || encode(sha256(set_byte(inline_content, 1, get_byte(inline_content, 1) # 1)), 'hex')
+              WHERE artifact_id LIKE '%:sources'`);
+      const pending = await store.acceptTurn(participant, {
+        scope,
+        sessionId,
+        messageId: `ask-${asked + 1}`,
+        text: "How do you know?",
+      });
+      const owner = new TurnFibers({
+        holder: "reader",
+        actorId: "actor",
+        stores: async (operation) => operation(store),
+        respond: async () => {
+          throw new Error("unexpected dispatch");
+        },
+        capabilityRevision: () => 1,
+        checkpointed: async () => {},
+        durable: async (_fiber, _participant, run) => run(),
+      });
+      await flipSourceByte();
+      await expect(owner.activate(participant, pending.fiber!)).rejects.toThrow(
+        "stored artifact failed verification: decrypt",
+      );
+      expect(
+        (
+          await sql(`SELECT r.status || '/' || coalesce(r.outcome_code, '-') || '/' ||
+          count(*) FILTER (WHERE s.status = 'running')
+        FROM clockgrove.agent_runs r LEFT JOIN clockgrove.run_steps s USING (tenant_id, run_id)
+        WHERE r.input_message_id = '${pending.fiber!.messageId}'
+        GROUP BY r.run_id, r.status, r.outcome_code`)
+        ).trim(),
+      ).toBe("abandoned/attempt_failed/0");
+      await flipSourceByte();
       expect(await heard()).toEqual(SENTENCES.slice(0, 1));
       await journaled(1);
       expect(await heard()).toEqual(SENTENCES);

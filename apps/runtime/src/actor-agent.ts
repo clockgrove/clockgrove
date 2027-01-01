@@ -3,6 +3,7 @@ import {
   type CapabilityDefinition,
   type CapabilityEvidence,
   type CapabilityGrants,
+  type ClaimedTurnInput,
   type ConversationParticipant,
   ConversationRefusedError,
   type ConversationResponder,
@@ -578,7 +579,7 @@ export class TurnFibers {
     if (await this.awaitingApproval(participant, accepted)) return { refused: "conversation_busy" };
     // Refresh admission before claiming so the attempt records its canonical revision.
     await this.host.grants?.(participant, accepted);
-    let claimedInput: TurnInput | undefined;
+    let claimedInput: ClaimedTurnInput | undefined;
     let fiber = await this.store((store) =>
       store.claimTurn(
         participant,
@@ -599,6 +600,7 @@ export class TurnFibers {
         let next: TurnFiber | undefined;
         switch (current.phase) {
           case "model_running": {
+            if (claimedInput && "error" in claimedInput) throw claimedInput.error;
             const { session, caretakerMessages, input, prompt, said } =
               claimedInput ?? (await this.store((store) => store.turnInput(participant, current)));
             // A tool result changes the prompt for the next step.

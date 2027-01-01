@@ -5,6 +5,7 @@ import {
   assembleContext,
   BranchRefusedError,
   type CanonicalNode,
+  type ClaimedTurnInput,
   CONTEXT_DECISION_RULES,
   CONTEXT_HISTORY_WINDOW,
   CONTEXT_TOKEN_BUDGET,
@@ -981,7 +982,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     activation: TurnFiber,
     holder: string,
     capabilityRevision: number,
-    onModelInput?: (input: TurnInput) => void,
+    onModelInput?: (input: ClaimedTurnInput) => void,
   ): Promise<TurnFiber | undefined> {
     if (TERMINAL_TURN_PHASES.includes(activation.phase)) return undefined;
     // A redelivered activation may predate a checkpoint or even the completed turn.
@@ -1030,7 +1031,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     needsRun: boolean,
     holder: string,
     capabilityRevision: number,
-    onModelInput?: (input: TurnInput) => void,
+    onModelInput?: (input: ClaimedTurnInput) => void,
   ): Promise<TurnFiber | undefined | "outdated"> {
     let start: Awaited<ReturnType<PostgreSqlConversationStore["prepareRun"]>> | undefined;
     try {
@@ -1158,7 +1159,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
       });
       if (result === undefined || result === "outdated") return result;
       if (result.prepared && onModelInput)
-        onModelInput(await this.modelInput(participant, stored, result.held, result.prepared));
+        onModelInput(
+          await this.modelInput(participant, stored, result.held, result.prepared).catch(
+            (error: unknown) => ({ error }),
+          ),
+        );
       return result.held;
     } catch (error) {
       if ((error as { code?: unknown }).code === "CG021")
