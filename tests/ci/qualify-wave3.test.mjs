@@ -126,7 +126,7 @@ async function refuses(manifest, change, message) {
   await expect(validate(forged)).rejects.toThrow(message);
 }
 
-it("passes local items from receipts, defers and reviews by the plan, and keeps hosted items pending", async () => {
+it("passes local items from receipts, defers and reviews by the checklist, and keeps hosted items pending", async () => {
   const manifest = await validate(await build());
   // Items 4, 6, 13, 16, 18 and 19 need real Cloudflare or a staging deploy; 1, 7 and
   // 17 need review; 14 and 15 left the wave. Item 16's local half also lacks native scenario parity.
