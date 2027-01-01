@@ -10,6 +10,7 @@ const { WaveFile } = wavefile;
 
 import type { MakingJobs } from "../making.js";
 import type { PaintingShelf } from "../ports.js";
+import { ConfigError } from "../settings.js";
 
 /** A sound to play: its bytes, and whether a model made it because the set lacked it. */
 export interface SetSound {
@@ -180,20 +181,21 @@ export async function parseSet(
   read: (path: string) => Promise<Uint8Array>,
 ): Promise<SoundSet> {
   const fail = (problem: string): never => {
-    throw new Error(`${SET_FILE} ${problem}`);
+    throw new ConfigError(`${SET_FILE} ${problem}`);
   };
 
   if (typeof source !== "object" || source === null || Array.isArray(source))
     fail("must be an object");
   const set = new Map<string, SetSound>();
   for (const [key, file] of Object.entries(source as Record<string, unknown>)) {
-    if (typeof file !== "string" || file.trim() === "") fail(`${key}: must name a file`);
+    const field = `entry[${set.size}]`;
+    if (typeof file !== "string" || file.trim() === "") fail(`${field}: must name a file`);
     const clean = normalize(file as string);
     if (isAbsolute(clean) || clean.split(sep).includes(".."))
-      fail(`${key}: the file must be inside the set's directory`);
-    const bytes = await read(clean);
+      fail(`${field}: the file must be inside the set's directory`);
+    const bytes = await read(clean).catch(() => fail(`${field}: cannot read sound file`));
     if (bytes.length === 0 || bytes.length > MAX_SET_SOUND_BYTES)
-      fail(`${key}: must be 1 byte to ${MAX_SET_SOUND_BYTES} bytes`);
+      fail(`${field}: must be 1 byte to ${MAX_SET_SOUND_BYTES} bytes`);
     set.set(key, { bytes });
   }
   return set;

@@ -13,7 +13,19 @@ export interface MakingConfig {
   readonly check?: { readonly maxCostMicrousd: number };
 }
 
-export class ConfigError extends Error {}
+export class ConfigError extends Error {
+  readonly #diagnostic: string;
+
+  constructor(message: string, diagnostic = message) {
+    super(message);
+    this.#diagnostic = diagnostic;
+  }
+
+  /** Only schema fields and fixed reasons may reach stderr. */
+  get diagnostic() {
+    return this.#diagnostic;
+  }
+}
 
 // #3228 rounds up the January 2027 reservation for 300 three-byte characters and 30 seconds.
 export const MIN_CHECK_MICROUSD = 20_000;
@@ -72,7 +84,7 @@ export function billing(text: string, name = "transcribe.billing"): Transcriptio
     name,
   );
   if (kind !== "duration") throw new ConfigError(`${name} requires duration billing`);
-  return { kind, microusdPerMinute: price(microusdPerMinute, name) };
+  return { kind, microusdPerMinute: price(microusdPerMinute, `${name}.microusdPerMinute`) };
 }
 
 function makingRoute(

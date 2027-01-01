@@ -1,7 +1,7 @@
 // Pictures: one record per answer, drawn from the world's look file, with alt text from the record.
 import { altText } from "./alt.js";
 import { type DrawnFrame, draw, drawing } from "./draw.js";
-import { type Look, readLook } from "./look.js";
+import { type Look, LookError, readLook } from "./look.js";
 import { buildView, decodeAnswer, decodeSeen, type View } from "./view.js";
 
 export { altText } from "./alt.js";
@@ -74,6 +74,6 @@ export function createPictures(look: Look | undefined, captionChanges = false): 
 export async function loadPictures(directory: string | undefined): Promise<Pictures> {
   if (directory === undefined) return createPictures(undefined);
   const look = await readLook(directory);
-  if (look === undefined) throw new Error("The look directory holds no look.json");
+  if (look === undefined) throw new LookError("The look directory holds no look.json");
   return createPictures(look);
 }

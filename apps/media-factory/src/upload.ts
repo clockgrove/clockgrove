@@ -61,6 +61,8 @@ export function checksFor(
           () => decider.pick(request),
           (outcome) =>
             outcome.costMicrousd ?? (actualOnly ? null : (outcome.reservedMicrousd ?? null)),
+          "judge",
+          (answer) => (answer.status === "failed" ? answer.code : undefined),
         ),
     };
     const describe: Describer = {
@@ -71,6 +73,7 @@ export function checksFor(
           { bytes: jpeg.byteLength },
           () => describer.describe(jpeg, options),
           (result) => result.costMicrousd,
+          "describe",
         ),
     };
     const transcribe = (durationS: number): Transcriber => ({
@@ -81,6 +84,7 @@ export function checksFor(
           { bytes: m4a.byteLength, durationS },
           () => transcriber.transcribe(m4a, options),
           (result) => result.costMicrousd,
+          "transcribe",
         ),
     });
     return { judge, describe, transcribe };
@@ -99,6 +103,7 @@ export function checksFor(
       { bytes: clean.jpeg.byteLength },
       () => classifier.classify(clean.jpeg, options),
       (result) => result.costMicrousd,
+      "classify",
     );
     const { findings } = classified;
     if (findings.sexualContent) throw new Refused("sexual-content");
