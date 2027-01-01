@@ -18,8 +18,8 @@ Model output players see at runtime: actor conversations, actor speech, interpre
 - **Visitor actions.** [Why](../protocols/mcp/play/play_why.md) labels each recorded referee outcome “AI decision” in interpreted voice, including when nothing changed. It cites the public event and gives the engine’s reason and any resulting mark. Visitor text, identity and model receipts stay private.
 - **In conversations.** A session shows the world's AI disclosure when it starts and every 3 hours after, with a warning that companion chatbots may not suit some minors. The wording is world data (`clockgrove.ai-disclosure-policy`); the engine holds none ([AI disclosure](../protocols/conversations.md#ai-disclosure)).
 - **Adults only.** With `adults-only-free-text-chat`, Say, Talk and new sessions need a token's verified age claim, checked before any model call; watching stays open. Age assurance is the world operator's duty ([runtime runbook](../runbooks/runtime.md#trusted-token-issuers)).
-- **Authoring and previews.** Authoring shows its mode and authority, and preview results separate model-generated hypotheses from simulated consequences ([Wave 7 §12](../waves/clockgrove-wave-7-rules-timelines-authoring-implementation-plan.md#12-fast-forward-and-comparison), [§14](../waves/clockgrove-wave-7-rules-timelines-authoring-implementation-plan.md#14-authoring-web-experience)).
-- **The demo.** The Wave 8 demo covers every response mode, each answer carries its mode and evidence, and players are tested on telling them apart ([Wave 8 §9.1](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#91-required-modes-in-the-yard), [§9.2](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#92-grounding), [RW-0806](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#rw-0806--objectspace-conversation-and-interaction-polish), [§16.2](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#162-product-rubrics)).
+- **Authoring and previews.** Show the mode and authority and separate model-generated hypotheses from simulated consequences in [previews](../protocols/changesets.md).
+- **Evaluation.** Test whether players can distinguish response modes using the [product rubric](../../tests/evals/product/README.md).
 
 ### Guardrails
 
@@ -29,7 +29,7 @@ Model output players see at runtime: actor conversations, actor speech, interpre
 
 ### Reporting
 
-Players can mute, block and report an actor's proactive contact, and report public or shared content, through the GA moderation hooks ([Wave 9 §7.1](../waves/clockgrove-wave-9-ga-open-source-release-implementation-plan.md#71-controls)). Until those ship, open a GitHub issue, or follow [SECURITY.md](../../SECURITY.md) when the content exposes private data.
+For private data exposure, follow [SECURITY.md](../../SECURITY.md). World owners handle reports through the [moderation process](../runbooks/runtime.md).
 
 ## Not player content
 

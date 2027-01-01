@@ -41,7 +41,7 @@ const sum = (points: readonly RuntimeMetricPoint[]) =>
 const of = (points: readonly RuntimeMetricPoint[], name: string, label: string) =>
   points.filter((point) => point.name === name && point.label === label);
 
-// issue 814 (Wave 4 §15.1 test:realtime:load, §17): one committed change fans out to every scene socket
+// issue 814 (test:realtime:load): one committed change fans out to every scene socket
 // of a space, and the server's scene measurements agree with what the sockets themselves received.
 it("fans one committed change out to every scene socket and measures it per turn", async () => {
   if (!isNativeWorldOwnerChild()) {

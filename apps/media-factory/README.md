@@ -100,7 +100,7 @@ Painting, speech and generated sounds need a [Vercel AI Gateway](https://vercel.
 
 Node.js 24 or newer. Native image and sound libraries install with the package.
 
-Before 1.0, use the version that matches your `clockgrove` package. The `clockgrove` command picks it for you.
+Use the factory version pinned by your `clockgrove` package. The `clockgrove` command picks it for you.
 
 ## License
 

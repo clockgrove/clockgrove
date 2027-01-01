@@ -18,7 +18,7 @@ Each descriptor has `type`, `version`, `schema`, `canonicalCodec`, `validateStat
 | `clockgrove.portal` | 1 | `status: "open" \| "closed"`, `endpoints`: two places ([Portal component](#portal-component-rw-0104)) |
 | `clockgrove.conversation-mode` | 1 | `mode: "cognitive" \| "interpreted" \| "canonical"` ([Conversation mode](#conversation-mode-component-rw-0501)) |
 | `clockgrove.shelter` | 1 | `rainProtection: number` (basis points), optional `coverRadius: bigint` (fixed point, nonnegative). Declares the object a shelter. Without `coverRadius` it covers only its own coordinates; with it, every position in its space and frame within that Euclidean distance (inclusive) |
-| `clockgrove.personality` | 1 | `traits: readonly string[]`, `preferences: readonly ObjectId[]`, `aversions: readonly ObjectId[]`, `communicationStyle: string` ([Personality](#personality-component-rw-0803)) |
+| `clockgrove.personality` | 1 | `traits: readonly string[]`, `preferences: readonly ObjectId[]`, `aversions: readonly ObjectId[]`, `communicationStyle: string` ([Personality](#personality-component)) |
 | `clockgrove.physics` | 1 | `movable: boolean`, `mass: number` (grams), `material: string`, `shape: "box" \| "sphere" \| "capsule"`, `breakable: boolean`, optional `surface`: a material class or `{frictionMilli, restitutionMilli}` ([Physics surface](#physics-surface)) |
 | `clockgrove.obstacle` | 1 | `blockingRadius: FixedPoint` (nonnegative bigint). Blocks [walking](spatial.md) through the boundary and interior. |
 
@@ -159,7 +159,7 @@ The adapter projects it to `WorldEntity.conversationMode`. A child takes its ges
 mode with its archetype. An entity is talkable only when it declares a mode, and a session with it
 opens in that voice ([conversations](../../../docs/protocols/conversations.md)).
 
-## Personality component (RW-0803)
+## Personality component
 
 When present, all four fields are required. Preferences and aversions identify places by ObjectId.
 Text and collections follow the name and alias bounds above, including uniqueness and UTF-16

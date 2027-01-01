@@ -32,8 +32,8 @@ const OWNER_ENTRY_KINDS = [
 ] as const;
 
 /**
- * The live service metrics: the Wave 2 §16 signals that no `*_answered` log record carries (issue 701,
- * issue 846; Wave 3 §20), the Wave 3 §20 runtime signals and the Wave 4 §17 scene-delivery
+ * The live service metrics: the signals that no `*_answered` log record carries (issue 701,
+ * issue 846), the runtime signals and the scene-delivery
  * signals, each with its closed label set. The scene signals carry opaque tenant and world
  * IDs and action categories only, never principals, payloads or text.
  * Telemetry is not canonical: a lost or refused point changes nothing, and the inspector stays

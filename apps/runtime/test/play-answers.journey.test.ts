@@ -2,11 +2,12 @@
 // test-seconds: 1
 // test-claim: A play_* answer keeps the act's outcome whatever the reads after it do, says how time moves while the
 //   world is still catching up, and offers the acts the world would take, one it never judged and trades without a
-//   plot too.
+//   plot too. A place's turn that waits forever ends at its deadline and names the step it waits on.
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { placeReads } from "../src/guest-citations.js";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
+import { playStep, unstalled } from "../src/play-metrics.js";
 import type { ActsRead } from "../src/visitor-looks/family.js";
 import { openActs } from "../src/visitor-looks/registered.js";
 
@@ -291,4 +292,16 @@ it("offers to pass a turn only to the player whose turn it is", async () => {
   expect(await passes("ada", true)).toEqual([{ kind: "game-pass", gameId: "g" }]);
   expect(await passes("ben", true)).toEqual([]);
   expect(await passes("ada", false)).toEqual([]);
+});
+
+it("ends a place's turn that waits forever and names what it waits on", async () => {
+  vi.useFakeTimers();
+  const turn = unstalled(40_000, async () => {
+    await playStep("guest store", async () => undefined);
+    return playStep("database", () => new Promise<string>(() => undefined));
+  });
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(await turn).toEqual({ stalled: ["database"] });
+  expect(await unstalled(40_000, async () => "answer")).toBe("answer");
+  expect(vi.getTimerCount()).toBe(0);
 });

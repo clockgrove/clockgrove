@@ -35,10 +35,10 @@ class DocValidatorTest(unittest.TestCase):
         parsed = validate_adr_file(path)
         self.assertEqual(parsed.metadata["Status"], "Accepted")
 
-    def test_valid_existing_wave_plan_is_accepted(self) -> None:
-        path = REPO_ROOT / "docs/waves/clockgrove-wave-6-context-memory-learning-implementation-plan.md"
+    def test_valid_example_is_accepted(self) -> None:
+        path = REPO_ROOT / "schemas/example-wave.md"
         parsed = validate_wave_plan_file(path)
-        self.assertTrue(parsed.title.startswith("# Clockgrove Wave 6:"))
+        self.assertTrue(parsed.title.startswith("# Clockgrove Wave 99:"))
 
     def test_missing_required_field_is_rejected(self) -> None:
         document = """# Clockgrove Wave 99: Example

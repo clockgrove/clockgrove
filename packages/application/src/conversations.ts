@@ -284,7 +284,7 @@ export interface ConversationStore {
     messageId: string,
   ): Promise<ConversationRefusalCode | undefined>;
   /**
-   * Accepts a Caretaker message as a turn (Wave 5 §7): its stored receipt when it already
+   * Accepts a Caretaker message as a turn: its stored receipt when it already
    * committed, or its fiber, new or the one an earlier delivery of the same message accepted.
    */
   acceptTurn(

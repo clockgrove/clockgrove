@@ -1,4 +1,4 @@
-// Documentation links (Wave 0 plan §15 item 15, issue 838): every repository-relative link in a Markdown
+// Documentation links (issue 838): every repository-relative link in a Markdown
 // file of the checkout must reach a file or directory that is in it, and its #anchor must name a
 // heading of the target (or of the same file for a bare #anchor) as GitHub renders it. Links with a
 // URI scheme (http:, https:, mailto:, ...) or a //host are external and never fetched, so the check

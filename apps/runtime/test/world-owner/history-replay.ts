@@ -31,7 +31,7 @@ const LEDGER = `SELECT ${[
  * Replays the owner's world history, every partition from its stored birth through its live head,
  * and proves the replay reproduces the live state and leaves no external trace: the effect ledger,
  * deliveries, sink receipts and dispatches are unchanged, and so is `external()`, the count an
- * outside fixture server keeps of the calls it received. Wave 5 §20, "Preview/replay cannot produce
+ * outside fixture server keeps of the calls it received. Replay invariant: "Preview/replay cannot produce
  * live external delivery" (issue 169).
  */
 export async function expectHistoryReplayInert(

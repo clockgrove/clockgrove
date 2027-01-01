@@ -49,7 +49,7 @@ const observations = () => ({
   },
 });
 
-it("records deterministic threshold-free evidence for each predeclared §16.2 item and rejects malformed reports", async () => {
+it("records deterministic threshold-free evidence for each predeclared product rubric item and rejects malformed reports", async () => {
   const declaration = await readProductRubric();
   const bytes = await readFile(new URL("../evals/product/rubric.json", import.meta.url));
   expect(declaration.hash).toBe(createHash("sha256").update(bytes).digest("hex"));

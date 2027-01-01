@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds and validates the Wave 1 evidence manifest (plan §13).
+// Builds and validates the Wave 1 evidence manifest.
 // Usage: pnpm run qualify:wave1 [--qualification <dir>] [--long-runs <dir>] [--out <dir>]
 // --qualification is the qualification job's evidence directory (canonical, test:long-run and
 // qualify:wave0 receipts); --long-runs is the qualify:wave1:long-runs evidence directory. Missing

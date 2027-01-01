@@ -10,7 +10,7 @@
 
 ## Context
 
-Wave 1 §5.7 orders routine choices as reflex, then utility scoring, then an LLM planning request for policy-declared ambiguity or novelty. Wave 6 §12.2 adds compiled policy: learned `SKILL.md` compiled to a bounded policy that decides without a model call. Between compiled policy and an open-ended LLM run there was no middle step. Many questions that reach the LLM are a pick among options the kernel already made valid: which of two close-scoring routines, whether a wake is worth a turn, which belief a perception bears on. An open-ended LLM run is slow and costly for that. A bounded decision call (a Choice, Score or Boolean over given options, for example through Vercel AI Gateway's decisions endpoint) answers in about 150 ms for fractions of a cent. Issue 76 tracks validating such models.
+The kernel orders routine choices as reflex, then utility scoring, then an LLM planning request for policy-declared ambiguity or novelty. Learning adds compiled policy: learned `SKILL.md` compiled to a bounded policy that decides without a model call. Between compiled policy and an open-ended LLM run there was no middle step. Many questions that reach the LLM are a pick among options the kernel already made valid: which of two close-scoring routines, whether a wake is worth a turn, which belief a perception bears on. An open-ended LLM run is slow and costly for that. A bounded decision call (a Choice, Score or Boolean over given options, for example through Vercel AI Gateway's decisions endpoint) answers in about 150 ms for fractions of a cent. Issue 76 tracks validating such models.
 
 The owner decided on 2026-11-07 to adopt the actor decision ladder below as Clockgrove's actor decision design.
 
@@ -20,9 +20,9 @@ The owner decided on 2026-11-07 to adopt the actor decision ladder below as Cloc
 
 | Tier | Where | What it decides |
 | --- | --- | --- |
-| 1. Reflex | Kernel, deterministic | Invariants and reflexes (Wave 1 §5.7) |
+| 1. Reflex | Kernel, deterministic | Invariants and reflexes |
 | 2. Utility scoring | Kernel, deterministic, per tick | Bounded utility over valid candidates ([utility decisions](../../packages/kernel/docs/utility-decisions.md)) |
-| 3. Compiled policy | Deterministic, no model call | Learned `SKILL.md` compiled to a bounded policy (Wave 6 §12.2) |
+| 3. Compiled policy | Deterministic, no model call | Learned `SKILL.md` compiled to a bounded policy |
 | 4. **Decision model** (new) | Bounded model call | A Choice, Score or Boolean among options the kernel already made valid |
 | 5. LLM cognition | Open-ended model run | Speech, novel plans, authoring, conversations |
 
@@ -30,12 +30,12 @@ A tier that cannot decide abstains, with its reason recorded, and the next tier 
 
 ### 2. Decision points are declared in actor policy
 
-A decision point is pack data in actor policy (Wave 5 §5.1). It declares:
+A decision point is pack data in actor policy. It declares:
 
 - **trigger:** a score margin, a policy-declared ambiguity, or a gate (for example wake triage);
 - **candidate source:** always the kernel's valid candidate set; the model never adds an option;
 - **features shown:** the declared features of each candidate, nothing else;
-- **model alias:** a configured alias (Wave 5 §10), never a provider/model string in code;
+- **model alias:** a configured alias, never a provider/model string in code;
 - **confidence threshold:** below it the answer is not used;
 - **budget:** calls and spend per actor and per world;
 - **deterministic fallback:** the pick used when the model abstains, falls below threshold, exceeds budget or is unavailable (for routine ambiguity, utility's top pick).
@@ -50,7 +50,7 @@ A decision point is pack data in actor policy (Wave 5 §5.1). It declares:
 
 ### 4. Learning loop: the world gets cheaper
 
-Logged decision-model choices, with their features, are training data for Wave 6's compiler. It may distill a stable pattern into deterministic compiled policy (tier 3), so actors form habits and repeat decisions stop costing a model call. Distilled policy is governed like any other compiled policy: source citation, governed adoption, invalidation, abstention and shadow comparison (Wave 6 §12.2).
+Logged decision-model choices, with their features, are training data for the skill compiler. It may distill a stable pattern into deterministic compiled policy (tier 3), so actors form habits and repeat decisions stop costing a model call. Distilled policy is governed like any other compiled policy: source citation, governed adoption, invalidation, abstention and shadow comparison.
 
 ### 5. Where the decision model fits, and where it does not
 
@@ -71,7 +71,7 @@ Does not fit:
 
 ### 6. Dreaming uses the same ladder
 
-Dreaming and consolidation (Wave 6 §11) is mostly bounded decisions, so most of its steps are decision points:
+Dreaming and consolidation is mostly bounded decisions, so most of its steps are decision points:
 
 | Consolidation step | Decision shape |
 | --- | --- |
@@ -94,14 +94,14 @@ Shadow mode first. The first decision point runs beside today's path: the decisi
 
 | Workstream | Capability |
 | --- | --- |
-| Wave 1 | Planning requests on ambiguity may first go to a policy-declared decision point, with deterministic fallback (§5.7 amendment) |
-| Wave 5 | Actor policy declares decision points; `ModelGateway` gains `decide` (§5 and §10 amendments) |
-| Wave 6 | Distillation of decision-model choices into compiled policy; the novelty check may be a decision point (§12.2 amendment); consolidation steps run as decision points and dreaming runs the distillation (§11 amendment) |
+| Wave 1 | Planning requests on ambiguity may first go to a policy-declared decision point, with deterministic fallback |
+| Wave 5 | Actor policy declares decision points; `ModelGateway` gains `decide` |
+| Wave 6 | Distillation of decision-model choices into compiled policy; the novelty check may be a decision point; consolidation steps run as decision points and dreaming runs the distillation |
 | Waves 6–8 | Social-reaction decision points, each behind shadow evidence first |
 
 ## Consequences
 
-- Every existing wave acceptance stays as written. This decision adds a tier; it removes none and changes no checklist.
+- This decision adds a tier; it removes none and changes no checklist.
 - The `ModelGateway` port gains a bounded `decide` request beside `stream` and `generateObject`, with a scripted decider for tests.
 - No decision point changes behaviour until its shadow numbers are read and the owner changes the default.
 - This acceptance does not start an Objective, call a provider or activate a deployment.

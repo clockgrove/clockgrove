@@ -240,7 +240,7 @@ export const partitionStateRows = clockgrove.table(
   ],
 );
 
-/** One row per scheduled occurrence of a partition; `pending` rows are the kernel's queue (§7.3). */
+/** One row per scheduled occurrence of a partition; `pending` rows are the kernel's queue. */
 export const partitionSchedules = clockgrove.table(
   "partition_schedules",
   {

@@ -322,7 +322,14 @@ import {
   playDestination,
   turnHints,
 } from "./play-caller.js";
-import { bindPlayMetrics, countPlay, measuredOwner, placeLoaded } from "./play-metrics.js";
+import {
+  bindPlayMetrics,
+  countPlay,
+  measuredOwner,
+  placeLoaded,
+  playStep,
+  unstalled,
+} from "./play-metrics.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
 import type { Leader } from "./private-worlds.js";
@@ -464,7 +471,7 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
       connect: (work) => runtimeConnection(environment)(work),
       metrics: () => this.metrics,
       logger: () => this.logger,
-      keepAlive: (work) => state.waitUntil(work),
+      beside: (work) => state.waitUntil(outsidePlaySession(work)),
       measures: () => this.measuresItself(),
       colo: () => this.dataCenter(),
       roundTrip: () => this.roundTrip(),
@@ -772,6 +779,9 @@ function stepSummary(text: string): string {
  */
 const PLAYED_TIME_WAIT_MS = 20_000;
 
+/** Decision: after the mailbox's own 30 s deadline, which says more about why an act waited. */
+const PLACE_TURN_DEADLINE_MS = 40_000;
+
 /** Before a character's id, the key its held model answer is stored under (`LateChoices`). */
 const LATE_CHOICE = "late-choice:";
 
@@ -870,13 +880,15 @@ export class SpaceDO extends OwnerAdapter {
     const answer = () =>
       measuredOwner(true, () =>
         withTrace({ traceId: turn.traceId, spanId: turn.spanId }, () =>
-          answerPlaceTurn(
-            this.environment,
-            this,
-            turn,
-            changes,
-            (read) => this.consume(turn.context.principalId, read),
-            (scope) => this.place?.journal.clockFacts(scope)?.revision,
+          unstalled(PLACE_TURN_DEADLINE_MS, () =>
+            answerPlaceTurn(
+              this.environment,
+              this,
+              turn,
+              changes,
+              (read) => this.consume(turn.context.principalId, read),
+              (scope) => this.place?.journal.clockFacts(scope)?.revision,
+            ),
           ),
         ),
       );
@@ -2647,7 +2659,7 @@ export class SpaceDO extends OwnerAdapter {
   /** The active entry's activation, while its work runs: the mailbox runs one entry at a time. */
   private activation: OwnerActivation | undefined;
   /**
-   * Admits `work` as one mailbox entry (§8) and records, once it settles, its mailbox wait and
+   * Admits `work` as one mailbox entry and records, once it settles, its mailbox wait and
    * service time and its resource counters (`OwnerActivation`) for `scope`, or for the scope the
    * work sets on the activation.
    */
@@ -3264,7 +3276,7 @@ export class SpaceDO extends OwnerAdapter {
     return this.#perceptions;
   }
 
-  /** The physical lane (§8): every SpaceDO operation that touches the partition is admitted here. */
+  /** The physical lane: every SpaceDO operation that touches the partition is admitted here. */
   private readonly mailbox = new OwnerMailbox({
     bounds: () => this.mailboxBounds(),
     failed: (error, entry, abandoned) => {
@@ -3290,7 +3302,7 @@ export class SpaceDO extends OwnerAdapter {
   protected mailboxBounds(): OwnerMailboxBounds {
     return SPACE_MAILBOX_BOUNDS;
   }
-  /** Runtime state for tests and the runtime inspector: in memory only, never canonical (§7.2). */
+  /** Runtime state for tests and the runtime inspector: in memory only, never canonical. */
   protected mailboxState(): OwnerMailboxState {
     return this.mailbox.state();
   }
@@ -3755,7 +3767,7 @@ export class SpaceDO extends OwnerAdapter {
             traceId,
           };
           return worldCommandRpc(this.logger, ids, async () => {
-            // Authorization precedes enqueue (§8): a refused request never occupies the lane.
+            // Authorization precedes enqueue: a refused request never occupies the lane.
             await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
             if (!input.previewStep) await this.assertTakesActs(input);
             if (
@@ -3767,12 +3779,12 @@ export class SpaceDO extends OwnerAdapter {
             }
             const hints = turnHints.getStore()?.pending;
             if (!hints || input.previewStep || !isVisitorCommand(input.command.type))
-              return this.waiting.take(input, context);
+              return playStep("place queue", () => this.waiting.take(input, context));
             await this.loadPlayPlace(input.scope, context);
             const rules: PlayHints = [];
             this.hintsByAct.set(input, { hints, rules });
             try {
-              return await this.waiting.take(input, context);
+              return await playStep("place queue", () => this.waiting.take(input, context));
             } finally {
               hints.push(...rules);
               this.hintsByAct.delete(input);
@@ -4075,7 +4087,7 @@ export class SpaceDO extends OwnerAdapter {
   /**
    * This incarnation's own state for the runtime-state inspector, under its grant and
    * `operator_evidence` ceiling: memory and local storage reads only, no PostgreSQL and no claim.
-   * It touches no partition, so it is not a mailbox entry (§8): a full or stuck mailbox stays
+   * It touches no partition, so it is not a mailbox entry: a full or stuck mailbox stays
    * inspectable, and the reading does not count itself.
    */
   async runtimeState(
@@ -4196,7 +4208,7 @@ export interface ActivationArming {
 export type ActivationArmingStep = "requested" | "started" | "settled";
 
 /**
- * The per-actor cognitive owner (Wave 5 §7, RW-0503 with RW-0307), on the pinned Agents SDK. It runs
+ * The per-actor cognitive owner, on the pinned Agents SDK. It runs
  * each Caretaker message as a turn fiber checkpointed in PostgreSQL, streams its reply, and resumes
  * open turns after eviction: through the SDK's fiber recovery when its local storage survives, and
  * from PostgreSQL at the participant's next call when it does not. Local storage holds only the
@@ -4306,7 +4318,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       connect: (work) => runtimeConnection(this.environment)(work),
       metrics: () => analyticsEngineMetrics(this.environment.METRICS),
       logger: () => runtimeLogger(this.environment),
-      keepAlive: (work) => this.objectState.waitUntil(work),
+      beside: (work) => this.objectState.waitUntil(outsidePlaySession(work)),
       measures: () => this.measuresItself(),
       colo: () => this.dataCenter(),
       roundTrip: () => this.roundTrip(),

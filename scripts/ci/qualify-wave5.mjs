@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Builds the Wave 5 qualification manifest (Wave 5 §20, RW-0510) on one frozen candidate.
+// Builds the Wave 5 qualification manifest on one frozen candidate.
 // Usage: pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]... [--pilot-evidence <file>]...
-// Records the declared comparison domains first, then runs the §17 local suites and the database
+// Records the declared comparison domains first, then runs the local suites and the database
 // attack suite on this checkout with CLOCKGROVE_WAVE5_EVIDENCE set, so the native world-owner
-// journeys write their §18 samples beside the manifest, and runs the scripted evals. It maps every
-// §17 scenario, the crash matrix, the security fixtures, the §18 gates and the §20 items to the
-// tests that prove them, aggregates the §18 measurements, and cites checked hosted evidence for the
+// journeys write their observability samples beside the manifest, and runs the scripted evals. It maps every
+// scenario, the crash matrix, the security fixtures, the observability gates and the exit items to the
+// tests that prove them, aggregates the observability measurements, and cites checked hosted evidence for the
 // MCP egress (issue 731) and the Wave 5 staging rows (issue 1344). Real providers and the rubric
 // pilot remain manual. A row whose claim is only what a person sees is not applicable to the
 // engine. The manifest and its evidence are written once to a directory this run owns and made
@@ -27,10 +27,10 @@ const MATRIX = "scripts/ci/qualify-wave5-scenarios.json";
 const COMPARISON = "scripts/ci/qualify-wave5-comparison.json";
 const json = async (file) => JSON.parse(await readFile(file, "utf8"));
 /**
- * The §17 local suites in the matrix's order, then the database attack suite, with the files each runs
+ * The local suites in the matrix's order, then the database attack suite, with the files each runs
  * (package.json names the same files; tests/ci/qualify-wave5.test.mjs checks they agree).
  * Decision: 15 minutes per suite, except test:db, which runs every PostgreSQL attack file: 60 minutes.
- * The §17 browser suites (the matrix's notEngineSuites) are not the engine's and are not run.
+ * The browser suites (the matrix's notEngineSuites) are not the engine's and are not run.
  */
 const SUITES = (await json(path.join(root, MATRIX))).suites.map((suite) => ({
   ...suite,
@@ -304,7 +304,7 @@ const byId = (id) => {
   return row;
 };
 
-// §18: the native owner journeys' samples, aggregated. Null cost or tokens are unknown, counted.
+// observability: the native owner journeys' samples, aggregated. Null cost or tokens are unknown, counted.
 const sampleDirectory = path.join(evidence, "observability");
 const samples = await Promise.all(
   (await readdir(sampleDirectory).catch(() => []))
@@ -501,10 +501,10 @@ const observability = {
       effectAttempts: effectAttempts.filter(({ costMicrousd }) => costMicrousd === null).length,
     },
   },
-  // §18 metrics no durable record or sample carries: named, never invented, and each a deviation.
+  // observability metrics no durable record or sample carries: named, never invented, and each a deviation.
   notObservable: [],
 };
-// `measured` only when every §18 metric is; samples with metrics unmeasured are `partial`.
+// `measured` only when every observability metric is; samples with metrics unmeasured are `partial`.
 const observabilityStatus =
   samples.length > 0 && observability.samples.errors.length === 0 && attempts.length > 0
     ? observability.notObservable.length === 0
@@ -514,7 +514,7 @@ const observabilityStatus =
 
 const humanItems = [pilot];
 
-// §20: each literal item with the rows that prove it.
+// exit: each literal item with the rows that prove it.
 const rowStatus = (ids) => {
   const cited = ids.map(byId);
   if (cited.some(({ status }) => status === "failed")) return "failed";
@@ -584,7 +584,7 @@ const deviations = [
     })),
   ...observability.notObservable.map(({ id, metric, reason }) => ({
     id,
-    item: `§18 ${metric}`,
+    item: `observability ${metric}`,
     status: "deviation",
     reason: `not measured: ${reason}`,
   })),
@@ -604,7 +604,7 @@ const blockers = [
   ...scriptedEvals
     .filter(({ status }) => status !== "passed")
     .map(({ name }) => `scripted eval ${name} failed`),
-  ...(observabilityStatus === "missing" ? ["§18 observability samples missing or failed"] : []),
+  ...(observabilityStatus === "missing" ? ["observability samples missing or failed"] : []),
   ...deviations.map(({ id, reason }) => `${id}: ${reason}`),
   ...pendingHosted.map(({ item, ownerIssue }) => `${item}: pending on issue ${ownerIssue}`),
   ...humanItems
@@ -612,7 +612,7 @@ const blockers = [
     .map(({ item, owner }) => `${item}: pending on ${owner}`),
   ...section20
     .filter(({ status }) => status !== "passed")
-    .map(({ item, status }) => `§20 ${item} ${status}`),
+    .map(({ item, status }) => `exit ${item} ${status}`),
 ];
 const manifest = {
   kind: "clockgrove.wave5-qualification",
@@ -622,7 +622,7 @@ const manifest = {
     provider: process.env.GITHUB_ACTIONS ? "github-actions" : "local",
     runId: process.env.GITHUB_RUN_ID ?? null,
     world: "fixture",
-    capacity: "concurrency at the level of the §17 scenarios only (owner decision 5a, issue 169)",
+    capacity: "concurrency at the level of the scenarios only (owner decision 5a, issue 169)",
   },
   candidate,
   comparisonDomains,
@@ -659,10 +659,10 @@ const seal = async (directory) => {
 await seal(out);
 await chmod(out, 0o555);
 for (const entry of section20)
-  process.stdout.write(`${entry.status.padEnd(9)} §20 ${entry.item}\n`);
+  process.stdout.write(`${entry.status.padEnd(9)} exit ${entry.item}\n`);
 process.stdout.write(
   `deviations: ${deviations.length}; hosted items pending: ${pendingHosted.length}\n` +
-    `§18 samples: ${samples.length} (${observabilityStatus}); unknown-cost model attempts: ${observability.measured.unknownCost.modelAttempts}\n` +
+    `observability samples: ${samples.length} (${observabilityStatus}); unknown-cost model attempts: ${observability.measured.unknownCost.modelAttempts}\n` +
     `exit decision: ${manifest.exitDecision.status}\n` +
     `Wave 5 manifest: ${path.join(out, MANIFEST_FILE)} ${digest(await readFile(path.join(out, MANIFEST_FILE)))}\n`,
 );

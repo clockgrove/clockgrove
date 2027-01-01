@@ -566,7 +566,7 @@ export function encodeSceneConnectionControl(value: SceneConnectionControl): str
 }
 
 /**
- * The viewer's own view traced (issue 819, Wave 4 §11.1): client view → audience decision → projection
+ * The viewer's own view traced (issue 819): client view → audience decision → projection
  * revision. The request is the scope and interest the client joined with; the server decides it now,
  * under the caller's current grants and ceiling, exactly as a scene read does.
  */

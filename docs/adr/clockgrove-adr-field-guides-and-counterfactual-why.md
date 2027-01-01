@@ -50,16 +50,16 @@ Synthetic decisions, conversations, guide revisions and memories stay branch-loc
 
 | Workstream | Capability and evidence |
 | --- | --- |
-| Wave 4 | Ordinary recorded Why, authorized source/trace and text-view seams; no premature counterfactual execution |
-| Wave 5 | Existing document, capability and context boundaries support later guide read/share and scoped experiment consumers; rich guide behavior remains Wave 6 |
-| Wave 6 | Governed guide generation/revision/sharing and authorized reading; Gracie → kit testimony, firsthand verification, contradiction and attributed next edition |
-| Wave 7 | One bounded deterministic counterfactual comparison through existing preview/evaluation and inspector paths; baseline reproduction, supported changed/unchanged outcomes, unavailable cases, privacy and effect isolation |
-| Wave 8 | Visible guide and counterfactual journeys in the integrated neighborhood with predeclared comprehension/learning rubrics |
-| Wave 9 | Include guide disclosure/revocation/deletion and counterfactual evidence/isolation in the existing privacy, replay and release gates |
+| Observation | Ordinary recorded Why, authorized source/trace and text-view seams; no premature counterfactual execution |
+| Context | Existing document, capability and context boundaries support later guide read/share and scoped experiment consumers; guide behavior builds on these boundaries |
+| Guides | Governed guide generation/revision/sharing and authorized reading; Gracie → kit testimony, firsthand verification, contradiction and attributed next edition |
+| Counterfactuals | One bounded deterministic counterfactual comparison through existing preview/evaluation and inspector paths; baseline reproduction, supported changed/unchanged outcomes, unavailable cases, privacy and effect isolation |
+| Integration | Visible guide and counterfactual journeys in the integrated neighborhood with predeclared comprehension/learning rubrics |
+| Release | Include guide disclosure/revocation/deletion and counterfactual evidence/isolation in the existing privacy, replay and release gates |
 
-Wave 6 acceptance includes faithful citations/uncertainty, source-preserving revision, testimony versus direct experience, controlled later behavior, no automatic publication or source leakage, revocation and derived-content lifecycle. Wave 7 acceptance includes an exact reproduced baseline, one declared intervention, an explained changed or unchanged result, honest unsupported/unavailable states, budgets, and zero canonical or external-effect leakage.
+Guide acceptance includes faithful citations/uncertainty, source-preserving revision, testimony versus direct experience, controlled later behavior, no automatic publication or source leakage, revocation and derived-content lifecycle. Counterfactual acceptance includes an exact reproduced baseline, one declared intervention, an explained changed or unchanged result, honest unsupported/unavailable states, budgets, and zero canonical or external-effect leakage.
 
-Full wave exits and GA obligations remain intact. Guest books, time capsules, broad public wiki collaboration and stochastic counterfactual search are not added by this decision. This planning acceptance does not start an Objective, call a provider or activate a deployment.
+Guest books, time capsules, broad public wiki collaboration and stochastic counterfactual search are not added by this decision. This planning acceptance does not start an Objective, call a provider or activate a deployment.
 
 ## Contextual reference
 

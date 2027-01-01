@@ -57,8 +57,8 @@ export type InteractionMode =
   | "canonical";
 
 /**
- * The §10 mode disclosures; a card renders the one its summary's mode names, never its own.
- * `canonical` is Wave 5 §6.3's authorized explanation from world evidence.
+ * The mode disclosures; a card renders the one its summary's mode names, never its own.
+ * `canonical` is an authorized explanation from world evidence.
  */
 export const INTERACTION_DISCLOSURES: Readonly<Record<InteractionMode, string>> = Object.freeze({
   inspectable: "Inspection from world evidence",

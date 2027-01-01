@@ -42,7 +42,7 @@ const RULE_SCENARIOS: ReadonlyMap<string, readonly string[]> = new Map([
   ["mirror-room", ["mirror-room-surviving-testimony", "mirror-room-traces"]],
 ]);
 
-// Rule-dependent §16.1 cases in the shared pack proofs. Food and perception have dedicated proofs.
+// Rule-dependent scenario cases in the shared pack proofs. Food and perception have dedicated proofs.
 const RULE_PROJECTIONS = new Set([
   "cedar-growth",
   "neutral-conformance",

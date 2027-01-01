@@ -97,7 +97,7 @@ Focused subsets of canonical suites:
 | `pnpm run qualify:wave1:long-runs [<dir>] [--concurrency <n>]` | `wave1-long-runs.json`: 30-day and one-year runs on Node and workerd. Only 30-day runs compare against committed recordings. Both horizons must pass invariants and small-step versus aggregate checks. Node and workerd bundles must be byte-identical; each run's wall time and peak memory must stay within `WAVE1_LONG_RUN_BUDGETS` (`scripts/ci/qualify-wave1-long-runs.mjs`). |
 | `pnpm run qualify:wave1 [--qualification <dir>] [--long-runs <dir>] [--out <dir>]` | `wave1-evidence-manifest.json`; exit items: `scripts/ci/wave1-exit-checklist.json`. |
 | `pnpm run qualify:wave2 [--qualification <dir>] [--wave2 <dir>] [--out <dir>]` | `wave2-evidence-manifest.json`; exit items: `scripts/ci/wave2-exit-checklist.json`. `test:db` and `test:long-run` write its inputs only when `CLOCKGROVE_WAVE2_EVIDENCE` names a directory. |
-| `pnpm run qualify:wave3:load-curves [<dir>]` | `wave3-load-curves.json`: the §19 load fixture alone, with a 10-minute wall-time bound ([runtime.md](runtime.md#runtime-budgets-and-load-curves)). |
+| `pnpm run qualify:wave3:load-curves [<dir>]` | `wave3-load-curves.json`: the runtime load fixture alone, with a 10-minute wall-time bound ([runtime.md](runtime.md#runtime-budgets-and-load-curves)). |
 | `pnpm run qualify:wave3 [--qualification <dir>] [--load-curves <dir>] [--out <dir>]` | `wave3-evidence-manifest.json`; exit items: `scripts/ci/wave3-exit-checklist.json`. |
 | `pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]...` | `wave5-manifest.json`, default `.qualification/wave5-<ms>/`. Runs `scripts/ci/qualify-wave5-scenarios.json` suites and `test:db` on worlds/fixture with live switches and provider keys cleared. |
 | `pnpm qualify:wave8:local [--out <dir>]` | Clean HEAD, fresh output. Nightly archives `wave8-local-evidence/wave8-manifest.json`. Dispatch `qualify:wave8:start:staging`, redeploy that HEAD, then dispatch `qualify:wave8:staging`. Hosted checks stay pending without paired artifacts (`--hosted-start-evidence <start-dir> --hosted-evidence <finish-dir>`). Invalid pairs fail. |
@@ -146,7 +146,7 @@ After staging approval, [Qualification](../../scripts/ci/hosted-qualification.mj
 
 ### Repository checks
 
-- `verify:docs` validates ADRs and wave plans. Runbooks are not schema-checked.
+- `verify:docs` validates ADRs and checks documentation links. Runbooks are not schema-checked.
 - `scripts/check-doc-links.mjs` (in `pnpm check` and `verify:docs`) requires every repository-relative Markdown link and `#anchor` to resolve. External links are never fetched.
 - `scripts/check-doc-terms.mjs` (in `pnpm check`) keeps [the words worlds are described in](../world-and-play.md) in one place.
 - `.env.example` (operator and tooling names) and `.dev.vars.example` (Worker secret bindings) list every secret name of the catalog `requiredSecrets`, with no values. `local` and `ci` need none. `.env`, `.dev.vars` and their variants are git-ignored. `scripts/check-env-examples.mjs` generates both from the catalog and the secret table of [infrastructure.md](infrastructure.md); `pnpm check` refuses any drift. Run `node scripts/check-env-examples.mjs --write` after a reviewed catalog change.

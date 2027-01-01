@@ -3,7 +3,7 @@
 // own files and, through the `transit` task, its workspace dependencies'; a path outside
 // `packages/*` and `apps/*` that a task's files name, directly or through a root script they name,
 // is a global input or one of that task's inputs, and a path no task reads (a workflow, an agent
-// skill, a wave plan) is in no hash; a package that reads another package outside its dependencies
+// skill, a runbook) is in no hash; a package that reads another package outside its dependencies
 // declares it as an input. Turbo's own hash is the negative control: changing a file a test reads
 // must change that test's hash, and changing a file no task reads must change none.
 

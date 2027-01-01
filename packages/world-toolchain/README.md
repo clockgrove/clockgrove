@@ -164,7 +164,8 @@ Saved worlds use password authentication on a free `127.0.0.1` PostgreSQL port.
 
 ## Stability
 
-Before 1.0, commands and pack formats can change between minor releases.
+In 0.x, commands and pack formats can change between minor releases.
+From 1.0.0 onward, breaking changes require a new major version.
 
 ## Subsystem contracts
 

@@ -1,6 +1,6 @@
 {
   "wave": 3,
-  "note": "Wave 3's exit-evidence items (items) and its staging cloud qualification items (hosted), frozen when the wave closed and its plan left docs/ (issue 706).",
+  "note": "Wave 3's exit-evidence items (items) and its staging cloud qualification items (hosted), frozen when the wave closed (issue 706).",
   "items": [
     "RW-0301 through RW-0310 merged with frozen contracts.",
     "Worker verifies/authorizes before actor routing; no production bypass exists.",

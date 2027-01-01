@@ -67,7 +67,7 @@ export class RunNotFoundError extends Error {
 }
 
 /**
- * Run evidence for inspectors (Wave 5 §8): the causal inspector's `runtime:world-inspect` grant and
+ * Run evidence for inspectors: the causal inspector's `runtime:world-inspect` grant and
  * `operator_evidence` ceiling, rate limit and audit, with subject `agent-runs`. A walk shows a
  * protected payload's text only when the ceiling also holds `conversation`, the payloads' class;
  * metadata search never reads one.

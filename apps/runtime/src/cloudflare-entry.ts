@@ -312,6 +312,7 @@ import {
   includeOwnerMetrics,
   measuredOwner,
   measuringPlay,
+  playStep,
   recordDoor,
 } from "./play-metrics.js";
 import {
@@ -943,10 +944,11 @@ function internalGuests(env: RuntimeEnvironment, member = false, definition?: st
             definition ? { ...env, GUEST_DEFINITION: definition } : env,
             (digest) => {
               const owner = durableObject(env, games, digest);
-              if (!measuringPlay() || !owner.play) return owner;
+              if (!measuringPlay() || !owner.play)
+                return { fetch: (request) => playStep("guest store", () => owner.fetch(request)) };
               return {
                 async fetch(request: Request) {
-                  const answer = await owner.play!(request);
+                  const answer = await playStep("guest store", () => owner.play!(request));
                   includeOwnerMetrics(answer);
                   return answer.response;
                 },
@@ -4074,6 +4076,17 @@ export function visitPlace(
           ownerObject(env, env.SPACE_DO, route).playTurn!(turn),
         );
         includeOwnerMetrics(reply);
+        if ("stalled" in reply) {
+          console.error(
+            JSON.stringify({
+              event: "place_turn_stalled",
+              tool: call.name,
+              ...turn.home,
+              waitingOn: reply.stalled,
+            }),
+          );
+          throw new WorldOwnerUnavailableError();
+        }
         return JSON.parse(reply.answer);
       } catch {
         // The place may have committed before the reply was lost. Only it knows the command bytes.
@@ -6326,7 +6339,7 @@ const HINT_CONNECTION_LINGER_MS = 1_000;
 
 /**
  * Post-commit wake for the actors whose enabled subscription or threshold names an event type the
- * commit wrote (Wave 5 §5.2: subscriptions wake on events). It reads only which actors those are
+ * commit wrote (subscriptions wake on events). It reads only which actors those are
  * and asks each actor's owner for a prompt check; the owner reads the journal itself. It is
  * scheduled with `waitUntil` and never awaited. A lost or failed hint costs latency only: the
  * actor's quiet poll still reads the journal. Hints coalesce per world timeline: a commit during a

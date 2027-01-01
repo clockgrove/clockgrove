@@ -126,7 +126,7 @@ describe("spatial regions", () => {
   });
 });
 
-// The other Wave 0 §8 extension-pressure fixture: a durable ActorProcess holds reactive, scheduled and
+// The other extension-pressure fixture: a durable ActorProcess holds reactive, scheduled and
 // continuously eligible responsibilities as state alone, with no resident-worker or provider-session
 // field. packages/domain is not a unit-test area, so it shares the spatial fixture's file.
 

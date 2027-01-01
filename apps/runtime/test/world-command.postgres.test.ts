@@ -45,7 +45,7 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-// The crash-window matrix of a world command (Wave 2 plan §14): every stage of the journal transaction.
+// The crash-window matrix of a world command: every stage of the journal transaction.
 const FAULT_STAGES: readonly WorldCommandFailureStage[] = [
   "after-receipt",
   "after-head-locks",

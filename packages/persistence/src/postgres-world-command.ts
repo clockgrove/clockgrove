@@ -1564,7 +1564,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
       });
     if (written !== undefined) {
       // Rows `append_command` wrote, from the append in memory: the state document is the one
-      // projection row (plan §7.1 amendment, issue 649), and schedules count completed plus new rows.
+      // projection row (issue 649), and schedules count completed plus new rows.
       const { done, put } = written.schedules ?? { done: [], put: [] };
       const value = written.events.length;
       const inputs = written.inputs === undefined ? {} : { count: written.inputs };

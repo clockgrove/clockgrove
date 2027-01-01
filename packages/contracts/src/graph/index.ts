@@ -1,5 +1,5 @@
 /**
- * The world graph (issue 543, RW-0604): typed, time-bounded edges between world nodes, each naming
+ * The world graph (issue 543): typed, time-bounded edges between world nodes, each naming
  * the public world event that put it there and an access class. See `docs/protocols/world-graph.md`.
  */
 

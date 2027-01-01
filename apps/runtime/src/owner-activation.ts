@@ -9,7 +9,7 @@ import type { OwnerMailboxEntry } from "./mailbox.js";
 import { capturePlayMetrics } from "./play-metrics.js";
 import type { RuntimeScope } from "./types.js";
 
-/** The bounds of one alarm or catch-up activation's due-work batch (Wave 3 §19). */
+/** The bounds of one alarm or catch-up activation's due-work batch. */
 export interface OwnerActivationBudget {
   /** Due-work command attempts it may start. */
   readonly maxCommands: number;
@@ -32,8 +32,7 @@ export const OWNER_ACTIVATION_BUDGET: OwnerActivationBudget = Object.freeze({
 });
 
 /**
- * The resource counters of one owner activation: the work of one admitted mailbox entry (Wave 3
- * §19, §20). It forwards every point that work records to the sink and tallies the world commands
+ * The resource counters of one owner activation: the work of one admitted mailbox entry. It forwards every point that work records to the sink and tallies the world commands
  * among them; the entry's connections count the statements they send. Nothing is read
  * or written to measure them.
  */

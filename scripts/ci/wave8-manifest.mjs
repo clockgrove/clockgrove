@@ -166,7 +166,7 @@ export function exitLines(commands, report, hosted = { status: "pending" }) {
   }
   const chain = "test:e2e:north-star";
   return [
-    { line: "RW-0801 through RW-0810 merged", status: "pending", issue: 950 },
+    { line: "Neighborhood prerequisites and qualification merged", status: "pending", issue: 950 },
     downstream("green-lake-yard@1 import and run"),
     downstream("Pinned reference demo manifest"),
     local("Fixture platform manifest and neutrality", "test:scenarios", "conformance"),

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "source": "docs/waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#162-product-rubrics",
+  "source": "tests/evals/product/README.md",
   "approvalPolicy": "Product-approved pull request before evaluation; this declaration contains no thresholds or approval claim.",
   "items": [
     {

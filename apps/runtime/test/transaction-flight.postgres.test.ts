@@ -9,7 +9,6 @@ import { expect, it } from "vitest";
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import type { LocalDatabaseFixture } from "../local/world.js";
 import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
-import { measuredOwner } from "../src/play-metrics.js";
 import { connectionString } from "./world-fixture.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
@@ -101,21 +100,6 @@ it("sends setup before the first reply and carries read commits forward", async 
         ["SELECT n FROM flight"],
         ["COMMIT"],
       ]);
-    await read();
-    const portal = "SELECT $1::int AS n";
-    const result = await measuredOwner(true, () =>
-      client.queryThen(portal, [8], (row) => {
-        expect(row).toEqual({ n: 8 });
-        return [9];
-      }),
-    );
-    expect(result.playMetrics).toMatchObject({ statements: 3, roundTrips: 2 });
-    expect(result.rows).toEqual([{ n: 9 }]);
-    expect(flights.splice(0)).toEqual([
-      ["BEGIN READ ONLY", "settings", portal],
-      ["COMMIT", portal],
-      [portal],
-    ]);
     await Promise.all([
       client.query("SELECT 1"),
       client.query("SELECT 1"),

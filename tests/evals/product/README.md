@@ -1,6 +1,6 @@
 # Product evaluation declaration
 
-[`rubric.json`](rubric.json) maps all thirteen items of [Wave 8 §16.2](../../../docs/waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#162-product-rubrics), in source order. It declares engine observations, never comprehension scores or pass thresholds. An empty `measures` list means human-only. Even an engine-measured item still needs Product's human assessment. Product must approve changes through a pull request before evaluation; this initial declaration asserts no prior approval. Human studies, final thresholds and the demo gate remain Product's responsibility.
+[`rubric.json`](rubric.json) defines the thirteen product evaluation items in order. It declares engine observations, never comprehension scores or pass thresholds. An empty `measures` list means human-only. Even an engine-measured item still needs Product's human assessment. Product must approve changes through a pull request before evaluation; this initial declaration asserts no prior approval. Human studies, final thresholds and the demo gate remain Product's responsibility.
 
 Run `pnpm eval:product` from a clean candidate checkout. The command uses the current Git HEAD and records `.qualification/product/<candidate>/report.json`. It runs the journeys twice in fresh, seeded `dev:world` showcase instances with the scripted provider. The second run checks byte-for-byte determinism. Keep the candidate directory across evaluations to enforce the rubric binding.
 

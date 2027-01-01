@@ -16,8 +16,7 @@ import {
 } from "./validation.js";
 
 /**
- * Governed actor documents and context manifests (Wave 5 §5.3, §9, RW-0505;
- * `docs/protocols/context-assembly.md`). A document is a logical Markdown resource of one actor
+ * Governed actor documents and context manifests (`docs/protocols/context-assembly.md`). A document is a logical Markdown resource of one actor
  * with a stable ID and immutable versions; its path fixes its kind and its kind fixes its write
  * class, so a path a model returns can never select a protected target.
  */

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds and validates the Wave 2 evidence manifest (plan §19).
+// Builds and validates the Wave 2 evidence manifest.
 // Usage: pnpm run qualify:wave2 [--qualification <dir>] [--wave2 <dir>] [--hosted <dir>] [--out <dir>]
 // --qualification is the Qualification job's evidence directory (the canonical, test:long-run and
 // qualify:wave0 receipts); --wave2 is its CLOCKGROVE_WAVE2_EVIDENCE directory (test:db's per-case

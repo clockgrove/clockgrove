@@ -223,7 +223,11 @@ it("checks local pairs and serves only matching scenes from the selected release
                 durable_objects: { bindings: [] },
                 vars: { WORLD_MEDIA: "" },
               };
-              deploy.bindFactory(worker, deployment);
+              deploy.bindFactory(
+                worker,
+                deployment,
+                "registry.cloudflare.com/account/world-media:content",
+              );
               plans.push(JSON.parse(worker.vars.WORLD_MEDIA));
               await deploy.publishFactoryAssets(
                 deployment,
