@@ -145,6 +145,31 @@ it("undoes live before materialization and unwinds only the copy's acts", async 
     expect((await undo("at-cut", timelineId)).value).toMatchObject({
       refusal: { code: "nothing-to-undo" },
     });
+    // The branch owns only the events after the cut. Both raw records
+    // include their taken-back acts and must pass full verification.
+    await sql(`UPDATE clockgrove.journal_chains SET attempted_on=NULL WHERE world_id='${worldId}'`);
+    // Losing the first connection after its claim must leave the other
+    // timeline available. An expired claim can be retried by the next sweep.
+    const abandoned = await sql("SELECT clockgrove.claim_journal_audit()");
+    expect(
+      await sql(
+        "SELECT damaged_world IS NULL FROM clockgrove.audit_next_journal(clockgrove.claim_journal_audit())",
+      ),
+    ).toBe("t");
+    expect(await sql("SELECT clockgrove.claim_journal_audit() IS NULL")).toBe("t");
+    await sql(
+      `UPDATE clockgrove.journal_chains SET retry_at='-infinity' WHERE audit_token='${abandoned}'`,
+    );
+
+    expect(
+      await sql(
+        "SELECT damaged_world IS NULL FROM clockgrove.audit_next_journal(clockgrove.claim_journal_audit())",
+      ),
+    ).toBe("t");
+    expect(
+      await sql(`SELECT count(DISTINCT timeline_id) FROM clockgrove.journal_chains
+      WHERE world_id='${worldId}' AND checked_sequence>0 AND checked_sequence=head_sequence`),
+    ).toBe("2");
     expect((await drop("drop-again")).value).toMatchObject({
       inventory: [],
       visitorSpaceId: "beacon.hall",

@@ -173,6 +173,17 @@ describe("runtime snapshots over the R2 artifact store", () => {
         await sql("DELETE FROM clockgrove.snapshots");
         expect(await cron()).toEqual(counts(1));
         expect(await covered()).toBe(second);
+        // Even an immediate audit rejection must wait for replay and publication.
+        await sql(`DELETE FROM clockgrove.snapshots;
+          UPDATE clockgrove.journal_chains SET attempted_on=NULL;
+          REVOKE EXECUTE ON FUNCTION clockgrove.audit_next_journal FROM clockgrove_runtime`);
+        expect(
+          await owner.reconcileDispatches(runtimeBindingManifest.crons.snapshots),
+        ).toMatchObject({
+          outcome: "exception",
+        });
+        expect(await covered()).toBe(second);
+        await sql("GRANT EXECUTE ON FUNCTION clockgrove.audit_next_journal TO clockgrove_runtime");
         const rewrite = (from: string, to: string) =>
           sql(`UPDATE clockgrove.artifact_references AS a SET inline_content = t.bytes,
                  content_hash = 'sha256:' || encode(sha256(t.bytes), 'hex')

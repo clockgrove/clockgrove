@@ -143,6 +143,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'streams', 'dml'),
   ('clockgrove', 'command_receipts', 'journal_receipt'),
   ('clockgrove', 'authority_decisions', 'journal_append'),
+  ('clockgrove', 'journal_chains', 'none'),
   ('clockgrove', 'journal_events', 'journal_append'),
   ('clockgrove', 'undo_lines', 'participant_read'),
   ('clockgrove', 'undo_points', 'none'),

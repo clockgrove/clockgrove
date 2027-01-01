@@ -170,6 +170,28 @@ Runtime grants: `SELECT, INSERT` on `authority_decisions`, `events` and `event_d
 
 Lock order: heads before `partition_states`; fence state only through `clockgrove.lock_partition_states`.
 
+### Copy integrity
+
+At midnight UTC the snapshot cron starts draining the previous day's journal checks.
+The worker commits `clockgrove.claim_journal_audit()` before calling
+`clockgrove.audit_next_journal(token)`. Interrupted scans become eligible again
+after five minutes. An active scan keeps its claim. Each scan checks one
+timeline from birth in a single snapshot without blocking appends,
+including acts taken back, against its ordered SHA-256 chains, envelopes and receipt
+copies. Unreadable data or indexes also trigger quarantine. Check Worker logs for `journal-integrity-failed`
+and inspect the durable state as the database owner.
+
+```sql
+SELECT tenant_id, world_id, timeline_id, partition_id, attempted_on, checked_sequence
+FROM clockgrove.journal_chains WHERE damaged;
+```
+
+A failed comparison leaves the last good point unchanged and blocks copies across
+that world. Investigate and restore from a verified backup. To recheck after repair,
+set `attempted_on`, `audit_token` and `retry_at` to NULL for the affected timeline. Only a passing scan clears
+the block. Never reseed hashes to clear an alarm. Normal dumps include the points
+and hashes. Rebasing transaction cursors leaves event order and hashes intact.
+
 ### Critical lookup plans
 
 [`tests/database/journal-plans.mjs`](../../tests/database/journal-plans.mjs) checks `append_command` collision, dispatch and `begin_command` partition-head lookups. Run `node tests/database/journal-plans.mjs` (also in `pnpm run test:db`).
