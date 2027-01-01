@@ -2381,6 +2381,7 @@ function rollbackWatching(
         };
       },
     }),
+    ...(client.queryWithParts && { queryWithParts: client.queryWithParts.bind(client) }),
     query: (text, values) => {
       const head = text.trimStart().slice(0, 16).toUpperCase();
       if (head.startsWith("BEGIN") || head.startsWith("START TRANSACTION")) open = true;
