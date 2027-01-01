@@ -273,6 +273,8 @@ export const shopsFamily: VisitorFamily<"shops"> = {
               {
                 unitPrice: {
                   kind: "amount",
+                  omitted: "ask",
+                  label: `${money} per unit`,
                   says: `price per unit in ${money}`,
                   most: Number.MAX_SAFE_INTEGER,
                 },

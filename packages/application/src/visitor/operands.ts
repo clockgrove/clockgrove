@@ -15,10 +15,17 @@ export type VisitorAsk =
       readonly apart?: true;
     }
   /**
-   * A whole number, one when they name no amount. `most` is the most the act's rules could allow,
+   * A whole number. The act decides what to do when no amount is named. `most` is the most the act's rules could allow,
    * or the largest safe integer where they set no bound.
    */
-  | { readonly kind: "amount"; readonly says: string; readonly most: number }
+  | {
+      readonly kind: "amount";
+      readonly says: string;
+      readonly most: number;
+      readonly omitted: "one" | "most" | "ask";
+      /** Names the quantity in the answer, including which side of a trade it belongs to. */
+      readonly label: string;
+    }
   /** Which of these they mean: `keep` stays in the answer whatever they say. */
   | {
       readonly kind: "some";
@@ -125,10 +132,12 @@ export function operandQuestions(
           (_, place, top = String(ask.most).length - 1) => [
             `a${index}_${place}`,
             question(
-              place === top
-                ? { ...DIGITS, [LONGER]: `The number is ${10 ** (top + 1)} or more.` }
-                : DIGITS,
-              `Write ${ask.says} as a whole number. Which digit multiplies ${10 ** place}? 0 when the number has none there. The number is 1 when they name no amount${ask.most < Number.MAX_SAFE_INTEGER ? `, and ${ask.most} when they mean all there is` : ""}.`,
+              {
+                ...DIGITS,
+                [NONE]: "They name no amount.",
+                ...(place === top && { [LONGER]: `The number is ${10 ** (top + 1)} or more.` }),
+              },
+              `Write ${ask.says} as a whole number. Which digit multiplies ${10 ** place}? 0 when the number has none there. Answer none at every place when they name no amount.${ask.most < Number.MAX_SAFE_INTEGER ? ` The number is ${ask.most} when they mean all there is.` : ""}`,
             ),
           ],
         );
@@ -181,6 +190,11 @@ export function operandsOf(
       }
     } else if (ask.kind === "amount") {
       const digits = Array.from({ length: String(ask.most).length }, (_, place) => answer(place));
+      if (digits.every((digit) => digit === NONE)) {
+        if (ask.omitted === "ask") missing.push(`how many ${ask.label}`);
+        else given[field] = ask.omitted === "most" ? ask.most : 1;
+        continue;
+      }
       const amount = Number(digits.reverse().join(""));
       if (digits.includes(LONGER) || amount > Number.MAX_SAFE_INTEGER) {
         over.push(`${ask.says}, ${ask.most} at most`);
@@ -217,9 +231,11 @@ export function withOperands(
   const { asks = {}, act, payload, ...rest } = offer;
   const taken: Record<string, string | number | readonly string[]> = {};
   const heard: string[] = [];
+  const amounts: string[] = [];
   let writes: WordsRange | undefined;
   for (const [field, value] of Object.entries(given)) {
     const ask = asks[field];
+    if (ask?.kind === "amount") amounts.push(`${value} ${ask.label}`);
     if (typeof value !== "object" || !("from" in value)) taken[field] = value;
     else if (ask?.kind === "words" && ask.apart) writes = value;
     else {
@@ -244,7 +260,11 @@ export function withOperands(
   );
   return {
     ...rest,
-    says: [rest.says, ...picked.map(({ tells }) => tells)].join(" "),
+    says: [
+      rest.says,
+      ...picked.map(({ tells }) => tells),
+      ...(amounts.length ? [`(${amounts.join(", ")})`] : []),
+    ].join(" "),
     act: { ...act, ...told },
     payload: payload.action === undefined ? { ...payload, ...action } : { ...payload, action },
     ...(resident && { resident }),

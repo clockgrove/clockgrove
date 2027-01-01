@@ -165,6 +165,8 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
               {
                 quantity: {
                   kind: "amount",
+                  omitted: action.kind === "amount-give" ? "ask" : "one",
+                  label: "units",
                   says: amount,
                   // The most would tell how many there are to one who has not counted them.
                   most: counted.has(id) ? most : Number.MAX_SAFE_INTEGER,
@@ -226,6 +228,8 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
             {
               times: {
                 kind: "amount",
+                omitted: "one",
+                label: "times",
                 says: `how many times they make it, ${makes.quantity} ${made} each time`,
                 most: known ? most : Number.MAX_SAFE_INTEGER,
               },

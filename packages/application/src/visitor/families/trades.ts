@@ -140,11 +140,19 @@ export const tradesFamily: VisitorFamily<"trades"> = {
       return { most: thing && limit(thing), quantity: usableResource(state, thing)?.quantity };
     };
     const given = (kind: string, most: number) =>
-      ({ kind: "amount", says: `how much ${unitsOf(kind)} they offer to give`, most }) as const;
+      ({
+        kind: "amount",
+        omitted: "ask",
+        label: `${unitsOf(kind)} to give`,
+        says: `how much ${unitsOf(kind)} they offer to give`,
+        most,
+      }) as const;
     // What is asked for is bounded by no rule but being a whole number.
     const asked = (kind: string) =>
       ({
         kind: "amount",
+        omitted: "ask",
+        label: `${unitsOf(kind)} to receive`,
         says: `how much ${unitsOf(kind)} they ask for`,
         most: Number.MAX_SAFE_INTEGER,
       }) as const;
