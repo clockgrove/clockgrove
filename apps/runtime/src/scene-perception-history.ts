@@ -58,6 +58,7 @@ import {
 } from "@clockgrove/domain";
 import { recallFactOf } from "@clockgrove/kernel";
 import {
+  PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlJournalRangeSource,
@@ -118,23 +119,12 @@ export async function* sceneHistory(
   let through: bigint;
   /** The last event `state` holds already, which may be the first one read. */
   let covered = 0n;
-  if (request.claimed) {
-    const { starts, news } = request.claimed;
-    lookReplay = news.replay;
-    if (!lookReplay) throw new Error("Missing claimed events");
+  if (request.claimed?.news.replay) {
+    lookReplay = request.claimed.news.replay;
     through = lookReplay.from;
-    const start = starts.get(through);
-    if (start) state = start.state;
-    else if (news.birth) {
-      const birth = news.birth;
-      state = (
-        await replayBirth(authorization, scope, {
-          birth: { readBirth: async () => birth },
-          decodeResource,
-          events: new JournalRangeReader(source, JOURNAL_EVENT_REGISTRY),
-        })
-      ).state;
-    } else throw new Error("Missing claimed start");
+    const start = request.claimed.starts.get(through);
+    if (!start) throw new Error("Missing claimed start");
+    state = start.state;
   } else if (cached && cached.sequence === after && cached.cursor === request.cursor) {
     lookReplay = request.lookReplay;
     through = after;
@@ -145,7 +135,8 @@ export async function* sceneHistory(
     // A shared guest's read (`after`) must cover its whole unread range: with no recent snapshot it
     // replays from an older fork or from birth rather than report a gap it would then skip.
     const unbounded = request.after !== undefined;
-    const artifacts = request.artifacts;
+    const artifacts =
+      request.artifacts ?? (request.claimed ? new PostgreSqlArtifactStore(client) : undefined);
     const latest =
       pack && artifacts
         ? (

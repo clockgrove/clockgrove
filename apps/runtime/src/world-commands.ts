@@ -1415,7 +1415,7 @@ export class PostgreSqlCommandOwner {
             await readGuestPerceptions(
               this.client,
               this.reader,
-              undefined,
+              this.reader.historyArtifacts,
               scope,
               context,
               entering ? { entering: true } : undefined,

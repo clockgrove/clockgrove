@@ -105,6 +105,53 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
               PGPASSWORD: fixture.environment.PGPASSWORD ?? ["local", "fixture"].join("-"),
             },
             async (raw) => {
+              const news: import("../src/guest-citations.js").LookNews[] = [];
+              const delivery = {
+                through: -1n,
+                ready: "all" as const,
+                news: {
+                  entering: true,
+                  receive(value: (typeof news)[number]) {
+                    news.push(value);
+                  },
+                },
+              };
+              const collect = (
+                source: typeof owner,
+                memory: InstanceType<typeof KeptLooks>,
+                who = context,
+              ) =>
+                source.look(
+                  scope,
+                  who,
+                  memory,
+                  true,
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  delivery,
+                );
+              // A fresh process has no cut for the unread arrival. Verify the
+              // snapshot fallback separately from a cold load with no news due.
+              if (variant !== "dark") {
+                const previous = await import("../src/world-commands.js");
+                const memory = await import("../src/kept-looks.js");
+                await collect(
+                  new previous.PostgreSqlCommandOwner(raw),
+                  new memory.KeptLooks(() => undefined),
+                );
+                await raw.releaseRead();
+                expect(
+                  executions.some(({ statement }) =>
+                    statement.includes("FROM clockgrove.snapshots"),
+                  ),
+                ).toBe(true);
+                expect(news).toHaveLength(1);
+                news.length = 0;
+                executions.length = 0;
+              }
               // Provisioning uses the same process and loads the pack. Start a fresh owner module graph.
               vi.resetModules();
               const { PostgreSqlCommandOwner, worldAuthorization } = await import(
@@ -119,39 +166,15 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                   const result = await query(text, values);
                   for (const row of result.rows as {
                     replay?: { events: unknown[] };
-                    unread?: { events: unknown[]; birth: unknown };
+                    unread?: { events: unknown[] | null };
                   }[]) {
                     if (row.replay) replaySizes.push(row.replay.events.length);
-                    if (row.unread) unreadSizes.push(row.unread.events.length);
+                    if (row.unread?.events) unreadSizes.push(row.unread.events.length);
                   }
                   return result;
                 });
               }
               const owner = new PostgreSqlCommandOwner(raw);
-              const news: import("../src/guest-citations.js").LookNews[] = [];
-              const delivery = {
-                through: -1n,
-                ready: "all" as const,
-                news: {
-                  entering: true,
-                  receive(value: (typeof news)[number]) {
-                    news.push(value);
-                  },
-                },
-              };
-              const collect = (source: typeof owner, memory: InstanceType<typeof KeptLooks>) =>
-                source.look(
-                  scope,
-                  context,
-                  memory,
-                  true,
-                  undefined,
-                  undefined,
-                  undefined,
-                  undefined,
-                  undefined,
-                  delivery,
-                );
               const first = await collect(owner, new KeptLooks(() => undefined));
               expect(news).toHaveLength(1);
               // Finish the cold reconstruction's deferred read transaction inside its wire count.
@@ -223,6 +246,9 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                 expect(await collect(owner, kept)).toMatchObject({
                   people: [{ id: other.personaId }],
                 });
+                expect(unreadSizes).toEqual([]);
+                expect(news.at(-1)?.speech.at(-1)?.text).toBe("remark-49");
+                await raw.releaseRead();
                 replaySizes.length = 0;
                 unreadSizes.length = 0;
                 executions.length = 0;
@@ -479,6 +505,12 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                   worldMembershipId: decodeOpaqueId("watcher-member", "WorldMembershipId"),
                   personaId: decodeOpaqueId("watcher-persona", "WorldPersonaId"),
                 });
+                const snapshots = vi.spyOn(owner.reader, "lookSnapshot");
+                expect(await collect(owner, kept, watcher)).toMatchObject({ watching: true });
+                expect(await snapshots.mock.results.at(-1)?.value).toMatchObject({
+                  news: { atJoin: false },
+                });
+                snapshots.mockRestore();
                 expect(await lookAs(watcher, false)).toMatchObject({
                   watching: true,
                   description: expect.stringContaining("Written here: “Lamp”"),

@@ -793,24 +793,10 @@ const birthStateSql = `to_jsonb(birth) || jsonb_build_object('simulation_epoch',
       WHERE ${birthScopeSql} ORDER BY ordinal))
   END`;
 
-/** Include in a look only when replay needs the joined birth and its resources. */
-export const lookBirthSql = birthStateSql;
-
 function listRows(state: Row, name: string): unknown[] {
   const values = state[name];
   if (!Array.isArray(values)) throw new TypeError(`Missing birth list ${name}`);
   return values;
-}
-
-/** Restore a look's replay input entirely from its authorized snapshot. */
-export function decodeLookBirth(
-  value: unknown,
-  resources: InstalledWorldResources["resources"],
-): StoredBirth {
-  const state = row(value);
-  if (integer(state, "birth_version") !== BIRTH_VERSION)
-    throw new TypeError("Unsupported birth version");
-  return storedBirth(state, resources);
 }
 
 function decodeBirthState(state: Row): BirthState {

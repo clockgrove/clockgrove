@@ -2,7 +2,6 @@ import { gameEndingsSql } from "./postgres-feed-cursors.js";
 import type { PlaceGlance } from "./postgres-place-glance.js";
 import { decodeSceneReplay } from "./postgres-scene-replay.js";
 import { record, text } from "./postgres-world-command.js";
-import { decodeLookBirth, lookBirthSql } from "./postgres-world-provisioning.js";
 
 export interface LookDelivery {
   through: bigint;
@@ -105,21 +104,20 @@ export function deliverLook(delivery: LookDelivery, load: boolean, watching: boo
       SELECT place.partition_id,place."packContentHash",claimed.*,coalesce(prior,${watching ? head : "(position->>'sequence')::bigint"}) AS consumed,
         ${head} AS last FROM admitted place CROSS JOIN claimed
     ), replay AS MATERIALIZED (
-      SELECT cut.*,coalesce((SELECT max(n) FROM jsonb_array_elements(${news}->'starts') starts(item) CROSS JOIN LATERAL (SELECT (item->>'sequence')::bigint AS n) at_head
+      -- A missing cut leaves replay to the snapshot reader. Keep media evidence under the claim.
+      SELECT cut.*,(SELECT max(n) FROM jsonb_array_elements(${news}->'starts') starts(item) CROSS JOIN LATERAL (SELECT (item->>'sequence')::bigint AS n) at_head
         WHERE item->>'partition'=cut.partition_id AND item->>'pack'=cut."packContentHash"
         AND n<=consumed-CASE WHEN prior IS NULL THEN 1 ELSE 0 END
         AND NOT EXISTS(SELECT FROM clockgrove.taken_back gone WHERE gone.tenant_id=$1 AND gone.timeline_id=$3
-          AND gone.partition_id=cut.partition_id AND gone.after_sequence<n AND gone.through_sequence>=n)),0) AS first
-      FROM cut WHERE consumed<last OR prior IS NULL AND NOT ${watching}
+          AND gone.partition_id=cut.partition_id AND gone.after_sequence<n AND gone.through_sequence>=n)) AS first
+      FROM cut WHERE consumed<last
     )
-    SELECT place.*, (SELECT opening FROM cut) AS opening,(SELECT prior::text FROM cut) AS prior,
+    SELECT place.*, (SELECT opening FROM cut) AS opening,(SELECT prior IS NULL AND NOT ${watching} FROM cut) AS at_join,
       (SELECT consumed::text FROM cut) AS consumed,
       (SELECT jsonb_build_object('from',first::text,
-        'events',clockgrove.look_replay($1,$2,$3,replay.partition_id,$4,$5,$6,first,last,$7),
-        'withdrawn',ARRAY(SELECT payload->>'objectId' FROM clockgrove.events
-          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_type='visitor.withdrawn'),
-        'birth',CASE WHEN first=0 THEN (SELECT ${lookBirthSql} FROM clockgrove_birth.world_birth_states birth
-            WHERE birth.tenant_id=$1 AND birth.world_id=$2 AND birth.timeline_id=$3) END,
+        'events',CASE WHEN first IS NOT NULL THEN clockgrove.look_replay($1,$2,$3,replay.partition_id,$4,$5,$6,first,last,$7) END,
+        'withdrawn',CASE WHEN first IS NOT NULL THEN ARRAY(SELECT payload->>'objectId' FROM clockgrove.events
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_type='visitor.withdrawn') END,
         'media',ARRAY(SELECT jsonb_build_object('id',e.event_id,
           'words',clockgrove.brought_media_words($1,$2,$3,e.event_id),
           'late',e.recorded_at<=statement_timestamp()-make_interval(secs=>(${news}->>'within')::int))
@@ -149,10 +147,10 @@ export function decodeLookNews(
 ) {
   const data = row.unread === null ? undefined : record(row.unread, "unread events");
   const replay = data && decodeSceneReplay(data, content, brought);
-  if (data && !replay) throw new TypeError("Missing guest replay");
+  if (data && data.from !== null && !replay) throw new TypeError("Missing guest replay");
   return {
     consumed: row.consumed === null ? null : BigInt(text(row, "consumed")),
-    atJoin: row.prior === null && row.consumed !== null,
+    atJoin: row.at_join === true,
     opening: row.opening === null ? undefined : text(row, "opening"),
     notices: row.notices as {
       event_id: string;
@@ -161,7 +159,6 @@ export function decodeLookNews(
       fact: unknown;
     }[],
     replay,
-    birth: data?.birth ? decodeLookBirth(data.birth, content.resources) : undefined,
     media: new Map(
       (data?.media as { id: string; words: string | null; late: boolean }[] | undefined)?.map(
         (m) => [m.id, m],
