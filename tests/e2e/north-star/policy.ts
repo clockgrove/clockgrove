@@ -14,6 +14,7 @@ import {
 } from "../../../apps/runtime/src/consolidation.js";
 import {
   configurePolicyWake,
+  probeWakeAdmission,
   triageAnswer,
 } from "../../../apps/runtime/test/policy-wake-fixture.js";
 import {
@@ -132,8 +133,10 @@ export async function northStarPolicy(
       if (!(store instanceof PostgreSqlConsolidationStore))
         throw new Error("expected native store");
       const slot = consolidationSlot(simulationTime, policy);
-      const dueActor = [{ actorId, runningId: null }];
-      expect(await store.due(scope, [actorId], slot, simulationTime, 1)).toEqual(dueActor);
+      const dueActor = [{ job: expect.objectContaining({ actorId }), recover: false }];
+      expect(await probeWakeAdmission(owner, actorId, slot, simulationTime, policy)).toEqual(
+        dueActor,
+      );
       const concurrentId = "concurrent-next-slot";
       const wakeSelection = await store.wakeSelection(scope, concurrentId, simulationTime, policy);
       if (!wakeSelection) throw new Error("missing trained choice window");
@@ -171,7 +174,9 @@ export async function northStarPolicy(
       expect((await runConsolidation(ports, scope, jobId)).state).toBe("committed");
       expect(await sourceCount()).toBe("1");
       // Earlier episodes remain due; the committed wake window itself cannot open again.
-      expect(await store.due(scope, [actorId], slot + 1, simulationTime, 1)).toEqual(dueActor);
+      expect(await probeWakeAdmission(owner, actorId, slot + 1, simulationTime, policy)).toEqual(
+        dueActor,
+      );
       expect(
         await store.wakeSelection(scope, concurrentId, simulationTime, policy),
       ).toBeUndefined();

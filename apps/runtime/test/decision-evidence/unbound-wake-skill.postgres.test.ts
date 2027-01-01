@@ -23,6 +23,7 @@ import {
   ACTOR,
   configurePolicyWake,
   governedWakeSkill,
+  probeWakeAdmission,
   runTriageFixture,
   staySkillTemplate,
   triageAnswer,
@@ -62,23 +63,7 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
     };
     const time = Number(owner.world.birth.state.simulationTime);
     const due = (options = policy) =>
-      owner.withSqlClient((client) =>
-        // Probe real admission repeatedly without consuming the votes or budget.
-        consolidationStoreFor(
-          {
-            query: (sql, values) => client.query(sql === "COMMIT" ? "ROLLBACK" : sql, values),
-          },
-          "local",
-        ).openDue(
-          owner.scope,
-          [ACTOR],
-          consolidationSlot(time, options),
-          time,
-          1,
-          options,
-          new AbortController().signal,
-        ),
-      );
+      probeWakeAdmission(owner, ACTOR, consolidationSlot(time, options), time, options);
     expect(await due()).toEqual([
       { job: expect.objectContaining({ actorId: ACTOR }), recover: false },
     ]);
