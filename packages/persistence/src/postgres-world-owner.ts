@@ -1157,8 +1157,6 @@ async function waitClocks(
           skip: encodeCanonicalNode({ skip: [{ requestId: id }] }),
         })),
       ),
-      AuthorizationRefusedError,
-      visitorCommandGrant,
       CLOCK_POLICY_CHANGED,
     ],
   );
