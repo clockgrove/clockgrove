@@ -181,16 +181,29 @@ export async function insertSnapshotCognition(
   snapshotId: string,
   cognition: EncodedPartitionCognition,
 ): Promise<void> {
+  await insertSnapshotCognitions(client, tenantId, [{ snapshotId, cognition }]);
+}
+
+export async function insertSnapshotCognitions(
+  client: PostgreSqlClient,
+  tenantId: string,
+  sidecars: readonly { snapshotId: string; cognition: EncodedPartitionCognition }[],
+): Promise<void> {
   await client.query(
     `INSERT INTO clockgrove.snapshot_cognition
-       (tenant_id, snapshot_id, privacy_class, document_version, document, cognition_hash)
-     VALUES ($1, $2, 'private_cognition', $3, $4::jsonb, $5)`,
+       (tenant_id,snapshot_id,privacy_class,document_version,document,cognition_hash)
+     SELECT $1,snapshot_id,'private_cognition',document_version,document,cognition_hash
+       FROM jsonb_populate_recordset(NULL::clockgrove.snapshot_cognition,$2)`,
     [
       tenantId,
-      snapshotId,
-      cognition.documentVersion,
-      JSON.stringify(cognition.document),
-      cognition.cognitionHash,
+      JSON.stringify(
+        sidecars.map(({ snapshotId, cognition }) => ({
+          snapshot_id: snapshotId,
+          document_version: cognition.documentVersion,
+          document: cognition.document,
+          cognition_hash: cognition.cognitionHash,
+        })),
+      ),
     ],
   );
 }

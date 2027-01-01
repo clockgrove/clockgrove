@@ -6,7 +6,6 @@ import {
   buildForkManifest,
   type CommittedPartitionState,
   canonicalBytes,
-  createPartitionSnapshot,
   decodeForkRequest,
   decodePartitionState,
   encodeCanonicalNode,
@@ -27,6 +26,7 @@ import {
   JournalRouteNotFoundError,
   MAX_BRANCHES_PER_WORLD,
   mintAuthorityDecisionId,
+  preparePartitionSnapshot,
   previewPairForkRequestId,
   type RuntimeAuthorizationContext,
   readdressBranchDocument,
@@ -52,6 +52,7 @@ import {
   type PreviewPairHandles,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { PostgreSqlArtifactStore } from "./postgres-artifacts.js";
 import { decodePartitionCognitionRow } from "./postgres-partition-cognition.js";
 import { decodePendingScheduleRow } from "./postgres-schedules.js";
 import {
@@ -61,7 +62,7 @@ import {
 } from "./postgres-snapshots.js";
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
-import { clockPolicyOf, readTimelineClockPolicy } from "./postgres-world-command.js";
+import { CLOCK_POLICY_COLUMNS, clockPolicyOf } from "./postgres-world-command.js";
 import { sha256Hex } from "./r2-bucket.js";
 
 /** Test-only fault points: after the barrier's locks, after the base snapshots, before the manifest. */
@@ -218,7 +219,9 @@ export class PostgreSqlTimelineForks {
         return this.refuse(fork, "fork_barrier_timeout");
       throw error;
     }
-    const manifest = buildForkManifest(await this.manifestInput(fork, barrier));
+    const manifest = buildForkManifest(
+      this.manifestInput(fork, barrier, await this.baseSnapshots(fork, barrier)),
+    );
     if (
       fork.request.journalPosition !== undefined &&
       manifest.partitionHeads.some(
@@ -412,10 +415,10 @@ export class PostgreSqlTimelineForks {
         };
       }
       const barrier = await this.barrier(preview, ready.bound, undefined);
-      const snapshots = new Map<string, SnapshotRef | undefined>();
+      const snapshots = await this.baseSnapshots(preview, barrier);
       const manifests = [
-        buildForkManifest(await this.manifestInput(preview, barrier, snapshots)),
-        buildForkManifest(await this.manifestInput(control, barrier, snapshots)),
+        buildForkManifest(this.manifestInput(preview, barrier, snapshots)),
+        buildForkManifest(this.manifestInput(control, barrier, snapshots)),
       ] as const;
       return { manifests, publicationBarrier: async () => barrier };
     };
@@ -521,30 +524,23 @@ export class PostgreSqlTimelineForks {
                 (SELECT count(*) FROM clockgrove.timelines AS branch
                   WHERE branch.tenant_id = timeline.tenant_id AND branch.world_id = timeline.world_id
                     AND branch.kind = 'branch' AND branch.state <> 'archived')::integer AS branches,
-                ARRAY(SELECT partition_id FROM clockgrove.partition_states AS state
-                       WHERE state.tenant_id = timeline.tenant_id AND state.timeline_id = timeline.timeline_id
-                       ORDER BY partition_id) AS partitions
+                (SELECT jsonb_agg(policy) FROM (
+                   SELECT ${CLOCK_POLICY_COLUMNS}
+                     FROM clockgrove.partition_states AS state
+                     LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
+                    WHERE state.tenant_id = timeline.tenant_id AND state.timeline_id = timeline.timeline_id
+                ) policy) AS policies
            FROM clockgrove.timelines AS timeline
            JOIN clockgrove.worlds AS world USING (tenant_id, world_id)
           WHERE timeline.tenant_id = $1 AND timeline.world_id = $2 AND timeline.timeline_id = $3`,
         [tenantId, worldId, parentTimelineId],
       )
     ).rows[0] as Row | undefined;
-    const partitions = (live?.partitions ?? []) as readonly string[];
-    if (live?.live !== true || partitions.length === 0) return "fork_not_live";
+    const policies = (live?.policies ?? []) as readonly Row[];
+    if (live?.live !== true || policies.length === 0) return "fork_not_live";
     if (Number(live.branches) + requiredSlots > MAX_BRANCHES_PER_WORLD) return "branch_limit";
     if (live.intact !== true) return "fork_point_unavailable";
-    const policies = [];
-    for (const partitionId of partitions) {
-      policies.push(
-        await readTimelineClockPolicy(this.client, {
-          tenantId,
-          timelineId: parentTimelineId,
-          partitionId: decodeOpaqueId(partitionId, "PartitionId"),
-        }),
-      );
-    }
-    return { bound: forkPauseBoundMs(policies) };
+    return { bound: forkPauseBoundMs(policies.map(clockPolicyOf)) };
   }
 
   /**
@@ -552,8 +548,7 @@ export class PostgreSqlTimelineForks {
    * committed state, and releases them. One deadline bounds the whole barrier: it runs from the head
    * lock request, and every statement gets only the time left (`statement_timeout`), so live is never
    * held past the bound. The recorded pause runs from the head lock request to the commit. The locks
-   * and most reads are one call (`clockgrove.fork_barrier`), so the hold costs three round trips plus
-   * two per partition, wherever the caller runs.
+   * and cut are one call. A second statement reads every locked state before commit.
    */
   private async barrier(
     fork: Fork,
@@ -584,7 +579,15 @@ export class PostgreSqlTimelineForks {
         ])
       ).rows[0] as { barrier: { cut: Cut; partitions: readonly PartitionRead[] } };
       if (failAt === "barrier") throw new Error("fork failed at its barrier");
-      return this.decodeBarrier(fork, barrier, (scope) => readCommittedPartitionRows(timed, scope));
+      const ids = barrier.cut.heads.map((head) => head.partitionId);
+      const rows = await readCommittedPartitionRows(timed, {
+        tenantId,
+        worldId,
+        timelineId,
+        partitionIds: ids,
+      });
+      const states = Map.groupBy(rows, (row) => (row as Row).partition_id);
+      return this.decodeBarrier(fork, barrier, (scope) => states.get(scope.partitionId) ?? []);
     });
     const pauseMs = Math.ceil(performance.now() - started);
     if (pauseMs > bound) throw new BarrierTimeout();
@@ -614,7 +617,7 @@ export class PostgreSqlTimelineForks {
       ).point;
     });
     if (!barrier?.states || barrier.cut.ruleBaseline.incomplete.length) return;
-    const decoded = await this.decodeBarrier(fork, barrier, async (scope) => [
+    const decoded = this.decodeBarrier(fork, barrier, (scope) => [
       barrier.states[scope.partitionId],
     ]);
     if (
@@ -627,10 +630,10 @@ export class PostgreSqlTimelineForks {
     return { ...decoded, pauseMs: 0 };
   }
 
-  private async decodeBarrier(
+  private decodeBarrier(
     fork: Fork,
     barrier: { cut: Cut; partitions: readonly PartitionRead[] },
-    stateRows: (scope: WorldPartitionScope) => Promise<readonly unknown[]>,
+    stateRows: (scope: WorldPartitionScope) => readonly unknown[],
   ) {
     const { tenantId, worldId, parentTimelineId: timelineId } = fork.request;
     const { cut, partitions: reads } = barrier;
@@ -644,7 +647,7 @@ export class PostgreSqlTimelineForks {
         partitionId: decodeOpaqueId(head.partitionId, "PartitionId"),
       };
       const read = reads[index];
-      const rows = await stateRows(scope);
+      const rows = stateRows(scope);
       if (read === undefined || rows.length === 0)
         throw new TypeError("a live partition has no state");
       if (read.policy.length !== 1) throw new JournalRouteNotFoundError(scope.partitionId);
@@ -663,14 +666,43 @@ export class PostgreSqlTimelineForks {
     return { cut, partitions };
   }
 
-  private async manifestInput(
+  private async baseSnapshots(fork: Fork, barrier: Barrier) {
+    const prepared = [];
+    const earlier = [];
+    for (const { scope, read } of barrier.partitions) {
+      try {
+        prepared.push(preparePartitionSnapshot(scope, read));
+      } catch (error) {
+        if (
+          !(error instanceof SnapshotNotQuiescentError || error instanceof SnapshotLegacyStateError)
+        )
+          throw error;
+        earlier.push(read);
+      }
+    }
+    const { artifacts } = this.ports;
+    if (artifacts instanceof PostgreSqlArtifactStore)
+      await artifacts.putForkArtifacts(
+        fork.own,
+        prepared.map((item) => item.artifact),
+      );
+    else await Promise.all(prepared.map(({ artifact }) => artifacts.put(fork.own, artifact)));
+    const { tenantId, worldId, parentTimelineId: timelineId } = fork.request;
+    return new PostgreSqlSnapshotStore(this.client).recordHeads(
+      fork.own,
+      { tenantId, worldId, timelineId },
+      prepared,
+      earlier,
+    );
+  }
+
+  private manifestInput(
     fork: Fork,
     barrier: Barrier,
-    sharedSnapshots = new Map<string, SnapshotRef | undefined>(),
-  ): Promise<ForkManifestInput> {
+    snapshots: ReadonlyMap<string, SnapshotRef>,
+  ): ForkManifestInput {
     const { cut } = barrier;
     const branchTimelineId = decodeOpaqueId(fork.branchId, "TimelineId");
-    const snapshots = new PostgreSqlSnapshotStore(this.client);
     const baseSnapshots = [];
     const randomState = [];
     const scheduleHashes = [];
@@ -697,27 +729,7 @@ export class PostgreSqlTimelineForks {
         partitionId: scope.partitionId,
         serialized: decoded.randomState,
       });
-      let ref = sharedSnapshots.get(head.partitionId);
-      if (!sharedSnapshots.has(head.partitionId)) {
-        try {
-          ref = await createPartitionSnapshot(
-            fork.own,
-            scope,
-            { snapshots, artifacts: this.ports.artifacts },
-            read,
-          );
-        } catch (error) {
-          if (
-            !(
-              error instanceof SnapshotNotQuiescentError ||
-              error instanceof SnapshotLegacyStateError
-            )
-          )
-            throw error;
-          ref = (await snapshots.list(fork.own, scope, read.coveredPartitionSequence)).at(-1);
-        }
-        sharedSnapshots.set(head.partitionId, ref);
-      }
+      const ref = snapshots.get(head.partitionId);
       scheduleHashes.push({
         partitionId: scope.partitionId,
         schedulesHash: scheduleQueueHash(decoded.schedules),
