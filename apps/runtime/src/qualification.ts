@@ -15,7 +15,7 @@ import {
   withAtomicWorldCommands,
 } from "@clockgrove/persistence";
 
-import type { ReplaceableOwner } from "./owner-replacement.js";
+import type { compareDatabaseFlights } from "./database-distance.js";
 import { ownerObjectName, runtimeRouteName } from "./routing.js";
 import type { TrustedRuntimeRequestAuthenticator } from "./trusted-composition.js";
 
@@ -222,19 +222,23 @@ export async function qualifyPlacement(
 }
 
 /**
- * Creates one new space owner that no world uses, and answers where it runs and its median round
- * trip. It is asked for by a seat that nobody has, and stores nothing, as a candidate of
- * `planOwnerReplacement`. `space` decides how it is created.
+ * Creates one new space owner that no world uses, and answers where it runs and its median timings
+ * for one and three statements. Like a candidate of `planOwnerReplacement`, it uses a fresh seat
+ * and stores nothing. `space` decides how it is created.
  */
 export async function qualifyOwnerPlacement(
   owner: QualificationOwner,
-  space: (name: string) => Partial<Pick<ReplaceableOwner, "measureOwner">>,
+  space: (name: string) => {
+    qualificationOwnerPlacement?(
+      scope: QualificationOwner["scope"],
+      context: QualificationOwner["context"],
+    ): Promise<{ colo: string | null } & Awaited<ReturnType<typeof compareDatabaseFlights>>>;
+  },
 ) {
   const route = await runtimeRouteName("space", owner.scope);
   const probe = space(ownerObjectName(route, crypto.randomUUID()));
-  if (!probe.measureOwner) throw new Error("Missing placement probe");
-  const { colo, roundTripMs } = await probe.measureOwner(owner.scope, owner.context);
-  return { colo, databaseRoundTripMs: roundTripMs };
+  if (!probe.qualificationOwnerPlacement) throw new Error("Missing placement probe");
+  return probe.qualificationOwnerPlacement(owner.scope, owner.context);
 }
 
 interface RouteProbe {

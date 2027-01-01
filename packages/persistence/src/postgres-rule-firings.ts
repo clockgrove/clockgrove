@@ -86,9 +86,12 @@ export class PostgreSqlRuleFiringStore {
     position: bigint | undefined,
     covered: bigint,
   ): Promise<readonly RuleControl[]> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT control.payload->>'ruleId' AS rule_id, (control.payload->>'enabled')::boolean AS enabled
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization },
+      async () => {
+        const result = await this.client.query(
+          `SELECT control.payload->>'ruleId' AS rule_id, (control.payload->>'enabled')::boolean AS enabled
            FROM unnest($4::text[]) AS target(rule_id)
            CROSS JOIN LATERAL (
              SELECT payload FROM clockgrove.events
@@ -101,21 +104,22 @@ export class PostgreSqlRuleFiringStore {
                 ))
               ORDER BY journal_position DESC LIMIT 1
            ) AS control`,
-        [
-          scope.tenantId,
-          scope.worldId,
-          scope.timelineId,
-          ["", ...new Set(ruleIds)],
-          position?.toString() ?? null,
-          scope.partitionId,
-          covered.toString(),
-        ],
-      );
-      return result.rows.map((row) => {
-        const { rule_id: ruleId, enabled } = row as { rule_id: string | null; enabled: boolean };
-        return { ruleId, enabled };
-      });
-    });
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            ["", ...new Set(ruleIds)],
+            position?.toString() ?? null,
+            scope.partitionId,
+            covered.toString(),
+          ],
+        );
+        return result.rows.map((row) => {
+          const { rule_id: ruleId, enabled } = row as { rule_id: string | null; enabled: boolean };
+          return { ruleId, enabled };
+        });
+      },
+    );
   }
 
   /** Latest definition on the parent as of the verified, per-partition fork cut. */
@@ -124,25 +128,29 @@ export class PostgreSqlRuleFiringStore {
     scope: Pick<RulePassScope, "tenantId" | "worldId" | "timelineId">,
     heads: readonly { partitionId: string; headSequence: string }[],
   ): Promise<readonly AuthoredRuleChange[]> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT DISTINCT ON (e.payload->>'ruleId') e.payload->'kernelEvent' AS event
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization },
+      async () => {
+        const result = await this.client.query(
+          `SELECT DISTINCT ON (e.payload->>'ruleId') e.payload->'kernelEvent' AS event
            FROM clockgrove.events e
            JOIN jsonb_to_recordset($4::jsonb) cut("partitionId" text, "headSequence" bigint)
              ON e.partition_id=cut."partitionId" AND e.partition_sequence<=cut."headSequence"
           WHERE (e.tenant_id,e.world_id,e.timeline_id)=($1,$2,$3) AND e.event_type='rule.authored'
           ORDER BY e.payload->>'ruleId', e.journal_position DESC`,
-        [
-          scope.tenantId,
-          scope.worldId,
-          scope.timelineId,
-          JSON.stringify(
-            heads.map(({ partitionId, headSequence }) => ({ partitionId, headSequence })),
-          ),
-        ],
-      );
-      return result.rows.map(decodeAuthoredChange);
-    });
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            JSON.stringify(
+              heads.map(({ partitionId, headSequence }) => ({ partitionId, headSequence })),
+            ),
+          ],
+        );
+        return result.rows.map(decodeAuthoredChange);
+      },
+    );
   }
 
   /** Latest authored revision per rule strictly before the triggering command on this timeline. */
@@ -152,25 +160,29 @@ export class PostgreSqlRuleFiringStore {
     position: bigint | undefined,
     firstSequence: bigint,
   ): Promise<readonly AuthoredRuleChange[]> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT DISTINCT ON (payload->>'ruleId') payload->'kernelEvent' AS event
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization },
+      async () => {
+        const result = await this.client.query(
+          `SELECT DISTINCT ON (payload->>'ruleId') payload->'kernelEvent' AS event
          FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
             AND event_type='rule.authored' AND journal_position < coalesce($4::bigint,(
               SELECT journal_position FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2
                 AND timeline_id=$3 AND partition_id=$5 AND partition_sequence=$6))
          ORDER BY payload->>'ruleId',journal_position DESC`,
-        [
-          scope.tenantId,
-          scope.worldId,
-          scope.timelineId,
-          position?.toString() ?? null,
-          scope.partitionId,
-          firstSequence.toString(),
-        ],
-      );
-      return result.rows.map(decodeAuthoredChange);
-    });
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            position?.toString() ?? null,
+            scope.partitionId,
+            firstSequence.toString(),
+          ],
+        );
+        return result.rows.map(decodeAuthoredChange);
+      },
+    );
   }
 
   /**
@@ -182,27 +194,31 @@ export class PostgreSqlRuleFiringStore {
     authorization: RuntimeAuthorizationContext,
     scope: RulePassScope,
   ): Promise<{ readonly line: string; readonly cursor: RulePassCursor | undefined }> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT line.line::text AS line, at.covered_sequence::text AS covered_sequence, at.carry
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization },
+      async () => {
+        const result = await this.client.query(
+          `SELECT line.line::text AS line, at.covered_sequence::text AS covered_sequence, at.carry
            FROM (SELECT 1) AS one
            LEFT JOIN clockgrove.undo_lines AS line ON line.tenant_id = $1 AND line.timeline_id = $2
            LEFT JOIN clockgrove.rule_pass_cursors AS at
              ON at.tenant_id = $1 AND at.timeline_id = $2 AND at.partition_id = $3`,
-        [scope.tenantId, scope.timelineId, scope.partitionId],
-      );
-      const row = result.rows[0] as Record<string, unknown>;
-      return {
-        line: lineName(scope.timelineId, row.line as string | null),
-        cursor:
-          row.covered_sequence === null
-            ? undefined
-            : {
-                coveredSequence: BigInt(text(row, "covered_sequence")),
-                carry: row.carry as Record<string, unknown>,
-              },
-      };
-    });
+          [scope.tenantId, scope.timelineId, scope.partitionId],
+        );
+        const row = result.rows[0] as Record<string, unknown>;
+        return {
+          line: lineName(scope.timelineId, row.line as string | null),
+          cursor:
+            row.covered_sequence === null
+              ? undefined
+              : {
+                  coveredSequence: BigInt(text(row, "covered_sequence")),
+                  carry: row.carry as Record<string, unknown>,
+                },
+        };
+      },
+    );
   }
 
   /** The partition's cursor; undefined before its first pass. */
@@ -321,23 +337,27 @@ export class PostgreSqlRuleFiringStore {
     scope: RulePassScope,
     limit: number,
   ): Promise<readonly PendingRuleFiring[]> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT firing_id, trigger_command_id, command_id, trigger, intent FROM clockgrove.rule_firings
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization },
+      async () => {
+        const result = await this.client.query(
+          `SELECT firing_id, trigger_command_id, command_id, trigger, intent FROM clockgrove.rule_firings
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND partition_id = $4
             AND disposition = 'pending' AND clockgrove.admit_preview_activity($1,$2,$3)
           ORDER BY recorded_at, (evidence->>'ordinal')::integer, firing_id
           LIMIT $5`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId, limit],
-      );
-      return (result.rows as Record<string, unknown>[]).map((row) => ({
-        firingId: text(row, "firing_id"),
-        triggerCommandId: text(row, "trigger_command_id"),
-        commandId: text(row, "command_id"),
-        trigger: row.trigger as Record<string, unknown>,
-        intent: row.intent as Record<string, unknown>,
-      }));
-    });
+          [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId, limit],
+        );
+        return (result.rows as Record<string, unknown>[]).map((row) => ({
+          firingId: text(row, "firing_id"),
+          triggerCommandId: text(row, "trigger_command_id"),
+          commandId: text(row, "command_id"),
+          trigger: row.trigger as Record<string, unknown>,
+          intent: row.intent as Record<string, unknown>,
+        }));
+      },
+    );
   }
 
   /**
@@ -381,28 +401,32 @@ export class PostgreSqlRuleFiringStore {
       }
     | undefined
   > {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT status, result->'value' AS result,
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization },
+      async () => {
+        const result = await this.client.query(
+          `SELECT status, result->'value' AS result,
                 CASE WHEN $3 THEN convert_from(command_bytes, 'UTF8') END AS bytes
            FROM clockgrove.command_receipts
           WHERE tenant_id = $1 AND command_id = $2 AND status IN ('committed', 'rejected')`,
-        [tenantId, commandId, includeType],
-      );
-      const row = result.rows[0] as Record<string, unknown> | undefined;
-      if (row === undefined) return undefined;
-      let type: string | undefined;
-      if (includeType) {
-        const [, node] = JSON.parse(text(row, "bytes")) as [string, unknown];
-        const stored = decodeCanonicalNode(node) as { type?: string; command?: { type: string } };
-        type = stored.command?.type ?? stored.type;
-      }
-      return {
-        status: text(row, "status") as "committed" | "rejected",
-        result: row.result,
-        ...(type === undefined ? {} : { type }),
-      };
-    });
+          [tenantId, commandId, includeType],
+        );
+        const row = result.rows[0] as Record<string, unknown> | undefined;
+        if (row === undefined) return undefined;
+        let type: string | undefined;
+        if (includeType) {
+          const [, node] = JSON.parse(text(row, "bytes")) as [string, unknown];
+          const stored = decodeCanonicalNode(node) as { type?: string; command?: { type: string } };
+          type = stored.command?.type ?? stored.type;
+        }
+        return {
+          status: text(row, "status") as "committed" | "rejected",
+          result: row.result,
+          ...(type === undefined ? {} : { type }),
+        };
+      },
+    );
   }
 
   /**
@@ -423,9 +447,12 @@ export class PostgreSqlRuleFiringStore {
   > {
     const next = continuationChunkOf(commandId);
     if (next === undefined) throw new TypeError("a held rule group waits for a chunk");
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT run.command_id, run.status, run.result->'value' AS result,
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization },
+      async () => {
+        const result = await this.client.query(
+          `SELECT run.command_id, run.status, run.result->'value' AS result,
                 (SELECT continuation_command_id FROM clockgrove.partition_states
                   WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3) AS open
            FROM generate_series(coalesce((SELECT line FROM clockgrove.undo_lines
@@ -434,25 +461,26 @@ export class PostgreSqlRuleFiringStore {
             AND run.command_id = $4 || CASE ran.line WHEN 0 THEN '' ELSE '/' || ran.line END
           WHERE run.status IN ('committed', 'rejected')
           ORDER BY ran.line DESC LIMIT 1`,
-        [
-          scope.tenantId,
-          scope.timelineId,
-          scope.partitionId,
-          continuationCommandId(next.origin, next.chunk),
-        ],
-      );
-      const row = result.rows[0] as Record<string, unknown> | undefined;
-      if (row === undefined) return undefined;
-      const open = row.open === null ? undefined : continuationChunkOf(text(row, "open"));
-      // What waits at this chunk or before it has not run it: the receipt is of a line left behind.
-      if (open?.origin === next.origin && open.chunk <= next.chunk && row.open !== row.command_id)
-        return undefined;
-      return {
-        commandId: decodeOpaqueId(text(row, "command_id"), "CommandId"),
-        status: text(row, "status") as "committed" | "rejected",
-        result: row.result,
-      };
-    });
+          [
+            scope.tenantId,
+            scope.timelineId,
+            scope.partitionId,
+            continuationCommandId(next.origin, next.chunk),
+          ],
+        );
+        const row = result.rows[0] as Record<string, unknown> | undefined;
+        if (row === undefined) return undefined;
+        const open = row.open === null ? undefined : continuationChunkOf(text(row, "open"));
+        // What waits at this chunk or before it has not run it: the receipt is of a line left behind.
+        if (open?.origin === next.origin && open.chunk <= next.chunk && row.open !== row.command_id)
+          return undefined;
+        return {
+          commandId: decodeOpaqueId(text(row, "command_id"), "CommandId"),
+          status: text(row, "status") as "committed" | "rejected",
+          result: row.result,
+        };
+      },
+    );
   }
 
   /** The space whose owner serializes the partition's commands. */
@@ -460,15 +488,19 @@ export class PostgreSqlRuleFiringStore {
     authorization: RuntimeAuthorizationContext,
     scope: RulePassScope,
   ): Promise<string | undefined> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT space_id FROM clockgrove.timeline_partitions
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization },
+      async () => {
+        const result = await this.client.query(
+          `SELECT space_id FROM clockgrove.timeline_partitions
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND partition_id = $4`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
-      );
-      const row = result.rows[0] as Record<string, unknown> | undefined;
-      return row === undefined ? undefined : text(row, "space_id");
-    });
+          [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
+        );
+        const row = result.rows[0] as Record<string, unknown> | undefined;
+        return row === undefined ? undefined : text(row, "space_id");
+      },
+    );
   }
 
   /** The causal depth of a recorded firing, read for the transition its command caused. */
@@ -477,13 +509,17 @@ export class PostgreSqlRuleFiringStore {
     tenantId: string,
     firingId: string,
   ): Promise<number | undefined> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT depth FROM clockgrove.rule_firings WHERE tenant_id = $1 AND firing_id = $2`,
-        [tenantId, firingId],
-      );
-      const row = result.rows[0] as { depth?: unknown } | undefined;
-      return typeof row?.depth === "number" ? row.depth : undefined;
-    });
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization },
+      async () => {
+        const result = await this.client.query(
+          `SELECT depth FROM clockgrove.rule_firings WHERE tenant_id = $1 AND firing_id = $2`,
+          [tenantId, firingId],
+        );
+        const row = result.rows[0] as { depth?: unknown } | undefined;
+        return typeof row?.depth === "number" ? row.depth : undefined;
+      },
+    );
   }
 }

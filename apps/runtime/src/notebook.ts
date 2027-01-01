@@ -444,7 +444,9 @@ export async function readNotebook(
   if (thing !== undefined || damage) {
     const starter =
       !firsthand &&
-      (await withClientTransaction(client, { authorization }, () => mayRestore(client, scope, [])));
+      (await withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, () =>
+        mayRestore(client, scope, []),
+      ));
     const history = new DamageHistory(
       { ...map, ...(behavior?.amounts && { amounts: behavior.amounts }) },
       { principalId, worldMembershipId, personaId },

@@ -258,6 +258,10 @@ export class PostgreSqlDueWorkReader implements DueWorkReader {
     authorization: RuntimeAuthorizationContext,
     operation: () => Promise<T>,
   ): Promise<T> {
-    return withClientTransaction(this.client, { authorization }, operation);
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization },
+      operation,
+    );
   }
 }

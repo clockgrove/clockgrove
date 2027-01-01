@@ -76,24 +76,27 @@ async function paintingFocus(
   { client, authorization, visitor, head, state, sight: { policy, observer } }: SightedRead,
   { shown, made, lighting }: LivingScene,
 ) {
-  const { rows } = await withClientTransaction(client, { authorization }, () =>
-    client.query(
-      `SELECT payload FROM clockgrove.events
+  const { rows } = await withClientTransaction(
+    client,
+    { authorization, begin: "BEGIN READ ONLY" },
+    () =>
+      client.query(
+        `SELECT payload FROM clockgrove.events
      WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
        AND partition_sequence<=$5 AND principal_id=$6 AND attribution->>'worldMembershipId'=$7
        AND attribution->>'personaId'=$8 AND NOT payload ? 'kernelEvent'
      ORDER BY partition_sequence DESC LIMIT 1`,
-      [
-        visitor.tenantId,
-        visitor.worldId,
-        visitor.timelineId,
-        visitor.partitionId,
-        head.toString(),
-        authorization.principalId,
-        visitor.worldMembershipId,
-        visitor.personaId,
-      ],
-    ),
+        [
+          visitor.tenantId,
+          visitor.worldId,
+          visitor.timelineId,
+          visitor.partitionId,
+          head.toString(),
+          authorization.principalId,
+          visitor.worldMembershipId,
+          visitor.personaId,
+        ],
+      ),
   );
   const payload = (
     rows[0] as { payload: { action?: object; effect?: { transition?: object } } } | undefined

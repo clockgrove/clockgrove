@@ -11,11 +11,14 @@ export function turnChoices(
   context: TrustedExecutionContext,
   { pictures, sound }: Partial<TurnChoices>,
 ) {
-  return withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
-    const key = [scope.tenantId, scope.worldId, scope.timelineId, context.principalId];
-    // Concurrent changes to opposite switches must preserve each other.
-    const { rows } =
-      pictures === undefined && sound === undefined
+  const reading = pictures === undefined && sound === undefined;
+  return withClientTransaction(
+    client,
+    { authorization: worldAuthorization(context), ...(reading && { begin: "BEGIN READ ONLY" }) },
+    async () => {
+      const key = [scope.tenantId, scope.worldId, scope.timelineId, context.principalId];
+      // Concurrent changes to opposite switches must preserve each other.
+      const { rows } = reading
         ? await client.query(
             `SELECT pictures,sound FROM clockgrove.turn_choices
           WHERE (tenant_id,world_id,timeline_id,principal_id)=($1,$2,$3,$4)`,
@@ -30,8 +33,9 @@ export function turnChoices(
           RETURNING pictures,sound`,
             [...key, pictures ?? null, sound ?? null],
           );
-    return (rows[0] as TurnChoices | undefined) ?? { pictures: false, sound: false };
-  });
+      return (rows[0] as TurnChoices | undefined) ?? { pictures: false, sound: false };
+    },
+  );
 }
 
 export type TurnLook = {

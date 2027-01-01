@@ -76,14 +76,18 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
   ) {}
 
   async partitionHead(scope: PartitionScope): Promise<bigint> {
-    return withClientTransaction(this.client, { authorization: this.authorization }, async () => {
-      const { rows } = await this.client.query(
-        `SELECT head_sequence::text AS head FROM clockgrove.timeline_partitions
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization: this.authorization },
+      async () => {
+        const { rows } = await this.client.query(
+          `SELECT head_sequence::text AS head FROM clockgrove.timeline_partitions
           WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
-        [scope.tenantId, scope.timelineId, scope.partitionId],
-      );
-      return BigInt((rows[0] as { head: string } | undefined)?.head ?? 0);
-    });
+          [scope.tenantId, scope.timelineId, scope.partitionId],
+        );
+        return BigInt((rows[0] as { head: string } | undefined)?.head ?? 0);
+      },
+    );
   }
 
   async readPartition(
@@ -93,117 +97,121 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
     const from = range.from ?? 1n;
     if (from < 1n || (range.to !== undefined && range.to < from))
       throw new RangeError("invalid physical replay range");
-    return withClientTransaction(this.client, { authorization: this.authorization }, async () => {
-      // One statement, so that the stretches are of the same moment as the events.
-      const result = await this.client.query(
-        `SELECT NULL AS head, NULL AS entry, ${PARTITION_STRETCHES} AS gone
+    return withClientTransaction(
+      this.client,
+      { begin: "BEGIN READ ONLY", authorization: this.authorization },
+      async () => {
+        // One statement, so that the stretches are of the same moment as the events.
+        const result = await this.client.query(
+          `SELECT NULL AS head, NULL AS entry, ${PARTITION_STRETCHES} AS gone
          UNION ALL
          SELECT read.head, read.entry, NULL
            FROM clockgrove.${PROJECTIONS[this.reads]}($1,$4,$2,$3,$5,$6) AS read`,
-        [
-          scope.tenantId,
-          scope.timelineId,
-          scope.partitionId,
-          this.worldId,
-          String(from),
-          range.to === undefined ? null : String(range.to),
-        ],
-      );
-      const read = result.rows as Array<{ head: string; entry: unknown; gone: unknown }>;
-      const takenBack = decodeStretches(read.find(({ gone }) => gone !== null)?.gone);
-      const rows = read.filter(({ gone }) => gone === null);
-      const head = BigInt(rows[0]?.head ?? "0");
-      const last = range.to === undefined || range.to > head ? head : range.to;
-      let expected = nextInPlay(from, takenBack);
-      const events: PhysicalReplayEvent[] = [];
-      for (const row of rows) {
-        if (row.entry === null) continue;
-        const p = row.entry as {
-          partitionSequence: string;
-          eventId: string;
-          type: string;
-          physical?: {
-            schemaVersion: number;
-            commandId: string;
-            payload: unknown;
-            payloadHash: string;
-            eventBytes: string;
+          [
+            scope.tenantId,
+            scope.timelineId,
+            scope.partitionId,
+            this.worldId,
+            String(from),
+            range.to === undefined ? null : String(range.to),
+          ],
+        );
+        const read = result.rows as Array<{ head: string; entry: unknown; gone: unknown }>;
+        const takenBack = decodeStretches(read.find(({ gone }) => gone !== null)?.gone);
+        const rows = read.filter(({ gone }) => gone === null);
+        const head = BigInt(rows[0]?.head ?? "0");
+        const last = range.to === undefined || range.to > head ? head : range.to;
+        let expected = nextInPlay(from, takenBack);
+        const events: PhysicalReplayEvent[] = [];
+        for (const row of rows) {
+          if (row.entry === null) continue;
+          const p = row.entry as {
+            partitionSequence: string;
+            eventId: string;
+            type: string;
+            physical?: {
+              schemaVersion: number;
+              commandId: string;
+              payload: unknown;
+              payloadHash: string;
+              eventBytes: string;
+            };
           };
-        };
-        if (BigInt(p.partitionSequence) !== expected)
-          throw new JournalReadIntegrityError("sequence-gap", `expected sequence ${expected}`);
-        const position = {
-          partitionSequence: expected,
-          eventId: decodeOpaqueId(p.eventId, "EventId"),
-          type: p.type,
-        };
-        expected = nextInPlay(expected + 1n, takenBack);
-        if (p.physical === undefined) {
-          if (physicalTypes.has(p.type))
+          if (BigInt(p.partitionSequence) !== expected)
+            throw new JournalReadIntegrityError("sequence-gap", `expected sequence ${expected}`);
+          const position = {
+            partitionSequence: expected,
+            eventId: decodeOpaqueId(p.eventId, "EventId"),
+            type: p.type,
+          };
+          expected = nextInPlay(expected + 1n, takenBack);
+          if (p.physical === undefined) {
+            if (physicalTypes.has(p.type))
+              throw new JournalReadIntegrityError(
+                "malformed-event",
+                "physical event without payload",
+              );
+            events.push(position);
+            continue;
+          }
+          const evidence = evidenceCrosses(p.type, p.physical.payload, this.reads === "recovery");
+          if (
+            !(evidence || (this.reads === "rules" ? physicalTypes : perceivedTypes).has(p.type)) ||
+            (p.type === VISITOR_SPEECH && personaWhisper(p.physical.payload))
+          )
             throw new JournalReadIntegrityError(
               "malformed-event",
-              "physical event without payload",
+              "nonphysical payload in rule replay",
             );
-          events.push(position);
-          continue;
+          let event: ReturnType<typeof decodeEventBytes>;
+          try {
+            if (typeof p.physical.eventBytes !== "string")
+              throw new TypeError("public physical envelope required");
+            event = decodeEventBytes(
+              p.physical.eventBytes,
+              actorDecodeOptions(new TextEncoder().encode(p.physical.eventBytes)),
+            );
+          } catch (cause) {
+            throw new JournalReadIntegrityError("malformed-event", p.eventId, { cause });
+          }
+          if (
+            event.eventId !== p.eventId ||
+            event.type !== p.type ||
+            event.tenantId !== scope.tenantId ||
+            event.worldId !== this.worldId ||
+            event.timelineId !== scope.timelineId ||
+            event.partitionId !== scope.partitionId ||
+            event.partitionSequence !== position.partitionSequence ||
+            event.privacyClass !== (evidence ? "operator_evidence" : "public_scene") ||
+            event.commandId !== p.physical.commandId ||
+            event.schemaVersion !== p.physical.schemaVersion ||
+            event.payloadHash !== p.physical.payloadHash ||
+            computePayloadHash(event.payload) !== computePayloadHash(p.physical.payload)
+          )
+            throw new JournalReadIntegrityError(
+              "malformed-event",
+              "physical envelope disagrees with projection",
+            );
+          resolveEventType(JOURNAL_EVENT_REGISTRY, event.type, event.schemaVersion);
+          if (computePayloadHash(p.physical.payload) !== p.physical.payloadHash)
+            throw new JournalReadIntegrityError("payload-hash-mismatch", p.eventId);
+          events.push({
+            ...position,
+            commandId: decodeOpaqueId(p.physical.commandId, "CommandId"),
+            payload: event.payload,
+            payloadHash: event.payloadHash,
+            privacyClass: event.privacyClass,
+            attribution: event.attribution,
+            simulationTime: event.simulationTime,
+            ...(event.ruleFiringId === undefined
+              ? {}
+              : { ruleFiringId: decodeRuleFiringId(event.ruleFiringId) }),
+          });
         }
-        const evidence = evidenceCrosses(p.type, p.physical.payload, this.reads === "recovery");
-        if (
-          !(evidence || (this.reads === "rules" ? physicalTypes : perceivedTypes).has(p.type)) ||
-          (p.type === VISITOR_SPEECH && personaWhisper(p.physical.payload))
-        )
-          throw new JournalReadIntegrityError(
-            "malformed-event",
-            "nonphysical payload in rule replay",
-          );
-        let event: ReturnType<typeof decodeEventBytes>;
-        try {
-          if (typeof p.physical.eventBytes !== "string")
-            throw new TypeError("public physical envelope required");
-          event = decodeEventBytes(
-            p.physical.eventBytes,
-            actorDecodeOptions(new TextEncoder().encode(p.physical.eventBytes)),
-          );
-        } catch (cause) {
-          throw new JournalReadIntegrityError("malformed-event", p.eventId, { cause });
-        }
-        if (
-          event.eventId !== p.eventId ||
-          event.type !== p.type ||
-          event.tenantId !== scope.tenantId ||
-          event.worldId !== this.worldId ||
-          event.timelineId !== scope.timelineId ||
-          event.partitionId !== scope.partitionId ||
-          event.partitionSequence !== position.partitionSequence ||
-          event.privacyClass !== (evidence ? "operator_evidence" : "public_scene") ||
-          event.commandId !== p.physical.commandId ||
-          event.schemaVersion !== p.physical.schemaVersion ||
-          event.payloadHash !== p.physical.payloadHash ||
-          computePayloadHash(event.payload) !== computePayloadHash(p.physical.payload)
-        )
-          throw new JournalReadIntegrityError(
-            "malformed-event",
-            "physical envelope disagrees with projection",
-          );
-        resolveEventType(JOURNAL_EVENT_REGISTRY, event.type, event.schemaVersion);
-        if (computePayloadHash(p.physical.payload) !== p.physical.payloadHash)
-          throw new JournalReadIntegrityError("payload-hash-mismatch", p.eventId);
-        events.push({
-          ...position,
-          commandId: decodeOpaqueId(p.physical.commandId, "CommandId"),
-          payload: event.payload,
-          payloadHash: event.payloadHash,
-          privacyClass: event.privacyClass,
-          attribution: event.attribution,
-          simulationTime: event.simulationTime,
-          ...(event.ruleFiringId === undefined
-            ? {}
-            : { ruleFiringId: decodeRuleFiringId(event.ruleFiringId) }),
-        });
-      }
-      if (expected <= last)
-        throw new JournalReadIntegrityError("sequence-gap", `sequence ${expected} is missing`);
-      return events;
-    });
+        if (expected <= last)
+          throw new JournalReadIntegrityError("sequence-gap", `sequence ${expected} is missing`);
+        return events;
+      },
+    );
   }
 }

@@ -15,28 +15,32 @@ export class PostgreSqlFeedCursors {
     worldId: WorldId,
     timelineId: TimelineId,
   ): Promise<SummaryEventCheckpoint & { readonly simulationTime: bigint }> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const { rows } = await this.client.query(
-        `SELECT coalesce(c.transaction_id::text,'0') AS transaction_id,
+    return withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const { rows } = await this.client.query(
+          `SELECT coalesce(c.transaction_id::text,'0') AS transaction_id,
           coalesce(c.journal_position::text,'0') AS journal_position,
           coalesce(c.simulation_time,clockgrove.feed_cursor_baseline(clockgrove.runtime_tenant_id(),$1,$2))::text AS simulation_time
         FROM (VALUES (1)) AS baseline(singleton)
         LEFT JOIN clockgrove.member_feed_cursors c
           ON c.tenant_id=clockgrove.runtime_tenant_id() AND c.world_id=$1 AND c.timeline_id=$2
           AND c.principal_id=clockgrove.runtime_principal_id()`,
-        [worldId, timelineId],
-      );
-      const row = rows[0] as
-        | { transaction_id: string; journal_position: string; simulation_time: string }
-        | undefined;
-      return row
-        ? {
-            transactionId: BigInt(row.transaction_id),
-            journalPosition: BigInt(row.journal_position),
-            simulationTime: BigInt(row.simulation_time),
-          }
-        : { transactionId: 0n, journalPosition: 0n, simulationTime: 0n };
-    });
+          [worldId, timelineId],
+        );
+        const row = rows[0] as
+          | { transaction_id: string; journal_position: string; simulation_time: string }
+          | undefined;
+        return row
+          ? {
+              transactionId: BigInt(row.transaction_id),
+              journalPosition: BigInt(row.journal_position),
+              simulationTime: BigInt(row.simulation_time),
+            }
+          : { transactionId: 0n, journalPosition: 0n, simulationTime: 0n };
+      },
+    );
   }
 
   async advanceCheckpoint(
@@ -77,16 +81,20 @@ export class PostgreSqlFeedCursors {
     worldId: WorldId,
     timelineId: TimelineId,
   ): Promise<bigint | null> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT journal_position::text FROM clockgrove.member_feed_cursors
+    return withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      async () => {
+        const result = await this.client.query(
+          `SELECT journal_position::text FROM clockgrove.member_feed_cursors
          WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
            AND principal_id=clockgrove.runtime_principal_id()`,
-        [worldId, timelineId],
-      );
-      const row = result.rows[0] as { journal_position: string } | undefined;
-      return row ? BigInt(row.journal_position) : null;
-    });
+          [worldId, timelineId],
+        );
+        const row = result.rows[0] as { journal_position: string } | undefined;
+        return row ? BigInt(row.journal_position) : null;
+      },
+    );
   }
 
   async advance(
@@ -154,7 +162,7 @@ export function guestScenePosition(
   readonly watchedFrom: bigint | null;
   readonly opening: string | null;
 }> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { rows } = await client.query(
       `SELECT c.guest_opening AS opening,
        CASE WHEN c.look_partition_id=$3 THEN c.look_sequence::text END AS looked,

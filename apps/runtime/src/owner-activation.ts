@@ -73,6 +73,22 @@ export class OwnerActivation implements RuntimeMetrics {
   counted(client: PostgreSqlClient): PostgreSqlClient {
     let open = false;
     return {
+      ...(client.beginFlight && {
+        beginFlight: (
+          begin: string,
+          settings: Parameters<NonNullable<PostgreSqlClient["beginFlight"]>>[1],
+        ) => {
+          const finish = client.beginFlight!(begin, settings);
+          open = true;
+          this.transactions++;
+          this.statements += 1 + settings.length;
+          return async (commit: boolean) => {
+            open = false;
+            this.statements++;
+            await this.run(() => finish(commit));
+          };
+        },
+      }),
       query: (text, values) => {
         this.statements += 1;
         if (/^\s*(BEGIN|START\s+TRANSACTION)\b/iu.test(text)) {

@@ -14,14 +14,17 @@ export async function withGameWritings<Map extends VisitorMap>(
 ): Promise<Map> {
   if (!place || !map.games?.some((game) => game.endings.some((e) => e.carryover?.space === place)))
     return map;
-  const { rows } = await withClientTransaction(client, { authorization }, () =>
-    client.query("SELECT words FROM clockgrove.read_game_writings($1,$2,$3,$4,$5) AS words", [
-      scope.tenantId,
-      scope.worldId,
-      scope.timelineId,
-      scope.spaceId,
-      place,
-    ]),
+  const { rows } = await withClientTransaction(
+    client,
+    { authorization, begin: "BEGIN READ ONLY" },
+    () =>
+      client.query("SELECT words FROM clockgrove.read_game_writings($1,$2,$3,$4,$5) AS words", [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        scope.spaceId,
+        place,
+      ]),
   );
   if (!rows.length) return map;
   const lines = rows.map((row) => `Written here: “${(row as { words: string }).words}”`);
@@ -40,13 +43,16 @@ export async function writingOffers(
   authorization: RuntimeAuthorizationContext,
   scope: RuntimeScope,
 ) {
-  const { rows } = await withClientTransaction(client, { authorization }, () =>
-    client.query("SELECT id FROM clockgrove.game_writing_offers($1,$2,$3,$4) AS id", [
-      scope.tenantId,
-      scope.worldId,
-      scope.timelineId,
-      scope.spaceId,
-    ]),
+  const { rows } = await withClientTransaction(
+    client,
+    { authorization, begin: "BEGIN READ ONLY" },
+    () =>
+      client.query("SELECT id FROM clockgrove.game_writing_offers($1,$2,$3,$4) AS id", [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        scope.spaceId,
+      ]),
   );
   return rows.map((row) => ({ kind: "game-writing", gameId: (row as { id: string }).id }));
 }

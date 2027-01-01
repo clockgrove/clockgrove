@@ -47,9 +47,12 @@ const inPlace = ({ scope, head }: Place) => [
  */
 async function lastAct({ client, authorization }: SightedRead, place: Place) {
   const { worldMembershipId, personaId } = place.scope;
-  const { rows } = await withClientTransaction(client, { authorization }, () =>
-    client.query(
-      `SELECT simulation_time::text AS at, partition_sequence::text AS sequence
+  const { rows } = await withClientTransaction(
+    client,
+    { authorization, begin: "BEGIN READ ONLY" },
+    () =>
+      client.query(
+        `SELECT simulation_time::text AS at, partition_sequence::text AS sequence
          FROM clockgrove.events WHERE ${scoped}
          AND partition_sequence>=coalesce((SELECT min(partition_sequence) FROM clockgrove.events
            WHERE ${scoped} AND principal_id=$6 AND event_type='${VISITOR_TRANSITION}'),0)
@@ -57,8 +60,8 @@ async function lastAct({ client, authorization }: SightedRead, place: Place) {
          AND attribution->>'personaId'=$8 AND NOT payload ? 'kernelEvent'
          AND NOT (event_type='${VISITOR_TRANSITION}' AND payload->>'kind'='joined')
        ORDER BY partition_sequence DESC LIMIT 1`,
-      [...inPlace(place), authorization.principalId, worldMembershipId, personaId],
-    ),
+        [...inPlace(place), authorization.principalId, worldMembershipId, personaId],
+      ),
   );
   const row = rows[0] as { at: string; sequence: string } | undefined;
   return row && { at: BigInt(row.at), sequence: BigInt(row.sequence) };
@@ -146,9 +149,12 @@ async function happened(
     ids: readonly string[],
     acts: boolean,
   ) => {
-    const { rows } = await withClientTransaction(client, { authorization }, () =>
-      client.query(
-        `SELECT event_type, partition_sequence::text AS sequence, simulation_time::text AS at, payload,
+    const { rows } = await withClientTransaction(
+      client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      () =>
+        client.query(
+          `SELECT event_type, partition_sequence::text AS sequence, simulation_time::text AS at, payload,
                 attribution->>'personaId' AS persona FROM clockgrove.events
           WHERE ${scoped} AND simulation_time>=$6::bigint AND partition_sequence>$7::bigint
             AND (event_type=ANY($8::text[]) AND payload ? 'kernelEvent'
@@ -156,8 +162,8 @@ async function happened(
             AND EXISTS (SELECT 1 FROM unnest($10::text[]) AS id
                   WHERE position(to_json(id)::text IN payload::text)>0)
           ORDER BY partition_sequence LIMIT ${PAGE_EVENTS}`,
-        [...inPlace(place), String(since.at), after, types, acts, ids],
-      ),
+          [...inPlace(place), String(since.at), after, types, acts, ids],
+        ),
     );
     return rows as Row[];
   };

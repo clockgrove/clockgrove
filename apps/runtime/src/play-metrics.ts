@@ -5,6 +5,7 @@ function counters() {
   return {
     connections: 0,
     statements: 0,
+    roundTrips: 0,
     databaseMs: 0,
     placeMs: 0,
     modelMs: 0,
@@ -68,18 +69,25 @@ export function playConnection(client: object): void {
   call.connections++;
 }
 
+export function playFlight(statements: number) {
+  const call = current.getStore();
+  if (call) {
+    call.roundTrips++;
+    call.statements += statements;
+  }
+}
+
 export async function playWait<T>(
-  kind: "databaseMs" | "statements" | "modelMs" | "retryMs" | "placeMs",
+  kind: "databaseMs" | "modelMs" | "retryMs" | "placeMs",
   work: () => Promise<T>,
 ): Promise<T> {
   const call = current.getStore();
   if (!call) return work();
   const start = now();
-  if (kind === "statements") call.statements++;
   try {
     return await work();
   } finally {
-    call[kind === "statements" ? "databaseMs" : kind] += now() - start;
+    call[kind] += now() - start;
   }
 }
 
@@ -103,6 +111,7 @@ export function includeOwnerMetrics({ playMetrics }: OwnerMetrics): void {
   if (!call || !playMetrics) return;
   call.connections += playMetrics.connections;
   call.statements += playMetrics.statements;
+  call.roundTrips += playMetrics.roundTrips;
   call.databaseMs += playMetrics.databaseMs;
   call.modelMs += playMetrics.modelMs;
   call.retryMs += playMetrics.retryMs;

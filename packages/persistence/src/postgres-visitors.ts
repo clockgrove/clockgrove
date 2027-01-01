@@ -150,15 +150,18 @@ export async function withdrawnThings(
   authorization: RuntimeAuthorizationContext,
   scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
 ): Promise<ReadonlySet<string>> {
-  const { rows } = await withClientTransaction(client, { authorization }, () =>
-    client.query(
-      `SELECT payload->>'objectId' AS id FROM clockgrove.events
+  const { rows } = await withClientTransaction(
+    client,
+    { authorization, begin: "BEGIN READ ONLY" },
+    () =>
+      client.query(
+        `SELECT payload->>'objectId' AS id FROM clockgrove.events
         WHERE tenant_id=$1 AND world_id=$2 AND event_type='visitor.withdrawn'
           AND (timeline_id=$3 OR timeline_id=(SELECT parent_timeline_id FROM clockgrove.timelines
             WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3))
        ${isBranch(scope.timelineId) ? "UNION SELECT clockgrove.forgotten_on_archive($1,$2,$3)" : ""}`,
-      [scope.tenantId, scope.worldId, scope.timelineId],
-    ),
+        [scope.tenantId, scope.worldId, scope.timelineId],
+      ),
   );
   return new Set((rows as { id: string }[]).map(({ id }) => id));
 }
@@ -285,7 +288,7 @@ export function passedMedia(
   authorization: RuntimeAuthorizationContext,
   { tenantId, worldId }: Pick<Route, "tenantId" | "worldId">,
 ): Promise<readonly { readonly item: string; readonly kind: "photo" | "sound" }[]> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { rows } = await client.query(
       `SELECT item_id AS item,kind FROM clockgrove.media_items
         WHERE tenant_id=$1 AND world_id=$2 AND state IN ('kept','words')
@@ -307,7 +310,7 @@ export function broughtMediaWords(
   scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
   eventId: string,
 ): Promise<string | undefined> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { rows } = await client.query(
       "SELECT clockgrove.brought_media_words($1,$2,$3,$4) AS words",
       [scope.tenantId, scope.worldId, scope.timelineId, eventId],
@@ -826,7 +829,7 @@ export function visitorEvidenceEvents(
   scope: WorldPartitionScope,
   range: { readonly from: bigint; readonly to: bigint },
 ): Promise<readonly Uint8Array[]> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { rows } = await withVisitorEvidence(client, authorization, () =>
       client.query(
         `SELECT event_bytes AS bytes FROM clockgrove.events

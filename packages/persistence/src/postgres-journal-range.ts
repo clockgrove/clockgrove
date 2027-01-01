@@ -64,7 +64,7 @@ export class PostgreSqlJournalRangeSource implements JournalRangeSource {
   ): Promise<ReadRows> {
     const { rows } = await withClientTransaction(
       this.client,
-      { authorization: this.authorization },
+      { begin: "BEGIN READ ONLY", authorization: this.authorization },
       () =>
         this.client.query(
           `SELECT 0::bigint AS place, (${headSql}) AS head, ${stretchesJson(stretchesSql)} AS gone, NULL::bytea AS event_bytes, NULL::text AS journal_position

@@ -465,27 +465,30 @@ export async function readVisitorPlot(
     from,
     rows,
     offers: offerFacts,
-  } = await withClientTransaction(client, { authorization: read.authorization }, async () => {
-    let from =
-      since ??
-      (tended === undefined || policy?.environment === undefined
-        ? undefined
-        : String(state.simulationTime - timeOfDayAt(policy, state.simulationTime)));
-    if (from === undefined) {
-      const claimed = await client.query(
-        `SELECT payload->>'simulationTime' AS time FROM clockgrove.events
+  } = await withClientTransaction(
+    client,
+    { authorization: read.authorization, begin: "BEGIN READ ONLY" },
+    async () => {
+      let from =
+        since ??
+        (tended === undefined || policy?.environment === undefined
+          ? undefined
+          : String(state.simulationTime - timeOfDayAt(policy, state.simulationTime)));
+      if (from === undefined) {
+        const claimed = await client.query(
+          `SELECT payload->>'simulationTime' AS time FROM clockgrove.events
             WHERE ${scoped} AND event_type='visitor.commons'
               AND payload->'fact'->>'action'='plot-claim' AND payload->'fact'->>'plotId'=$6
             ORDER BY partition_sequence DESC LIMIT 1`,
-        [tenantId, worldId, timelineId, partitionId, head, plot.id],
-      );
-      from = (claimed.rows[0] as { time: string } | undefined)?.time ?? "0";
-    }
-    // The latest events of the window that visitors made, that are trades or that name the plot or
-    // its things, read newest first and reported in journal order. The rest of a village's day, its
-    // walks and settlements, would crowd them out.
-    const events = await client.query(
-      `SELECT event_type, simulation_time::text AS time, payload FROM clockgrove.events
+          [tenantId, worldId, timelineId, partitionId, head, plot.id],
+        );
+        from = (claimed.rows[0] as { time: string } | undefined)?.time ?? "0";
+      }
+      // The latest events of the window that visitors made, that are trades or that name the plot or
+      // its things, read newest first and reported in journal order. The rest of a village's day, its
+      // walks and settlements, would crowd them out.
+      const events = await client.query(
+        `SELECT event_type, simulation_time::text AS time, payload FROM clockgrove.events
           WHERE ${scoped} AND simulation_time>$6::bigint
             AND (event_type='visitor.commons' OR payload ? 'kernelEvent' AND (
               event_type LIKE 'trade.%' OR
@@ -493,11 +496,12 @@ export async function readVisitorPlot(
                 SELECT 1 FROM unnest($7::text[]) AS id
                   WHERE position(to_json(id)::text IN payload::text)>0)))
           ORDER BY partition_sequence DESC LIMIT ${PLOT_REPORT_MAX_EVENTS}`,
-      [tenantId, worldId, timelineId, partitionId, head, from, [plot.id, ...objects]],
-    );
-    // Journal order; a kernel event is decoded once.
-    const decoded = ([...events.rows].reverse() as { event_type: string; payload: unknown }[]).map(
-      (row) =>
+        [tenantId, worldId, timelineId, partitionId, head, from, [plot.id, ...objects]],
+      );
+      // Journal order; a kernel event is decoded once.
+      const decoded = (
+        [...events.rows].reverse() as { event_type: string; payload: unknown }[]
+      ).map((row) =>
         row.event_type === "visitor.commons"
           ? { fact: row.payload as FactPayload }
           : {
@@ -505,59 +509,62 @@ export async function readVisitorPlot(
                 decodeCanonicalNode((row.payload as { kernelEvent: unknown }).kernelEvent),
               ) as AwayReportEvent,
             },
-    );
-    // The visitor offers the window's settlements close, wherever in the journal they were made.
-    const settled = decoded.flatMap((row) => {
-      const id =
-        "fact" in row
-          ? row.fact.fact?.action === "trade-accept"
-            ? row.fact.fact.tradeId
-            : undefined
-          : (row.kernel.type === "trade.settled" || row.kernel.type === "trade.declined") &&
-              typeof (row.kernel.payload as Record<string, unknown>).offererPersonaId === "string"
-            ? (row.kernel.payload as Record<string, unknown>).tradeId
-            : undefined;
-      return typeof id === "string" ? [id] : [];
-    });
-    const offered =
-      settled.length === 0
-        ? []
-        : (
-            await client.query(
-              `SELECT payload->'fact'->'offer' AS offer FROM clockgrove.events
+      );
+      // The visitor offers the window's settlements close, wherever in the journal they were made.
+      const settled = decoded.flatMap((row) => {
+        const id =
+          "fact" in row
+            ? row.fact.fact?.action === "trade-accept"
+              ? row.fact.fact.tradeId
+              : undefined
+            : (row.kernel.type === "trade.settled" || row.kernel.type === "trade.declined") &&
+                typeof (row.kernel.payload as Record<string, unknown>).offererPersonaId === "string"
+              ? (row.kernel.payload as Record<string, unknown>).tradeId
+              : undefined;
+        return typeof id === "string" ? [id] : [];
+      });
+      const offered =
+        settled.length === 0
+          ? []
+          : (
+              await client.query(
+                `SELECT payload->'fact'->'offer' AS offer FROM clockgrove.events
                   WHERE ${scoped} AND event_type='visitor.commons'
                     AND payload->'fact'->>'action'='trade-offer'
                     AND payload->'fact'->'offer'->>'tradeId'=ANY($6::text[])`,
-              [tenantId, worldId, timelineId, partitionId, head, settled],
-            )
-          ).rows;
-    // An offer a grower made is a kernel event, which names its trade as a quoted string.
-    const byGrower =
-      settled.length === 0
-        ? []
-        : (
-            await client.query(
-              `SELECT payload->'kernelEvent' AS event FROM clockgrove.events
+                [tenantId, worldId, timelineId, partitionId, head, settled],
+              )
+            ).rows;
+      // An offer a grower made is a kernel event, which names its trade as a quoted string.
+      const byGrower =
+        settled.length === 0
+          ? []
+          : (
+              await client.query(
+                `SELECT payload->'kernelEvent' AS event FROM clockgrove.events
                   WHERE ${scoped} AND event_type='trade.offered' AND EXISTS (
                     SELECT 1 FROM unnest($6::text[]) AS id
                       WHERE position(to_json(id)::text IN payload::text)>0)`,
-              [tenantId, worldId, timelineId, partitionId, head, settled],
-            )
-          ).rows.map((row) => ({
-            offer: (
-              plainValue(decodeCanonicalNode((row as { event: unknown }).event)) as AwayReportEvent
-            ).payload,
-          }));
-    return {
-      from,
-      rows: decoded,
-      offers: new Map(
-        ([...offered, ...byGrower] as { offer: Offer & { tradeId?: unknown } }[]).map(
-          ({ offer }) => [String(offer.tradeId), offer],
+                [tenantId, worldId, timelineId, partitionId, head, settled],
+              )
+            ).rows.map((row) => ({
+              offer: (
+                plainValue(
+                  decodeCanonicalNode((row as { event: unknown }).event),
+                ) as AwayReportEvent
+              ).payload,
+            }));
+      return {
+        from,
+        rows: decoded,
+        offers: new Map(
+          ([...offered, ...byGrower] as { offer: Offer & { tradeId?: unknown } }[]).map(
+            ({ offer }) => [String(offer.tradeId), offer],
+          ),
         ),
-      ),
-    };
-  });
+      };
+    },
+  );
   const personas = new Set<string>();
   const events: AwayReportEvent[] = [];
   // The holders the reader gave from or received into: its own, whatever the policy shows.

@@ -714,8 +714,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         // An undo ends this memory, so what is read beside it holds for as long as it does.
         try {
           const gone = await this.#connect(act, (client) =>
-            withClientTransaction(client, { authorization: request.authorization }, () =>
-              talkTakenBack(client, memory.scope.tenantId, request.command.commandId),
+            withClientTransaction(
+              client,
+              { authorization: request.authorization, begin: "BEGIN READ ONLY" },
+              () => talkTakenBack(client, memory.scope.tenantId, request.command.commandId),
             ),
           );
           unsaid = { memory, gone };
@@ -736,10 +738,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       ) {
         try {
           memory.sharedWorld = await this.#connect(act, (client) =>
-            withClientTransaction(client, { authorization: request.authorization }, () =>
-              asWorldOwner(client, request.authorization, request.command.target, () =>
-                readSharedWorld(client, request.command.target),
-              ),
+            withClientTransaction(
+              client,
+              { authorization: request.authorization, begin: "BEGIN READ ONLY" },
+              () =>
+                asWorldOwner(client, request.authorization, request.command.target, () =>
+                  readSharedWorld(client, request.command.target),
+                ),
             ),
           );
         } catch {
@@ -835,7 +840,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           guards = await this.#connect(act, (client) =>
             withClientTransaction(
               client,
-              { authorization, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ" },
+              { authorization, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" },
               () =>
                 asWorldOwner(client, authorization, memory.scope, () =>
                   readHeldGuards(client, request.command.target, ids),
@@ -966,7 +971,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       partitionId: request.route!.partitionId,
     };
     return this.#connect(act, (client) =>
-      withClientTransaction(client, { authorization }, async () => {
+      withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
         if (lead !== undefined) {
           const witnessedLead = await asWorldOwner(client, authorization, scope, () =>
             readWitnessedLead(client, scope, lead),
@@ -1808,6 +1813,20 @@ function rollbackWatching(
 ): PostgreSqlClient {
   let open = false;
   return {
+    ...(client.beginFlight && {
+      beginFlight: (
+        begin: string,
+        settings: Parameters<NonNullable<PostgreSqlClient["beginFlight"]>>[1],
+      ) => {
+        const finish = client.beginFlight!(begin, settings);
+        open = true;
+        return async (commit: boolean) => {
+          if (commit) sent.mayHaveWritten = true;
+          open = false;
+          await finish(commit);
+        };
+      },
+    }),
     query: (text, values) => {
       const head = text.trimStart().slice(0, 16).toUpperCase();
       if (head.startsWith("BEGIN") || head.startsWith("START TRANSACTION")) open = true;

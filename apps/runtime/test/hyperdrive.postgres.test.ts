@@ -242,26 +242,14 @@ describe("Hyperdrive PostgreSQL adapter", () => {
       ).rejects.toMatchObject({ name: "TokenRefusedError", reason: "issuer-unavailable" });
       beforeCaller.mockRestore();
       expect(terminated).toBe("t\n");
-      // An operation-owned client that confirms, as authentication reads do, refuses the same
-      // ordering after its last query. Over loopback TCP Node reads the server's termination
-      // (57P01) before the socket closes, so the refusal keeps that SQLSTATE.
+      // A termination during the final statement still refuses the operation.
       await expect(
-        withHyperdrivePostgreSqlClient(
-          connection("clockgrove_runtime"),
-          async (client) => {
-            const { rows } = await client.query("SELECT pg_backend_pid() AS pid");
-            terminated = terminate(`pid = ${(rows[0] as { pid: number }).pid}`);
-          },
-          { confirm: true },
+        withHyperdrivePostgreSqlClient(connection("clockgrove_runtime"), (client) =>
+          client.query("SELECT pg_terminate_backend(pg_backend_pid())"),
         ),
-      ).rejects.toMatchObject({
-        message: "PostgreSQL connection failed",
-        code: environment.PGPASSWORD === undefined ? "08006" : "57P01",
-      });
-      expect(terminated).toBe("t\n");
+      ).rejects.toMatchObject({ message: "PostgreSQL connection failed", code: "57P01" });
       // A Workers socket can error as pg ends it (#1320): the close fails the pending read with an
-      // error that has no Node code, which pg forwards. A clean session's work stands, confirmed or
-      // not; a session left in a transaction, or one that failed before release, still fails.
+      // error that has no Node code, which pg forwards. A clean session's work stands; a session left in a transaction, or one that failed before release, still fails.
       const end = Client.prototype.end;
       const failingEnd = vi.spyOn(Client.prototype, "end").mockImplementation(function (
         this: Client,
@@ -274,12 +262,9 @@ describe("Hyperdrive PostgreSQL adapter", () => {
       });
       const read = (client: { query(text: string): Promise<{ rows: readonly unknown[] }> }) =>
         client.query("SELECT 1 AS one").then(({ rows }) => rows);
-      for (const confirm of [false, true])
-        expect(
-          await withHyperdrivePostgreSqlClient(connection("clockgrove_runtime"), read, {
-            confirm,
-          }),
-        ).toEqual([{ one: 1 }]);
+      expect(await withHyperdrivePostgreSqlClient(connection("clockgrove_runtime"), read)).toEqual([
+        { one: 1 },
+      ]);
       // Every opening form counts: the authority reads open with BEGIN READ ONLY.
       for (const begin of ["BEGIN", "BEGIN READ ONLY"])
         await expect(
@@ -303,19 +288,18 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         timelineId: authority.timelineId!,
         spaceId: authority.spaceId!,
       };
-      // Composed authority reads confirm: the same termination after a World read's COMMIT refuses.
-      const afterCommit = vi
+      // Composed authority refuses a session lost during the world read.
+      const duringRead = vi
         .spyOn(HyperdrivePostgreSqlClient.prototype, "query")
         .mockImplementation(async function (this: HyperdrivePostgreSqlClient, text, values) {
-          const result = await query.call(this, text, values);
-          if (text === "COMMIT") terminated = terminate("usename = 'clockgrove_runtime'");
-          return result;
+          if (text.includes("SELECT") && !text.includes("set_config"))
+            await query.call(this, "SELECT pg_terminate_backend(pg_backend_pid())");
+          return query.call(this, text, values);
         });
       await expect(
         dependencies.authentication.world.resolveWorld(principal, scope),
       ).rejects.toThrow("authentication refused");
-      afterCommit.mockRestore();
-      expect(terminated).toBe("t\n");
+      duringRead.mockRestore();
       // An endpoint nothing listens on: a missing abstract socket, or loopback port 1.
       const outage = (role: string) => {
         const url = new URL(connection(role));

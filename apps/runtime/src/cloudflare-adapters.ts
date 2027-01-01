@@ -241,7 +241,7 @@ import {
   readCrisisReferralWorldPolicy,
   type TurnCrisisReferral,
 } from "./crisis-referral.js";
-import { databaseRoundTrip } from "./database-distance.js";
+import { compareDatabaseFlights, databaseRoundTrip } from "./database-distance.js";
 import { storeDecisionEvidence } from "./decision-evidence.js";
 import {
   type DecisionRecorder,
@@ -1059,8 +1059,7 @@ export class SpaceDO extends OwnerAdapter {
     });
   }
 
-  /** Staging's busy-place measurement: where this owner runs (`qualifyPlacement`). */
-  async qualificationPlacement(scope: RuntimeScope, context: TrustedExecutionContext) {
+  private async assertPlacementProbe(scope: RuntimeScope, context: TrustedExecutionContext) {
     const local = this.environment.PROVIDER_ENVIRONMENT === "local";
     if (
       !local &&
@@ -1069,6 +1068,22 @@ export class SpaceDO extends OwnerAdapter {
     )
       throw new Error("Placement qualification unavailable");
     await this.assertCommandRoute("space", scope, context, "runtime:world-operate");
+    return local;
+  }
+
+  /** Staging's comparison of newly created owners on one warm connection per owner. */
+  async qualificationOwnerPlacement(scope: RuntimeScope, context: TrustedExecutionContext) {
+    await this.assertPlacementProbe(scope, context);
+    const [colo, timings] = await Promise.all([
+      this.seat.measureColo(),
+      runtimeConnection(this.environment)(compareDatabaseFlights),
+    ]);
+    return { colo, ...timings };
+  }
+
+  /** Staging's busy-place measurement: where this owner runs (`qualifyPlacement`). */
+  async qualificationPlacement(scope: RuntimeScope, context: TrustedExecutionContext) {
+    const local = await this.assertPlacementProbe(scope, context);
     const { colo, roundTripMs } = await this.seat.measure();
     if (!local && colo === null) throw new Error("Placement observation failed");
     return {

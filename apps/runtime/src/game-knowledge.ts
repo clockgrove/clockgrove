@@ -45,7 +45,7 @@ async function evidenceOf(
     worldId,
     timelineId,
   });
-  await withClientTransaction(client, { authorization }, async () => {
+  await withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { rows } = await client.query(
       `WITH evidence AS (
        SELECT b.actor_id, b.actor_sequence,b.event_type,b.payload, e.payload->>'sourceEventId' AS source

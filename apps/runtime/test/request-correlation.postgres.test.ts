@@ -230,6 +230,9 @@ it("attributes command, inspector and operator transactions to only their reques
       expect(await applicationName()).toBe(baseline);
       await expect(
         withClientTransaction(client, { authorization }, async () => {
+          expect((await client.query("SHOW application_name")).rows).toEqual([
+            { application_name: "correlation-outer" },
+          ]);
           expect(await applicationName()).toBe("correlation-outer");
           await client.query("SELECT 1 / 0");
         }),

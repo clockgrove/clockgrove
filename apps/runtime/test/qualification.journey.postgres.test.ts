@@ -116,15 +116,18 @@ it("restricts fixture probes, refuses a corrupted R2 spill before rollback, fenc
       ),
     ).toBe("0");
     // The owner-placement comparison creates an owner either way, and measures the Worker itself.
-    const databaseRoundTripMs = expect.any(Number);
+    const timings = {
+      databaseRoundTripMs: expect.any(Number),
+      databaseThreeStatementMs: expect.any(Number),
+    };
     for (const way of ["worker", "hint"])
       expect(await probe(`owner-placement/${way}`)).toEqual({
         status: 200,
-        body: { colo: "SEA", databaseRoundTripMs },
+        body: { colo: "SEA", ...timings },
       });
     expect(await probe("owner-placement/caller")).toEqual({
       status: 200,
-      body: { databaseRoundTripMs },
+      body: timings,
     });
     const failed = { status: 500, body: { error: "qualification_failed" } };
     expect(await wave3("services", "invalid")).toEqual(failed);

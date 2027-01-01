@@ -182,7 +182,7 @@ import { connectionTicketCaller } from "./connection-tickets.js";
 import type { ConsolidationConnection, ConsolidationWorkflowBinding } from "./consolidation.js";
 import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
-import { databaseRoundTrip } from "./database-distance.js";
+import { compareDatabaseFlights } from "./database-distance.js";
 import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
@@ -686,13 +686,17 @@ function playerMediaPort(
     ...access,
     expiresWithWorld: (scope, context) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
-        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
-          const { rows } = await client.query(
-            "SELECT clockgrove.media_expires_with_world($1,$2) AS expires",
-            [scope.tenantId, scope.worldId],
-          );
-          return (rows[0] as { expires: boolean }).expires;
-        }),
+        withClientTransaction(
+          client,
+          { begin: "BEGIN READ ONLY", authorization: worldAuthorization(context) },
+          async () => {
+            const { rows } = await client.query(
+              "SELECT clockgrove.media_expires_with_world($1,$2) AS expires",
+              [scope.tenantId, scope.worldId],
+            );
+            return (rows[0] as { expires: boolean }).expires;
+          },
+        ),
       ),
     searchable: async (scope, context) => !!(await searchIndexFor(env, scope, context)),
     bringing,
@@ -1580,7 +1584,7 @@ export async function perceiveScene(
           : null;
       const redactions =
         focus?.actorId && stored.document.state.place
-          ? await withClientTransaction(client, { authorization }, () =>
+          ? await withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, () =>
               playerMentions(client, scope),
             )
           : undefined;
@@ -1797,11 +1801,11 @@ function runtimeMembership<T>(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
   operation: Parameters<typeof withHyperdrivePostgreSqlClient<T>>[1],
 ) {
-  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation, {
-    confirm: true,
-  }).catch(() => {
-    throw new AuthenticationRefusedError("authentication refused");
-  });
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation).catch(
+    () => {
+      throw new AuthenticationRefusedError("authentication refused");
+    },
+  );
 }
 
 function physicalReadWorld(env: RuntimeEnvironment): RuntimeAuthenticationDependencies["world"] {
@@ -2675,6 +2679,7 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
           | "retireExpiredWorld"
           | "qualificationLoad"
           | "qualificationPlacement"
+          | "qualificationOwnerPlacement"
           | "qualificationRoute"
           | "qualificationService"
           | "catchUp"
@@ -3827,8 +3832,7 @@ async function authenticationRead<T>(
 ): Promise<T> {
   try {
     assertReaderConnection(connection, role);
-    // A termination after the read's last reply refuses: a half-read authority is no authority.
-    return await withHyperdrivePostgreSqlClient(connection, operation, { confirm: true });
+    return await withHyperdrivePostgreSqlClient(connection, operation);
   } catch {
     throw new AuthenticationRefusedError("authentication refused");
   }
@@ -3936,12 +3940,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       if (creation)
         return Response.json(
           creation === "caller"
-            ? {
-                databaseRoundTripMs: await withHyperdrivePostgreSqlClient(
-                  env.HYPERDRIVE?.connectionString ?? "",
-                  (client) => databaseRoundTrip(client),
-                ),
-              }
+            ? await runtimeConnection(env)(compareDatabaseFlights)
             : await qualifyOwnerPlacement(owner, (name) =>
                 durableObject(env, env.SPACE_DO, name, creation),
               ),
@@ -4921,7 +4920,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           const { scope, context } = await atHome(env, asked, caller);
           const authorization = worldAuthorization(context);
           return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-            withClientTransaction(client, { authorization }, () => playerMentions(client, scope)),
+            withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, () =>
+              playerMentions(client, scope),
+            ),
           );
         },
         // A shared guest plays only the live timeline it was admitted to.
@@ -5923,7 +5924,11 @@ export function activationHintNotifier(
                   env.HYPERDRIVE?.connectionString ?? "",
                   async (client) => {
                     for (;;) {
-                      await entry.run(() => pass(client, eventTypes));
+                      await entry.run(async () => {
+                        await pass(client, eventTypes);
+                        // Release the read under its own call before the socket lingers.
+                        if (!pending()) await client.releaseRead?.();
+                      });
                       clearTimeout(timer);
                       if (!pending()) await nextHint(entry);
                       if (!pending()) return;

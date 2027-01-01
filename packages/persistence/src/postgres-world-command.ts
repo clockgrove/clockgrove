@@ -117,7 +117,6 @@ import { queryInParts } from "./postgres-statement-parts.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
   afterWorldCommandCommit,
-  installAuthorization,
   withAtomicWorldCommands,
   withClientTransaction,
 } from "./postgres-transaction.js";
@@ -402,13 +401,16 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
 
   async recordedUtilityDecisions(request: JournalExecuteRequest, commandId: string) {
     const { authorization } = request;
-    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query(
-        `SELECT result#>'{projectionDelta,utilityDecisions}' AS decisions
+    const { rows } = await withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN READ ONLY" },
+      () =>
+        this.client.query(
+          `SELECT result#>'{projectionDelta,utilityDecisions}' AS decisions
            FROM clockgrove.command_receipts
           WHERE tenant_id=$1 AND command_id=$2 AND status='committed'`,
-        [authorization.tenantId, commandId],
-      ),
+          [authorization.tenantId, commandId],
+        ),
     );
     return (rows[0] as { decisions: unknown } | undefined)?.decisions ?? undefined;
   }
@@ -513,22 +515,19 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     let captured: (() => void) | undefined;
     const family = commandFamily(request.command);
     try {
-      const completed = await withClientTransaction(this.client, {}, async () => {
-        await this.client.query(
-          `SELECT set_config('lock_timeout', $1, true),
-                  set_config('statement_timeout', $2, true),
-                  set_config('idle_in_transaction_session_timeout', $3, true)`,
-          [
-            `${this.timeouts.lockTimeoutMs}ms`,
-            `${this.timeouts.statementTimeoutMs}ms`,
-            `${this.timeouts.idleInTransactionTimeoutMs}ms`,
-          ],
-        );
-        await installAuthorization(this.client, {
+      const options = {
+        settings: {
+          lock_timeout: `${this.timeouts.lockTimeoutMs}ms`,
+          statement_timeout: `${this.timeouts.statementTimeoutMs}ms`,
+          idle_in_transaction_session_timeout: `${this.timeouts.idleInTransactionTimeoutMs}ms`,
+        },
+        authorization: {
           ...request.authorization,
           correlationId:
             request.authorization.correlationId ?? request.command.context.correlationId,
-        });
+        },
+      };
+      const completed = await withClientTransaction(this.client, options, async () => {
         if (request.waitingTurn) {
           const { tenantId, principalId } = request.authorization;
           const { worldId, timelineId } = request.command.target;
@@ -1808,7 +1807,7 @@ export async function readTimelineLearnedCognition(
   key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
   actorIds: readonly string[],
 ): Promise<StoredLearnedCognition | "malformed-row"> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const branch = await client.query(
       "SELECT 1 FROM clockgrove.fork_manifests WHERE tenant_id = $1 AND world_id = $2 AND branch_timeline_id = $3",
       [key.tenantId, key.worldId, key.timelineId],
@@ -2411,23 +2410,27 @@ export async function readFatalQuestion(
   scene: string,
   at?: Parameters<typeof fatalScene>,
 ) {
-  const row = await withClientTransaction(client, { authorization }, async () => {
-    const { rows } = await client.query(
-      `SELECT command_id, result #>> '{value,refusal,reason}' AS question
+  const row = await withClientTransaction(
+    client,
+    { authorization, begin: "BEGIN READ ONLY" },
+    async () => {
+      const { rows } = await client.query(
+        `SELECT command_id, result #>> '{value,refusal,reason}' AS question
  FROM clockgrove.command_receipts
  WHERE tenant_id=$1 AND result #>> '{value,refusal,fatalScene}'=$2
  AND attribution->>'principalId'=clockgrove.runtime_principal_id()
  AND status='rejected' AND result #>> '{value,refusal,code}'='confirmation-required'
  ORDER BY committed_at DESC, command_id LIMIT 1`,
-      [authorization.tenantId, scene],
-    );
-    if (rows.length) return record(rows[0], "fatal question");
-    if (at && at[0].timelineId.startsWith("branch:"))
-      return asWorldOwner(client, authorization, at[0], () =>
-        inheritedFatalQuestion(client, ...at),
+        [authorization.tenantId, scene],
       );
-    return undefined;
-  });
+      if (rows.length) return record(rows[0], "fatal question");
+      if (at && at[0].timelineId.startsWith("branch:"))
+        return asWorldOwner(client, authorization, at[0], () =>
+          inheritedFatalQuestion(client, ...at),
+        );
+      return undefined;
+    },
+  );
   if (!row) return;
   return {
     question: text(row, "question"),

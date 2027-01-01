@@ -4,7 +4,7 @@ import { expect } from "vitest";
 /** Decision: 500 ms without a message on any connection is a quiet wire; a local query takes under 10. */
 const QUIET_MS = 500;
 
-/** A round trip as PostgreSQL's wire has it: the client's messages up to one `Sync` or `Query`. */
+/** One statement, including each Parse sharing a Sync with other statements. */
 export interface RoundTrip {
   readonly connection: number;
   readonly statement: string;
@@ -14,10 +14,10 @@ export interface RoundTrip {
  * Reads each connection's frontend messages (PostgreSQL protocol 3.0) as its chunks arrive.
  * See docs/adr/clockgrove-adr-test-session-reuse.md, "Counting statements".
  */
-export function wire(trips: RoundTrip[]) {
+export function wire(trips: RoundTrip[], onSync?: () => void) {
   const unread = new Map<number, Buffer>();
   const started = new Set<number>();
-  const statement = new Map<number, string>();
+
   return (connection: number, chunk: Buffer) => {
     let bytes = Buffer.concat([unread.get(connection) ?? Buffer.alloc(0), chunk]);
     for (;;) {
@@ -28,10 +28,9 @@ export function wire(trips: RoundTrip[]) {
       if (bytes.length < end) break;
       const type = typed === 0 ? "startup" : String.fromCharCode(bytes[0] ?? 0);
       const [first = "", second = ""] = bytes.toString("utf8", typed + 4, end).split("\0");
-      if (type === "P") statement.set(connection, second);
-      if (type === "Q") statement.set(connection, first);
-      if (type === "Q" || type === "S")
-        trips.push({ connection, statement: statement.get(connection) ?? "" });
+      if (type === "P" || type === "Q")
+        trips.push({ connection, statement: type === "P" ? second : first });
+      if (type === "Q" || type === "S") onSync?.();
       started.add(connection);
       bytes = bytes.subarray(end);
     }

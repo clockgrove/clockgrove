@@ -27,16 +27,19 @@ export class PostgreSqlCanonicalRuntimeStateSource implements CanonicalRuntimeSt
     scope: RuntimeScope,
   ): Promise<CanonicalRuntimeState> {
     assertTrustedScope(context, scope);
-    const result = await withClientTransaction(this.client, {}, async () => {
-      await this.client.query("SELECT set_config('app.tenant_id', $1, true)", [scope.tenantId]);
-      await this.client.query("SELECT set_config('app.principal_id', $1, true)", [
-        context.principalId,
-      ]);
-      await this.client.query("SELECT set_config('app.privacy_ceiling', $1, true)", [
-        JSON.stringify(context.privacyCeiling),
-      ]);
-      return this.client.query(
-        `SELECT partition.partition_id, partition.routing_epoch, partition.head_sequence,
+    const result = await withClientTransaction(
+      this.client,
+      {
+        begin: "BEGIN READ ONLY",
+        authorization: {
+          tenantId: scope.tenantId,
+          principalId: context.principalId,
+          privacyCeiling: context.privacyCeiling,
+        },
+      },
+      async () => {
+        return this.client.query(
+          `SELECT partition.partition_id, partition.routing_epoch, partition.head_sequence,
                 stream.stream_id
            FROM clockgrove.worlds AS world
            JOIN clockgrove.timelines AS timeline
@@ -56,9 +59,10 @@ export class PostgreSqlCanonicalRuntimeStateSource implements CanonicalRuntimeSt
             AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
           ORDER BY stream.stream_id
           LIMIT 1`,
-        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
-      );
-    });
+          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
+        );
+      },
+    );
     let row = result.rows[0];
     if (!row && this.branches) {
       const base = await this.branches.readBase(context, scope);
