@@ -5,11 +5,16 @@ import {
 import type { BrowserScope } from "@clockgrove/contracts";
 import type { GameHintLevel } from "@clockgrove/domain";
 import type { RefereeVisitor } from "./postgres-referee.js";
-import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import {
+  authorizedRead,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 
 import { withVisitorEvidence } from "./postgres-visitors.js";
 
 interface HintRead {
+  hint?: { activity?: { played: boolean } | undefined } | undefined;
   client: PostgreSqlClient;
   authorization: RuntimeAuthorizationContext;
   visitor: RefereeVisitor;
@@ -67,24 +72,29 @@ export function recordHint(
   claim?: HintClaim,
 ) {
   const { client, authorization } = read;
-  return withClientTransaction(client, { authorization }, async () => {
-    const { rows } = await client.query(
-      "SELECT clockgrove.record_hint($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
-      [
-        ...identity(read),
-        entry.gameId ?? null,
-        entry.level ?? null,
-        entry.text,
-        entry.cost,
-        entry.outcome,
-        entry.ruling,
-        claim?.screen ?? null,
-        claim?.ticket ?? null,
-        entry.progress ?? null,
-      ],
-    );
+  const mark = entry.outcome !== "refused" && read.hint?.activity;
+  return authorizedRead(
+    client,
+    authorization,
+    `SELECT saved.record_hint${mark ? ", CASE WHEN saved.record_hint THEN clockgrove.mark_world_played(caller.tenant,$2,NULL) END AS played" : ""}
+        FROM (SELECT clockgrove.record_hint($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+          WHERE caller.tenant=$1 OFFSET 0) saved`,
+    [
+      ...identity(read),
+      entry.gameId ?? null,
+      entry.level ?? null,
+      entry.text,
+      entry.cost,
+      entry.outcome,
+      entry.ruling,
+      claim?.screen ?? null,
+      claim?.ticket ?? null,
+      entry.progress ?? null,
+    ],
+  ).then(({ rows }) => {
     if ((rows[0] as { record_hint: boolean })?.record_hint !== true)
       throw Object.assign(new Error("hint refused"), { code: "42501" });
+    if (mark) mark.played = true;
   });
 }
 

@@ -42,17 +42,34 @@ export async function readPartitionCognition(
   key: PartitionCognitionKey,
   fromFork = false,
 ): Promise<EncodedPartitionCognition | undefined> {
+  return (await readPlaceCognition(client, key, [key.partitionId], fromFork)).get(key.partitionId);
+}
+
+export async function readPlaceCognition(
+  client: PostgreSqlClient,
+  key: Pick<PartitionCognitionKey, "tenantId" | "timelineId">,
+  partitions: readonly string[],
+  fromFork: boolean,
+) {
   const result = await client.query(
     fromFork
-      ? `SELECT saved.document_version, saved.document, saved.cognition_hash
+      ? `SELECT ref->>'partitionId' AS partition_id, saved.document_version, saved.document, saved.cognition_hash
            FROM clockgrove.fork_manifests cut CROSS JOIN LATERAL jsonb_array_elements(cut.manifest->'baseSnapshots') ref
            JOIN clockgrove.snapshot_cognition saved ON saved.tenant_id=cut.tenant_id AND saved.snapshot_id=ref->>'snapshotId'
-          WHERE cut.tenant_id=$1 AND cut.branch_timeline_id=$2 AND ref->>'partitionId'=$3`
-      : `SELECT document_version, document, cognition_hash FROM clockgrove.partition_cognition
-      WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
-    [key.tenantId, key.timelineId, key.partitionId],
+          WHERE cut.tenant_id=$1 AND cut.branch_timeline_id=$2 AND ref->>'partitionId'=ANY($3::text[])`
+      : `SELECT partition_id, document_version, document, cognition_hash FROM clockgrove.partition_cognition
+      WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = ANY($3::text[])`,
+    [key.tenantId, key.timelineId, partitions],
   );
-  return result.rows.length === 0 ? undefined : decodePartitionCognitionRow(result.rows[0]);
+  return new Map(
+    result.rows.map(
+      (value) =>
+        [
+          (value as { partition_id: string }).partition_id,
+          decodePartitionCognitionRow(value),
+        ] as const,
+    ),
+  );
 }
 
 /**

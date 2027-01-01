@@ -18,7 +18,9 @@ Deploy the key table before enabling encrypted writers. Installing the table alo
 
 After authorizing the request, call `clockgrove.retire_player_journal(tenant, town, principal)` in a privileged READ COMMITTED transaction. Supply the town and one principal. The database follows the town's guest claim in either direction and includes every kept world started there, even after a player leaves. A world without encrypted player journals anywhere in the family stops the transaction before retirement. Roll back the whole request on error.
 
-The family operation revokes memberships across timelines, waits for key users, destroys the keys and requests moderation cleanup. True means some records await deletion. A retry repeats the checks. Preserve the claim and family links through this step. This internal operation alone does not prevent later admissions or clean other stores. Keep encrypted births disabled until the complete request path is installed.
+The family operation revokes memberships across timelines, waits for key users, destroys the keys, removes private play records and requests moderation cleanup. It clears history (including undo images and discarded rows), attempt words, waiting acts, reports, hints, earlier maps, turn preferences, feed progress, mutes in both directions and news registrations. It preserves physical rulings.
+
+Drain outstanding play and delivery work and prevent new writes before relying on cleanup. True means some records await deletion. A retry repeats the checks. Preserve the claim and family links through this step. This internal operation alone does not prevent later admissions or clean other stores. Keep encrypted births disabled until the complete request path is installed.
 
 Keep the wrapped key in `clockgrove.player_journal_keys` only. Timeline forks, undo and receipts must never copy it. Keep its wrapping key available while any row names it. After cutting off access and draining outstanding uses, privileged cleanup deletes the player's key row in each affected world. Opening old ciphertext must never create a replacement key.
 
