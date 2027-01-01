@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { baseCommit } from "../check-test-budget.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
@@ -17,18 +17,13 @@ import {
 } from "./lib.mjs";
 
 const fixture = "db/fixtures/current-schema.sql";
-const migrations = "db/migrations";
-const registry = `${migrations}/releases.json`;
-const releases = JSON.parse(readFileSync(path.join(repositoryRoot, registry), "utf8"));
+const migrations = "db/upgrades";
+const anchor = `${migrations}/baseline.sha256`;
 const git = (...args) =>
   execFileSync("git", args, { cwd: repositoryRoot, maxBuffer: 64 * 1024 * 1024 });
 const namesAt = (tree) =>
   git("ls-tree", "-z", "--name-only", tree).toString().split("\0").filter(Boolean).sort();
-const isUpgrade = (name) => /^\d+\.sql$/u.test(name) || namedUpgrade.test(name);
-const byOrder = (a, b) =>
-  namedUpgrade.test(a) || namedUpgrade.test(b)
-    ? namedUpgrade.test(a) - namedUpgrade.test(b) || (a < b ? -1 : 1)
-    : Number.parseInt(a, 10) - Number.parseInt(b, 10);
+const isUpgrade = (name) => namedUpgrade.test(name);
 
 export function isShallowCheckout() {
   return git("rev-parse", "--is-shallow-repository").toString().trim() === "true";
@@ -79,26 +74,12 @@ function fromMain(find) {
   }
 }
 
-/** The newest commit of `main` at numbered release `version`, before any named upgrade. */
-export function releaseCommit(version) {
-  return fromMain((commits) =>
-    commits.find((commit) => {
-      if (!git("ls-tree", commit, "--", registry).length) return false;
-      const history = JSON.parse(git("show", `${commit}:${registry}`).toString());
-      return (
-        history.length <= version + 1 &&
-        !namesAt(`${commit}:${migrations}`).some((name) => namedUpgrade.test(name))
-      );
-    }),
-  );
-}
-
 const upgradesAt = (commit) => namesAt(`${commit}:${migrations}`).filter(isUpgrade);
 const currentUpgrades = () =>
-  readdirSync(path.join(repositoryRoot, migrations)).filter(isUpgrade).sort(byOrder);
+  readdirSync(path.join(repositoryRoot, migrations)).filter(isUpgrade).sort();
 
 /**
- * Every state of `main` that lacks an upgrade of this checkout, newest first, back to release 0:
+ * Every state of `main` that lacks an upgrade of this checkout, newest first, back to the initial baseline:
  * one commit for each set of upgrades a deployed database can hold. Two upgrades can clash only on
  * a database that lacks both, runs them by name though they merged the other way round, or holds
  * rows that a later state's fixture lacks, so no state stands in for another.
@@ -106,9 +87,9 @@ const currentUpgrades = () =>
 export function upgradeStarts() {
   const current = currentUpgrades();
   return fromMain((commits, complete) => {
-    // Release 0 is the first commit with the registry; an older database is refused.
-    const before = commits.findIndex((commit) => !git("ls-tree", commit, "--", registry).length);
-    if (before < 0 && !complete) return undefined;
+    const before = commits.findIndex((commit) => !git("ls-tree", commit, "--", anchor).length);
+    if (before < 0 && !complete && !commits.some((commit) => upgradesAt(commit).length === 0))
+      return undefined;
     const states = new Map();
     for (const commit of before < 0 ? commits : commits.slice(0, before)) {
       const held = upgradesAt(commit);
@@ -140,38 +121,11 @@ function sqlAt(tree, blobs, include = () => true) {
     });
 }
 
-// Historical schemas grant to retired roles. Keep a non-login placeholder on the
-// replay server, common to the fresh and upgraded databases for role comparison.
-async function historicalRoles(tools, environment) {
-  await psql(
-    tools,
-    environment,
-    `DO $$
-    BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clockgrove_world_reader') THEN
-        CREATE ROLE clockgrove_world_reader NOLOGIN;
-      END IF;
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clockgrove_guest_admission') THEN
-        CREATE ROLE clockgrove_guest_admission NOLOGIN;
-      END IF;
-    END $$`,
-  );
-}
-
 /** Installs the schema as `commit` of `main` deployed it to a new database. */
 export async function installSchemaAt(tools, environment, commit, blobs = new Map()) {
-  if (!blobs.size) await historicalRoles(tools, environment);
   const files = sqlAt(`${commit}:db/schema`, blobs);
   const upgrades = sqlAt(`${commit}:${migrations}`, blobs, (name) => namedUpgrade.test(name));
   const stamp = schemaStamp(files);
-  if (upgrades.length === 0) {
-    const { length } = JSON.parse(git("show", `${commit}:${registry}`).toString());
-    assert.equal(
-      stamp,
-      `clockgrove baseline sha256:${releases[length - 1].baseline}`,
-      "unregistered Git baseline",
-    );
-  }
   await psql(
     tools,
     environment,
@@ -183,9 +137,6 @@ COMMENT ON SCHEMA clockgrove IS '${stamp}';`,
     ["--single-transaction"],
   );
 }
-
-export const installReleasedSchema = (tools, environment, version = 0) =>
-  installSchemaAt(tools, environment, releaseCommit(version));
 
 async function definition(tools, environment) {
   const dump = await ownedSubprocess(
@@ -220,15 +171,7 @@ const loadFixture = ({ tools, environment }, commit) =>
 async function deployAt({ tools, environment }, commit, names, blobs) {
   const pending = names.map((name) => [name, git("show", `${commit}:${migrations}/${name}`)]);
   const stamp = schemaStamp(sqlAt(`${commit}:db/schema`, blobs));
-  const sql = upgradeSql(
-    {
-      numbered: pending
-        .filter(([name]) => !namedUpgrade.test(name))
-        .map(([name, bytes]) => [Number.parseInt(name, 10), bytes]),
-      named: pending.filter(([name]) => namedUpgrade.test(name)),
-    },
-    stamp,
-  );
+  const sql = upgradeSql(pending, stamp);
   await psql(
     tools,
     environment,
@@ -351,12 +294,7 @@ async function verifyFrom(server, commit, later, fresh) {
     try {
       if (state)
         await timed(() =>
-          deployAt(
-            target,
-            state,
-            names.filter((name) => !held.has(name)).sort(byOrder),
-            server.blobs,
-          ),
+          deployAt(target, state, names.filter((name) => !held.has(name)).sort(), server.blobs),
         );
       await timed(() => applyMigrations(tools, target.environment));
     } catch (error) {
@@ -405,7 +343,6 @@ async function verifyFrom(server, commit, later, fresh) {
 const replaysAtOnce = 4;
 
 export async function verifyReleases(tools, environment) {
-  await historicalRoles(tools, environment);
   const fresh = await definition(tools, environment);
   const starts = upgradeStarts();
   // Main's upgrades were replayed when they merged: a change to neither the database nor its scripts

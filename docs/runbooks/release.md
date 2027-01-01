@@ -140,7 +140,8 @@ at that commit into `clockgroveDeployDigest`.
   The build bundles only `infra/wrangler/ci.json` and `infra/wrangler/mcp-fixture.json`.
   Player checks use the image built from `apps/media-factory/`.
   World deployments exclude `local.json`.
-- Database setup uses `scripts/database/migrate.mjs`, `scripts/database/` grants, `db/schema/` and `db/migrations/`.
+- Database setup uses `scripts/database/migrate.mjs`, `scripts/database/` grants, `db/schema/` and `db/upgrades/`.
+- Ship the pinned starting digest and all [forward upgrades](database.md#schema-upgrades). Start with a fresh database for the first deployment at this baseline. Subsequent releases must preserve kept data.
 - Verification uses `scripts/test-cloud.mjs`, `tests/cloud/`, `vitest.workspace.ts` and
   `worlds/fixture/` manifest, resources and deploy settings. Even with `--project cloud`,
   Vitest loads project configurations under `packages/*` and their imports.

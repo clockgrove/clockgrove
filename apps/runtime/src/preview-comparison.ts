@@ -873,12 +873,11 @@ function comparisonAccess(
   decision: InspectorAccess["decision"],
   reasonCode: InspectorAccess["reasonCode"],
 ): InspectorAccess & { entryId: string } {
-  const { section, ...legacy } = input;
   // One bounded identity for this precise request; private actor and command IDs stay out of the audit.
   return {
     ...input.scope,
     subject: "preview-comparison",
-    entryId: sha256Hex(canonicalBytes(section === "first-decision" ? legacy : input)),
+    entryId: sha256Hex(canonicalBytes(input)),
     decision,
     reasonCode,
   };

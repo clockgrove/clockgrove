@@ -5,7 +5,6 @@ import {
   assembleContext,
   BranchRefusedError,
   type CanonicalNode,
-  CONTEXT_DECISION_RULES,
   CONTEXT_HISTORY_WINDOW,
   CONTEXT_TOKEN_BUDGET,
   type ContextInputs,
@@ -413,8 +412,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<ConversationSession> {
     let sessionId = this.newSessionId();
     const channel = input.channel ?? DEFAULT_CHANNEL;
-    // Also reaches a thread stored under an earlier default; its unique index refuses a second one.
-    const unnamed = channel === DEFAULT_CHANNEL;
     const threadId = input.threadId ?? sessionId;
     let created = false;
     const { tenantId, worldId, timelineId, spaceId } = input.scope;
@@ -435,8 +432,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
           `SELECT s.session_id, s.actor_id, s.state FROM clockgrove.channel_bindings b
              JOIN clockgrove.conversation_sessions s USING (tenant_id, world_id, timeline_id, session_id)
             WHERE b.tenant_id=$1 AND b.world_id=$2 AND b.timeline_id=$3 AND b.principal_id=$4
-              AND b.thread_id=$6 AND (b.channel=$5 OR ($7 AND b.unnamed))`,
-          [tenantId, worldId, timelineId, participant.principalId, channel, threadId, unnamed],
+              AND b.thread_id=$6 AND b.channel=$5`,
+          [tenantId, worldId, timelineId, participant.principalId, channel, threadId],
         );
         if (binding.rows[0] !== undefined) {
           const bound = binding.rows[0] as Row;
@@ -484,18 +481,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
           throw new BranchRefusedError("branch_stopped");
         await this.client.query(
           `INSERT INTO clockgrove.channel_bindings
-            (tenant_id, world_id, timeline_id, principal_id, session_id, channel, thread_id, unnamed)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [
-            tenantId,
-            worldId,
-            timelineId,
-            participant.principalId,
-            sessionId,
-            channel,
-            threadId,
-            unnamed,
-          ],
+            (tenant_id, world_id, timeline_id, principal_id, session_id, channel, thread_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [tenantId, worldId, timelineId, participant.principalId, sessionId, channel, threadId],
         );
         created = true;
       } catch (error) {
@@ -776,8 +764,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
     const receipt = await this.retried(participant, stored, messageId, request.text);
     const existing = await this.fiberOf(participant, scope, sessionId, messageId);
-    // A stored receipt which predates a turn fiber has an ordinary, unmarked origin.
-    if ((existing || receipt) && existing?.previewFixtureRunKey !== request.previewFixtureRunKey)
+    if (receipt && !existing) throw new Error("conversation receipt has no turn fiber");
+    if (existing && existing.previewFixtureRunKey !== request.previewFixtureRunKey)
       throw new ConversationRefusedError("message_id_reused");
     if (receipt === undefined && stored.row.state === "locked")
       throw new ConversationRefusedError("conversation_not_active");
@@ -2703,7 +2691,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       stored,
       `${manifest.sessionId}:message:${manifest.inputMessageId}`,
     );
-    const recorded = recordedInputs(manifest);
+    const inputs = recordedInputs(manifest);
     const cognitive = stored.row.voice_mode === "cognitive";
     const disclosure = cognitive ? preview?.disclosure : undefined;
     const privateAccess =
@@ -2712,8 +2700,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
       disclosure?.retrievalScopes === undefined ||
       disclosure.retrievalScopes.includes(memory.scope ?? "actor");
     const cited =
-      recorded.retrieved && recorded.retrieved !== "unavailable"
-        ? recorded.retrieved.filter(
+      inputs.retrieved && inputs.retrieved !== "unavailable"
+        ? inputs.retrieved.filter(
             (memory) =>
               memory.withheldBy === undefined || (preview && privateAccess && inScope(memory)),
           )
@@ -2739,126 +2727,112 @@ export class PostgreSqlConversationStore implements ConversationStore {
         disclosure,
       ),
     }));
-    // The manifest does not name the rule it was decided under, so each rule is tried, newest
-    // first: a manifest recorded before the shares (issue 359) reproduces under `whole_budget`.
-    let first: AssembledContext | undefined;
-    for (const decisionRule of CONTEXT_DECISION_RULES) {
-      const inputs = { ...recorded, decisionRule };
-      const { messages, texts } = await this.transaction(reader, async () => ({
-        messages: await this.historyRows(
-          scope.tenantId,
-          manifest.sessionId,
-          manifest.inputRevision,
-          inputs.historyWindow ?? CONTEXT_HISTORY_WINDOW,
-        ),
-        texts: await this.admittedTexts(scope.tenantId, inputs, estimateTokens(input)),
-      }));
-      // A retained manifest remains inspectable even when policy withholds an admitted input.
-      const tokens = estimateTokens(input);
-      if (
-        memoryDecisions(inputs, tokens).some(({ memory, rule }) => {
-          if (rule !== null) return false;
-          const text = memories.get(memoryKey(memory));
-          return text === undefined || estimateTokens(text) !== memory.tokens;
-        }) ||
-        documentDecisions(inputs, tokens).some(
-          ({ document, rule }) =>
-            rule === null && !texts.has(`${document.documentId}@${document.version}`),
-        )
+    const { messages, texts } = await this.transaction(reader, async () => ({
+      messages: await this.historyRows(
+        scope.tenantId,
+        manifest.sessionId,
+        manifest.inputRevision,
+        inputs.historyWindow ?? CONTEXT_HISTORY_WINDOW,
+      ),
+      texts: await this.admittedTexts(scope.tenantId, inputs, estimateTokens(input)),
+    }));
+    // A retained manifest remains inspectable even when policy withholds an admitted input.
+    const tokens = estimateTokens(input);
+    if (
+      memoryDecisions(inputs, tokens).some(({ memory, rule }) => {
+        if (rule !== null) return false;
+        const text = memories.get(memoryKey(memory));
+        return text === undefined || estimateTokens(text) !== memory.tokens;
+      }) ||
+      documentDecisions(inputs, tokens).some(
+        ({ document, rule }) =>
+          rule === null && !texts.has(`${document.documentId}@${document.version}`),
       )
-        continue;
-      const context = await assembleContext(
-        inputs,
-        (source) => this.source(reader, stored, messages, texts, source, async () => input),
-        async (memory) => memoryText(memories, memory),
-        known,
-      );
-      if (context.manifestHash !== manifest.manifestHash) {
-        first ??= context;
-        continue;
-      }
-      if (!preview) return { context };
-      const {
-        personality: _original,
-        recordedEmptyScopes: _markers,
-        declaresDisclosure: _declared,
-        excludedScopes: _excluded,
-        retrieved,
-        ...base
-      } = inputs;
-      const candidates: MemoryCandidate[] = [];
-      if (retrieved && retrieved !== "unavailable") {
-        for (const memory of retrieved) {
-          if (!inScope(memory)) continue;
-          if (
-            memory.kind === "source" ||
-            (memory.withheldBy === undefined && !disclosure?.withhold.length)
-          ) {
-            candidates.push(memory);
-            continue;
-          }
-          // A withheld manifest entry carries zero tokens. Only its exact, readable revision
-          // can supply the candidate policy's selectors and the real admission cost.
-          const text = memories.get(memoryKey(memory));
-          const selectors = indexed.get(memoryKey(memory));
-          if (
-            !privateAccess ||
-            text === undefined ||
-            selectors === undefined ||
-            sourceHash(selectors) !== memory.sourceHash
-          )
-            return null;
-          // The policy tried does not say what a stance kept back then: that stays as it was.
-          const withheldBy = ownsUpTo(memory.withheldBy)
-            ? memory.kind === "episode"
-              ? episodeRules.get(memory.sourceId)
-              : disclosure && withholdingRule(disclosure, memory.kind, selectors)
-            : memory.withheldBy;
-          const { withheldBy: _previous, ...identity } = memory;
-          candidates.push({
-            ...identity,
-            tokens: estimateTokens(text),
-            ...(withheldBy === undefined ? {} : { withheldBy }),
-          });
+    )
+      return null;
+    const context = await assembleContext(
+      inputs,
+      (source) => this.source(reader, stored, messages, texts, source, async () => input),
+      async (memory) => memoryText(memories, memory),
+      known,
+    );
+    if (!preview) return { context };
+    if (context.manifestHash !== manifest.manifestHash) return null;
+    const {
+      personality: _original,
+      declaresDisclosure: _declared,
+      excludedScopes: _excluded,
+      retrieved,
+      ...base
+    } = inputs;
+    const candidates: MemoryCandidate[] = [];
+    if (retrieved && retrieved !== "unavailable") {
+      for (const memory of retrieved) {
+        if (!inScope(memory)) continue;
+        if (
+          memory.kind === "source" ||
+          (memory.withheldBy === undefined && !disclosure?.withhold.length)
+        ) {
+          candidates.push(memory);
+          continue;
         }
-      }
-      const candidate = scopedInputs(
-        {
-          ...base,
-          retrieved: retrieved === "unavailable" ? retrieved : candidates,
-          ...(cognitive && preview.style !== undefined
-            ? { personality: { actorId: manifest.actorId, communicationStyle: preview.style } }
-            : {}),
-        },
-        disclosure,
-      );
-      // Shortening the style can admit a previously excluded document or memory.
-      const documents = documentDecisions(candidate, tokens).filter(({ rule }) => rule === null);
-      const admitted = memoryDecisions(candidate, tokens).filter(({ rule }) => rule === null);
-      if (
-        ((documents.length || admitted.length) && !privateAccess) ||
-        admitted.some(({ memory }) => !memories.has(memoryKey(memory)))
-      )
-        return null;
-      const contents = await this.transaction(reader, () =>
-        this.admittedTexts(scope.tenantId, candidate, tokens),
-      );
-      if (
-        documents.some(
-          ({ document }) => !contents.has(`${document.documentId}@${document.version}`),
+        // A withheld manifest entry carries zero tokens. Only its exact, readable revision
+        // can supply the candidate policy's selectors and the real admission cost.
+        const text = memories.get(memoryKey(memory));
+        const selectors = indexed.get(memoryKey(memory));
+        if (
+          !privateAccess ||
+          text === undefined ||
+          selectors === undefined ||
+          sourceHash(selectors) !== memory.sourceHash
         )
-      )
-        return null;
-      const rebuilt = await assembleContext(
-        candidate,
-        (source) => this.source(reader, stored, messages, contents, source, async () => input),
-        async (memory) => memoryText(memories, memory),
-        known,
-      );
-      return { context, rebuilt };
+          return null;
+        // The policy tried does not say what a stance kept back then: that stays as it was.
+        const withheldBy = ownsUpTo(memory.withheldBy)
+          ? memory.kind === "episode"
+            ? episodeRules.get(memory.sourceId)
+            : disclosure && withholdingRule(disclosure, memory.kind, selectors)
+          : memory.withheldBy;
+        const { withheldBy: _previous, ...identity } = memory;
+        candidates.push({
+          ...identity,
+          tokens: estimateTokens(text),
+          ...(withheldBy === undefined ? {} : { withheldBy }),
+        });
+      }
     }
-    // Reproduced under no rule: answer the current rule's hash, which differs from the manifest's.
-    return first && !preview ? { context: first } : null;
+    const candidate = scopedInputs(
+      {
+        ...base,
+        retrieved: retrieved === "unavailable" ? retrieved : candidates,
+        ...(cognitive && preview.style !== undefined
+          ? { personality: { actorId: manifest.actorId, communicationStyle: preview.style } }
+          : {}),
+      },
+      disclosure,
+    );
+    // Shortening the style can admit a previously excluded document or memory.
+    const documents = documentDecisions(candidate, tokens).filter(({ rule }) => rule === null);
+    const admitted = memoryDecisions(candidate, tokens).filter(({ rule }) => rule === null);
+    if (
+      ((documents.length || admitted.length) && !privateAccess) ||
+      admitted.some(({ memory }) => !memories.has(memoryKey(memory)))
+    )
+      return null;
+    const contents = await this.transaction(reader, () =>
+      this.admittedTexts(scope.tenantId, candidate, tokens),
+    );
+    if (
+      documents.some(({ document }) => !contents.has(`${document.documentId}@${document.version}`))
+    )
+      return null;
+    const rebuilt = await assembleContext(
+      candidate,
+      (source) => this.source(reader, stored, messages, contents, source, async () => input),
+      async (memory) => memoryText(memories, memory),
+      known,
+    );
+    return { context, rebuilt };
   }
 
   /** The admitted documents' texts, keyed `documentId@version`, in one read. */
@@ -3540,7 +3514,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
                     "model",
                     "latencyMs",
                     "costMicrousd",
-                    ...("categories" in record ? ["categories"] : []),
+                    "categories",
                   ].map((key) => [key, record[key]]),
                 ),
               );

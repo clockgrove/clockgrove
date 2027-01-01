@@ -7,7 +7,6 @@ import {
   canonicalSerialize,
   createScheduleQueue,
   RowStoreError,
-  recordedFingerprints,
   rowedTables,
   sha256Hex,
   WORLD_HEADER_KEY,
@@ -108,37 +107,9 @@ export function worldStateHash(state: WorldState): string {
   return worldStateFingerprint(state);
 }
 
-/**
- * The hash a state recorded before issue 1964 carries: SHA-256 of the canonical bytes of its physical
- * part. A partition state written then keeps it until its next command; no migration rewrites one.
- */
-export function previousWorldStateHash(state: WorldState): string {
-  return sha256Hex(canonicalBytes(physicalWorldState(state)));
-}
-
-/**
- * The hash a state recorded before issue 483 carries: of the whole state, private cognition included.
- * A partition state written then keeps it until its next command (migration 0089 rewrites no row).
- */
-export function legacyWorldStateHash(state: WorldState): string {
-  return sha256Hex(canonicalBytes(state));
-}
-
-/**
- * Whether `state` has the recorded hash: its state hash; for one an immutable record (a branch's
- * manifest, a snapshot) took of an older row layout, the fingerprint of that layout, which no upgrade
- * can record again; for a hash recorded before issue 1964, the
- * SHA-256 of its physical part; for one recorded before issue 483, the hash of the whole state when it
- * holds the cognition that hash covered.
- */
+/** Whether the physical state has the recorded fingerprint. */
 export function worldStateHashMatches(state: WorldState, recorded: string): boolean {
-  return (
-    worldStateHash(state) === recorded ||
-    ((state.lifecycle ?? state.elements) !== undefined &&
-      recordedFingerprints(state).includes(recorded)) ||
-    previousWorldStateHash(state) === recorded ||
-    (state.scriptedCognition !== undefined && legacyWorldStateHash(state) === recorded)
-  );
+  return worldStateHash(state) === recorded;
 }
 
 export const PARTITION_COGNITION_DOCUMENT_VERSION = 1;
@@ -382,14 +353,7 @@ export function verifyDecodedState(
   state: WorldState,
   stored: Pick<EncodedPartitionState, "stateHash" | "revision" | "simulationTime">,
 ): void {
-  // A state written before issue 483 still embeds the cognition its whole-state hash covers; any
-  // state written since is physical, hashed as such, with its cognition in a separate record.
-  const legacy = state.scriptedCognition !== undefined;
-  if (
-    legacy
-      ? legacyWorldStateHash(state) !== stored.stateHash
-      : !worldStateHashMatches(state, stored.stateHash)
-  ) {
+  if (!worldStateHashMatches(state, stored.stateHash)) {
     throw new PartitionStateIntegrityError("state-hash-mismatch");
   }
   if (state.revision !== stored.revision || state.simulationTime !== stored.simulationTime) {
@@ -420,11 +384,15 @@ export function decodeStateDocument(
   ) {
     throw new PartitionStateIntegrityError("malformed-document");
   }
+  const content = value[body];
+  const state = body === "header" ? content.state : content;
+  if (!isRecord(state) || Object.hasOwn(state, "scriptedCognition"))
+    throw new PartitionStateIntegrityError("malformed-document");
   if (sha256Hex(canonicalBytes(value)) !== stored.documentHash) {
     throw new PartitionStateIntegrityError("document-hash-mismatch");
   }
   return {
-    body: value[body],
+    body: content,
     randomState: value.randomState,
     schedulesHash: value.schedulesHash,
   };
@@ -441,7 +409,6 @@ export function decodeStoredPartitionHeader(
   >,
 ): Partial<WorldState> & Pick<WorldState, "simulationTime"> {
   const { body } = decodeStateDocument(stored, PARTITION_STATE_DOCUMENT_VERSION, "header");
-  if (!isRecord(body.state)) throw new PartitionStateIntegrityError("malformed-document");
   const state = body.state as unknown as WorldState;
   if (state.revision !== stored.revision || state.simulationTime !== stored.simulationTime)
     throw new PartitionStateIntegrityError("revision-mismatch");
@@ -477,8 +444,8 @@ export function decodeStoredPartitionDocument(stored: Omit<EncodedPartitionState
  * Decodes a stored state document, its world rows and its schedule rows and verifies them: the
  * document hash over the decoded value, the state hash over the header and every row, the stored revision, each row against its item, and the rebuilt queue
  * against the document's schedule hash (so a dropped, added or changed row is reported). The
- * partition's cognition record, when the reader could read it, is verified and joined into the state; a
- * document written before issue 483 keeps the cognition it embeds, under its whole-state hash. Any difference throws `PartitionStateIntegrityError`.
+ * partition's cognition record, when the reader could read it, is verified and joined into the state.
+ * Any difference throws `PartitionStateIntegrityError`.
  */
 export function decodePartitionState(
   stored: EncodedPartitionState,
@@ -494,7 +461,6 @@ export function resumePartitionState(
   cognition?: EncodedPartitionCognition,
 ): PartitionStateDocument {
   const { state, randomState, schedulesHash } = decoded;
-  const legacy = state.scriptedCognition !== undefined;
   let schedules: ScheduleQueue<WorldScheduledPayload>;
   try {
     schedules = createScheduleQueue(rows.map(decodeScheduleItem));
@@ -506,7 +472,7 @@ export function resumePartitionState(
     throw new PartitionStateIntegrityError("schedule-mismatch");
   }
   return {
-    state: legacy ? state : joinPartitionCognition(state, cognition),
+    state: joinPartitionCognition(state, cognition),
     schedules: plainValue(schedules) as ScheduleQueue<WorldScheduledPayload>,
     randomState,
   };

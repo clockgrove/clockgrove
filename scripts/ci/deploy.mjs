@@ -939,8 +939,7 @@ export async function checkProvisioningCase({ connectionString, pack, target, co
         `Pack ${artifact.packId} version ${artifact.version} differs from the recorded provisioning case. Bump the pack version or recreate the environment's data only if marked disposable.`,
       );
     }
-    if (!release.refusal && (release.numbered.length || release.named.length || !matches))
-      return "upgrade";
+    if (!release.refusal && (release.named.length || !matches)) return "upgrade";
   } finally {
     await client.end().catch(() => {});
   }

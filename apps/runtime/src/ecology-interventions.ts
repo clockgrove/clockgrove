@@ -91,7 +91,6 @@ export async function readEcologyInterventionReport(
     authorization,
     scope,
     ruleIds,
-    undefined,
     window.throughSequence,
   );
   const worldDisabled = controls.some((control) => control.ruleId === null && !control.enabled);

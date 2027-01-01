@@ -549,14 +549,14 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
   await psql(tools, environment, `CREATE DATABASE clockgrove ${databaseCreateOptions};`);
 }
 
-const migrationsDirectory = path.join(repositoryRoot, "db/migrations");
+const migrationsDirectory = path.join(repositoryRoot, "db/upgrades");
 /** An upgrade's file name: the UTC minute it was written, then what it does. Names sort in the order they run. */
 export const namedUpgrade = /^\d{12}(?:-[a-z0-9]+)+\.sql$/u;
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 /**
  * The comment that says what a database's schema is: a digest of the baseline's files, each
- * `[name, bytes]` in name order, as releases.json lists it for a numbered release. It leaves out the
+ * `[name, bytes]` in name order. It leaves out the
  * upgrades: one that changes only data leaves a database's schema, and so its stamp, as it was.
  */
 export function schemaStamp(schemaFiles) {
@@ -593,55 +593,25 @@ export async function resolveSchemaRelease(found, recorded) {
   const version =
     found === null ? "<missing>" : found.slice(0, 200).replace(/[^A-Za-z0-9 .:_-]/gu, "?");
   const refused = { refusal: `the database already holds another clockgrove schema: ${version}` };
-  const { upgrades } = await schemaBaseline();
-  if (recorded.length > 0) {
-    const files = new Map(upgrades);
-    const known = recorded.every(
-      ({ name, digest }) => files.has(name) && sha256(files.get(name)) === digest,
-    );
-    if (!known || !recorded.some(({ stamp }) => stamp === found)) return refused;
-    const held = new Set(recorded.map(({ name }) => name));
-    return { numbered: [], named: upgrades.filter(([name]) => !held.has(name)) };
+  const { upgrades, initialStamp } = await schemaBaseline();
+  const files = new Map(upgrades);
+  if (recorded.length === 0) {
+    if (found !== initialStamp) return refused;
+  } else if (
+    !recorded.some(({ stamp }) => stamp === found) ||
+    !recorded.every(({ name, digest }) => files.has(name) && sha256(files.get(name)) === digest)
+  ) {
+    return refused;
   }
-  // Last deployed before named upgrades: its stamp is a numbered release's.
-  const releases = JSON.parse(
-    await readFile(path.join(migrationsDirectory, "releases.json"), "utf8"),
-  );
-  const current = releases.findIndex(({ baseline }) => stampOf(baseline) === found);
-  if (current < 0) return refused;
-  const numbered = [];
-  for (let version = current + 1; version < releases.length; version++) {
-    const sql = await readFile(path.join(migrationsDirectory, `${version}.sql`));
-    if (sha256(sql) !== releases[version].upgrade)
-      throw new Error(`db/migrations/${version}.sql checksum changed`);
-    numbered.push([version, sql]);
-  }
-  return { numbered, named: upgrades };
+  const held = new Set(recorded.map(({ name }) => name));
+  return { named: upgrades.filter(([name]) => !held.has(name)) };
 }
 
-/**
- * The SQL that runs `numbered` (`[version, bytes]`) then `named` upgrades (`[name, bytes]`) and
- * records them under `stamp`: the same bytes that were checked, so the history says what ran.
- */
-export function upgradeSql({ numbered, named }, stamp) {
-  // Records come last: upgrade 4 creates the numbered table and the first named upgrade the other.
-  const records = numbered.map(
-    ([version, sql]) =>
-      `INSERT INTO clockgrove_release.schema_upgrades(version, digest) VALUES (${version}, '${sha256(sql)}');\n`,
-  );
+/** Record the same bytes that ran, in the transaction that stamps the schema. */
+export function upgradeSql(named, stamp) {
   return Buffer.concat([
-    // Numbered upgrade 2 grants to the retired role, even on projects predating that login.
-    ...(numbered.some(([version]) => version === 2)
-      ? [
-          Buffer.from(`DO $$ BEGIN
-          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'clockgrove_guest_admission') THEN
-            CREATE ROLE clockgrove_guest_admission NOLOGIN;
-          END IF;
-        END $$;\n`),
-        ]
-      : []),
-    ...[...numbered, ...named].flatMap(([, sql]) => [sql, Buffer.from("\n;\n")]),
-    Buffer.from(records.join("") + recordUpgrades(named, stamp)),
+    ...named.flatMap(([, sql]) => [sql, Buffer.from("\n;\n")]),
+    Buffer.from(recordUpgrades(named, stamp)),
   ]);
 }
 
@@ -655,7 +625,10 @@ export async function schemaBaseline() {
   const upgrades = await read(migrationsDirectory, names.sort());
   // Kept as the schema's comment, which tells a database holding this baseline from any other.
   const stamp = schemaStamp(await read(schemaDirectory, files));
-  return { schemaDirectory, files, upgrades, stamp };
+  const initialStamp = stampOf(
+    (await readFile(path.join(migrationsDirectory, "baseline.sha256"), "utf8")).trim(),
+  );
+  return { schemaDirectory, files, upgrades, stamp, initialStamp };
 }
 
 // Fresh installs (including local-world bundles) need only the baseline. A deploy applies the
@@ -714,17 +687,17 @@ export async function applyMigrations(tools, environment, options = {}) {
     const recorded = await recordedUpgrades(async (sql) =>
       JSON.parse(await psqlQuery(tools, environment, sql)),
     );
-    const { refusal, numbered, named } = await resolveSchemaRelease(found, recorded);
+    const { refusal, named } = await resolveSchemaRelease(found, recorded);
     if (refusal !== undefined) {
       // Recreatable data under the same db/schema stays, whichever upgrades its records name.
       if (matches && options.recreateOtherSchema === true) return unchanged();
       throw new Error(refusal);
     }
-    if (numbered.length + named.length === 0) {
+    if (named.length === 0) {
       if (matches) return unchanged();
-      throw new Error("db/schema changed without an upgrade in db/migrations");
+      throw new Error("db/schema changed without an upgrade in db/upgrades");
     }
-    input = upgradeSql({ numbered, named }, stamp);
+    input = upgradeSql(named, stamp);
   }
   if (!upgrade) await psql(tools, environment, "CREATE EXTENSION IF NOT EXISTS vector;");
   await verifyPgvectorVersion(tools, environment);
@@ -739,7 +712,7 @@ export async function applyMigrations(tools, environment, options = {}) {
       ...(recreate ? [`--command=${dropClockgroveSchemas}`] : []),
       ...(upgrade
         ? [
-            "--command=SELECT pg_advisory_xact_lock(hashtext('clockgrove_release.schema_upgrades'))",
+            "--command=SELECT pg_advisory_xact_lock(hashtext('clockgrove_release.named_upgrades'))",
             `--command=DO $$
             DECLARE observed text := obj_description(to_regnamespace('clockgrove'), 'pg_namespace');
             BEGIN

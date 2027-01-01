@@ -41,9 +41,30 @@ export async function writePack(path: string, { manifest, resources }: FixtureSo
   await writeFile(join(path, "manifest.json"), encodeResource(manifest));
 }
 
+export const chartsGame = {
+  id: "charts",
+  name: "Charts",
+  about: "Visit the gallery.",
+  start: { on: "players" },
+  players: { min: 1, max: 1 },
+  score: {
+    name: "Points",
+    points: [{ id: "charts", when: { is: "player-in", space: "beacon.gallery" } }],
+  },
+  endings: [
+    {
+      id: "arrival",
+      name: "Arrival",
+      says: "You found the charts.",
+      how: "Visit the gallery.",
+      result: "win",
+      when: { is: "earned", point: "charts" },
+    },
+  ],
+} as const;
+
 export async function writeLighthouseGame(
   path: string,
-  game: unknown,
   layout: "cyclic" | "trap" | "forward" | "forward-with-desk-strikes",
   stateConditions?: ReturnType<typeof parseVisitorPolicy>["stateConditions"],
   opening?: string,
@@ -54,7 +75,7 @@ export async function writeLighthouseGame(
   if (facts) source.manifest.facts = facts;
   await editVisitorPolicy(source, (policy) => ({
     ...policy,
-    game,
+    games: [chartsGame],
     ...(stateConditions && { stateConditions }),
     ...(opening && { opening }),
     // An anchored hammer can still strike the desk forever. Keep the one-shot glass strike.

@@ -1,5 +1,4 @@
--- Old rows and births during the writer rollout are ineligible. Only the
--- table owner can provision an encrypted world, and only at birth.
+-- Only privileged provisioning can opt a world into encrypted journals at birth.
 ALTER TABLE clockgrove.worlds ADD COLUMN encrypted_player_journal boolean NOT NULL DEFAULT false;
 
 CREATE FUNCTION clockgrove.guard_player_journal_format() RETURNS trigger
@@ -33,7 +32,7 @@ BEGIN
   SELECT encrypted_player_journal INTO STRICT eligible FROM clockgrove.worlds
     WHERE tenant_id=t AND world_id=w FOR NO KEY UPDATE;
   IF NOT eligible THEN
-    RAISE EXCEPTION 'This world predates player erasure. Its owner can recreate it to support erasure.';
+    RAISE EXCEPTION 'This world does not encrypt player journals. Its owner can recreate it to support erasure.';
   END IF;
 
   -- DELETE needs a fresh snapshot after waiting for a first key INSERT

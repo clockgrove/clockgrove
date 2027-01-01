@@ -163,7 +163,7 @@ try {
     clockgroveProtocolVersion: SCENE_PROTOCOL_VERSION,
     files: [
       "bin",
-      "db/migrations",
+      "db/upgrades",
       "db/schema",
       "examples/reference",
       "examples/fixture",

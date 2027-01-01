@@ -16,24 +16,17 @@ export {
 import { checkGroup, fail, isFaulty, type Report, readAll, readEntries } from "../../errors.js";
 import { exact, isRecord, nonNegativeInteger, text } from "../../validation/shape.js";
 import type { VisitorPolicy } from "../../visitor-policy.js";
-import { code } from "../parsing.js";
-import type { GameSubject } from "../subject.js";
 
-declare module "../subject.js" {
-  interface PrivateGameRules {
-    readonly fastenings?: readonly Fastening[];
-  }
-}
+const code = "INVALID_POLICY";
 
 // A word is spoken in one breath: one short line.
 const WORD_LIMIT = 64;
 
-/** `game.fastenings`: each fastening on a listed exit or entity, at most one per exit or thing. */
+/** `fastenings`: each fastening on a listed exit or entity, at most one per exit or thing. */
 export function parseFastenings(
   value: unknown,
   path: string,
   visitor: Pick<VisitorPolicy, "spaces" | "entities">,
-  mode: "living" | "game" = "game",
   tell: Report = fail,
 ): Fastening[] {
   if (!Array.isArray(value) || !value.length) fail(code, path, "expected a nonempty array");
@@ -46,14 +39,7 @@ export function parseFastenings(
     const entry = exact(
       raw,
       ["id", "kind", "on", "withstands"],
-      [
-        "to",
-        "keyId",
-        "word",
-        "fastened",
-        "sealed",
-        ...(mode === "living" ? ["allowWhisper", "alternateKeys"] : []),
-      ],
+      ["to", "keyId", "word", "fastened", "sealed", "allowWhisper", "alternateKeys"],
       at,
       code,
       report,
@@ -160,8 +146,3 @@ export function parseFastenings(
     };
   });
 }
-
-export const fastenings: GameSubject<"fastenings"> = {
-  order: 140,
-  parse: (value, path, { visitor }) => parseFastenings(value, path, visitor),
-};

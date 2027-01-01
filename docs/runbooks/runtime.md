@@ -614,8 +614,7 @@ Every Wrangler file declares two Cron Triggers (`runtimeBindingManifest.crons`,
   An open continuation counts `notQuiescent`. Otherwise `verifyPartitionReplay` (`exact`) compares
   full replay from birth, and the latest compatible snapshot plus suffix, with the read's state hash.
   Only a verified read is snapshotted, at exactly that head (`createPartitionSnapshot`, idempotent).
-  A head still embedding private cognition counts `legacyHeads` and waits for the next command.
-- **Result.** `snapshots: { written, notQuiescent, legacyHeads, verificationFailures,
+- **Result.** `snapshots: { written, notQuiescent, verificationFailures,
   partitionFailures, deferred }`.
 
 **Failures.** A hash mismatch or typed integrity error writes `partition_replay_verification_failed`

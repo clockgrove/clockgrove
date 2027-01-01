@@ -173,8 +173,8 @@ export interface ScenarioDocument {
   readonly consolidation?: "off";
   /**
    * `"off"` opts the scenario out of rule execution: pack rules are still evaluated and their
-   * intents and trace recorded, but no intent runs (`disposition: "recorded-not-executed"`, the
-   * behaviour before issue 525). Present only when set.
+   * intents and trace recorded, but no intent runs (`disposition: "recorded-not-executed"`).
+   * Present only when set.
    */
   readonly rules?: "off";
 }

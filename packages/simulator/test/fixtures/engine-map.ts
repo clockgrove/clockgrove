@@ -4,7 +4,7 @@ import { loadPack } from "../conformance/pack-source.js";
 import { type Json, sha256Hex } from "./lamp-hall.js";
 
 /** Borrow only the six rooms and initial placements. Engine tests supply their own rules. */
-export async function engineMap(expedition = false) {
+export async function engineMap() {
   const { source } = await loadPack(join(import.meta.dirname, "expedition"));
   const { manifest, resources } = source;
   const read = (path: string) => decodeResource(resources[path]!, path) as Json;
@@ -44,22 +44,6 @@ export async function engineMap(expedition = false) {
     entrySpaceId,
     entities: entities.filter((e: Json) => e.id !== "cave.oil" && e.id !== "cave.warden"),
     spaces: spaces.map(({ dark: _, ...space }: Json) => space),
-    ...(expedition && {
-      game: {
-        expedition: {
-          capacity: 6,
-          darkWarning: "The air tastes of metal.",
-          goal: "Bring the humming stone home to the hut.",
-          hazard: "cave.gallery",
-          lightId: "cave.lantern",
-          litWarning: "The flame gutters.",
-          retreat: "Bad air! Head back to the ledge.",
-          source: "cave.seep",
-          treasureId: "cave.stone",
-          urgent: "Leave now or die.",
-        },
-      },
-    }),
   });
   // The original engine fixture's pinned projection, independent of today's seed code.
   manifest.version = "1.0.0";

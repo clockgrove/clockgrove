@@ -4,9 +4,9 @@ Application owns `Journal` and `JournalEventReader`. Persistence owns `PostgreSq
 
 See [visitor anchors](../protocols/visitor-anchors.md).
 
-## Player erasure and older worlds
+## Player erasure and journal encryption
 
-The player erasure upgrade must leave existing worlds running with their original rows and hash chains. A world created before that upgrade can contain readable player data in immutable history. Refuse erasure before revoking access or deleting anything. Tell the requester “This world predates player erasure. Its owner can recreate it to support erasure.” Recreating a world does not erase the original.
+A world without encrypted player journals can contain readable player data in immutable history. Refuse erasure before revoking access or deleting anything. Recreating a world does not erase the original.
 
 For erasure support, encrypt player contributions with a key specific to the player and world before hashing the event. Receipts must refer to that event or reuse its ciphertext. Verify the original chain and replay the anonymous physical effects without opening the contribution. Never rewrite old events or start a replacement chain.
 
@@ -14,7 +14,7 @@ For erasure support, encrypt player contributions with a key specific to the pla
 
 Deploy the key table before enabling encrypted writers. Installing the table alone leaves worlds ineligible for erasure. The journal transaction must check membership and revocation before sealing, and serialize with revocation through commit. Use the player's own live command context with a category shared by their membership and caller ceiling (`public_scene` for guests or `conversation` for private contributions). Enforce the contribution's own privacy rules before opening it. Key reads and inserts lock the matching live membership for share through commit. Use a read-write transaction, even for opening a key.
 
-The upgrade sets `worlds.encrypted_player_journal` to false for existing worlds and new births by default. Only privileged provisioning can set it at birth. Leave it off until every writer encrypts contributions and old writers have drained. Never mark an old world eligible.
+`worlds.encrypted_player_journal` defaults to false. Only privileged provisioning can set it at birth. Leave it off until every writer encrypts contributions.
 
 In one privileged READ COMMITTED transaction, call `clockgrove.retire_player_journal(tenant, world, principal)` in stable world order for each affected scope. A refusal must abort the entire request. It revokes memberships across timelines, waits for key users, destroys the key and requests moderation cleanup. True means some records await deletion. A retry repeats the same checks. This step alone does not fence new admission or clean other stores.
 

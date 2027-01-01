@@ -182,7 +182,7 @@ const tasks = {
       "scripts/lib/**/*.mjs",
       budget,
       schema,
-      "db/migrations/**",
+      "db/upgrades/**",
       ".gitattributes",
     ],
     [base],

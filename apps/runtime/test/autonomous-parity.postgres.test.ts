@@ -50,7 +50,7 @@ it.skipIf(isNativeWorldOwnerChild())(
       streamId: "semantic-stream",
       streamSequence: 3n,
       partitionSequence: 4n,
-      journalPosition: 5n,
+      envelopeVersion: 3,
       simulationTime: 6n,
       commandId: "semantic-command",
       correlationId: "semantic-correlation",

@@ -599,20 +599,6 @@ export function recordHolder(
   );
 }
 
-/**
- * The state as releases before issue 2170 held it, with nothing of its visitors: what those releases
- * hashed, so a hash they recorded is checked against it.
- */
-// package-export
-export function withoutVisitorFacts({ visitors: _, ...state }: WorldState): WorldState {
-  return {
-    ...state,
-    entities: state.entities.map(
-      ({ heldBy: _held, heldFor: _for, burning: _lit, light: _light, ...thing }) => thing,
-    ),
-  };
-}
-
 /** Whether a visitor has a place now: one who left the world has none until they join again. */
 // package-export
 export function isPlaced<T extends { readonly spaceId: SpaceId | null }>(

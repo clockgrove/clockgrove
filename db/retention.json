@@ -2,7 +2,6 @@
   "clockgrove.journal_chains": "One mutable hash and verification point per partition, removed with the partition.",
   "clockgrove_management.guest_claims": "One permanent binding per guest and account in a shared world. Deleted with the world. Only a digest of the pass words is retained for retries.",
   "clockgrove_release.named_upgrades": "grows by one row per named database upgrade, kept for the database lifetime",
-  "clockgrove_release.schema_upgrades": "grows by one row per applied database upgrade, kept for the database lifetime",
   "sqlite.homes": "One scope per published town world id, kept for the lifetime of the installation so guests can return across deployments.",
   "sqlite.revoked": "One digest per revoked guest token, cleared on the next revocation after expiry.",
   "sqlite.signing": "One guest signing key for the lifetime of the installation, shared across deployments.",

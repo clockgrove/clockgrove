@@ -181,9 +181,8 @@ For cognitive actors, `cognition` records `perceptionPolicy`, `beliefPolicy`, `r
 `{ call, eventId, payloadHash, ...payload }`. Relationship perceptions precede decay in relationship ID
 order. The document’s separate `perception` member records audience resolutions.
 
-`ports.recordedBeliefPolicy` (optional) is for replay: the belief-policy version the replayed journal
-recorded, passed to kernel `beliefPolicyOf`. `null` and `"none"` replay with learning off. A string other
-than the world's policy version, or a value that is neither string nor `null`, is `MALFORMED_INPUT` at
+For replay, `ports.recordedBeliefPolicy` must be a string matching the world's installed or default
+belief-policy version. A mismatch returns `MALFORMED_INPUT` at
 `ports.recordedBeliefPolicy`. A live run leaves it out. Refused belief or relationship policies (two of a
 kind, or a malformed one) are `MALFORMED_INPUT` at `pack.policies.<path>`.
 

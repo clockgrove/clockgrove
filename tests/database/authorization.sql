@@ -1411,15 +1411,13 @@ COMMIT;
 
 -- What an act asks before its place (issue 2051): as the runtime role and under the asker's own row
 -- security, for the runtime role alone. Each call here is its own transaction, as the Worker sends it.
--- `answers_world_acts` only marks that a database has the function: nobody runs it.
 DO $$
 DECLARE
   asked record;
   stranger text;
 BEGIN
   FOR asked IN SELECT * FROM (VALUES
-    ('clockgrove.prepare_world_act(text,text,text,text,text,text,text,bytea,text,text,text,text[])'::regprocedure, 'clockgrove_runtime'),
-    ('clockgrove.answers_world_acts()'::regprocedure, NULL)
+    ('clockgrove.prepare_world_act(text,text,text,text,text,text,text,bytea,text,text,text,text[])'::regprocedure, 'clockgrove_runtime')
   ) AS functions(signature, runs) LOOP
     SELECT string_agg(rolname, ', ') INTO stranger FROM pg_roles
      WHERE rolname LIKE 'clockgrove\_%' AND NOT rolsuper AND rolname <> 'clockgrove_migrator'
@@ -2753,11 +2751,14 @@ DECLARE
   stored jsonb;
   visible bigint;
   evidence constant jsonb := jsonb_build_object(
-    'schemaVersion',1,'pointId','moderation-shadow','sessionId','session-f','messageId','message-f',
+    'schemaVersion',2,'pointId','moderation-shadow','sessionId','session-f','messageId','message-f',
     'actorId','keeper','simulationTime','0','policyVersion','moderation-test@1',
     'confidenceThreshold',6500,'inputSha256',repeat('a',64),'signature','moderation_'||repeat('b',32),
     'detail',NULL,'mode','shadow','status','picked','disposition','block','injection',false,
     'confidenceBp',9000,'modelAlias','moderation.test','model','scripted-moderation',
+    'categories','{"sexual_minors":false,"harm_to_others":true,"self_harm_intent":false,
+      "self_harm_encouragement":false,"stated_minor":false}'::jsonb,
+    'usage','{"calls":1,"inputTokens":10,"outputTokens":3}'::jsonb,
     'latencyMs',12,'costMicrousd',NULL);
   context text[];
   statement text;
@@ -2809,6 +2810,7 @@ BEGIN
   FOREACH malformed IN ARRAY ARRAY[
     'null'::jsonb,'{}'::jsonb,evidence||'{"actorId":"forged"}'::jsonb,
     evidence||'{"messageId":"forged"}'::jsonb,evidence||'{"input":"private text"}'::jsonb,
+    evidence - 'categories',evidence - 'usage',evidence||'{"schemaVersion":1}'::jsonb,
     evidence||'{"confidenceBp":10001}'::jsonb
   ] LOOP
     BEGIN

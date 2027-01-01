@@ -51,7 +51,7 @@ export async function shelfMap() {
     archetype: { id: "cave.shelf-kind", version: 1 },
     id: "cave.shelf",
   });
-  return editVisitorPolicy(source, ({ game: _expedition, ...policy }) => ({
+  return editVisitorPolicy(source, (policy) => ({
     ...policy,
     entities: [
       ...policy.entities.map((item) =>

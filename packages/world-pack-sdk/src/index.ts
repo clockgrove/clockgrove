@@ -1,4 +1,5 @@
 export type { Narrator, NarratorVoice } from "@clockgrove/contracts";
+export type { HoldingPiece } from "@clockgrove/domain";
 export type { WorldPackBuild, WorldPackResult } from "./build.js";
 export { buildWorldPack, validateAndBuildWorldPack, validateWorldPack } from "./build.js";
 export type {
@@ -75,23 +76,12 @@ export type { FragmentExportMetadata } from "./fragment.js";
 export { exportReviewedWorldPackFragment } from "./fragment.js";
 export type { GameFact, SkillResult } from "./game/acts.js";
 export { SKILL_RESULTS } from "./game/acts.js";
-export type { PrivateGameRules } from "./game/subject.js";
-export type { PrivateGameCharacter } from "./game/subjects/characters.js";
-export {
-  characterEntityMovable,
-  movableCharacterMessage,
-  playedCharacter,
-  playedCharacterMessage,
-} from "./game/subjects/characters.js";
+export { characterEntityMovable, movableCharacterMessage } from "./game/subjects/characters.js";
 export type { Fastening, FasteningKind, FasteningPlace } from "./game/subjects/fastenings.js";
 export { FASTENING_KINDS, returnExit } from "./game/subjects/fastenings.js";
-export type { HoldingPiece, PrivateGameHoldings } from "./game/subjects/holdings.js";
-export type { KnowHowCause, KnowHowRule } from "./game/subjects/know-how.js";
-export type { GameRain } from "./game/subjects/rain.js";
-export type { SkillAct, SkillOutcome, SkillTest } from "./game/subjects/skill-tests.js";
+export type { KnowHowCause } from "./game/subjects/know-how.js";
 export type { PartKind, StructurePart } from "./game/subjects/structure.js";
 export { PART_KINDS, parseStructure, STRUCTURE_PARTS } from "./game/subjects/structure.js";
-export type { TirednessRule } from "./game/subjects/tiredness.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";
 export { decodeResource, encodeResource } from "./manifest/encoding.js";

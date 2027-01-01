@@ -100,9 +100,17 @@ it("answers for the claims that were journaled, and keeps a refused command refu
       await store.endTurn(participant, done, "completed");
       const journaled = (line: number) =>
         sql(`INSERT INTO clockgrove.command_receipts (tenant_id, command_id, request_hash,
-              command_bytes, target_address, status, committed_at, provenance)
-            VALUES ('tenant-a', 'talk:answer-${line}', repeat('0', 64), '', '{}', 'committed', now(),
-              'legacy-wave0')`);
+              command_bytes, target_address, status, provenance, attribution, action_id, correlation_id, expected)
+            VALUES ('tenant-a', 'talk:answer-${line}', repeat('0', 64), '', '{}', 'pending', 'attributed',
+              '{"effectiveActorId":"actor","causalRootActionId":"answer-${line}"}', 'answer-${line}', 'talk', '{}');
+            INSERT INTO clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id, outcome,
+              world_id, timeline_id, action_id, attribution, inputs)
+              SELECT tenant_id, 'decision-${line}', command_id, 'allow', 'world-a', 'timeline-a',
+                action_id, attribution, '{}' FROM clockgrove.command_receipts
+              WHERE tenant_id = 'tenant-a' AND command_id = 'talk:answer-${line}';
+            UPDATE clockgrove.command_receipts SET status = 'committed', committed_at = now(),
+              authority_decision_id = 'decision-${line}'
+              WHERE tenant_id = 'tenant-a' AND command_id = 'talk:answer-${line}'`);
       // The worker was interrupted before its first line, then before its second.
       expect(await heard()).toEqual([]);
       await journaled(0);

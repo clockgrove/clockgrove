@@ -114,12 +114,12 @@ export function moderationJudgementEvent(
     modelAlias: record.modelAlias,
     model: record.model,
     status: record.status,
-    categories: record.categories ?? null,
+    categories: record.categories,
     confidenceBp: record.confidenceBp,
     latencyMs: record.latencyMs,
     costMicrousd: record.costMicrousd,
-    inputTokens: record.usage?.inputTokens ?? null,
-    outputTokens: record.usage?.outputTokens ?? null,
+    inputTokens: record.usage.inputTokens,
+    outputTokens: record.usage.outputTokens,
     ...(pseudonym === undefined ? {} : { principal: { pseudonym } }),
   };
   return judgement.source === "inbound"

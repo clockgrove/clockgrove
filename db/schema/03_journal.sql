@@ -2060,13 +2060,13 @@ CREATE TABLE clockgrove.command_receipts (
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     committed_at timestamp with time zone,
     provenance text NOT NULL,
-    attribution jsonb,
-    action_id text,
-    correlation_id text,
+    attribution jsonb NOT NULL,
+    action_id text NOT NULL,
+    correlation_id text NOT NULL,
     trace_id text DEFAULT coalesce(nullif(current_setting('app.trace_id', true), ''), replace(gen_random_uuid()::text, '-', '')) NOT NULL,
     CONSTRAINT command_receipts_trace_id_check CHECK (trace_id ~ '^[0-9a-f]{32}$' AND trace_id <> repeat('0', 32)),
     causation_id text,
-    expected jsonb,
+    expected jsonb NOT NULL,
     authority_decision_id text,
     failed_at timestamp with time zone,
     routed_space_id text,
@@ -2074,8 +2074,13 @@ CREATE TABLE clockgrove.command_receipts (
     character_answer jsonb,
     CONSTRAINT command_receipts_committed_at_shape CHECK (((status = ANY (ARRAY['committed'::text, 'rejected'::text])) = (committed_at IS NOT NULL))),
     CONSTRAINT command_receipts_failed_at_shape CHECK (((status = 'failed'::text) = (failed_at IS NOT NULL))),
-    CONSTRAINT command_receipts_provenance_check CHECK ((provenance = ANY (ARRAY['attributed'::text, 'legacy-wave0'::text]))),
-    CONSTRAINT command_receipts_provenance_shape CHECK ((((provenance = 'legacy-wave0'::text) AND (attribution IS NULL) AND (action_id IS NULL) AND (authority_decision_id IS NULL)) OR ((provenance = 'attributed'::text) AND (jsonb_typeof(attribution) = 'object'::text) AND (action_id IS NOT NULL) AND (action_id = (attribution ->> 'causalRootActionId'::text)) AND (correlation_id IS NOT NULL) AND (jsonb_typeof(expected) = 'object'::text) AND ((status = 'pending'::text) = (authority_decision_id IS NULL))))),
+    CONSTRAINT command_receipts_provenance_check CHECK (provenance = 'attributed'),
+    CONSTRAINT command_receipts_provenance_shape CHECK (
+        jsonb_typeof(attribution) = 'object'
+        AND action_id IS NOT DISTINCT FROM (attribution->>'causalRootActionId')
+        AND jsonb_typeof(expected) = 'object'
+        AND (status = 'pending') = (authority_decision_id IS NULL)
+    ),
     CONSTRAINT command_receipts_routed_space_id_check CHECK (((octet_length(routed_space_id) >= 1) AND (octet_length(routed_space_id) <= 1024))),
     CONSTRAINT command_receipts_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'committed'::text, 'rejected'::text, 'failed'::text])))
 );
