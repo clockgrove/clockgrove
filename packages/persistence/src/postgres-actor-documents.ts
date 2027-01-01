@@ -18,6 +18,7 @@ import {
 } from "@clockgrove/application";
 import {
   type ActorDisclosure,
+  type BeliefFacts,
   type BeliefGround,
   type BeliefRevisedPayload,
   type BrowserScope,
@@ -33,7 +34,10 @@ import {
   type DocumentRefusalCode,
   type DocumentVersionRef,
   type DocumentVersionView,
+  type EpisodeFacts,
+  episodeWords,
   guessGround,
+  guestLabel,
   type HowKnown,
   type KnownFrom,
   MAX_CHANGE_SET_OPERATIONS,
@@ -42,6 +46,7 @@ import {
   memorySearchText,
   PACK_GOALS_CHANGE_PREFIX,
   type PerceptionRecordedPayload,
+  recalledBeliefText,
   resolveDocumentPath,
   type SummaryEvidence,
   type SummaryProposal,
@@ -49,7 +54,13 @@ import {
 } from "@clockgrove/contracts";
 import { v5 as uuidV5 } from "uuid";
 import { exactMemoryRows } from "./exact-memory.js";
-import { type RecallRow, recalledEpisodeHow, recalledEpisodeText } from "./memory-recall.js";
+import {
+  type RecallRow,
+  recalledEpisodeHow,
+  recalledEpisodeText,
+  recallNames,
+  visitorNames,
+} from "./memory-recall.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
 import { sha256Hex } from "./r2-bucket.js";
@@ -865,8 +876,8 @@ export class PostgreSqlActorDocuments {
           ...(withheldBy === undefined ? {} : { withheldBy }),
         };
       };
-      // Recalled episode text may hold more than the indexed one, so every budget check
-      // (overflow, menu, restored selection, admission) costs an episode by its recalled text: the
+      // Recalled words can differ from the index, so every budget check
+      // (overflow, menu, restored selection, admission) costs a memory by its recalled text: the
       // whole one, or its cut one when only that fits the context.
       const recalled = new Map<string, string>();
       const estimate = async (
@@ -879,13 +890,13 @@ export class PostgreSqlActorDocuments {
             silent.has(item.sourceId) ? { ...item, withheldBy: "stance:quiet" } : item,
           );
         }
-        const episodes = entries.filter(
-          (item) => item.withheldBy === undefined && item.kind === "episode",
+        const memories = entries.filter(
+          (item) => item.withheldBy === undefined && item.kind !== "source",
         );
-        if (episodes.length) {
+        if (memories.length) {
           await bound();
-          const renderings = await this.memoryRenderings(tenantId, sessionId, episodes);
-          for (const item of episodes) {
+          const renderings = await this.memoryRenderings(tenantId, sessionId, memories);
+          for (const item of memories) {
             const texts = renderings.get(memoryKey(item));
             if (texts === undefined) continue;
             const fits = (text: string) =>
@@ -988,7 +999,7 @@ export class PostgreSqlActorDocuments {
       await bound();
       const candidates = disclosed();
       const admitted = admit(candidates);
-      const rest = admitted.filter((item) => item.kind !== "episode");
+      const rest = admitted.filter((item) => item.kind === "source");
       const texts = new Map([
         ...(rest.length ? await this.memories(tenantId, sessionId, rest) : []),
         ...admitted.flatMap((item) => {
@@ -1152,10 +1163,14 @@ export class PostgreSqlActorDocuments {
         // The keyed read binds an episode to its indexed hash; its text is the recalled rendering.
         if (
           text !== undefined &&
-          (candidate.kind === "episode" ||
+          (candidate.kind !== "source" ||
             (await sha256Hex(new TextEncoder().encode(text))) === candidate.sourceHash)
         )
-          live.push({ ...candidate, indexVersion: RETRIEVAL_INDEX_VERSION });
+          live.push({
+            ...candidate,
+            tokens: estimateTokens(text),
+            indexVersion: RETRIEVAL_INDEX_VERSION,
+          });
       }
       const result: RetrievalPage = {
         candidates: live,
@@ -1199,14 +1214,26 @@ export class PostgreSqlActorDocuments {
     cited: readonly MemoryCandidate[],
     historical = false,
   ): Promise<ReadonlyMap<string, string>> {
+    return (await this.memoryTexts(tenantId, sessionId, cited, historical)).texts;
+  }
+
+  /** A historical policy comparison must apply selectors to the same index as live retrieval. */
+  async memoryTexts(
+    tenantId: string,
+    sessionId: string,
+    cited: readonly MemoryCandidate[],
+    historical: boolean,
+  ) {
+    const indexed = new Map<string, string>();
     const costs = new Map(cited.map((memory) => [memoryKey(memory), memory.tokens]));
-    const renderings = await this.memoryRenderings(tenantId, sessionId, cited, historical);
-    return new Map(
+    const renderings = await this.memoryRenderings(tenantId, sessionId, cited, historical, indexed);
+    const texts = new Map(
       [...renderings].map(([key, texts]) => [
         key,
         texts.find((text) => estimateTokens(text) === costs.get(key)) ?? texts[0],
       ]),
     );
+    return { texts, indexed };
   }
 
   /**
@@ -1225,7 +1252,7 @@ export class PostgreSqlActorDocuments {
       cited.filter((memory) => memory.kind === kind);
     const [beliefs, episodes] = [ofKind("belief"), ofKind("episode")];
     type Ground = KnownFrom &
-      Pick<MemorySource, "recallOnly" | "ownAnswer"> & {
+      Pick<MemorySource, "recallOnly" | "ownAnswer" | "doerId"> & {
         transfer?: {
           action: NonNullable<MemorySource["transfer"]>["action"];
           thingId: string;
@@ -1246,6 +1273,11 @@ export class PostgreSqlActorDocuments {
       );
       // A guess is no ground for another, so what these came from is read once.
       const cameFrom = named.size === 0 ? held : await read([...named.values()]);
+      const labels =
+        named.size || [...held.values()].some(({ belief }) => belief.deed?.source === "trace")
+          ? await this.recallLabels(tenantId, sessionId)
+          : undefined;
+      const nameOf = (id: string) => labels?.get(id) ?? id;
       for (const [key, { belief, cause }] of held) {
         const from = (belief.guess?.from ?? []).flatMap(({ beliefId, revision }) => {
           const ground = cameFrom.get(`${beliefId}@${revision}`);
@@ -1254,9 +1286,15 @@ export class PostgreSqlActorDocuments {
               withholdingRule(disclosure, "belief", memorySearchText("belief", ground.belief)) !==
                 undefined)
             ? []
-            : [guessGround(ground.belief, beliefHow(ground.belief, ground.cause))];
+            : [
+                guessGround(
+                  ground.belief,
+                  beliefHow(ground.belief, ground.cause, [], nameOf),
+                  nameOf,
+                ),
+              ];
         });
-        const ground = beliefHow(belief, cause, from);
+        const ground = beliefHow(belief, cause, from, nameOf);
         const { deed, proposition } = belief;
         const received =
           (proposition.relation === "gave" || proposition.relation === "returned") &&
@@ -1271,12 +1309,11 @@ export class PostgreSqlActorDocuments {
             : undefined;
         known.set(
           `belief:${key}`,
-          ground && received
-            ? {
-                ...ground,
-                transfer: received,
-              }
-            : ground,
+          ground && {
+            ...ground,
+            ...(deed?.doer?.personId && { doerId: deed.doer.personId }),
+            ...(received && { transfer: received }),
+          },
         );
       }
     }
@@ -1512,6 +1549,21 @@ export class PostgreSqlActorDocuments {
     );
   }
 
+  /** Belief-only reads have no episode from which to read the pack's visible labels. */
+  private async recallLabels(tenantId: string, sessionId: string) {
+    const result = await this.client.query(
+      `SELECT decoded.policy
+           FROM clockgrove.conversation_sessions AS session
+           JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
+           JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
+           CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS policy) AS decoded
+          WHERE session.tenant_id=$1 AND session.session_id=$2 AND resource.resource_kind='policies'
+            AND decoded.policy->>'type'='clockgrove.visitor-policy'`,
+      [tenantId, sessionId],
+    );
+    return recallNames((result.rows[0] as Row | undefined)?.policy);
+  }
+
   /** What the world's pack calls those of `ids` it declares. */
   private async packNames(
     tenantId: string,
@@ -1546,10 +1598,12 @@ export class PostgreSqlActorDocuments {
     sessionId: string,
     cited: readonly MemoryCandidate[],
     historical = false,
+    indexed?: Map<string, string>,
   ): Promise<ReadonlyMap<string, readonly [string, ...string[]]>> {
     if (cited.length === 0) return new Map();
     const found = await this.client.query(
-      `SELECT item.source_kind, item.source_id, item.revision, item.content, NULL::integer AS chunk_ordinal
+      `WITH matched AS MATERIALIZED (
+         SELECT item.event_id, item.source_kind, item.source_id, item.revision, item.content, NULL::integer AS chunk_ordinal
          FROM clockgrove.actor_memory_scope($1, $2, $7) AS scope
          JOIN clockgrove.cognitive_search AS item
            ON item.tenant_id = $1 AND item.world_id = scope.world_id
@@ -1559,7 +1613,7 @@ export class PostgreSqlActorDocuments {
            ON wanted.source_kind = item.source_kind AND wanted.source_id = item.source_id
           AND wanted.revision = item.revision AND item.source_hash = wanted.source_hash
          UNION ALL
-         SELECT item.source_kind,item.source_id,item.revision,item.content,item.chunk_ordinal
+         SELECT item.event_id,item.source_kind,item.source_id,item.revision,item.content,item.chunk_ordinal
          FROM clockgrove.conversation_sessions session
          JOIN clockgrove.cognitive_search item
            ON item.tenant_id=$1 AND item.world_id=session.world_id AND item.timeline_id=session.timeline_id
@@ -1572,7 +1626,9 @@ export class PostgreSqlActorDocuments {
            AND item.privacy_class IN ('public_scene','conversation','private_cognition')
            AND clockgrove.runtime_conversation_participant($1,$2)
            AND (item.target_world OR session.space_id=ANY(item.target_space_ids))
-           AND clockgrove.ingestion_source_search_readable($1,session.world_id,session.timeline_id,item.source_id,item.privacy_class,session.space_id)`,
+           AND clockgrove.ingestion_source_search_readable($1,session.world_id,session.timeline_id,item.source_id,item.privacy_class,session.space_id))
+         SELECT matched.*, f.facts, f.recall FROM matched
+         LEFT JOIN clockgrove.actor_memory_facts($1,$2,ARRAY(SELECT event_id FROM matched WHERE source_kind <> 'source'),$7) f USING(event_id)`,
       [
         tenantId,
         sessionId,
@@ -1584,38 +1640,54 @@ export class PostgreSqlActorDocuments {
         cited.map((memory) => memory.sourceHash),
       ],
     );
-    const rows = found.rows as Row[];
-    const episodeIds = [
-      ...new Set(
-        rows.filter((row) => row.source_kind === "episode").map((row) => String(row.source_id)),
-      ),
-    ];
-    const recalled = new Map<string, RecallRow>();
-    if (episodeIds.length) {
-      const recall = await this.client.query(
-        "SELECT * FROM clockgrove.actor_memory_recall($1,$2,$3::text[],$4)",
-        [tenantId, sessionId, episodeIds, historical],
-      );
-      for (const row of recall.rows as RecallRow[]) recalled.set(String(row.source_id), row);
+    const rows = found.rows as (Row & { recall: RecallRow | null })[];
+    const policy = rows.find((row) => row.recall)?.recall?.policy;
+    const names =
+      policy === undefined && rows.some((row) => row.source_kind !== "source")
+        ? await this.recallLabels(tenantId, sessionId)
+        : recallNames(policy);
+    const result = new Map<string, readonly [string, ...string[]]>();
+    for (const row of rows) {
+      const key = memoryKey({
+        kind: row.source_kind as MemoryCandidate["kind"],
+        sourceId: String(row.source_id),
+        revision: Number(row.revision),
+        ...(row.chunk_ordinal == null ? {} : { chunkOrdinal: Number(row.chunk_ordinal) }),
+      });
+      indexed?.set(key, String(row.content));
+      if (row.source_kind === "source") result.set(key, [String(row.content)]);
+      else if (row.source_kind === "belief") {
+        if (row.facts) {
+          const belief = row.facts as BeliefFacts;
+          const labels = visitorNames(belief);
+          result.set(key, [recalledBeliefText(belief, names, labels)]);
+        }
+      } else {
+        const { recall } = row;
+        const facts = row.facts as (EpisodeFacts & { type: string }) | null;
+        // An archival read can still see the recorded facts of a faded episode, never its words.
+        if (!recall) {
+          if (facts) {
+            const labels = visitorNames(facts);
+            result.set(key, [
+              episodeWords(
+                facts.type,
+                facts,
+                (id) => names.get(id) ?? labels.get(id) ?? guestLabel(id) ?? id,
+              ),
+            ]);
+          }
+          continue;
+        }
+        const whole = recalledEpisodeText(recall, facts ?? undefined);
+        const cut =
+          recall.source_event_type === "visitor.media"
+            ? recalledEpisodeText(recall, facts ?? undefined, true)
+            : whole;
+        result.set(key, whole === cut ? [whole] : [whole, cut]);
+      }
     }
-    return new Map(
-      rows.map((row) => {
-        const content = String(row.content);
-        const recall =
-          row.source_kind === "episode" ? recalled.get(String(row.source_id)) : undefined;
-        const whole = recall === undefined ? content : recalledEpisodeText(content, recall);
-        const cut = recall === undefined ? content : recalledEpisodeText(content, recall, true);
-        return [
-          memoryKey({
-            kind: row.source_kind as MemoryCandidate["kind"],
-            sourceId: String(row.source_id),
-            revision: Number(row.revision),
-            ...(row.chunk_ordinal == null ? {} : { chunkOrdinal: Number(row.chunk_ordinal) }),
-          }),
-          whole === cut ? [whole] : [whole, cut],
-        ];
-      }),
-    );
+    return result;
   }
 
   /** One version's text, as RLS admits it to the caller; undefined when it is not visible. */

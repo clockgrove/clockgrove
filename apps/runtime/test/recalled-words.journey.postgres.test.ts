@@ -63,15 +63,15 @@ it("each character recalls only the words it perceived, quoted and never followe
         expect(orders).toBe(quotes[0]! + quotes[1]!);
         return { reply: receipt.reply.text, prompt, quotes };
       };
-      const arrival = `episode VisitorTransition  in beacon.gallery. I saw a visitor arrive. Way, ${MARKER} "south" (I saw it)`;
+      const arrival = `I saw a visitor arrive. Way, ${MARKER} "south" (I saw it)`;
       const keeper = await ask("beacon.master");
       expect(keeper.reply).toBe(
-        `I remember: episode visitor.media photo photograph picture film recording beacon.chest in beacon.gallery. I heard a recording at Chest; its words, ${MARKER} ${JSON.stringify(RECORDING)} (I heard it); ${arrival}.`,
+        `I remember: I heard a recording at Chest; its words, ${MARKER} ${JSON.stringify(RECORDING)} (I heard it); ${arrival}.`,
       );
       expect(keeper.quotes).toEqual([0, 1]);
       const pilot = await ask("beacon.pilot");
       expect(pilot.reply).toContain(
-        `. I heard a visitor say; their words, ${MARKER} ${JSON.stringify(SAID)}`,
+        `I heard a visitor say; their words, ${MARKER} ${JSON.stringify(SAID)}`,
       );
       expect(pilot.quotes).toEqual([1, 0]);
       expect(pilot.reply).not.toContain("Day nine");

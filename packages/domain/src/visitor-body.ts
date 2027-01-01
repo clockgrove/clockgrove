@@ -317,10 +317,7 @@ export const playerNameSchema = z
   .transform((text) => text.trim().replace(/\s+/gu, " "))
   .refine((text) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(text));
 
-export function guestLabel(personaId: string) {
-  const guest = /^persona-guest-([0-9a-f]{6})/u.exec(personaId)?.[1];
-  return guest && `Guest ${guest}`;
-}
+export { guestLabel } from "@clockgrove/contracts";
 
 /** The last local observation. Exit targets stay private until both places are known. */
 export const visitedPlace = z.strictObject({

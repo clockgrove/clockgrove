@@ -157,7 +157,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             after: [
               {
                 text: expect.stringContaining(
-                  "belief fixture.snack-dish relieves-hunger fixture.keeper",
+                  "I believe fixture.snack-dish relieves hunger fixture.keeper",
                 ),
               },
             ],

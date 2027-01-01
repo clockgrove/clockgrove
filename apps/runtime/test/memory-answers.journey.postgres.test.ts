@@ -515,7 +515,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
         }
       });
       const answer =
-        "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood (I saw it). I am withholding something I remember.";
+        "I remember: fixture.keeper used some of fixture.snack-dish in fixture.neighborhood (I saw it). I am withholding something I remember.";
       expect(await ask(keeper, "meal-1")).toBe(answer);
       const manifest = await inspect(keeper);
       expect(manifest.entries.some((entry) => entry.rule === "vector_unavailable")).toBe(true);
@@ -544,7 +544,9 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
       expect(run.status).toBe(200);
       const prompt = (run.body as RunWalk).runs[0]?.prompt;
       expect(prompt?.privacyClass).toBe("private_cognition");
-      expect(prompt?.text).toContain(EPISODE);
+      expect(prompt?.text).toContain(
+        "fixture.keeper used some of fixture.snack-dish in fixture.neighborhood",
+      );
       expect(prompt?.text).toContain(allowedText);
       expect(prompt?.text).toContain(`[event:${allowedEvent.trim()}]`);
       expect(prompt?.text).not.toContain(BELIEF);
@@ -557,7 +559,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
       expect(JSON.parse(prompt?.text ?? "{}").withheld).toBe(1);
       expect(await ask(keeper, "meal-2")).toBe(answer);
       // With no model, it says how it knows what it just said, and says the same when asked again.
-      const how = `${EPISODE}: I saw it.`;
+      const how = `fixture.keeper used some of fixture.snack-dish in fixture.neighborhood: I saw it.`;
       expect(await ask(keeper, "meal-how", "How do you know?")).toBe(how);
       expect(await ask(keeper, "meal-how", "How do you know?")).toBe(how);
 

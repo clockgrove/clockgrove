@@ -635,7 +635,10 @@ export function createPlanExecution(
           .map(({ actorId }) => actorId)
       : [],
   );
-  const recorded = new RecordedSources(new Set([...questions.keys(), ...disclosureActors]));
+  const recorded = new RecordedSources(
+    new Set([...questions.keys(), ...disclosureActors]),
+    ctx.visitorMap,
+  );
   // What each actor last said about the world to each person who asked, with its sources.
   const lastSaid = new Map<string, readonly ReplySource[]>();
   const saidKey = (actor: string, from?: string) => JSON.stringify([actor, from ?? null]);
