@@ -576,7 +576,10 @@ export interface WorldCommandPorts {
       readonly direct?: (
         words: string,
         offers: readonly VisitorOffer[],
-        uses: readonly string[],
+        visitor: Pick<
+          import("../visitor/act.js").VisitorAct,
+          "request" | "locked" | "installed" | "behavior" | "policy"
+        >,
         confirm?: string,
       ) => VisitorOffer | undefined;
       /** The words, when the command names them by an id: nothing recorded of it may hold them. */

@@ -876,14 +876,7 @@ function ask(
       visitorDenial: "policy-denied",
     };
   const { offers, menu } = prepared.request;
-  const chosen =
-    menu &&
-    act.referee?.words?.direct?.(
-      named.action,
-      menu.acts,
-      act.policy.uses?.map((use) => use.name) ?? [],
-      confirm,
-    );
+  const chosen = menu && act.referee?.words?.direct?.(named.action, menu.acts, act, confirm);
   if (chosen)
     return {
       ...act.append(VISITOR_REFEREE, null, { receipt: { chosen } }),

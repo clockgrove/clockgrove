@@ -102,6 +102,23 @@ export async function recognisedLook<T extends Look>(
 ): Promise<T & Look> {
   look = await visibleLook(look, history?.context);
   if (!withoutSight(look)) return look;
+  const introductions = await introductionsAt(look, history);
+  return {
+    ...look,
+    introductions,
+    person: (id: string) =>
+      introductions.has(id) ? look.person(id) : { id, name: "Someone", kind: "visitor" },
+  };
+}
+
+/** The same perception history governs whom a look and typed words can name in darkness. */
+export async function introductionsAt(
+  look: Pick<
+    Look,
+    "client" | "visitor" | "authorization" | "head" | "state" | "resources" | "requests"
+  > & { sight: Pick<Look["sight"], "policy"> },
+  history?: Pick<SightedRead, "reader" | "context"> & Partial<Pick<SightedRead, "stored">>,
+) {
   const { client, visitor, authorization, head, sight } = look;
   const introductions = new Set<string>([visitor.personaId]);
   if (
@@ -110,14 +127,23 @@ export async function recognisedLook<T extends Look>(
       history.stored.document.state.visitors?.some((body) => body.personaId !== visitor.personaId))
   ) {
     const { reader, context, stored } = history;
+    const key = playerKey(visitor, visitor, authorization.principalId);
+    const previous = remembered.get(key);
+    const pack = look.resources.contentHash;
+    // A typed act at the exact head of its look already has the complete roster.
+    if (
+      !look.requests &&
+      !stored &&
+      previous?.partition === visitor.partitionId &&
+      previous.pack === pack &&
+      previous.start.sequence === head
+    )
+      return previous.names;
     const visit = look.requests
       ? look.requests.visit
       : await recognitionVisit(client, authorization, visitor, head);
     if (visit && visit.after <= head) {
       const { tenantId, worldId, timelineId, spaceId, partitionId } = visitor;
-      const key = playerKey(visitor, visitor, authorization.principalId);
-      const previous = remembered.get(key);
-      const pack = look.resources.contentHash;
       const cached =
         previous &&
         previous.partition === partitionId &&
@@ -214,12 +240,7 @@ export async function recognisedLook<T extends Look>(
       }
     }
   }
-  return {
-    ...look,
-    introductions,
-    person: (id: string) =>
-      introductions.has(id) ? look.person(id) : { id, name: "Someone", kind: "visitor" },
-  };
+  return introductions;
 }
 
 export async function peopleHere(

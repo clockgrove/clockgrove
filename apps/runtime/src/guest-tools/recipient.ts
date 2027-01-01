@@ -43,7 +43,7 @@ export async function resolveNames(
         : ["personaId", "personId", "to"].find((key) => typeof target[key] === "string");
   if (field && typeof target[field] === "string" && !target[field].startsWith("persona-guest-")) {
     const person = namedPersona(await lookAt(token, scope), target[field]);
-    if (person) {
+    if (person && person.id !== target[field]) {
       const named = { ...target, [field]: person.id };
       payload =
         target === payload

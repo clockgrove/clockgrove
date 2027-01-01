@@ -6,9 +6,11 @@ import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
 
 it("names only introduced players in a dark look", async ({ onTestFinished }) => {
+  const words = "Whisper to Ada that I heard her.";
   const desk = "beacon.desk";
   const { call } = await (await guestWorlds(onTestFinished))("dark-people", true, undefined, {
     time: "either",
+    refereeScript: { [words]: { kind: "act", act: { kind: "whisper", to: "*" } } },
     policy: ({ spaces, entities }) => ({
       maximumPlayers: 4,
       spaces: spaces.map((room) => ({ ...room, dark: true })),
@@ -54,4 +56,9 @@ it("names only introduced players in a dark look", async ({ onTestFinished }) =>
     expect(view.owners).toMatchObject([{ id: handle, whose: "Ada" }]);
     expect(view.leader).toEqual(leader);
   }
+  const whispered = await play("play_act", { token: bo.token, words });
+  expect(whispered.outcome, JSON.stringify(whispered.outcome)).toMatchObject({
+    status: "committed",
+    ruling: { act: { kind: "whisper", to: ada.personaId } },
+  });
 });

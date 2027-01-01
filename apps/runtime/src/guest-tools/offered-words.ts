@@ -1,3 +1,4 @@
+import { visitorChoices, type WorldCommandPorts } from "@clockgrove/application";
 import { type Fields, list, message } from "./schema.js";
 
 export function withoutSentenceMark(phrase: string, allowQuestion = false) {
@@ -25,17 +26,29 @@ export function offeredWords(
 }
 
 /** Only a unique authored use or holding phrase is a direct command. */
-export function offeredAct(
-  words: string,
-  offers: readonly import("@clockgrove/application").VisitorOffer[],
-  uses: readonly string[],
-  confirm?: string,
-) {
+export const offeredAct: NonNullable<
+  NonNullable<NonNullable<WorldCommandPorts["referee"]>["words"]>["direct"]
+> = (words, offers, visitor, confirm) => {
   const phrase = words.trim().toLowerCase();
   const fallback = withoutSentenceMark(phrase, true);
-  const names = new Set(uses);
+  const { request, locked, installed, behavior, policy } = visitor;
+  const names = new Set(policy.uses?.map(({ name }) => name));
+  const candidates = offers.filter(
+    ({ act, says }) =>
+      act.kind === "use" &&
+      names.has(String(act.use)) &&
+      [phrase, fallback].includes(says.toLowerCase()),
+  );
+  const ready =
+    candidates.length && request.route
+      ? visitorChoices([{ ...request, route: request.route }, locked, installed, behavior], {
+          people: [],
+          extra: candidates,
+          available: () => true,
+        }).ready
+      : [];
   const use = offeredWords(
-    offers.filter(({ act }) => act.kind === "use" && names.delete(String(act.use))),
+    ready.filter(({ act }) => names.delete(String(act.use))),
     phrase,
     fallback,
     () => false,
@@ -56,4 +69,4 @@ export function offeredAct(
   return chosen && confirm !== undefined
     ? { ...chosen, payload: { ...chosen.payload, confirmCommandId: confirm } }
     : chosen;
-}
+};

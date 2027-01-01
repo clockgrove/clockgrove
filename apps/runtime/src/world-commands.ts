@@ -1900,19 +1900,6 @@ export class PostgreSqlCommandOwner {
     /** Where a visitor's act stands among theirs, as the place's owner keeps them (`WaitingActs`). */
     inLine?: InLine,
   ): Promise<WorldCommandResult> {
-    if (place && input.command.type === VISITOR_REFEREE && input.freshWords && this.model?.words)
-      return this.submitAt(
-        input,
-        context,
-        trustedWallTime,
-        ownerGeneration,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        place,
-        inLine,
-      );
     // Work that writes outside a batch runs once every queued act is written, and the place's
     // memory is checked afterwards.
     if (input.previewStep) {
@@ -2718,19 +2705,24 @@ export class PostgreSqlCommandOwner {
       command.type === "visitor.commons"
         ? await readAccountEvidence(this.client, this.reader, input.scope, context, command.payload)
         : undefined;
+    const placeAct = {
+      fence,
+      ...(input.ask && { ask: input.ask }),
+      ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
+      ...(place?.stepped === undefined ? {} : { stepped: place.stepped }),
+      onLoad: placeLoaded,
+      ...(place?.meter === undefined ? {} : { meter: place.meter }),
+      ...place?.turn,
+    };
     const local =
-      command.type === VISITOR_REFEREE &&
-      place &&
-      (input.freshWords || !("confirmCommandId" in ((command.payload as object) ?? {}))) &&
-      !place.turn?.receiptOnly &&
-      !input.probe;
+      command.type === VISITOR_REFEREE && place && !place.turn?.receiptOnly && !input.probe;
     const words =
       command.type === VISITOR_REFEREE &&
-      (this.model?.words || (local && input.freshWords)) &&
+      (this.model?.words || local) &&
       namesNothing(command.payload)
         ? {
             alias: this.model?.words?.alias ?? "",
-            ...(local && input.freshWords && { direct: offeredAct }),
+            ...(local && { direct: offeredAct }),
             around: local
               ? ({
                   people: [],
@@ -2748,7 +2740,8 @@ export class PostgreSqlCommandOwner {
         ? placeWords(
             this.client,
             place.journal,
-            fence,
+            placeAct,
+            run?.policyVersion,
             {
               ...input.scope,
               partitionId: canonical.partitionId,
@@ -2758,7 +2751,7 @@ export class PostgreSqlCommandOwner {
             this.model,
             words,
             (await readContent()).installed,
-            place.stepped,
+            { reader: this.reader, context },
             (ask) => {
               choice = ask;
             },
@@ -2826,18 +2819,7 @@ export class PostgreSqlCommandOwner {
           input.probe ??
           asking ??
           (place
-            ? place.journal.forAct(
-                {
-                  fence,
-                  ...(input.ask && { ask: input.ask }),
-                  ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
-                  ...(place.stepped === undefined ? {} : { stepped: place.stepped }),
-                  onLoad: placeLoaded,
-                  ...(place.meter === undefined ? {} : { meter: place.meter }),
-                  ...place.turn,
-                },
-                run?.policyVersion,
-              )
+            ? place.journal.forAct(placeAct, run?.policyVersion)
             : new PostgreSqlWorldCommandJournal(
                 this.client,
                 this.notifier,
