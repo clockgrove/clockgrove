@@ -19,6 +19,7 @@ import {
   type PlayerMediaPort,
   sendFields,
 } from "../../player-media.js";
+import { checkedCaller } from "../../trusted-issuers.js";
 import type { RuntimeScope } from "../../types.js";
 import {
   refuseWatcher,
@@ -182,9 +183,11 @@ async function media(
     }
     const file = { body: request.body, length: headers.get("content-length") };
     const authorization = worldAuthorization(context);
+    const facts = route === "send" ? checkedCaller(identified.identity)?.media : undefined;
     const privateWorld =
-      (route === "status" || route === "consent" || route === "send") &&
-      (await uploads.expiresWithWorld?.(input.scope, context));
+      facts?.expires ??
+      ((route === "status" || route === "consent" || route === "send") &&
+        (await uploads.expiresWithWorld?.(input.scope, context)));
     const answer = await answerMedia(
       uploads,
       route,
@@ -193,6 +196,7 @@ async function media(
       authorization,
       file,
       privateWorld,
+      facts && uploads.prepareSend?.(input.scope, facts),
     );
     note.outcome = answer.status < 400 ? "read" : "refused";
     if (answer.queued !== undefined) await finishErasing(server, answer.queued);

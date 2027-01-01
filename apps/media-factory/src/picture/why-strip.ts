@@ -7,7 +7,8 @@ import type { MakingJobs, PassHolder } from "../making.js";
 import type { MakeReference, MakeRequest, PaintingShelf, ReadRequest } from "../ports.js";
 import { castOf } from "../visitors.js";
 import { AI_LABEL, createCheck, digestOf, oneAtATime, sha256, type Unmade } from "./check.js";
-import { base64, type DrawnFrame, drawing, label, svg } from "./draw.js";
+import { base64, type DrawnFrame, drawing, label as referenceLabel, svg } from "./draw.js";
+import { label, wrap } from "./lettering.js";
 import type { Piece as Artwork, Look } from "./look.js";
 import { CANT_TELL, png, READ_TOKENS, tidy, type Verdict, words } from "./paint.js";
 
@@ -128,7 +129,7 @@ function prompt(panels: readonly Panel[]): string {
 const [WIDE, HIGH, GROUND] = [320, 320, 220];
 const LINE = 38;
 
-/** The caption in lines of at most `LINE` characters, for the drawn layout. */
+/** The caption in lines of at most `LINE` characters, for the painter's reference. */
 function lines(caption: string): string[] {
   const out: string[] = [];
   for (const word of caption.split(" ")) {
@@ -143,14 +144,35 @@ function lines(caption: string): string[] {
 /** The strip's layout, drawn by code: each panel's frame, pieces with their words, and caption. */
 function layout(panels: readonly Panel[], look: Look | undefined, used?: Set<Artwork>): string {
   const columns = panels.length === 4 ? 2 : 3;
-  const body = panels.flatMap(({ caption, mystery, pieces }, index) => {
-    const x = (index % columns) * WIDE;
-    const y = Math.floor(index / columns) * HIGH;
+  // The painter's reference keeps its fixed layout and lettering for the same recipe.
+  const letter = (x: number, y: number, words: string, size = 12) =>
+    used
+      ? label(x, y, words, "middle", size, undefined, look?.font)
+      : referenceLabel(x, y, words, "middle", size);
+  const measured = panels.map(({ caption, mystery, pieces }) => {
     const step = Math.floor((WIDE - 20) / Math.max(1, pieces.length));
+    return {
+      step,
+      mystery,
+      pieces: pieces.map(({ kind, words }) => ({
+        kind,
+        name: used ? wrap(words, step - 12, 12, look?.font) : [words],
+      })),
+      caption: used ? wrap(caption, WIDE - 20, 12, look?.font) : lines(caption),
+    };
+  });
+  const names = measured.flatMap(({ pieces }) => pieces.map(({ name }) => name.length));
+  const ground = Math.max(GROUND, 166 + 16 * Math.max(0, ...names));
+  const height = used
+    ? Math.max(HIGH, ground + 28 + 16 * Math.max(...measured.map(({ caption }) => caption.length)))
+    : HIGH;
+  const body = measured.flatMap(({ caption, mystery, pieces, step }, index) => {
+    const x = (index % columns) * WIDE;
+    const y = Math.floor(index / columns) * height;
     return [
-      `<rect x="${x + 10}" y="${y + 10}" width="${WIDE - 20}" height="${GROUND}" fill="none" stroke="#000000" stroke-width="3"/>`,
-      ...(mystery ? [label(x + WIDE / 2, y + 160, "?", "middle", 120)] : []),
-      ...pieces.flatMap(({ kind, words }, at) => {
+      `<rect x="${x + 10}" y="${y + 10}" width="${WIDE - 20}" height="${ground}" fill="none" stroke="#000000" stroke-width="3"/>`,
+      ...(mystery ? [letter(x + WIDE / 2, y + 160, "?", 120)] : []),
+      ...pieces.flatMap(({ kind, name }, at) => {
         const middle = x + 10 + step * at + Math.floor(step / 2);
         const art = look?.pieces.get(kind === "person" ? "person.visitor" : "thing");
         if (art) used?.add(art);
@@ -158,15 +180,15 @@ function layout(panels: readonly Panel[], look: Look | undefined, used?: Set<Art
           art === undefined
             ? `<rect x="${middle - 32}" y="${y + 80}" width="64" height="64" fill="none" stroke="#000000"/>`
             : `<image x="${middle - 32}" y="${y + 80}" width="64" height="64" href="data:${art.type};base64,${base64(art.bytes)}"/>`,
-          label(middle, y + 166, words, "middle", 12),
+          ...name.map((words, line) => letter(middle, y + 166 + line * 16, words)),
         ];
       }),
-      ...lines(caption).map((words, line) =>
-        label(x + WIDE / 2, y + GROUND + 28 + line * 14, words, "middle", 12),
+      ...caption.map((words, line) =>
+        letter(x + WIDE / 2, y + ground + 28 + line * (used ? 16 : 14), words),
       ),
     ];
   });
-  return svg(columns * WIDE, Math.ceil(panels.length / columns) * HIGH, body);
+  return svg(columns * WIDE, Math.ceil(panels.length / columns) * height, body);
 }
 
 async function rendered(panels: readonly Panel[], look: Look | undefined) {

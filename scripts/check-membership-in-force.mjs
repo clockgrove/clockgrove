@@ -336,6 +336,7 @@ const PLPGSQL_FORMS = {
   PLpgSQL_stmt_fors: "lineno var body query",
   PLpgSQL_stmt_getdiag: "lineno diag_items is_stacked",
   PLpgSQL_stmt_if: "lineno cond then_body elsif_list else_body",
+  PLpgSQL_stmt_loop: "lineno body",
   PLpgSQL_stmt_perform: "lineno expr",
   PLpgSQL_stmt_raise: "lineno elog_level message options params",
   PLpgSQL_stmt_return: "lineno expr retvarno",
@@ -434,7 +435,7 @@ const BUILTINS = new Set(
   jsonb_populate_record jsonb_set jsonb_strip_nulls jsonb_to_recordset jsonb_typeof left length log
   make_interval max min nextval now octet_length pg_advisory_xact_lock pg_advisory_xact_lock_shared
   pg_current_snapshot pg_current_xact_id pg_get_serial_sequence pg_get_userbyid pg_has_role
-  pg_try_advisory_xact_lock pg_visible_in_snapshot plainto_tsquery regexp_replace regexp_split_to_array
+  pg_try_advisory_xact_lock pg_try_advisory_xact_lock_shared pg_visible_in_snapshot plainto_tsquery regexp_replace regexp_split_to_array
   repeat replace right round row_number set_config sha256 starts_with statement_timestamp string_agg
   string_to_array strpos substr sum timezone to_char to_jsonb to_tsvector transaction_timestamp trunc ts_rank
   unnest`.split(/\s+/u),
