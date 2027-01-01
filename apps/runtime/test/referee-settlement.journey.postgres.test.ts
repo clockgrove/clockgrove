@@ -28,6 +28,7 @@ it("settles one and two calls and a hint on the wire", async ({ onTestFinished }
   const nudge = "Look again.";
   const pointer = "Look down.";
   const say = "Good evening everyone!";
+  let revoke = false;
   const holds: string[] = [];
   const choices: string[] = [];
   const trips: RoundTrip[] = [];
@@ -61,11 +62,18 @@ it("settles one and two calls and a hint on the wire", async ({ onTestFinished }
           AND r.referee_answer IS NULL AND r.result#>>'{reply,value,proposal,kind}'='act'`,
           ),
         );
+        if (revoke)
+          await adminSql(
+            source.environment,
+            `UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp()
+            WHERE principal_id IN (SELECT principal_id FROM clockgrove.usage_reservations WHERE source='private_referee')`,
+          );
         return Response.json({ admit: true });
       },
       refereeScript: {
         [wait]: act("wait", {}, blanks(digits(0, 1, 4))),
         [say]: act("say"),
+        [pointer]: act("unused", {}, { first: "no" }),
         [nudge]: act("unused", {}, { first: "no" }),
       },
       policy: {
@@ -155,6 +163,23 @@ it("settles one and two calls and a hint on the wire", async ({ onTestFinished }
           "SELECT count(*) FROM clockgrove.hint_requests h JOIN clockgrove.feature_model_calls c ON h.xmin=c.xmin WHERE c.evidence->>'feature'='hint-check'",
         ),
       ).toBe("1");
+
+      await sql(`INSERT INTO clockgrove.usage_budgets (tenant_id,world_id,timeline_id,space_id,scope,category,quantity,period,max_quantity,principal_id)
+        SELECT tenant_id,world_id,timeline_id,space_id,'world','model_call','calls','day',5,principal_id FROM clockgrove.usage_admission_hooks`);
+      revoke = true;
+      const denied = await call("play_hint", { token, level: "pointer" });
+      expect(denied.text).not.toContain(pointer);
+      expect(await sql(reservations)).toBe("0");
+      expect(await sql("SELECT count(*) FROM clockgrove.hint_requests")).toBe("1");
+      expect(
+        await sql("SELECT calls FROM clockgrove.usage_tallies WHERE category='model_call'"),
+      ).toBe("1");
+      expect(await sql("SELECT spent_microusd FROM clockgrove.referee_budgets")).toBe("0");
+      expect(
+        await sql(
+          "SELECT count(*) FROM clockgrove.feature_model_calls WHERE evidence->>'feature'='hint-check'",
+        ),
+      ).toBe("2");
     } finally {
       await close();
     }

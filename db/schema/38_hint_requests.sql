@@ -91,13 +91,13 @@ END $$;
 CREATE FUNCTION clockgrove.record_hint(t text,w text,tl text,p text,s text,m text,v text,
   game text, strength text, reply text, price integer, result text, decision text,
   key_hash text, ticket uuid, step jsonb)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   who text := clockgrove.runtime_principal_id();
 BEGIN
   IF clockgrove.runtime_can_access(t,'public_scene') IS NOT TRUE
     OR clockgrove.visitor_authorized(t,w,tl,p,s,m,v) IS NOT TRUE THEN
-    RAISE EXCEPTION 'hint refused' USING ERRCODE='42501';
+    RETURN false;
   END IF;
   IF ticket IS NOT NULL THEN
     -- A failed call belongs in history but leaves no verdict to reuse.
@@ -115,6 +115,7 @@ BEGIN
   INSERT INTO clockgrove.hint_requests
     (tenant_id,world_id,timeline_id,principal_id,persona_id,game_id,level,words,cost,outcome,ruling,progress)
     VALUES (t,w,tl,who,v,game,strength,reply,price,result,decision,step);
+  RETURN true;
 END $$;
 
 CREATE FUNCTION clockgrove.hint_history(t text,w text,tl text,s text,m text,v text,prior bigint)
@@ -248,7 +249,7 @@ GRANT EXECUTE ON FUNCTION
 -- content-free call record is written as the world's evidence principal.
 CREATE FUNCTION clockgrove.finish_referee_call(ctx jsonb, charge jsonb, entry jsonb,
   receipt jsonb, request_bytes bytea)
-RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog AS $$
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog AS $$
 DECLARE
   t text := ctx->>'tenantId';
   w text := ctx->>'worldId';
@@ -276,13 +277,15 @@ BEGIN
     (entry->>'invocationId')::uuid)
   ON CONFLICT (invocation_id) DO NOTHING;
   -- An acknowledgement lost after commit must not append the hint twice.
-  IF NOT FOUND THEN RETURN; END IF;
+  -- The call row alone cannot prove that a hint was authorized.
+  IF NOT FOUND THEN RETURN receipt->>'kind' <> 'hint'; END IF;
 
   PERFORM set_config('app.principal_id',who,true),
     set_config('app.privacy_ceiling',ctx->>'privacyCeiling',true),
     set_config('app.caller_kind','person',true), set_config('app.authentication_method','issuer-token',true);
   IF receipt->>'kind' = 'hint' THEN
-    PERFORM clockgrove.record_hint(t,w,tl,ctx->>'partitionId',s,ctx->>'worldMembershipId',
+    -- Revocation during inference blocks delivery, but the owner still paid.
+    RETURN clockgrove.record_hint(t,w,tl,ctx->>'partitionId',s,ctx->>'worldMembershipId',
       ctx->>'personaId',answer->>'gameId',answer->>'level',answer->>'text',(answer->>'cost')::integer,
       answer->>'outcome',answer->>'ruling',receipt->>'screen',invocation,answer->'progress');
   ELSE
@@ -295,6 +298,7 @@ BEGIN
       AND status='pending' AND referee_dispatch->>'principalId'=who AND referee_answer IS NULL;
     IF NOT FOUND THEN RAISE EXCEPTION 'missing referee dispatch'; END IF;
   END IF;
+  RETURN true;
 END $$;
 
 REVOKE ALL ON FUNCTION clockgrove.finish_referee_call(jsonb,jsonb,jsonb,jsonb,bytea) FROM PUBLIC;

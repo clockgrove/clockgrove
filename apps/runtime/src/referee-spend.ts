@@ -187,7 +187,12 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
         );
       // Reuse the same feature invocation after an uncertain commit. A second
       // failure must propagate so no caller saves an answer outside this write.
-      await write().catch(write);
+      const { rows } = await write().catch(write);
+      if (
+        target.kind === "hint" &&
+        (rows[0] as { finish_referee_call: boolean })?.finish_referee_call !== true
+      )
+        throw Object.assign(new Error("hint refused"), { code: "42501" });
     };
     return { answer, finish };
   }
