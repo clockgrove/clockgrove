@@ -1,8 +1,8 @@
 import { perceivedWords, soundDoing } from "@clockgrove/application";
 import {
-  type BeliefRevisedPayload,
-  beliefWords,
   describePerception,
+  type EpisodeFacts,
+  episodeWords,
   PERCEPTION_MODALITIES,
   type PerceptionDescriptionPolicy,
   type PerceptionModality,
@@ -65,27 +65,6 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
     spaces: labels(policy?.spaces),
     eventPhrasing: phrasing,
   };
-}
-
-export type BeliefFacts = Pick<
-  BeliefRevisedPayload,
-  "proposition" | "confidence" | "status" | "deed"
->;
-export type EpisodeFacts = { participants: string[]; spaceId: string };
-
-export function recalledBeliefText(
-  belief: BeliefFacts,
-  names: ReadonlyMap<string, string>,
-): string {
-  const { proposition, status, confidence } = belief;
-  const words = beliefWords(
-    {
-      ...belief,
-      proposition: { ...proposition, relation: proposition.relation.replace(/[._-]+/gu, " ") },
-    },
-    (id) => names.get(id) ?? id,
-  );
-  return `I believe ${words} (${status}, confidence ${confidence})`;
 }
 
 export function recallNames(value: unknown) {
@@ -196,7 +175,7 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
   }
   if (type === "visitor.hearing") {
     const line = text(object(object(recall.perception)?.perceived)?.standingSound);
-    return line ? `${line}` : unclear;
+    return line ?? unclear;
   }
   if (type === "visitor.commons") {
     // The ending of a game is told in its pack's words, and a piece played by its name; a change of
@@ -205,7 +184,7 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
     if (source?.action === "game-try") return `I saw a visitor try and fail.`;
     const told = text(source?.text);
     if (told === undefined) return unclear;
-    return source?.action === "play" ? `${told}` : `A game here ended: ${told}`;
+    return source?.action === "play" ? told : `A game here ended: ${told}`;
   }
   if (
     type !== "visitor.media" &&
@@ -217,12 +196,11 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
     type !== "order.told"
   ) {
     if (perception?.detailLevel === "reduced") return unclear;
-    const people = facts?.participants.map(named) ?? [];
-    const where = facts?.spaceId ? ` in ${named(facts.spaceId)}` : "";
-    if (type === "social.told" || type === "social.taught")
-      return `There was a conversation${people.length ? " involving " + people.join(", ") : ""}${where}`;
-    if (type === "resource.consumed" && people.length === 2)
-      return `${people[0]} used some of ${people[1]}${where}`;
+    if (
+      facts &&
+      (type === "social.told" || type === "social.taught" || type === "resource.consumed")
+    )
+      return episodeWords(type, facts, named);
     if (perception?.detailLevel === "full" && experience)
       return describePerception(
         policy,
@@ -236,7 +214,7 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
         },
         true,
       );
-    return people.length ? `Something happened involving ${people.join(", ")}${where}` : unclear;
+    return facts ? episodeWords(String(type), facts, named) : unclear;
   }
   const detailLevel = perception?.detailLevel;
   const modality = perception?.modality;

@@ -43,7 +43,7 @@ const meal = "fixture.keeper used some of fixture.snack-dish in fixture.neighbor
 const belief =
   "I believe fixture.snack-dish relieves hunger fixture.keeper (active, confidence 7500)";
 const FOOD = "Is the snack dish still full?";
-// 2,048 tokens of protected policy and 985 of identity: beside the input (8), one 21-token memory
+// 2,048 tokens of protected policy and 985 of identity: beside the input (8), one 22-token memory
 // fits the 3,072 a turn with history leaves before its quarter for history (4,096 less 1,024), and
 // a second does not. A first turn, with no history, has the whole 4,096 and admits both.
 const POLICY = "Keep each conversation private. ".repeat(256);
@@ -254,7 +254,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
         if (entry.source !== "retrieval") expect(entry.rank?.score).toBeGreaterThan(0);
       }
       expect(first.tokensUsed).toBe(
-        tokens(FOOD) + 2_048 + tokens(IDENTITY) + tokens(meal) + tokens(belief),
+        tokens(FOOD) +
+          tokens("Communication style: warm") +
+          2_048 +
+          tokens(IDENTITY) +
+          tokens(meal) +
+          tokens(belief),
       );
       // The prompt holds the actor's cognition, so it is stored as private cognition.
       const walk = (await post("/v1/runtime/runs/inspect", { runId: first.runId })).body as RunWalk;

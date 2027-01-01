@@ -186,7 +186,7 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
       expect(talk.error, JSON.stringify(talk.value?.error)).toBe(false);
       expect(model.turns, talk.value.outcome?.reason).toBeGreaterThan(0);
       expect(memories).toContainEqual(
-        expect.stringMatching(/episode resource\.consumed .*mirror-room.weights/u),
+        expect.stringMatching(/mirror-room\.witness used some of mirror-room\.weights/u),
       );
       expect(talk.value.outcome.reply.text).toContain("I consumed something from the weights.");
       expect(JSON.stringify(talk.value)).not.toContain("opening:");

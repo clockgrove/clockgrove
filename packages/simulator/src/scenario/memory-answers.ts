@@ -8,6 +8,7 @@ import {
   beliefWords,
   type DisclosureMemoryKind,
   type EpisodeRecordedPayload,
+  episodeWords,
   guessGround,
   howKnownAnswer,
   type KnownFrom,
@@ -15,10 +16,12 @@ import {
   MEMORY_WITHHOLDING_NOTICE,
   memorySearchText,
   ownsUpTo,
+  type PerceptionDescriptionPolicy,
   type PerceptionRecordedPayload,
   perceivedHow,
   type RelationshipRevisedPayload,
   type ReplySource,
+  recalledBeliefText,
   scriptedMemoryAnswer,
   withholdingRule,
 } from "@clockgrove/contracts";
@@ -46,7 +49,29 @@ export class RecordedSources {
   /** The revisions evidence made of each belief, oldest first. */
   readonly #beliefs = new Map<string, BeliefRevisedPayload[]>();
 
-  constructor(readonly actors: ReadonlySet<string>) {}
+  readonly names: ReadonlyMap<string, string>;
+  constructor(
+    readonly actors: ReadonlySet<string>,
+    policy?: PerceptionDescriptionPolicy,
+  ) {
+    this.names = new Map(
+      [...(policy?.entities ?? []), ...(policy?.spaces ?? [])]
+        .filter((item) => !("group" in item || "discoverBy" in item))
+        .map(({ id, name }) => [id, name]),
+    );
+  }
+
+  episodeText(id: string) {
+    const ground = this.#grounds.get(id);
+    if (!ground || ground.perception?.detailLevel === "reduced")
+      return "I could not make out the details";
+    const { sourceEventType, participants, place } = ground.episode;
+    return episodeWords(
+      sourceEventType,
+      { participants, spaceId: place.spaceId },
+      (id) => this.names.get(id) ?? id,
+    );
+  }
 
   perceived(perception: PerceptionRecordedPayload): void {
     if (this.actors.has(perception.provenance.ownerActorId))
@@ -129,6 +154,7 @@ export function howKnownScenarioAnswer(
 }
 
 interface Candidate extends ScenarioMemoryCitation {
+  readonly belief?: BeliefRevisedPayload;
   readonly text: string;
   readonly score: number;
   readonly relationship: number;
@@ -333,7 +359,7 @@ export class MemoryQuestion {
         memorySearchText("belief", belief),
         [belief.proposition.subject],
       );
-      if (candidate !== undefined) keepCandidate(candidates, candidate);
+      if (candidate !== undefined) keepCandidate(candidates, { ...candidate, belief });
     }
     // Direct Talk has no stored documents or transcript. Runtime history includes the current
     // input, unless session retrieval is disabled. Mirror cognition.ts memoryDecisions defaults
@@ -351,7 +377,7 @@ export class MemoryQuestion {
         disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes("session");
       remaining = budget - (history ? Math.floor(budget * 0.25) : 0) - used;
     }
-    const nameOf = (id: string) => (id === this.step.from ? "you" : id);
+    const nameOf = (id: string) => (id === this.step.from ? "you" : (recorded.names.get(id) ?? id));
     const sourceOf = (claim: string, record: ScenarioMemoryCitation): ReplySource | undefined => {
       const known = recorded.of(record, disclosure);
       return known && { claim, words: knownWords(known, nameOf), ...known, record };
@@ -359,14 +385,17 @@ export class MemoryQuestion {
     const sources: ReplySource[] = [];
     const cited: ScenarioMemoryCitation[] = [];
     const withheld: (ScenarioMemoryCitation & { readonly policyRule: string })[] = [];
-    for (const { kind, id, revision, text } of candidates) {
+    for (const { kind, id, revision, text, belief } of candidates) {
       const policyRule =
         disclosure === undefined ? undefined : withholdingRule(disclosure, kind, text);
       if (policyRule === undefined) {
-        const cost = tokens(text);
+        const claim = belief
+          ? recalledBeliefText(belief, recorded.names)
+          : recorded.episodeText(id);
+        const cost = tokens(claim);
         if (cost > remaining) continue;
         remaining -= cost;
-        const source = sourceOf(text, { kind, id, revision });
+        const source = sourceOf(claim, { kind, id, revision });
         // It says nothing its records do not say how it knows.
         if (source === undefined) continue;
         sources.push(source);
@@ -396,7 +425,7 @@ export class MemoryQuestion {
       const policyRule =
         disclosure && withholdingRule(disclosure, "belief", memorySearchText("belief", wrong));
       if (policyRule === undefined) {
-        const source = sourceOf(beliefWords(wrong), cite);
+        const source = sourceOf(beliefWords(wrong, nameOf), cite);
         if (source === undefined) continue;
         reasons.push(cite);
         said.push(source);

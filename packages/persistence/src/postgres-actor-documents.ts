@@ -18,6 +18,7 @@ import {
 } from "@clockgrove/application";
 import {
   type ActorDisclosure,
+  type BeliefFacts,
   type BeliefGround,
   type BeliefRevisedPayload,
   type BrowserScope,
@@ -33,6 +34,7 @@ import {
   type DocumentRefusalCode,
   type DocumentVersionRef,
   type DocumentVersionView,
+  type EpisodeFacts,
   guessGround,
   type HowKnown,
   type KnownFrom,
@@ -42,6 +44,7 @@ import {
   memorySearchText,
   PACK_GOALS_CHANGE_PREFIX,
   type PerceptionRecordedPayload,
+  recalledBeliefText,
   resolveDocumentPath,
   type SummaryEvidence,
   type SummaryProposal,
@@ -50,10 +53,7 @@ import {
 import { v5 as uuidV5 } from "uuid";
 import { exactMemoryRows } from "./exact-memory.js";
 import {
-  type BeliefFacts,
-  type EpisodeFacts,
   type RecallRow,
-  recalledBeliefText,
   recalledEpisodeHow,
   recalledEpisodeText,
   recallNames,

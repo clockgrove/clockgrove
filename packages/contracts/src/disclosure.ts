@@ -284,3 +284,42 @@ export function beliefWords(
     ? deedWords(relation, deed, confidence, nameOf)
     : `${nameOf(subject)} ${relation} ${nameOf(object)}`;
 }
+
+export type BeliefFacts = Pick<
+  BeliefRevisedPayload,
+  "proposition" | "confidence" | "status" | "deed"
+>;
+export type EpisodeFacts = { participants: readonly string[]; spaceId: string };
+
+export function recalledBeliefText(
+  belief: BeliefFacts,
+  names: ReadonlyMap<string, string>,
+): string {
+  const { proposition, status, confidence } = belief;
+  const words = beliefWords(
+    {
+      confidence,
+      ...(belief.deed && { deed: belief.deed }),
+      proposition: { ...proposition, relation: proposition.relation.replace(/[._-]+/gu, " ") },
+    },
+    (id) => names.get(id) ?? id,
+  );
+  return `I believe ${words} (${status}, confidence ${confidence})`;
+}
+
+/** What the episode itself records, even without a linked perception. */
+export function episodeWords(
+  type: string,
+  facts: EpisodeFacts,
+  named: (id: string) => string,
+): string {
+  const people = facts.participants.map(named);
+  const where = facts.spaceId ? ` in ${named(facts.spaceId)}` : "";
+  if (type === "social.told" || type === "social.taught")
+    return `There was a conversation${people.length ? " involving " + people.join(", ") : ""}${where}`;
+  if (type === "resource.consumed" && people.length === 2)
+    return `${people[0]} used some of ${people[1]}${where}`;
+  return people.length
+    ? `Something happened involving ${people.join(", ")}${where}`
+    : "I could not make out the details";
+}
