@@ -20,6 +20,23 @@ CREATE FUNCTION clockgrove.guard_visitor_admission() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
   PERFORM clockgrove.lock_visitor_admission(NEW.tenant_id,NEW.world_id,NEW.principal_id);
+  -- A transaction snapshot taken before the lock wait could miss a newly
+  -- committed request. Eligible worlds require a fresh admission snapshot.
+  IF current_setting('transaction_isolation') <> 'read committed' AND NOT EXISTS (
+    SELECT FROM clockgrove.worlds h WHERE (h.tenant_id,h.world_id)=(NEW.tenant_id,NEW.world_id)
+      AND NOT h.encrypted_player_journal
+  ) THEN
+    RAISE EXCEPTION 'Player admission requires read committed isolation';
+  END IF;
+  IF EXISTS (
+    SELECT FROM clockgrove.pending_player_erasures e
+    WHERE e.tenant_id=NEW.tenant_id AND e.world_id=coalesce((
+      SELECT k.town_world_id FROM clockgrove_birth.kept_worlds k
+      WHERE (k.tenant_id,k.world_id)=(NEW.tenant_id,NEW.world_id)
+    ),NEW.world_id) AND NEW.principal_id IN (e.principal_id,e.linked_id)
+  ) THEN
+    RAISE EXCEPTION 'player removed' USING ERRCODE='42501';
+  END IF;
   IF clockgrove.visitor_restricted(NEW.tenant_id,NEW.world_id,NEW.principal_id,'remove') THEN
     RAISE EXCEPTION 'player removed' USING ERRCODE='42501';
   END IF;
