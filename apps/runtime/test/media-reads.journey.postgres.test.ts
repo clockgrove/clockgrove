@@ -112,7 +112,7 @@ it.each(["town", "private", "own"])("counts factory turns in %s", async (mode) =
                   "admit",
                   ...(name === "play_act" ? ["save"] : []),
                   "look",
-                  "remember",
+                  ...(pictures && !sound ? [] : ["remember"]),
                   ...(sound ? ["BEGIN", "authorize", "bill", "COMMIT"] : []),
                 ]);
               expect(logs).toHaveLength(1);

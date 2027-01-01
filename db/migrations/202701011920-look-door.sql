@@ -44,7 +44,7 @@ BEGIN
       WHERE (gone.tenant_id,gone.timeline_id,gone.partition_id)=(t,tl,p)
         AND gone.after_sequence < events.partition_sequence
         AND gone.through_sequence >= events.partition_sequence)
-  ORDER BY partition_sequence DESC LIMIT 1;
+  ORDER BY events.partition_sequence DESC LIMIT 1;
   PERFORM set_config('app.privacy_ceiling',ceiling,true);
   RETURN jsonb_build_object('changes',changes,'door',coalesce(door,'0'));
 END

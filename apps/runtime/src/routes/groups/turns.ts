@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { idsShown, type TurnAnswer } from "@clockgrove/client";
 import {
   CLIENT_PRESENTS,
@@ -187,6 +188,19 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             const finish = async () => {
               if (!drawing || recorded) return;
               recorded = true;
+              // PostgreSQL stored the JSON view, without optional undefined fields.
+              // An identical delivered picture already has its comparison and seen ids.
+              const previous = saved?.choices?.previous;
+              if (
+                pictured &&
+                !audio &&
+                previous &&
+                !previous.before &&
+                !previous.pendingDoor &&
+                BigInt(look.doorSequence) <= BigInt(previous.doors[look.partitionId] ?? "0") &&
+                isDeepStrictEqual(previous.answer, JSON.parse(JSON.stringify(look.answer)))
+              )
+                return;
               return drawing(
                 scope,
                 context,
