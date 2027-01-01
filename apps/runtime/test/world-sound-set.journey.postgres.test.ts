@@ -87,7 +87,6 @@ it("loads deployed recordings by the digest of look, set and files", async () =>
       { mediaFactory: deployedFactory.parse({ maxInstances: 1, look, files, set: mapping }) },
       {},
       {},
-      "/repo",
     );
   const { assets, settings } = deploy(set);
   expect(deploy({ ...set, "quiet-hut": "wick.wav" }).plan.digest).not.toBe(settings.digest);

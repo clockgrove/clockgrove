@@ -150,29 +150,24 @@ it("publishes only the world with separate containers, checks, and authored medi
     };
     for (const name of Object.keys(env)) {
       expect(() =>
-        playerDeployment(config, declarations, { ...env, [name]: "" }, root, pack.world),
+        playerDeployment(config, declarations, { ...env, [name]: "" }, pack.world),
       ).toThrow(name);
     }
     expect(() =>
-      playerDeployment(
-        config,
-        declarations,
-        { ...env, PLAYER_MEDIA_OWNER: "short" },
-        root,
-        pack.world,
-      ),
+      playerDeployment(config, declarations, { ...env, PLAYER_MEDIA_OWNER: "short" }, pack.world),
     ).toThrow("PLAYER_MEDIA_OWNER");
-    const player = playerDeployment(config, declarations, env, root, pack.world);
+    const player = playerDeployment(config, declarations, env, pack.world);
     expect(player?.plan).toEqual({
       className: "MediaCheckDO",
       maxInstances: 1,
       instanceType: "standard-1",
     });
-    const maker = factoryDeployment(config, declarations, env, root);
+    const maker = factoryDeployment(config, declarations, env);
     const worker = await readJson(root, "worlds/fixture/deploy/wrangler/development.json");
     worker.vars = workerVariables(config, worker.vars);
-    bindFactory(worker, maker);
-    bindPlayerMedia(worker, player);
+    const image = "registry.cloudflare.com/account/world-media:content";
+    bindFactory(worker, maker, image);
+    bindPlayerMedia(worker, player, image);
     const wrangler = path.join(directory, "wrangler.json");
     await writeFile(wrangler, JSON.stringify(worker));
     const calls: string[][] = [];
@@ -189,11 +184,11 @@ it("publishes only the world with separate containers, checks, and authored medi
         for (const container of containers)
           expect(container.name).toMatch(/^[a-z][a-z0-9_]*(-[a-z0-9_]+)*$/u);
         expect(containers).toMatchObject([
-          { class_name: "MediaFactoryDO", max_instances: 2 },
+          { class_name: "MediaFactoryDO", max_instances: 2, image },
           {
             class_name: "MediaCheckDO",
             max_instances: 1,
-            image: path.join(root, "apps/media-factory/Dockerfile"),
+            image,
           },
         ]);
         expect(durable_objects.bindings).toContainEqual({

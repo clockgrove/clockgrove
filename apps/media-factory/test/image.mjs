@@ -1,15 +1,22 @@
 // Run from any directory on a machine with Docker.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { mediaImageBuildArgs, stageMediaImage } from "../../../scripts/ci/media-image-context.mjs";
 import { ambience, answer, command } from "./fixture.mjs";
 
-const root = fileURLToPath(new URL("../../../", import.meta.url));
 const image = "clockgrove-media-test";
-execFileSync("docker", ["build", "-f", "apps/media-factory/Dockerfile", "-t", image, "."], {
-  cwd: root,
-  stdio: "inherit",
-});
+const context = await mkdtemp(path.join(tmpdir(), "media-image-"));
+try {
+  await stageMediaImage(context);
+  execFileSync("docker", mediaImageBuildArgs(image, context), {
+    stdio: "inherit",
+  });
+} finally {
+  await rm(context, { recursive: true, force: true });
+}
 const options = { input: JSON.stringify(ambience) + "\n" };
 const host = execFileSync(command, ["sound"], options);
 assert.equal(JSON.parse(host.subarray(0, host.indexOf(10))).silent, false);

@@ -47,8 +47,10 @@ const configuration = [
   /^infra\/environments\/.*\.json$/u,
   /^worlds\/fixture\/(?:deploy|resources)\/.*\.json$/u,
   // The media factory image built during deployment.
-  /^\.dockerignore$/u,
-  /^apps\/media-factory\/(?:Dockerfile|clockgrove-media|container\.mjs|runner\.mjs|package\.json|NOTICE\.md|cloudflare\/.+|licenses\/.+|src\/.+)$/u,
+  /^scripts\/ci\/media-(?:image(?:-context)?|factory-(?:bundle|notices))\.mjs$/u,
+  /^LICENSES\/.+\.txt$/u,
+  /^packages\/create-clockgrove\/release\/notices\/.+$/u,
+  /^apps\/media-factory\/(?:Dockerfile|clockgrove-media|container\.mjs|runner\.mjs|package\.json|NOTICE\.md|release\/.+|licenses\/.+|src\/.+)$/u,
 ];
 
 // Vitest resolves one config per packages/* project before filtering to cloud.
