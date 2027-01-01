@@ -35,7 +35,7 @@ export type Checked =
 /** One picture to make: what is asked of the painter, how it is read and what passes. */
 export interface CheckJob<Form> {
   request(): Promise<MakeRequest>;
-  reading(media: MadeMedia): ReadRequest<Form>;
+  reading(media: MadeMedia): ReadRequest<Form> | Promise<ReadRequest<Form>>;
   verdict(form: Form | null): Verdict;
 }
 
@@ -108,7 +108,14 @@ export function createCheck<Form>(deps: CheckDeps<Form>) {
       count(false);
       return no("unmarked");
     }
-    const reading = await factory.read(job.reading(made.value), { signal: deadline });
+    let request: ReadRequest<Form>;
+    try {
+      request = await job.reading(made.value);
+    } catch {
+      count(false);
+      return no("failed");
+    }
+    const reading = await factory.read(request, { signal: deadline });
     if (!reading.ok) return failed(reading);
     const verdict = job.verdict(reading.value);
     if (verdict !== "match") {

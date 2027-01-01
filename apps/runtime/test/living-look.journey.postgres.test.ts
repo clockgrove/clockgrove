@@ -82,8 +82,8 @@ it("points to an offered examination and shows the carried light's actual readin
         words: "Chart gallery",
         states: ["The sky is open overhead."],
       },
-      { kind: "way", words: "Lighthouse hall" },
-      { kind: "way", words: "up" },
+      { kind: "way", words: "Lighthouse hall", sample: 1 },
+      { kind: "way", words: "up", sample: 0 },
       { kind: "person", words: "Pilot" },
     ],
   });
