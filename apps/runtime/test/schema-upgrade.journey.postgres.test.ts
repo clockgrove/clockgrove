@@ -10,11 +10,7 @@ import path from "node:path";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import {
-  deployDatabase,
-  recordDeploymentPhase,
-  retireGuestLogin,
-} from "../../../scripts/ci/deploy.mjs";
+import * as deploy from "../../../scripts/ci/deploy.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { restrictedRoleKeys } from "../../../scripts/database/deployment-roles.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
@@ -242,9 +238,9 @@ it("preserves journal entries and the player's read cursor across a deploy upgra
         connection.password = password;
         return connection.toString();
       };
-      const phase = recordDeploymentPhase.bind(null, { phases: [] }, {});
+      const phase = deploy.recordDeploymentPhase.bind(null, { phases: [] }, {});
       const migrationEnv = { ...environment, PGUSER: "clockgrove_migrator", PGPASSWORD: migrator };
-      const outcome = await deployDatabase({
+      const outcome = await deploy.deployDatabase({
         phase,
         log: console.log,
         config: {
@@ -268,7 +264,7 @@ it("preserves journal entries and the player's read cursor across a deploy upgra
         await query(`SELECT rolcanlogin, rolpassword IS NOT NULL
         FROM pg_authid WHERE rolname='clockgrove_guest_admission'`),
       ).toBe("t|t");
-      await retireGuestLogin(phase, migrationEnv);
+      await deploy.retireGuestLogin(phase, migrationEnv);
     });
     expect(await place()).toBe(original);
     expect(
