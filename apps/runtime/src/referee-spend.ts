@@ -16,6 +16,7 @@ import { NO_CALL, talkUsage } from "./cost-totals.js";
 import { logModelCall } from "./local-model-log.js";
 import { featureAccounting, featureEntry, recordModelCost } from "./model-accounting.js";
 import { playWait } from "./play-metrics.js";
+import { PostgreSqlStatementRefused } from "./statement-refused.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 import { admitSpaceSpend, type SpendAdmission, spaceAdmission } from "./usage-admission.js";
 
@@ -138,18 +139,11 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
   ).catch((error: unknown) => {
     // A server rejection rolls back the claim with the allowance. A lost reply
     // may have committed both. Keep command conflicts and access errors intact.
-    if (
-      claim &&
-      error instanceof Error &&
-      "severity" in error &&
-      error.severity === "ERROR" &&
-      "code" in error &&
-      typeof error.code === "string" &&
-      !error.code.startsWith("CG") &&
-      !error.code.startsWith("08") &&
-      error.code !== "42501"
-    )
-      return undefined;
+    if (claim && error instanceof PostgreSqlStatementRefused) {
+      const code = "code" in error ? error.code : undefined;
+      if (typeof code !== "string" || (!code.startsWith("CG") && code !== "42501"))
+        return undefined;
+    }
     throw error;
   });
   if (!reservation) return { ruling: "unavailable", claimed: false };
