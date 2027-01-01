@@ -95,8 +95,6 @@ it("recovers a durable approval wait without cognition or dispatch and refuses t
         text: "Propose fixture write",
       });
       let f = (await store.claimTurn(participant, accepted.fiber!, "prepare", 1))!;
-      f = (await store.assembleTurn(participant, f))!;
-      f = (await store.advanceTurn(participant, f, "model_running"))!;
       f = (await store.answerTurn(participant, f, {
         text: "Requesting approval",
         command: { capability: "fixture.write", input: { value: 23 } },

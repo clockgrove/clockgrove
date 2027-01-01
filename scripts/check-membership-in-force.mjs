@@ -62,6 +62,10 @@ const EXPRESSION = 2;
 // exactly one read. A stale entry fails.
 export const ALLOWED = new Map([
   [
+    "clockgrove.retire_player_journal(text,text,text):world_memberships",
+    "Privileged player erasure revokes all memberships including future commitments and copies. It grants no access.",
+  ],
+  [
     "clockgrove_management.admit_world_guest(text,text,text,text,text):world_memberships",
     "Guest admission (issue 1761) inserts a guest's own memberships with ON CONFLICT DO NOTHING, so a membership the guest already holds, revoked or banned included, is never re-granted. It reads no row.",
   ],

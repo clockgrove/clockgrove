@@ -1,10 +1,12 @@
+import { sentenceName } from "@clockgrove/contracts";
 import { type CommonsFact, guestLabel } from "@clockgrove/domain";
 import { knownVisitorItem, visitorItemById, visitorsOf } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 
-export function knownThing(act: VisitorAct, id: string) {
+export function knownThing(act: VisitorAct, id: string, initial = false) {
   const item = visitorItemById(act.policy, id);
-  return (item && knownVisitorItem(act.policy, act, item)?.name) ?? "the item";
+  const view = item && knownVisitorItem(act.policy, act, item);
+  return view ? sentenceName(view, initial) : initial ? "The item" : "the item";
 }
 
 export function playerName(act: VisitorAct, id: string) {

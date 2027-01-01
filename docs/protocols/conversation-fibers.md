@@ -33,7 +33,7 @@ SDK's fiber rows. Losing all of it loses no turn.
 ## Phases
 
 ```text
-accepted → context_pending → context_ready → model_running → proposal_validating
+accepted → model_running → proposal_validating
          → [approval_waiting →] tool_waiting → tool_completed → model_running (research loop)
          → committing → finalizing → completed
 terminal: rejected | cancelled | failed | abandoned
@@ -44,12 +44,16 @@ checkpoint.
 
 | Phase | Does |
 | --- | --- |
-| `accepted` | Stores the message text as the input artifact |
-| `context_pending` → `context_ready` | Fixes the session revision read. Each claim assembles its context ([context assembly](context-assembly.md)) with its run. |
+| `accepted` | Stores the message text as the input artifact. The first claim records the [context manifest](context-assembly.md), run and matching session message count in the transaction that enters `model_running`. |
 | `model_running` | Stores the answer as a protected artifact. A document proposal is stored beside it as a `private_cognition` artifact (`proposal_artifact_id`), so recovery commits the same proposal. |
 | `proposal_validating` | Decides a command proposal: the actor's grants ([capabilities](capabilities.md)) refuse it, or the owner submits the world command. The outcome is recorded as the run's `world_command_proposal` step with the move to `committing`; a retry replays the stored receipt. |
 | `committing` | In one transaction: the message, the reply, the conversation turn, any document change set, the run's commit step, and the move to `finalizing` |
 | `finalizing` | Releases the turn |
+
+The activation gate and spending admission precede answer dispatch. Once the owner starts the
+answer request, it runs wake triage and, for human messages, moderation alongside it. A refused
+model step still records shadow evidence. The owner waits for both shadows before advancing the
+fiber. A failed shadow does not change the answer.
 
 A command proposal whose perceived revision went stale records nothing in the world. The turn
 completes with the command refused `revision_conflict` and a null `commandId`. A recovered owner

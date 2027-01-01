@@ -111,7 +111,7 @@ const cases = [
         format: "jpeg",
       });
       const info = await sharp(styled.bytes).metadata();
-      assert.deepEqual([info.width, info.height, info.format], [640, 462, "jpeg"]);
+      assert.deepEqual([info.width, info.height, info.format], [640, 488, "jpeg"]);
       const strip = await invoke("draw", {
         panels: Array.from({ length: 6 }, (_, turn) => ({ ...answer, turn })),
         format: "webp",

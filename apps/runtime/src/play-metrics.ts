@@ -158,6 +158,9 @@ export async function playWait<T>(
   }
 }
 
+/** Nested RPCs run inside an owner's counters without the outer MCP tool name. */
+export const collectingPlayMetrics = () => current.getStore() !== undefined;
+
 export const measuringPlay = () => current.getStore()?.tool !== undefined;
 
 export type OwnerMetrics = { playMetrics?: Counters };

@@ -151,12 +151,12 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
     await consent(true);
     await configure("note");
     await configure("alias", { urgency: "urgent", quietHoursBehavior: "reject" });
-    await agent({ op: "fault", phase: "hold:context_ready" });
+    await agent({ op: "fault", phase: "hold:model_running" });
     const first = wake("note", "note-root");
     await expect
       .poll(() =>
         owner.sql(
-          "SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase='context_ready'",
+          "SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase='model_running'",
         ),
       )
       .toBe("1");
@@ -338,12 +338,12 @@ it("delivers a canonical proactive reply once with snapshotted intent, consent a
       request: { reason: { kind: "promise", id: promiseId } },
     });
     await consent(true);
-    await agent({ op: "fault", phase: "hold:context_ready" });
+    await agent({ op: "fault", phase: "hold:model_running" });
     const approving = remind("note", "promise-approved");
     await expect
       .poll(() =>
         owner.sql(
-          "SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase='context_ready'",
+          "SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase='model_running'",
         ),
       )
       .toBe("1");

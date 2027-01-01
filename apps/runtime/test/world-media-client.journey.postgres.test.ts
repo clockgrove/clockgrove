@@ -93,6 +93,8 @@ it("reads a visitor's picture and sound at their play origin", async () => {
         { type: "text" },
         { type: "audio", mimeType: "audio/mpeg", data: expect.any(String) },
       ]);
+      // A view already heard is not mixed again. Someone arriving makes a new one.
+      await tool("play_join", { name: "Bo" });
       damage = true;
       const refused = await client.readTurnMedia(credential, scope, { turnMedia: "sound" }, signal);
       expect(refused.content).toEqual([

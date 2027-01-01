@@ -78,8 +78,6 @@ async function withSpace(
         text: "Look it up",
       });
       let f = (await store.claimTurn(participant, accepted.fiber!, "prepare", 1))!;
-      f = (await store.assembleTurn(participant, f))!;
-      f = (await store.advanceTurn(participant, f, "model_running"))!;
       if (!command) return f;
       f = (await store.answerTurn(participant, f, {
         text: "Looking it up",

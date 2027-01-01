@@ -128,6 +128,7 @@ clockgrove.pilot_turn_budgets
 clockgrove.pilot_world_budgets
 clockgrove.player_attempt_words
 clockgrove.player_history
+clockgrove.player_journal_keys
 clockgrove.player_media_checks
 clockgrove.player_media_counts
 clockgrove.player_media_removals

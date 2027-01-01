@@ -3,6 +3,7 @@ import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { loadModule, scanSync } from "libpg-query";
 import { dropClockgroveSchemas } from "../database/lib.mjs";
 import { root } from "./evidence.mjs";
 
@@ -18,32 +19,82 @@ export function databaseConnections(connections, database) {
   );
 }
 
-// Hold writes across the copy and cutover. A reader can keep playing back the old
-// history, and a failed candidate never requires a restore over the serving DB.
-export async function prepareDatabase({ source, destination, change, phase, work, migrationEnv }) {
+// Keep pg_restore's restriction guards and let psql send the SQL between them in
+// one request. Only escape statement separators, never quoted bodies or comments.
+// Scanner positions are UTF-8 byte offsets. COPY data never passes this way.
+async function schemaBatch(sql) {
+  await loadModule();
+  const bytes = Buffer.from(sql);
+  // psql meta-commands are outside the SQL grammar (a key can start with a digit).
+  const masked = sql.replace(/^\\(?:un)?restrict [A-Za-z0-9]+$/gmu, (line) =>
+    " ".repeat(line.length),
+  );
+  const separators = scanSync(masked).tokens.filter(({ text }) => text === ";");
+  separators.pop(); // The last semicolon sends the batch before \unrestrict.
+  const parts = [];
+  let cursor = 0;
+  for (const { start } of separators) {
+    parts.push(bytes.subarray(cursor, start).toString(), "\\");
+    cursor = start;
+  }
+  return parts.join("") + bytes.subarray(cursor).toString();
+}
+
+// The release lock serializes schema changes. Only the data snapshot needs to
+// wait for the write fence. Build indexes, constraints, policies and triggers
+// after COPY, in the same transaction as the rows they protect.
+export async function prepareDatabase({
+  source,
+  destination,
+  change,
+  phase,
+  work,
+  migrationEnv,
+  freeze,
+}) {
   assert(source !== destination, "refusing to rebuild the serving database");
   assert.equal(migrationEnv.PGDATABASE, destination);
-  const dump = path.join(work, "release.sql");
-  try {
-    const args = [
-      "--no-psqlrc",
-      "--set=ON_ERROR_STOP=1",
-      "--single-transaction",
-      "--command=CREATE EXTENSION IF NOT EXISTS vector",
-      `--command=${dropClockgroveSchemas}`,
-    ];
-    if (change === "upgrade") {
+  const schema = path.join(work, "release.dump");
+  const data = path.join(work, "release.sql");
+  const psql = ["--no-psqlrc", "--set=ON_ERROR_STOP=1", "--single-transaction"];
+  const reset = [
+    ...psql,
+    "--command=CREATE EXTENSION IF NOT EXISTS vector",
+    `--command=${dropClockgroveSchemas}`,
+  ];
+  if (change === "recreate") {
+    await phase("inactive database preparation", "psql", reset, { env: migrationEnv });
+    return;
+  }
+  assert.equal(change, "upgrade");
+  const dump = (name, ...args) =>
+    phase(name, "pg_dump", ["--schema=clockgrove", "--schema=clockgrove_*", ...args], {
+      env: { ...migrationEnv, PGDATABASE: source },
+    });
+  const section = async (name) =>
+    schemaBatch(
       await phase(
-        "database snapshot",
-        "pg_dump",
-        ["--schema=clockgrove", "--schema=clockgrove_*", "--file", dump],
-        { env: { ...migrationEnv, PGDATABASE: source } },
-      );
-      args.push("--file", dump);
-    } else assert.equal(change, "recreate");
-    await phase("inactive database preparation", "psql", args, { env: migrationEnv });
+        `database ${name}`,
+        "pg_restore",
+        ["--exit-on-error", `--section=${name}`, "--file=-", schema],
+        { env: migrationEnv },
+      ),
+    );
+  try {
+    await dump("database schema", "--schema-only", "--format=custom", "--file", schema);
+    const [before, after] = await Promise.all([section("pre-data"), section("post-data")]);
+    await phase("inactive database preparation", "psql", [...reset, "--file=-"], {
+      env: migrationEnv,
+      input: before,
+    });
+    await freeze(source);
+    await dump("database snapshot", "--data-only", "--file", data);
+    await phase("database restore", "psql", [...psql, "--file", data, "--file=-"], {
+      env: migrationEnv,
+      input: after,
+    });
   } finally {
-    await rm(dump, { force: true });
+    await Promise.all([schema, data].map((file) => rm(file, { force: true })));
   }
 }
 
@@ -138,13 +189,24 @@ async function markRetired(client) {
     END $body$`);
 }
 
-export async function withReleaseLock(connectionString, operation, report = console.error) {
+export async function withReleaseLock(
+  connectionString,
+  operation,
+  report = console.error,
+  log = console.log,
+) {
   // The cross-deploy lock always lives in the primary database. The table
   // locks must follow the live binding, which can point to either database.
   const client = new Client({ connectionString });
   let writer;
   let candidate;
   let frozenSource;
+  let frozenAt;
+  function finishFreeze() {
+    if (frozenAt === undefined) return;
+    log(`database writes frozen for ${Math.round(performance.now() - frozenAt)} ms`);
+    frozenAt = undefined;
+  }
   let locked = false;
   let lost = false;
   client.on("error", () => {
@@ -172,6 +234,7 @@ export async function withReleaseLock(connectionString, operation, report = cons
             // Once traffic is committed, cleanup failure cannot justify rollback.
             await endFence(candidate);
             candidate = undefined;
+            finishFreeze();
             await removeFence(owner, database, report).catch(() =>
               report(
                 `temporary write triggers remain on database ${database} until the next deploy`,
@@ -191,6 +254,7 @@ export async function withReleaseLock(connectionString, operation, report = cons
         // Stage the fence before anyone queues behind our locks. pg_dump sees
         // only committed objects, so the candidate never inherits the triggers.
         await installFence(writer);
+        frozenAt = performance.now();
       },
       // Expose the triggers while the session still owns the exclusive lock.
       // If this session dies before publication, writers can share the lock.
@@ -203,6 +267,7 @@ export async function withReleaseLock(connectionString, operation, report = cons
         // COMMIT may have succeeded even if its connection died before acknowledgement.
         await endFence(writer);
         writer = undefined;
+        finishFreeze();
         const owner = databaseConnections({ owner: connectionString }, source).owner;
         await removeFence(owner, source, report);
       },
@@ -215,6 +280,7 @@ export async function withReleaseLock(connectionString, operation, report = cons
   } finally {
     await endFence(candidate);
     await endFence(writer);
+    finishFreeze();
     // Wait for PostgreSQL to release the transaction lock before the next deploy can start.
     if (locked) await client.query("ROLLBACK").catch(() => {});
     await client.end().catch(() => {});

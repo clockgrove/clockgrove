@@ -1,7 +1,9 @@
 import { validSpeechText } from "@clockgrove/application";
 import type { Narrator } from "@clockgrove/contracts";
 import { GUEST_TALK_ROUTE } from "../../guest-shared.js";
+import { playChecks } from "../../play-caller.js";
 import type { GuestFamily, GuestTalk } from "../family.js";
+import { withReceipt } from "../outcomes.js";
 import { type Fields, list, message } from "../schema.js";
 
 declare module "../family.js" {
@@ -59,7 +61,7 @@ const say: GuestTalk["say"] = async (
   scope,
   resident,
   text,
-  talkId = crypto.randomUUID(),
+  talkId = playChecks()?.commandId ?? crypto.randomUUID(),
 ) => {
   const said = { version: 1, ...scope, actorId: resident.id, messageId: talkId, text };
   const { status, body, unanswered, refusal } = await play.ask(GUEST_TALK_ROUTE, token, said);
@@ -68,7 +70,7 @@ const say: GuestTalk["say"] = async (
     return play.observed(
       token,
       scope,
-      answered(talkId, resident, answer),
+      withReceipt(answered(talkId, resident, answer), {}, message(answer.said)?.commandId),
       // Words that were not said are not told back as said.
       answer.said === null ? undefined : "visitor.say",
       { text, resident: resident.name },

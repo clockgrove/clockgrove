@@ -112,8 +112,6 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
     });
     const accepted = await store.acceptTurn(participant, { ...request, text });
     let fiber = (await store.claimTurn(participant, accepted.fiber!, "owner-a", 1))!;
-    fiber = (await store.assembleTurn(participant, fiber))!;
-    fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
 
     // Owner a's model step claims the decision, makes it and records its picks and its own usage
     // event with the turn.
@@ -210,9 +208,7 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
         voiceMode: "cognitive",
       });
       const turn = await own.acceptTurn(participant, { scope, sessionId, messageId: "m", text });
-      let current = (await own.claimTurn(participant, turn.fiber!, "owner-c", 1))!;
-      current = (await own.assembleTurn(participant, current))!;
-      current = (await own.advanceTurn(participant, current, "model_running"))!;
+      const current = (await own.claimTurn(participant, turn.fiber!, "owner-c", 1))!;
       const ownStores: ConversationStores = async (operation) => operation(own);
       return { own, ownStores, current, admit: admitIn(ownStores, () => current) };
     };

@@ -159,7 +159,7 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
     if ("target" in sense) {
       const found = resolveVisitorTarget(policy, act.current, act, sense.target);
       const subject = found.ok ? actThing(act, found.objectId) : "the object";
-      const verb = { light: "lit", extinguish: "extinguished", hide: "hid behind" }[sense.kind];
+      const verb = { light: "lit", extinguish: "put out", hide: "hid behind" }[sense.kind];
       return act.append(VISITOR_SENSE, null, {
         settlement,
         receipt: { actText: `You ${verb} ${subject}.` },

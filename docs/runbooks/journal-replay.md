@@ -10,6 +10,18 @@ The player erasure upgrade must leave existing worlds running with their origina
 
 For erasure support, encrypt player contributions with a key specific to the player and world before hashing the event. Receipts must refer to that event or reuse its ciphertext. Verify the original chain and replay the anonymous physical effects without opening the contribution. Never rewrite old events or start a replacement chain.
 
+### Player key storage
+
+Deploy the key table before enabling encrypted writers. Installing the table alone leaves worlds ineligible for erasure. The journal transaction must check membership and revocation before sealing, and serialize with revocation through commit. Use the player's own live command context with a category shared by their membership and caller ceiling (`public_scene` for guests or `conversation` for private contributions). Enforce the contribution's own privacy rules before opening it. Key reads and inserts lock the matching live membership for share through commit. Use a read-write transaction, even for opening a key.
+
+The upgrade sets `worlds.encrypted_player_journal` to false for existing worlds and new births by default. Only privileged provisioning can set it at birth. Leave it off until every writer encrypts contributions and old writers have drained. Never mark an old world eligible.
+
+After authorizing the request, call `clockgrove.retire_player_journal(tenant, town, principal)` in a privileged READ COMMITTED transaction. Supply the town and one principal. The database follows the town's guest claim in either direction and includes every kept world started there, even after a player leaves. A legacy world anywhere in the family stops the transaction before retirement. Roll back the whole request on error.
+
+The family operation revokes memberships across timelines, waits for key users, destroys the keys and requests moderation cleanup. True means some records await deletion. A retry repeats the checks. Preserve the claim and family links through this step. This internal operation alone does not prevent later admissions or clean other stores. Keep encrypted births disabled until the complete request path is installed.
+
+Keep the wrapped key in `clockgrove.player_journal_keys` only. Timeline forks, undo and receipts must never copy it. Keep its wrapping key available while any row names it. After cutting off access and draining outstanding uses, privileged cleanup deletes the player's key row in each affected world. Opening old ciphertext must never create a replacement key.
+
 ## Canonical transaction
 
 `Journal.execute()` runs one short transaction with tenant, principal and privacy installed by transaction-local `set_config`. Each request carries an allow or deny `authorityDecision` without the database-assigned `decidedAt`.

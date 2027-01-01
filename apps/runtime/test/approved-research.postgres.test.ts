@@ -140,8 +140,6 @@ async function declaredWrite(timelineId: "timeline-a" | "branch-a") {
           text: "write fixture",
         });
         let f = (await store.claimTurn(participant, accepted.fiber!, "fixture", 1))!;
-        f = (await store.assembleTurn(participant, f))!;
-        f = (await store.advanceTurn(participant, f, "model_running"))!;
         f = (await store.answerTurn(participant, f, {
           text: "Proposed",
           command: { capability, input: { q: messageId } },

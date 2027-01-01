@@ -236,6 +236,7 @@ import {
   CONVERSATION_REFUSAL_STATUS,
   type ConversationStores,
   encodeTalkFrame,
+  lastTalkFrame,
   scriptedConversationReply,
   type TurnOwnerAnswer,
   transferAnswer,
@@ -884,6 +885,7 @@ export class SpaceDO extends OwnerAdapter {
             answerPlaceTurn(
               this.environment,
               this,
+              this.looks,
               turn,
               changes,
               (read) => this.consume(turn.context.principalId, read),
@@ -2786,7 +2788,7 @@ export class SpaceDO extends OwnerAdapter {
       }
     | undefined;
   /**
-   * The place's client acts, and the alarm or catch-up stepping beside them, that have set their
+   * The place's client and rule acts, and the alarm or catch-up stepping beside them, that have set their
    * recovery alarm and not yet reconciled it: the last to settle maps the plan.
    */
   private placeActsInFlight = 0;
@@ -3125,12 +3127,7 @@ export class SpaceDO extends OwnerAdapter {
   ): void {
     const owner = {
       submit: (scope: RuntimeScope, firing: RuleFiringCommand) =>
-        this.submitRuleCommand(
-          scope,
-          firing,
-          beforeRecoveryWork,
-          target.transition?.facts.principal,
-        ),
+        this.submitRuleCommand(scope, firing, beforeRecoveryWork),
       beforeSettle: async () => {
         await this.ruleSettle();
         beforeRecoveryWork?.();
@@ -3160,35 +3157,41 @@ export class SpaceDO extends OwnerAdapter {
     scope: RuntimeScope,
     firing: RuleFiringCommand,
     beforeRecoveryWork?: () => void,
-    principal?: string,
   ) {
     beforeRecoveryWork?.();
+    const live = !scope.timelineId.startsWith("branch:");
     return this.admit(
       { kind: "command", scope, commandId: ruleCommandId(firing.firingId) },
       scope,
-      async (activation) => {
-        beforeRecoveryWork?.();
-        const generation = await this.claimAlarmGeneration(scope);
-        await this.retainAlarm(scope, generation);
-        const [result, plan] = await this.withOwner(async (owner) => {
-          const journal = principal ? this.place?.journal : undefined;
-          const result = await owner.submitRule(
-            scope,
-            firing,
-            generation,
-            journal && { journal, meter: (client) => activation.counted(client) },
-            principal,
-          );
-          return [
-            result,
-            await owner.clockAlarmPlan(scope, this.now(), generation, journal),
-          ] as const;
-        }, true);
-        this.hydrated([result]);
-        await this.reconcile(scope, generation, plan);
-        return result;
-      },
-      principal !== undefined,
+      (activation, _entry, release) =>
+        this.inFlight(async () => {
+          beforeRecoveryWork?.();
+          const generation = await this.claimAlarmGeneration(scope);
+          await this.retainAlarm(scope, generation);
+          const journal = live ? this.placeJournal(scope, generation) : undefined;
+          // Yield only after the firing has stepped. The pass still awaits its
+          // receipt and settlement before it admits another firing.
+          const [result, plan] = await this.withOwner(async (owner) => {
+            const result = await owner.submitRule(
+              scope,
+              firing,
+              generation,
+              journal && {
+                journal,
+                stepped: release,
+                meter: (client) => activation.counted(client),
+              },
+            );
+            return [
+              result,
+              await owner.clockAlarmPlan(scope, this.now(), generation, journal),
+            ] as const;
+          }, true);
+          this.hydrated([result]);
+          await this.reconcile(scope, generation, plan, false, () => this.placeActsInFlight > 1);
+          return result;
+        }),
+      live,
     );
   }
   /**
@@ -5415,6 +5418,14 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     if (stored && stored.id !== scheduled.id) await this.cancelSchedule(stored.id);
   }
 
+  /** Guest play already waits for the terminal frame. Snapshot counters only after that work. */
+  async playTalk(...args: Parameters<ActorAgentDO["talk"]>) {
+    return measuredOwner(true, async () => {
+      const last = await lastTalkFrame(await this.talk(...args));
+      return { frame: last && encodeTalkFrame(last) };
+    });
+  }
+
   /** Talk: accepts the message as a turn and answers its NDJSON stream of `TalkStreamFrame`s. */
   async talk(
     scope: RuntimeScope,
@@ -7062,7 +7073,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
           if (result === "deferred" || result === "noop" || result === "completed")
             throw new ActivationGateBlockedError(result === "completed" ? "noop" : result);
         }
-        if (!autonomous) {
+        return autonomous;
+      },
+      shadowModel: async (participant, fiber, input, autonomous) => {
+        const moderation = async () => {
+          if (autonomous) return;
           try {
             const policy = moderationShadowPolicy(this.environment.MODERATION_SHADOW_CONFIG);
             if (policy !== undefined)
@@ -7104,52 +7119,54 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
               }),
             );
           }
-        }
-        try {
-          const policy = wakeTriagePolicy(this.environment.WAKE_TRIAGE_CONFIG);
-          if (policy !== undefined)
-            await withWakeTriageClient(this.environment, (client) =>
-              shadowActorWake(
-                client,
-                participant,
-                fiber,
-                input,
-                policy,
-                this.admittedShadow(
+        };
+        const wake = async () => {
+          try {
+            const policy = wakeTriagePolicy(this.environment.WAKE_TRIAGE_CONFIG);
+            if (policy !== undefined)
+              await withWakeTriageClient(this.environment, (client) =>
+                shadowActorWake(
+                  client,
                   participant,
                   fiber,
-                  "wake_triage",
-                  this.triageDecider(
-                    policy,
+                  input,
+                  policy,
+                  this.admittedShadow(
+                    participant,
                     fiber,
-                    this.decisionRecorder(participant, fiber, "prompt", client),
+                    "wake_triage",
+                    this.triageDecider(
+                      policy,
+                      fiber,
+                      this.decisionRecorder(participant, fiber, "prompt", client),
+                    ),
+                    policy.policyVersion,
                   ),
-                  policy.policyVersion,
+                  async () =>
+                    (
+                      await this.grants(
+                        participant,
+                        fiber.scope,
+                        fiber.actorId,
+                        fiber.sessionId,
+                        spokenTurn(fiber),
+                      )
+                    )?.available(),
                 ),
-                async () =>
-                  (
-                    await this.grants(
-                      participant,
-                      fiber.scope,
-                      fiber.actorId,
-                      fiber.sessionId,
-                      spokenTurn(fiber),
-                    )
-                  )?.available(),
-              ),
+              );
+          } catch {
+            // Shadow evidence must never prevent the existing full turn, including database outages.
+            console.warn(
+              JSON.stringify({
+                event: "wake-triage-evidence-failed",
+                actorId: fiber.actorId,
+                sessionId: fiber.sessionId,
+                messageId: fiber.messageId,
+              }),
             );
-        } catch {
-          // Shadow evidence must never prevent the existing full turn, including database outages.
-          console.warn(
-            JSON.stringify({
-              event: "wake-triage-evidence-failed",
-              actorId: fiber.actorId,
-              sessionId: fiber.sessionId,
-              messageId: fiber.messageId,
-            }),
-          );
-        }
-        return autonomous;
+          }
+        };
+        await Promise.all([moderation(), wake()]);
       },
       durable,
     };

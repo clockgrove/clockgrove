@@ -60,6 +60,11 @@ export interface RuleFiringDraft {
 
 /** A recorded firing whose command has not been settled. */
 export interface PendingRuleFiring {
+  /** A terminal command visible at the same cut, even if its owner died before settlement. */
+  readonly receipt?: {
+    readonly status: "committed" | "rejected";
+    readonly result: unknown;
+  };
   readonly firingId: string;
   readonly triggerCommandId: string;
   readonly commandId: string;
@@ -301,14 +306,24 @@ export class PostgreSqlRuleFiringStore {
       { begin: "BEGIN READ ONLY", authorization },
       async () => {
         const result = await this.client.query(
-          `SELECT firing_id, trigger_command_id, command_id, trigger, intent FROM clockgrove.rule_firings
-          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND partition_id = $4
-            AND disposition = 'pending' AND clockgrove.admit_preview_activity($1,$2,$3)
-          ORDER BY recorded_at, (evidence->>'ordinal')::integer, firing_id
+          `SELECT f.firing_id, f.trigger_command_id, f.command_id, f.trigger, f.intent,
+                 r.status, r.result->'value' AS result
+          FROM clockgrove.rule_firings f
+          LEFT JOIN clockgrove.command_receipts r ON r.tenant_id = f.tenant_id
+            AND r.command_id = f.command_id AND r.status IN ('committed','rejected')
+          WHERE f.tenant_id = $1 AND f.world_id = $2 AND f.timeline_id = $3 AND f.partition_id = $4
+            AND f.disposition = 'pending' AND clockgrove.admit_preview_activity($1,$2,$3)
+          ORDER BY f.recorded_at, (f.evidence->>'ordinal')::integer, f.firing_id
           LIMIT $5`,
           [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId, limit],
         );
         return (result.rows as Record<string, unknown>[]).map((row) => ({
+          ...(row.status !== null && {
+            receipt: {
+              status: text(row, "status") as "committed" | "rejected",
+              result: row.result,
+            },
+          }),
           firingId: text(row, "firing_id"),
           triggerCommandId: text(row, "trigger_command_id"),
           commandId: text(row, "command_id"),
