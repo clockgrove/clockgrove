@@ -3,6 +3,7 @@
 // test-claim: Family retirement removes private play records and undo copies without losing another player's records or physical rulings.
 // test-reason: Requires PostgreSQL history triggers, cascade constraints and transaction rollback.
 
+import { withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { openJournalDatabase } from "./journal-request.js";
 
@@ -152,7 +153,43 @@ it("forgets private play across the family even when history can be taken back",
       hint_rulings: "principal-j-a/other/a,principal-j-a/town/a,principal-j-a/town/b",
     });
     const retire = "SELECT clockgrove.retire_player_journal('tenant-j-a','town','guest:one')";
-    await db.truth(`BEGIN; ${retire}; ROLLBACK`);
+    // An undo takes its exclusive line before the adapter reads the world.
+    // Once retirement is waiting on that line, the read must still succeed.
+    await db.withMigrator(async (admin) => {
+      await db.withMigrator(async (undo) => {
+        const pid = async (client: typeof admin) =>
+          Number(
+            ((await client.query("SELECT pg_backend_pid() AS pid")).rows[0] as { pid: number }).pid,
+          );
+        const [holder, waiter] = await Promise.all([pid(undo), pid(admin)]);
+        await admin.query("BEGIN");
+        try {
+          let retiring!: ReturnType<typeof admin.query>;
+          await withClientTransaction(undo, {}, async () => {
+            await undo.query(
+              "SELECT pg_advisory_xact_lock(hashtextextended('undo/tenant-j-a/shared', 2172))",
+            );
+            retiring = admin.query(retire);
+            await expect
+              .poll(() => db.truth(`SELECT ${holder}=ANY(pg_blocking_pids(${waiter}))`))
+              .toBe("t");
+            const worlds = await undo.query(`SELECT world_id FROM clockgrove.worlds
+              WHERE tenant_id='tenant-j-a' AND world_id IN ('town','mine','shared') FOR SHARE NOWAIT`);
+            expect(worlds.rows).toHaveLength(3);
+          });
+          expect((await retiring).rows).toEqual([{ retire_player_journal: false }]);
+          expect(
+            (
+              await admin.query(
+                "SELECT FROM clockgrove.player_history WHERE world_id='shared' AND principal_id='guest:one'",
+              )
+            ).rows,
+          ).toEqual([]);
+        } finally {
+          await admin.query("ROLLBACK");
+        }
+      });
+    });
     expect(await state()).toEqual(before);
     for (const operation of [retire, retire.replace("guest:one", "principal-j-a")]) {
       expect(await db.truth(operation)).toBe("f");

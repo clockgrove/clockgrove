@@ -6,7 +6,8 @@ DECLARE
   town text := w;
   player text := p;
   subjects text[];
-  family text[] := ARRAY[town];
+  family text[];
+  undo_key bigint;
   child record;
   evidence record;
   deferred boolean := false;
@@ -18,52 +19,71 @@ BEGIN
     RAISE EXCEPTION 'A player is required';
   END IF;
 
-  -- claim_guest holds the town FOR SHARE. Read the mapping in a fresh
-  -- snapshot after any claim in progress has finished.
-  PERFORM FROM clockgrove.worlds h WHERE h.tenant_id=t AND h.world_id=town
-    AND h.encrypted_player_journal FOR NO KEY UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'This world predates player erasure. Its owner can recreate it to support erasure.';
-  END IF;
-  IF EXISTS (SELECT FROM clockgrove_birth.kept_worlds k
-             WHERE k.tenant_id=t AND k.world_id=town) THEN
-    RAISE EXCEPTION 'Request player erasure in the town that started this world.';
-  END IF;
-  PERFORM clockgrove.lock_visitor_admission(t,town,player);
-  subjects := clockgrove.visitor_principals(t,town,player);
-
-  -- Private birth only permits a town as parent. Include former players
-  -- and watchers even when no current membership would identify them.
-  FOR child IN
-    SELECT h.world_id, h.encrypted_player_journal
-    FROM clockgrove_birth.kept_worlds k JOIN clockgrove.worlds h USING (tenant_id,world_id)
-    WHERE k.tenant_id=t AND k.town_world_id=town
-    ORDER BY h.world_id FOR NO KEY UPDATE OF h
+  -- Undo takes its line before reading worlds FOR SHARE. Never wait for
+  -- that line with family rows locked. A failed probe unwinds this block,
+  -- including revocations, before waiting. Each retry holds one more line
+  -- and resolves the claim and family again under READ COMMITTED.
   LOOP
-    IF NOT child.encrypted_player_journal THEN
-      RAISE EXCEPTION 'A private world predates player erasure. Its owner can recreate it to support erasure.';
-    END IF;
-    family := array_append(family,child.world_id);
+    BEGIN
+      family := ARRAY[town];
+      -- claim_guest holds the town FOR SHARE. Read the mapping in a fresh
+      -- snapshot after any claim in progress has finished.
+      PERFORM FROM clockgrove.worlds h WHERE h.tenant_id=t AND h.world_id=town
+        AND h.encrypted_player_journal FOR NO KEY UPDATE;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'This world predates player erasure. Its owner can recreate it to support erasure.';
+      END IF;
+      IF EXISTS (SELECT FROM clockgrove_birth.kept_worlds k
+                 WHERE k.tenant_id=t AND k.world_id=town) THEN
+        RAISE EXCEPTION 'Request player erasure in the town that started this world.';
+      END IF;
+      PERFORM clockgrove.lock_visitor_admission(t,town,player);
+      subjects := clockgrove.visitor_principals(t,town,player);
+
+      -- Private birth only permits a town as parent. Include former players
+      -- and watchers even when no current membership would identify them.
+      FOR child IN
+        SELECT h.world_id, h.encrypted_player_journal
+        FROM clockgrove_birth.kept_worlds k JOIN clockgrove.worlds h USING (tenant_id,world_id)
+        WHERE k.tenant_id=t AND k.town_world_id=town
+        ORDER BY h.world_id FOR NO KEY UPDATE OF h
+      LOOP
+        IF NOT child.encrypted_player_journal THEN
+          RAISE EXCEPTION 'A private world predates player erasure. Its owner can recreate it to support erasure.';
+        END IF;
+        family := array_append(family,child.world_id);
+      END LOOP;
+
+      -- Drain every membership before destroying any key. DELETE then sees
+      -- first contributions that committed while the UPDATE was waiting.
+      UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp()
+        WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects) AND revoked_at IS NULL;
+
+      -- A take-back can move a receipt between live history, a before-image
+      -- and a discarded row. Wait for that move before reading any of them.
+      FOR undo_key IN
+        SELECT hashtextextended('undo/' || t || '/' || l.timeline_id, 2172)
+        FROM clockgrove.undo_lines l WHERE l.tenant_id=t AND l.world_id=ANY(family)
+        AND (EXISTS (SELECT FROM clockgrove.player_history h WHERE h.tenant_id=t AND h.world_id=l.world_id
+               AND h.timeline_id=l.timeline_id AND h.principal_id=ANY(subjects))
+          OR EXISTS (SELECT FROM clockgrove.undo_images i WHERE i.tenant_id=t AND i.timeline_id=l.timeline_id
+               AND i.store='player_history' AND i.row_key->>'principal_id'=ANY(subjects))
+          OR EXISTS (SELECT FROM clockgrove.taken_back_rows r WHERE r.tenant_id=t AND r.timeline_id=l.timeline_id
+               AND r.store='player_history' AND r.held->>'principal_id'=ANY(subjects)))
+        ORDER BY l.timeline_id
+      LOOP
+        IF NOT pg_try_advisory_xact_lock_shared(undo_key) THEN
+          RAISE EXCEPTION 'Undo in progress' USING ERRCODE='CG569';
+        END IF;
+      END LOOP;
+      EXIT;
+    EXCEPTION WHEN SQLSTATE 'CG569' THEN
+      PERFORM pg_advisory_xact_lock_shared(undo_key);
+    END;
   END LOOP;
 
-  -- Drain every membership before destroying any key. DELETE then sees
-  -- first contributions that committed while the UPDATE was waiting.
-  UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp()
-    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects) AND revoked_at IS NULL;
   DELETE FROM clockgrove.player_journal_keys
     WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
-
-  -- A take-back can move a receipt between live history, a before-image
-  -- and a discarded row. Wait for that move before reading any of them.
-  PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || t || '/' || l.timeline_id, 2172))
-    FROM clockgrove.undo_lines l WHERE l.tenant_id=t AND l.world_id=ANY(family)
-    AND (EXISTS (SELECT FROM clockgrove.player_history h WHERE h.tenant_id=t AND h.world_id=l.world_id
-           AND h.timeline_id=l.timeline_id AND h.principal_id=ANY(subjects))
-      OR EXISTS (SELECT FROM clockgrove.undo_images i WHERE i.tenant_id=t AND i.timeline_id=l.timeline_id
-           AND i.store='player_history' AND i.row_key->>'principal_id'=ANY(subjects))
-      OR EXISTS (SELECT FROM clockgrove.taken_back_rows r WHERE r.tenant_id=t AND r.timeline_id=l.timeline_id
-           AND r.store='player_history' AND r.held->>'principal_id'=ANY(subjects)))
-    ORDER BY l.timeline_id;
 
   DELETE FROM clockgrove.player_history
     WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
