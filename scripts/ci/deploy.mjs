@@ -1086,6 +1086,25 @@ export async function activateRelease(previous, publish, restore, lock, destinat
   await candidateFence?.open();
 }
 
+// The migration revokes privileges only on the candidate. LOGIN spans both slots.
+export async function retireGuestLogin(phase, migrationEnv) {
+  await phase(
+    "retire previous guest login",
+    "psql",
+    ["--no-psqlrc", "--set=ON_ERROR_STOP=1", "--file=-"],
+    {
+      env: migrationEnv,
+      input: `DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clockgrove_guest_admission') THEN
+    ALTER ROLE clockgrove_guest_admission NOLOGIN PASSWORD NULL;
+  END IF;
+END $$;`,
+      explain: (_stdout, stderr) => roleCheckFailures(stderr),
+    },
+  );
+}
+
 /** Deploys DEPLOY_WORLD's DEPLOY_ENVIRONMENT; returns the deployment record and the environment. */
 export async function runDeployment() {
   const target = required("DEPLOY_ENVIRONMENT");
@@ -1485,6 +1504,9 @@ export async function runDeployment() {
           lock,
           switchDatabase ? destination : undefined,
         );
+        // Traffic has committed. A cleanup failure must not undo the live credentials.
+        undoRotation = undefined;
+        await retireGuestLogin(phase, migrationEnv);
         result.status = "passed";
       };
       if (!baseOwner) return release();

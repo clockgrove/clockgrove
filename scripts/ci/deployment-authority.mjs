@@ -179,6 +179,7 @@ export function resourceAddresses(config) {
     "cloudflare_workers_route.runtime[0]",
     "cloudflare_ruleset.rate_limit[0]",
     "cloudflare_ruleset.waf[0]",
+    retiredGuestPassword,
     ...retiredResources,
   ]);
 }
@@ -190,8 +191,10 @@ export const retiredMediaService = [
   'random_bytes.media_desk["desk"]',
   "cloudflare_workers_route.media_desk[0]",
 ];
+// Excluding a database password also excludes dependent Hyperdrive bindings.
+// Forgetting the generated value does not change the login in PostgreSQL.
+const retiredGuestPassword = 'random_password.database["guestAdmission"]';
 const retiredResources = [
-  'random_password.database["guestAdmission"]',
   ...retiredMediaService,
   'cloudflare_r2_bucket_lifecycle.retention["mediaDesk"]',
   'cloudflare_r2_bucket.artifacts["mediaDesk"]',
@@ -271,10 +274,13 @@ export function verifyPlan(plan, config, stage, preservePublic) {
     const rulesetDeletion =
       ruleset && stage === "routing" && change.change.actions.join() === "delete";
     if (rulesetDeletion) assertOwnZoneRules(change, config);
-    const retired = retiredResources.includes(change.address);
+    const password = change.address === retiredGuestPassword;
+    const retired = password || retiredResources.includes(change.address);
     const deletable =
       rulesetDeletion ||
-      (retired && stage === "routing" && change.change.actions.join() === "delete");
+      (retired &&
+        stage === (password ? "provision" : "routing") &&
+        change.change.actions.join() === "delete");
     if (retired && !change.change.actions.includes("delete"))
       assert(change.change.actions.join() === "no-op", "retired resource mutation refused");
     assert(

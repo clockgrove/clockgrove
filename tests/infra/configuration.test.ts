@@ -54,6 +54,7 @@ import {
   resourceAddresses,
   restoresRetiredRoles,
   restrictedRolePasswords,
+  retainRetiredResources,
   roleConnections,
   stateBackend,
   unrecordedDuplicates,
@@ -962,7 +963,7 @@ describe("restricted database roles", () => {
     ).resolves.toMatch(/^restored/u);
   });
 
-  it("retires the guest password at routing and omits it from Worker secrets", async () => {
+  it("forgets the guest password at provision and omits it from Worker secrets", async () => {
     for (const environment of ["development", "staging"]) {
       const config = await readJson(root, hosted(environment));
       expect(config.resources.database.roles).not.toHaveProperty("guestAdmission");
@@ -974,9 +975,14 @@ describe("restricted database roles", () => {
       const address = 'random_password.database["guestAdmission"]';
       const review = (stage: string, actions: string[]) =>
         verifyPlan({ resource_changes: [{ address, change: { actions } }] }, config, stage, true);
-      expect(() => review("routing", ["delete"])).not.toThrow();
-      expect(() => review("provision", ["delete"])).toThrow();
-      expect(() => review("routing", ["create"])).toThrow();
+      for (const stage of ["provision", "bindings", "routing"]) {
+        expect(retainRetiredResources([{ address }], stage)).toEqual([]);
+        expect(() => review(stage, ["create"])).toThrow();
+        expect(() => review(stage, ["delete", "create"])).toThrow();
+      }
+      expect(() => review("provision", ["delete"])).not.toThrow();
+      expect(() => review("bindings", ["delete"])).toThrow();
+      expect(() => review("routing", ["delete"])).toThrow();
       const connections = roleConnections(
         {
           ...credentials(config),

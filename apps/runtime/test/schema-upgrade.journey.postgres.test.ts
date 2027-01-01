@@ -10,7 +10,11 @@ import path from "node:path";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { deployDatabase, recordDeploymentPhase } from "../../../scripts/ci/deploy.mjs";
+import {
+  deployDatabase,
+  recordDeploymentPhase,
+  retireGuestLogin,
+} from "../../../scripts/ci/deploy.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { restrictedRoleKeys } from "../../../scripts/database/deployment-roles.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
@@ -238,8 +242,10 @@ it("preserves journal entries and the player's read cursor across a deploy upgra
         connection.password = password;
         return connection.toString();
       };
+      const phase = recordDeploymentPhase.bind(null, { phases: [] }, {});
+      const migrationEnv = { ...environment, PGUSER: "clockgrove_migrator", PGPASSWORD: migrator };
       const outcome = await deployDatabase({
-        phase: recordDeploymentPhase.bind(null, { phases: [] }, {}),
+        phase,
         log: console.log,
         config: {
           resources: { database: { database: environment.PGDATABASE } },
@@ -254,9 +260,15 @@ it("preserves journal entries and the player's read cursor across a deploy upgra
           MANAGEMENT_DATABASE_URL: url("management_reader", rolePasswords.management),
         },
         rolePasswords,
-        migrationEnv: { ...environment, PGUSER: "clockgrove_migrator", PGPASSWORD: migrator },
+        migrationEnv,
       });
       expect(outcome).toBe("present");
+      // The candidate has migrated, but the serving Worker still needs its original login.
+      expect(
+        await query(`SELECT rolcanlogin, rolpassword IS NOT NULL
+        FROM pg_authid WHERE rolname='clockgrove_guest_admission'`),
+      ).toBe("t|t");
+      await retireGuestLogin(phase, migrationEnv);
     });
     expect(await place()).toBe(original);
     expect(

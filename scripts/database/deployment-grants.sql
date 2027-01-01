@@ -100,9 +100,6 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clockgrove_world_reader' AND rolcanlogin) THEN
     ALTER ROLE clockgrove_world_reader NOLOGIN PASSWORD NULL;
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clockgrove_guest_admission') THEN
-    ALTER ROLE clockgrove_guest_admission NOLOGIN PASSWORD NULL;
-  END IF;
 END $$;
 \if :{?password_researchExecutor}
 SELECT 'CREATE ROLE clockgrove_research_executor NOLOGIN NOINHERIT'
