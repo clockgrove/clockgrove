@@ -145,6 +145,17 @@ it("undoes live before materialization and unwinds only the copy's acts", async 
     expect((await undo("at-cut", timelineId)).value).toMatchObject({
       refusal: { code: "nothing-to-undo" },
     });
+    // The branch owns only the events after the cut. Both raw records
+    // include their taken-back acts and must pass full verification.
+    await sql(`UPDATE clockgrove.journal_chains SET attempted_on=NULL WHERE world_id='${worldId}'`);
+    for (const _line of [live, timelineId])
+      expect(await sql("SELECT damaged_world IS NULL FROM clockgrove.audit_next_journal()")).toBe(
+        "t",
+      );
+    expect(
+      await sql(`SELECT count(DISTINCT timeline_id) FROM clockgrove.journal_chains
+      WHERE world_id='${worldId}' AND checked_sequence>0 AND checked_sequence=head_sequence`),
+    ).toBe("2");
     expect((await drop("drop-again")).value).toMatchObject({
       inventory: [],
       visitorSpaceId: "beacon.hall",

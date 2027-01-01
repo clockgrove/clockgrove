@@ -1,4 +1,5 @@
 {
+  "clockgrove.journal_chains": "One mutable hash and verification point per partition, removed with the partition.",
   "clockgrove_management.guest_claims": "One permanent binding per guest and account in a shared world. Deleted with the world. Only a digest of the pass words is retained for retries.",
   "clockgrove_release.named_upgrades": "grows by one row per named database upgrade, kept for the database lifetime",
   "clockgrove_release.schema_upgrades": "grows by one row per applied database upgrade, kept for the database lifetime",

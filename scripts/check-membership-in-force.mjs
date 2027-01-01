@@ -704,7 +704,14 @@ function form(kind, node, at, out, rowType) {
   if (kind === "VariableSetStmt") {
     const values = (node.args ?? []).map(constant);
     const schemas = [...catalog.schemas];
-    if (!SETTINGS.has(node.name)) out.push(`the setting ${node.name} at ${at}`);
+    // Ordered journal suffix scans disable the planner's explicit sort only
+    // inside a function. Keep session settings and set_config closed.
+    const orderedScan =
+      at === "CreateFunctionStmt.options.DefElem.arg.VariableSetStmt" &&
+      node.name === "enable_sort" &&
+      values.length === 1 &&
+      values[0] === "off";
+    if (!orderedScan && !SETTINGS.has(node.name)) out.push(`the setting ${node.name} at ${at}`);
     // Each schema is a string constant: a number would read as the empty path.
     else if (node.name === "search_path" && !(node.args ?? []).every((arg) => arg.A_Const?.sval))
       out.push(`a search_path that is not a list of names at ${at}`);
