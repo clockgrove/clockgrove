@@ -127,7 +127,7 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         };
         const model = [
           "SELECT * FROM clockgrove.claim_referee_usage($1,$2,$3,$4,$5,$6,$7)",
-          "SELECT clockgrove.finish_referee_call($1,$2,$3,$4,$5)",
+          "SELECT clockgrove.finish_referee_call($1,$2,$3,$4,$5), mode, reason FROM clockgrove.world_mode($6,$7,$8,$9)",
         ];
         if (mode === "dark") {
           const ada = (await call("play_join", { name: "Ada" })).value;

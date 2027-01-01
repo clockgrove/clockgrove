@@ -1,4 +1,5 @@
 import type { RefereeAnswer, RuntimeAuthorizationContext } from "@clockgrove/application";
+import type { WorldModeState } from "@clockgrove/contracts";
 import {
   type DecisionCallRecord,
   httpFailureBilling,
@@ -38,6 +39,7 @@ export interface Visit {
     commandId: string;
     commandBytes: Uint8Array;
     recorded(): void;
+    settledMode?(mode: WorldModeState): void;
     claim?: {
       request: Record<string, unknown>;
       dispatch: object;
@@ -191,12 +193,16 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
       const write = () =>
         withClientStatement(
           client,
-          "SELECT clockgrove.finish_referee_call($1,$2,$3,$4,$5)",
-          values,
+          "SELECT clockgrove.finish_referee_call($1,$2,$3,$4,$5), mode, reason FROM clockgrove.world_mode($6,$7,$8,$9)",
+          [...values, tenantId, worldId, timelineId, spaceId],
         );
       // Reuse the same feature invocation after an uncertain commit. A second
       // failure must propagate so no caller saves an answer outside this write.
       const { rows } = await write().catch(write);
+      if (receipt?.settledMode) {
+        const { mode, reason } = rows[0] as WorldModeState;
+        receipt.settledMode({ mode, reason });
+      }
       if (
         target.kind === "hint" &&
         (rows[0] as { finish_referee_call: boolean })?.finish_referee_call !== true

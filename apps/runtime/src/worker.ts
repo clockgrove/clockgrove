@@ -2004,6 +2004,7 @@ export class RuntimeWorker {
       mcpClientId,
       spaceId,
       invited,
+      ask,
     }: BuiltVisitorCommand,
     principalId: PrincipalId,
     screening?: ActScreening,
@@ -2049,6 +2050,7 @@ export class RuntimeWorker {
       }),
       {
         ...(revision && { revision }),
+        ...(ask?.settledMode && { settledMode: ask.settledMode }),
         correlationId,
         ...(screening !== undefined && { screening }),
       },

@@ -6,7 +6,11 @@ import {
   type VisitorSurroundings,
   type WorldCommandJournal,
 } from "@clockgrove/application";
-import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
+import {
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+  type WorldModeState,
+} from "@clockgrove/contracts";
 import { guestLabel } from "@clockgrove/domain";
 import { screenedByCover } from "@clockgrove/kernel";
 import {
@@ -37,7 +41,7 @@ export function placeWords(
   words: { around: VisitorSurroundings; original?: string | null | undefined },
   resources: Look["resources"],
   introductions: readonly string[] | undefined,
-  saveWithAct: (ask: PendingAsk) => void,
+  saveWithAct: (ask: PendingAsk, mode?: WorldModeState) => void,
   resume?: import("@clockgrove/persistence").PendingWords,
   history?: import("@clockgrove/persistence").WordHistory,
 ): WorldCommandJournal {
@@ -55,6 +59,7 @@ export function placeWords(
             answer: savedDecision.answer,
           }
         : undefined;
+      let settledMode: WorldModeState | undefined;
       let askedAt: bigint | undefined;
       const known = new Set(introductions);
       for (;;) {
@@ -107,7 +112,7 @@ export function placeWords(
             { ...append, events: [], dispatches: [] },
             decision?.answer,
           );
-          if (chosen) saveWithAct(ask);
+          if (chosen) saveWithAct(ask, settledMode);
           else await saveAsk(client, ask);
           return {
             receiptVersion: 2,
@@ -136,6 +141,9 @@ export function placeWords(
               commandId: request.command.commandId,
               commandBytes: request.commandBytes,
               recorded() {},
+              settledMode(mode) {
+                settledMode = mode;
+              },
               claim: {
                 request: claim,
                 dispatch: {

@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 15
-// test-claim: Each referee reply costs one statement and survives an interrupted act save.
+// test-claim: Each referee reply costs one statement, survives an interrupted act save and checks the current mode before play.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -126,7 +126,8 @@ it("settles one and two calls and a hint on the wire", async ({ onTestFinished }
           sql.includes("clockgrove.claim_referee_usage(") ? [i] : [],
         );
         expect(admissions).toHaveLength(calls);
-        const finish = "SELECT clockgrove.finish_referee_call($1,$2,$3,$4,$5)";
+        const finish =
+          "SELECT clockgrove.finish_referee_call($1,$2,$3,$4,$5), mode, reason FROM clockgrove.world_mode($6,$7,$8,$9)";
         for (const index of admissions) {
           expect(statements[index + 1]).toBe(finish);
         }
@@ -245,4 +246,26 @@ it("leaves no act or reserve after refusal or model failure", async ({ onTestFin
       "SELECT count(*) FROM clockgrove.feature_model_calls WHERE evidence->>'feature' LIKE 'visitor-%'",
     ),
   ).toBe("1");
+});
+
+it("refuses a typed move when the world pauses after admission", async ({ onTestFinished }) => {
+  const words = "Walk through the north door.";
+  const { call, fixture } = await (await guestWorlds(onTestFinished))("pause", true, undefined, {
+    time: "play",
+    refereeScript: { [words]: act("move", { exit: "north" }) },
+    outbound: async () => {
+      await sql(`INSERT INTO clockgrove.world_modes (tenant_id,world_id,timeline_id,space_id,principal_id,mode)
+        SELECT tenant_id,world_id,timeline_id,space_id,principal_id,'paused' FROM clockgrove.usage_admission_hooks
+        ON CONFLICT (tenant_id,world_id,timeline_id,space_id) DO UPDATE SET mode='paused'`);
+      return Response.json({ admit: true });
+    },
+  });
+  const sql = (query: string) => adminSql(fixture!.environment, query);
+  const { token } = (await call("play_join")).value;
+  await sql(registerHook);
+  expect((await call("play_act", { token, words })).value.outcome).toMatchObject({
+    status: "refused",
+    code: "world_mode_refused",
+  });
+  expect(await sql(reservations)).toBe("0");
 });

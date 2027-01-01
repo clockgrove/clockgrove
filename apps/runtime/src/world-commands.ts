@@ -253,7 +253,9 @@ export interface WorldCommandInput {
   readonly introductions?: readonly string[];
   readonly passed?: VisitorSurroundings["passed"];
   readonly resumeWords?: import("@clockgrove/persistence").PendingWords;
-  readonly ask?: import("@clockgrove/persistence").PendingAsk;
+  readonly ask?: import("@clockgrove/persistence").PendingAsk & {
+    readonly settledMode?: WorldModeState;
+  };
   /** Only the worker supplies this act’s fresh installation. */
   readonly installation?: ActInstallation;
   /** Only a server-built leave can end another player's membership. */
@@ -454,6 +456,7 @@ export interface ActScreening {
 
 /** What a `prepareBuilt` caller asks for beyond the server-chosen fields. */
 export interface PrepareBuiltOptions {
+  readonly settledMode?: WorldModeState;
   readonly correlationId?: import("@clockgrove/contracts").CorrelationId;
   /** Read the space's revision for a first attempt (one more transaction; purchases only). */
   readonly revision?: true;
@@ -1978,7 +1981,13 @@ export class PostgreSqlCommandOwner {
         : {}),
     });
     const placed = await this.placeAsked(scope, principalId, asked);
-    return { ...undecidedAct(scope, placed, screening), input, ...needed };
+    // Only reused admission predates the model. A fresh preparation already read the mode.
+    return {
+      ...undecidedAct(scope, placed, screening),
+      ...(prior && options.settledMode && { mode: options.settledMode }),
+      input,
+      ...needed,
+    };
   }
   /** The space's mode (0085): a `read_only` or `paused` space takes no command but the clock's. */
   mode(scope: RuntimeScope, authorization?: RuntimeAuthorizationContext): Promise<WorldModeState> {
@@ -2979,8 +2988,8 @@ export class PostgreSqlCommandOwner {
             words,
             (await readContent()).installed,
             input.introductions,
-            (ask) => {
-              choice = ask;
+            (ask, settledMode) => {
+              choice = settledMode ? { ...ask, settledMode } : ask;
             },
             input.resumeWords,
             input.wordHistory,
