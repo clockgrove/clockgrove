@@ -109,6 +109,9 @@ export interface Look extends Read {
 
 /** What a family's own read is answered from. */
 export interface SightedRead extends Read {
+  readonly hint?: NonNullable<
+    Awaited<ReturnType<PostgreSqlWorldOwnerReader["lookSnapshot"]>>
+  >["hint"];
   readonly roles: readonly string[];
   readonly context: TrustedExecutionContext;
   readonly scope: RuntimeScope;

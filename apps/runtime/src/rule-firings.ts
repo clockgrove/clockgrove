@@ -248,7 +248,7 @@ export async function recordCommittedRuleFirings(
   const pendingPage =
     hostEnabled && !live ? await store.pending(authorization, scope, RULE_PASS_PENDING) : [];
   for (const pending of pendingPage) {
-    const receipt = await store.receipt(authorization, tenantId, pending.commandId);
+    const { receipt } = pending;
     if (receipt !== undefined) {
       const over = await settle(pending.firingId, receipt.status === "rejected", receipt.result);
       if (over) return over;

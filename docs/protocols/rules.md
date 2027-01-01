@@ -17,15 +17,16 @@ For a live place, the owner keeps the state before the act and the complete comm
 separate from the player’s receipt. Before evaluation it applies the journal reader’s payload
 rules and removes private visitor evidence from the starting state. The batch returns the rule sources, cursor and pending-work
 status at its cut. With contiguous coverage the pass evaluates locally, then one statement checks
-the line and cursor and records the result. Each emitting firing gets a place save and a separate
-settlement. A missing cut, failed pass or change of rule sources uses journal recovery. With no
+the line and cursor and records the result. Live rule commands, including those resumed from pending work, enter the same journal as
+player acts. Once a command steps into memory the owner releases its lane. Acts can step during
+the save and enter the next batch. The rule pass still awaits the receipt and settlement before
+submitting another firing. A missing cut, failed pass or change of rule sources uses journal recovery. With no
 rules or pending firings the batch itself advances coverage.
 
 A pass:
 
 1. When the host allows rule commands, resumes the partition's pending firings, oldest first, at
-   most 64. A firing whose command has a
-   terminal receipt is settled from it. Any other is submitted again, under the same request ID.
+   most 64. The page includes terminal receipts so the pass settles decided commands directly. Any other is submitted again, under the same request ID.
    A full page schedules another pass before the next transition is evaluated.
 2. Reads the partition's rule pass cursor and the next committed command after it, one command per
    pass. The command's transition runs from the state at the cursor to that state with the

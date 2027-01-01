@@ -1,7 +1,9 @@
 import { AuthorizationRefusedError } from "@clockgrove/application";
 import { decodeObservationRequest } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { VisitorQuestion } from "@clockgrove/persistence";
 import { OBSERVE_GRANT } from "../inspector.js";
+import { visitorQuestion } from "../play-caller.js";
 import { deletionReads, deletionReceipt } from "../player-history.js";
 import type { RuntimeScope } from "../types.js";
 import { isWorldWatcher, WorldOwnerUnavailableError } from "../world-commands.js";
@@ -54,15 +56,24 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
   right: GrantRight,
   { name, scopeApart, split, texts, ask }: VisitorRead<Name, Query>,
 ): Promise<Response> {
-  return scopedRead(server, request, note, right, {
-    scopeApart,
-    split,
-    texts,
-    ask: (scope, context, query, conversationReader) => {
-      const read = requiredRead(server, name);
-      return ask(read, scope, context, query, conversationReader);
-    },
-  });
+  const serve = () =>
+    scopedRead<Query>(server, request, note, right, {
+      scopeApart,
+      split,
+      texts,
+      ask: (scope, context, query, conversationReader) => {
+        const read = requiredRead(server, name);
+        return ask(read, scope, context, query, conversationReader);
+      },
+    });
+  if (
+    name === "visitorMap" ||
+    name === "visitorGames" ||
+    name === "visitorPlot" ||
+    name === "visitorHint"
+  )
+    return visitorQuestion.run(new VisitorQuestion(name), serve);
+  return serve();
 }
 
 export function requiredRead<Name extends keyof VisitorReads>(server: RouteServer, name: Name) {
@@ -133,7 +144,12 @@ export async function scopedRead<Query>(
       ),
     );
     // Identity checks precede even media deletion. Only a request for the current revision is a look.
-    if (ok && !(deletionReceipt in context) && (remember?.(query) ?? true))
+    if (
+      ok &&
+      !visitorQuestion.getStore()?.played &&
+      !(deletionReceipt in context) &&
+      (remember?.(query) ?? true)
+    )
       await server.bindings.privateWorlds?.read?.(context);
     note.outcome = ok ? "read" : "refused";
     return jsonResponse(answer, ok ? 200 : 409);

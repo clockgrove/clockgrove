@@ -17,7 +17,7 @@ import {
 import { decodeOpaqueId, decodePrivacyCategory } from "@clockgrove/contracts";
 
 import {
-  insertSnapshotCognition,
+  insertSnapshotCognitions,
   readPartitionCognition,
   readSnapshotCognition,
 } from "./postgres-partition-cognition.js";
@@ -34,7 +34,8 @@ const REF_COLUMNS = `tenant_id, world_id, timeline_id, partition_id, space_id, s
 // Undo retains snapshots pinned by a branch. Only a manifest read may use a
 // retained base from a stretch that is no longer in play.
 const inPlay = `NOT EXISTS (SELECT FROM clockgrove.taken_back gone
-  WHERE (gone.tenant_id,gone.timeline_id,gone.partition_id) = ($1,$3,$4)
+  WHERE (gone.tenant_id,gone.timeline_id,gone.partition_id) =
+        (snapshots.tenant_id,snapshots.timeline_id,snapshots.partition_id)
     AND gone.after_sequence < snapshots.covered_partition_sequence
     AND gone.through_sequence >= snapshots.covered_partition_sequence)`;
 
@@ -74,27 +75,30 @@ function decodeRef(row: Row): SnapshotRef {
 
 const COLUMNS = `tenant_id, world_id, timeline_id, partition_id, space_id, snapshot_id, stream_id,
   covered_partition_sequence, covered_sequence, state_hash, artifact_id, privacy_class, compatibility`;
-const MATCH = COLUMNS.split(",")
-  .map((column, index) => `${column.trim()} = $${index + 1}`)
-  .join(" AND ");
 
-function values(ref: SnapshotRef): readonly unknown[] {
+interface SnapshotWrite {
+  readonly covering: SnapshotRef;
+  readonly cognition: EncodedPartitionCognition | undefined;
+  readonly acceptsPrevious?: (ref: SnapshotRef) => boolean;
+}
+
+function snapshotRow({ covering: ref }: SnapshotWrite) {
   const { scope } = ref;
-  return [
-    scope.tenantId,
-    scope.worldId,
-    scope.timelineId,
-    scope.partitionId,
-    scope.spaceId,
-    ref.snapshotId,
-    ref.streamId,
-    ref.coveredPartitionSequence.toString(),
-    ref.coveredStreamSequence.toString(),
-    ref.stateHash,
-    ref.artifactId,
-    ref.privacyClass,
-    JSON.stringify(ref.compatibility),
-  ];
+  return {
+    tenant_id: scope.tenantId,
+    world_id: scope.worldId,
+    timeline_id: scope.timelineId,
+    partition_id: scope.partitionId,
+    space_id: scope.spaceId,
+    snapshot_id: ref.snapshotId,
+    stream_id: ref.streamId,
+    covered_partition_sequence: ref.coveredPartitionSequence.toString(),
+    covered_sequence: ref.coveredStreamSequence.toString(),
+    state_hash: ref.stateHash,
+    artifact_id: ref.artifactId,
+    privacy_class: ref.privacyClass,
+    compatibility: ref.compatibility,
+  };
 }
 
 /**
@@ -117,7 +121,9 @@ export async function readCommittedPartition(
 /** The partition's state rows with its route stream, for `committedPartitionOf`. */
 export async function readCommittedPartitionRows(
   client: PostgreSqlClient,
-  scope: WorldPartitionScope,
+  scope:
+    | WorldPartitionScope
+    | (Omit<WorldPartitionScope, "partitionId"> & { readonly partitionIds: readonly string[] }),
 ): Promise<readonly unknown[]> {
   const result = await client.query(
     `SELECT state.tenant_id, state.world_id, state.timeline_id, state.partition_id, state.space_id,
@@ -134,8 +140,13 @@ export async function readCommittedPartitionRows(
      FROM clockgrove.partition_states AS state
      JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
      JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
-    WHERE state.tenant_id = $1 AND state.world_id = $2 AND state.timeline_id = $3 AND state.partition_id = $4`,
-    [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
+    WHERE state.tenant_id = $1 AND state.world_id = $2 AND state.timeline_id = $3 AND state.partition_id = ANY($4::text[])`,
+    [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      "partitionId" in scope ? [scope.partitionId] : scope.partitionIds,
+    ],
   );
   return result.rows;
 }
@@ -205,54 +216,118 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
     ref: SnapshotRef,
     cognition?: EncodedPartitionCognition,
   ): Promise<SnapshotRef> {
-    const placeholders = values(ref)
-      .map((_value, index) => `$${index + 1}`)
-      .join(", ");
-    // An existing equal row belongs to the transaction that inserted it, which alone could write its
-    // cognition record: a different record conflicts, none means that creator's ceiling lacked
-    // private_cognition. jsonb equality ignores key order, so an equal retry matches.
-    const matches = async () => {
-      const row = await this.client.query(
-        `SELECT 1 FROM clockgrove.snapshots WHERE ${MATCH}`,
-        values(ref),
-      );
-      if (row.rows.length !== 1) return false;
-      if (cognition === undefined) return true;
-      const existing = await readSnapshotCognition(this.client, ref.scope.tenantId, ref.snapshotId);
-      return existing === undefined || existing.cognitionHash === cognition.cognitionHash;
-    };
-    const stored = await this.transaction(authorization, "BEGIN", async () => {
-      // An undo deletes snapshots of the discarded history. Hold its shared lock through
-      // publication so it cannot finish that deletion between our check and the insert.
-      // Empty command bytes select the non-undo path. The next statement sees any undo
-      // we waited for, even if the snapshot was read and uploaded before it.
-      await this.client.query("SELECT clockgrove.lock_undo_line($1, $2, ''::bytea)", [
-        ref.scope.tenantId,
-        ref.scope.timelineId,
-      ]);
-      const inserted = await this.client.query(
-        `INSERT INTO clockgrove.snapshots (${COLUMNS})
-         SELECT ${placeholders}
-          WHERE NOT EXISTS (
-            SELECT FROM clockgrove.taken_back
-             WHERE tenant_id = $1 AND timeline_id = $3 AND partition_id = $4
-               AND after_sequence < $8 AND through_sequence >= $8)
-         ON CONFLICT (tenant_id, snapshot_id) DO NOTHING RETURNING snapshot_id`,
-        values(ref),
-      );
-      if (inserted.rows.length !== 1) return matches();
-      if (cognition !== undefined)
-        await insertSnapshotCognition(this.client, ref.scope.tenantId, ref.snapshotId, cognition);
-      return true;
-    }).catch((error: unknown) => {
-      // ON CONFLICT arbitrates on the primary key only. A concurrent insert of the same row can commit
-      // between its check and this insert, which then fails on the covered-head index (23505); the
-      // committed row decides, in a fresh transaction. A different row at that head conflicts.
-      if ((error as { readonly code?: unknown }).code !== "23505") throw error;
-      return this.transaction(authorization, "BEGIN READ ONLY", matches);
-    });
-    if (!stored) throw new SnapshotConflictError(ref.snapshotId);
+    await this.recordHeads(authorization, ref.scope, [{ covering: ref, cognition }], []);
     return ref;
+  }
+
+  /** Write one timeline's verified heads after releasing live. A fork can also
+   * pin earlier bases for partitions with open continuations. */
+  async recordHeads(
+    authorization: RuntimeAuthorizationContext,
+    timeline: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+    prepared: readonly SnapshotWrite[],
+    earlier: readonly CommittedPartitionState[],
+  ) {
+    const { tenantId, worldId, timelineId } = timeline;
+    const refs = new Map<string, SnapshotRef>();
+    const pending = new Map(prepared.map((item) => [item.covering.snapshotId, item]));
+    const missing = earlier.map((read) => ({
+      part: read.scope.partitionId,
+      through: read.coveredPartitionSequence.toString(),
+    }));
+    if (
+      prepared.some(
+        ({ covering: { scope } }) =>
+          scope.tenantId !== tenantId ||
+          scope.timelineId !== timelineId ||
+          scope.worldId !== worldId,
+      )
+    )
+      throw new TypeError("snapshot heads must share a timeline");
+    const batch = JSON.stringify(prepared.map(snapshotRow));
+    return this.transaction(authorization, "BEGIN", async () => {
+      if (prepared.length) {
+        // Empty command bytes take the shared undo lock. The next statement sees
+        // any undo we waited for and cannot race its deletion of discarded heads.
+        await this.client.query("SELECT clockgrove.lock_undo_line($1,$2,''::bytea)", [
+          tenantId,
+          timelineId,
+        ]);
+        const inserted = await this.client.query(
+          `INSERT INTO clockgrove.snapshots (${COLUMNS})
+           SELECT ${COLUMNS} FROM jsonb_populate_recordset(NULL::clockgrove.snapshots,$1) candidate
+            WHERE NOT EXISTS (SELECT FROM clockgrove.taken_back gone
+              WHERE (gone.tenant_id,gone.timeline_id,gone.partition_id) =
+                    (candidate.tenant_id,candidate.timeline_id,candidate.partition_id)
+                AND gone.after_sequence < candidate.covered_partition_sequence
+                AND gone.through_sequence >= candidate.covered_partition_sequence)
+            ORDER BY partition_id
+           ON CONFLICT DO NOTHING RETURNING snapshot_id`,
+          [batch],
+        );
+        const sidecars = [];
+        for (const row of inserted.rows) {
+          const id = text(row as Row, "snapshot_id");
+          const { covering, cognition } = pending.get(id)!;
+          refs.set(covering.scope.partitionId, covering);
+          pending.delete(id);
+          if (cognition) sidecars.push({ snapshotId: id, cognition });
+        }
+        if (sidecars.length) await insertSnapshotCognitions(this.client, tenantId, sidecars);
+        if (pending.size) {
+          // Re-read after ON CONFLICT so concurrent creators are visible. Match every field.
+          const equal = await this.client.query(
+            `SELECT stored.snapshot_id,c.cognition_hash
+               FROM clockgrove.snapshots stored
+               JOIN jsonb_populate_recordset(NULL::clockgrove.snapshots,$1) candidate USING (${COLUMNS})
+               LEFT JOIN clockgrove.snapshot_cognition c USING (tenant_id,snapshot_id)`,
+            [batch],
+          );
+          for (const row of equal.rows as Row[]) {
+            const id = text(row, "snapshot_id");
+            const item = pending.get(id);
+            if (
+              !item ||
+              (item.cognition &&
+                row.cognition_hash !== null &&
+                row.cognition_hash !== item.cognition.cognitionHash)
+            )
+              continue;
+            refs.set(item.covering.scope.partitionId, item.covering);
+            pending.delete(id);
+          }
+          for (const { covering, acceptsPrevious } of pending.values()) {
+            if (!acceptsPrevious) throw new SnapshotConflictError(covering.snapshotId);
+            missing.push({
+              part: covering.scope.partitionId,
+              through: covering.coveredPartitionSequence.toString(),
+            });
+          }
+        }
+      }
+      if (missing.length) {
+        const latest = await this.client.query(
+          `SELECT base.* FROM jsonb_to_recordset($4) AS wanted(part text,through bigint)
+           CROSS JOIN LATERAL (
+             SELECT ${REF_COLUMNS} FROM clockgrove.snapshots
+              WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=wanted.part
+                AND ${inPlay} AND covered_partition_sequence<=wanted.through
+              ORDER BY snapshots.covered_partition_sequence DESC LIMIT 1
+           ) base`,
+          [tenantId, worldId, timelineId, JSON.stringify(missing)],
+        );
+        for (const row of latest.rows) {
+          const ref = decodeRef(row as Row);
+          refs.set(ref.scope.partitionId, ref);
+        }
+        for (const { covering, acceptsPrevious } of pending.values()) {
+          const kept = refs.get(covering.scope.partitionId);
+          if (!kept || !acceptsPrevious?.(kept))
+            throw new SnapshotConflictError(covering.snapshotId);
+        }
+      }
+      return refs;
+    });
   }
 
   readCognition(

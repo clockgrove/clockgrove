@@ -66,7 +66,8 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
           { type: "text", text: "The world is still painting this scene. Look again to see it." },
         ]);
         expect(await charge()).toBe("100000");
-        expect(jobs).toEqual(["draw", "draw", "paint"]);
+        // The same view is drawn once.
+        expect(jobs).toEqual(["draw", "paint"]);
       } finally {
         finishPainting.resolve();
       }
@@ -82,7 +83,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       const paid = await post(route, { scope, ...paint }, token);
       expect(((await paid.json()) as Body).content).toEqual(content());
       expect(await charge()).toBe("44000");
-      expect(jobs).toEqual(["draw", "draw", "paint"]);
+      expect(jobs).toEqual(["draw", "paint"]);
       expect(bands).toBe(2);
       const degraded = await post(route, { scope, ...paint }, token);
       expect(((await degraded.json()) as Body).content).toEqual(content().slice(0, 3));
@@ -101,7 +102,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         arguments: { token: friend.token, ...forged },
       });
       expect(refused.isError).toBe(true);
-      expect(jobs).toHaveLength(3);
+      expect(jobs).toHaveLength(2);
       const occupying = post(route, { scope, ...request }, friend.token);
       try {
         await Promise.race([
@@ -118,9 +119,8 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         ]);
         const look = await tool("play_look", { token, ...request });
         expect(look.look.place.name).toBe("Lighthouse hall");
-        expect(content()).toEqual([
-          { type: "text", text: "Picture unavailable. The world is busy." },
-        ]);
+        // Free drawings of two players go side by side.
+        png(content()[1]);
         expect(await charge()).toBe("44000");
       } finally {
         release.resolve();
@@ -128,6 +128,8 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       const other = (await (await occupying).json()) as Body;
       expect(other.answer.guestId).toBe(friend.personaId);
       png(other.content[1]);
+      // A view drawn before needs no job. Someone arriving makes a new one.
+      await tool("play_join", { name: "Cy" });
       for (const turnMedia of ["pictures", "painting"]) {
         const failed = await tool("play_look", { token, ...request, turnMedia });
         expect(failed.look.place.name).toBe("Lighthouse hall");
@@ -153,7 +155,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
           jobs.push(verb);
           if (jobs.length > 4) throw new Error("lost command");
           if (verb === "paint") await finishPainting.promise;
-          if (jobs.length === 4) {
+          if (jobs.length === 3) {
             started.resolve();
             await release.promise;
           }

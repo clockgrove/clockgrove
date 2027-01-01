@@ -218,6 +218,7 @@ import {
   answerPlay,
   atPlace,
   type GuestToolContext,
+  joinsCurrentWorld,
   type PlayVisit,
 } from "./guest-tools/registry.js";
 import { join as joinGuest } from "./guest-tools/shared-join.js";
@@ -308,6 +309,7 @@ import {
   playAdmission,
   playDestination,
   playRoute,
+  visitorQuestion,
   withPlayAdmission,
 } from "./play-caller.js";
 import {
@@ -2160,7 +2162,9 @@ async function atHome(
 ): Promise<{ readonly scope: RuntimeScope; readonly context: TrustedContext }> {
   const connection = env.HYPERDRIVE?.connectionString;
   if (!connection || scope.timelineId.startsWith("branch:")) return { scope, context };
-  const prepared = playDestination(scope, context.principalId)?.home;
+  const prepared =
+    playDestination(scope, context.principalId)?.home ??
+    visitorQuestion.getStore()?.home(scope, context.principalId);
   if (prepared)
     return { scope: { ...scope, spaceId: prepared }, context: { ...context, spaceId: prepared } };
   const key = JSON.stringify([scope.tenantId, scope.worldId, scope.spaceId]);
@@ -3035,7 +3039,9 @@ async function doorRequest(
         checks.entering = call.params.name === "play_start" ? "start" : "join";
       if (
         call?.method !== "tools/call" ||
-        (!checks.entering && !atPlace(call.params?.name)) ||
+        (!checks.entering &&
+          !atPlace(call.params?.name) &&
+          !joinsCurrentWorld(call.params?.name, call.params?.arguments)) ||
         typeof token !== "string"
       )
         return;
@@ -3737,7 +3743,7 @@ function defaultRuntimeComposition(
     const read = async () => {
       const caller = await withHyperdrivePostgreSqlClient(
         env.HYPERDRIVE?.connectionString ?? "",
-        (client) => checkCaller(client, issuer, subject, target),
+        (client) => checkCaller(client, issuer, subject, target, visitorQuestion.getStore()),
       );
       const checks = admissionChecks();
       if (checks && caller?.play) {
@@ -4392,6 +4398,8 @@ function runtimeWorker(
         await privateWorlds.arrive(scope, context);
         return;
       }
+      const question = visitorQuestion.getStore();
+      if (question) question.current = true;
       return "current" as const;
     } catch (error) {
       if (place || !(error instanceof WorldOwnerUnavailableError)) throw error;
