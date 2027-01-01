@@ -628,14 +628,15 @@ export function drawBoard(
   threads: readonly Thread[],
   revealed?: string,
   used?: Set<Piece>,
+  font?: Look["font"],
 ): string {
   const body: string[] = [];
   const images = new Map<Piece, string>();
   let y = 8;
   function write(words: string, x = 24, size = 16) {
     for (const paragraph of words.split("\n")) {
-      for (const line of wrap(paragraph, 310 - x, size)) {
-        body.push(letter(x, y + size, line, "start", size, "#111111"));
+      for (const line of wrap(paragraph, 310 - x, size, font)) {
+        body.push(letter(x, y + size, line, "start", size, "#111111", font));
         y += size + 6;
       }
     }
@@ -646,7 +647,7 @@ export function drawBoard(
   for (const { source, pins, notes } of threads) {
     body.push(
       `<line x1="10" x2="90" y1="${y + 10}" y2="${y + 10}" stroke="#111111" stroke-width="4" stroke-dasharray="${THREADS[source]}"/>`,
-      letter(100, y + 16, source, "start", 18),
+      letter(100, y + 16, source, "start", 18, undefined, font),
     );
     y += 28;
     for (const { name, piece } of pins) {

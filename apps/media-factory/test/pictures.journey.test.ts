@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { AnswerHistory, decodeTurnAnswer } from "@clockgrove/client";
 import { paintingScene } from "@clockgrove/contracts";
+import { notebookBoard } from "@clockgrove/media-factory/picture/board.js";
 import {
   createPaintings,
   createPictures,
@@ -77,6 +78,28 @@ describe("pictures of what a visitor perceives", () => {
     const dir = styleDir("ink");
     const original = JSON.parse(await readFile(dir + "/look.json", "utf8"));
     const face = (name: string) => readFile(here("../src/picture/fonts/" + name + ".ttf"));
+    const notebookFont = await face("NotoSansJP");
+    const notebookLook = await parseLook({ ...original, font: "book.ttf" }, (path) =>
+      path === "book.ttf" ? Promise.resolve(notebookFont) : readFile(dir + "/" + path),
+    );
+    const entry = {
+      kind: "perceived",
+      heard: true,
+      eventId: "b",
+      at: "2",
+      about: [],
+      text: "W".repeat(24),
+    };
+    const board = notebookBoard({ notebook: { version: 1, entries: [entry] } }, notebookLook);
+    if (!board) throw Error("Expected notebook");
+    // At 16 px, twenty 878-unit advances fit the 286 px note column.
+    const lines = ["Notebook", "Heard", "W".repeat(20), "WWWW"];
+    expect([...board.svg.matchAll(/<title>(.*?)<\/title>/gu)].map((m) => m[1])).toEqual(lines);
+    const book = create(notebookFont);
+    if ("fonts" in book) throw Error("Expected single face");
+    expect([...board.svg.matchAll(/<path [^>]* d="([^"]+)"/gu)].map((m) => m[1])).toEqual(
+      lines.flatMap((line) => book.layout(line).glyphs.map((glyph) => glyph.path.toSVG())),
+    );
     const card = async (short: string, font?: string) => {
       const look = await parseLook(
         {
