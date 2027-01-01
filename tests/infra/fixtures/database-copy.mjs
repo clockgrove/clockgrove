@@ -1,0 +1,113 @@
+import { once } from "node:events";
+import { createConnection, createServer } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
+import { prepareDatabase, withReleaseLock } from "../../../scripts/ci/database-release.mjs";
+import { recordDeploymentPhase } from "../../../scripts/ci/deploy.mjs";
+import {
+  applyMigrations,
+  databaseCreateOptions,
+  psql,
+  psqlQuery,
+  withDisposableDatabase,
+} from "../../../scripts/database/lib.mjs";
+
+// Count turns, not TCP chunks. A streamed COPY can span many chunks in one direction.
+// For the standalone benchmark add the whole RTT on the first reply to each request.
+export async function measureCopy(latency = 0) {
+  return withDisposableDatabase(
+    async ({
+      tools,
+      environment,
+      database: source,
+      temporaryRoot: work,
+      withLoopbackTransport,
+    }) => {
+      const destination = source + "_copy";
+      await applyMigrations(tools, environment);
+      await psql(
+        tools,
+        environment,
+        `CREATE DATABASE ${destination} ${databaseCreateOptions};
+    INSERT INTO clockgrove.tenants VALUES ('town','Town');
+    INSERT INTO clockgrove.worlds (tenant_id,world_id,lifecycle_status) VALUES ('town','market','ready');`,
+      );
+      const query = (sql) => psqlQuery(tools, environment, sql);
+      const tables = Number(
+        await query("SELECT count(*) FROM pg_tables WHERE schemaname ~ '^clockgrove(_.*)?$'"),
+      );
+      let trips = 0;
+      let frozen = false;
+      const server = createServer((client) => {
+        const upstream = createConnection(
+          environment.PGHOST.startsWith("@")
+            ? "\0" + environment.PGHOST.slice(1) + "/.s.PGSQL." + environment.PGPORT
+            : { host: environment.PGHOST, port: Number(environment.PGPORT) },
+        );
+        let waiting = false;
+        client.on("data", () => {
+          if (!waiting && frozen) trips++;
+          waiting = true;
+        });
+        client.pipe(upstream);
+        upstream.on("data", async (chunk) => {
+          if (waiting && frozen && latency) {
+            upstream.pause();
+            await delay(latency);
+            upstream.resume();
+          }
+          waiting = false;
+          client.write(chunk);
+        });
+        upstream.on("end", () => client.end());
+      });
+      server.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const migrationEnv = {
+        ...environment,
+        PGHOST: "127.0.0.1",
+        PGPORT: String(server.address().port),
+        PGDATABASE: destination,
+        PGSSLMODE: "disable",
+      };
+      try {
+        return await withLoopbackTransport(
+          async (port) => {
+            const owner = new URL(`postgres://clockgrove_admin@127.0.0.1:${port}/${source}`);
+            owner.password = environment.PGPASSWORD ?? "";
+            return withReleaseLock(owner.href, async (lock) => {
+              const phase = (...args) => recordDeploymentPhase({ phases: [] }, {}, ...args);
+              let start;
+              const freeze = async () => {
+                await lock.freeze(source);
+                frozen = true;
+                start = performance.now();
+              };
+              await freeze();
+              await prepareDatabase({
+                source,
+                destination,
+                phase,
+                work,
+                migrationEnv,
+                change: "upgrade",
+                freeze,
+              });
+              const ms = Math.round(performance.now() - start);
+              frozen = false;
+              const data = (
+                await psqlQuery(tools, migrationEnv, "SELECT world_id FROM clockgrove.worlds")
+              ).trim();
+              return { tables, trips, ms, data };
+            });
+          },
+          { reuseSessions: false },
+        );
+      } finally {
+        server.close();
+        await psql(tools, environment, `DROP DATABASE ${destination}`);
+      }
+    },
+  );
+}
+
+if (import.meta.main) console.log(await measureCopy(35));
