@@ -3,6 +3,7 @@
 // test-claim: Guest and member looks and acts send one admission statement on one connection, honor current standing and budgets, and report one place visit without HTTP or player text.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -220,6 +221,78 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
       });
       expect(typeof signed.token, String(signed.error)).toBe("string");
       await measure(account, signed.token);
+      const endpoint = new URL("/mcp", world.origin);
+      const headers = (credential: string) => ({
+        authorization: "Bearer " + credential,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      });
+      const budget = () =>
+        sql(
+          "SELECT calls||'|'||work_units FROM clockgrove.world_mcp_budgets WHERE principal_id='principal-player'",
+        );
+      const reset = () =>
+        sql(
+          "UPDATE clockgrove.world_mcp_budgets SET calls=0,work_units=0,window_start=now()+interval '1 hour'",
+        );
+      const limit = 128 * 1024;
+      for (const [body, status, charged] of [
+        ["{".padEnd(4097), 400, "1|3"],
+        ["{".padEnd(limit + 1), 413, "1|33"],
+      ] as const) {
+        await reset();
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: headers(world.player.credential),
+          body,
+        });
+        expect(response.status).toBe(status);
+        expect(await budget()).toBe(charged);
+      }
+
+      // Keep the stream open. Neither a bad bearer nor a spent budget at the
+      // byte limit can depend on the client sending another chunk or EOF.
+      const unfinished = (credential: string, prefix: string) =>
+        new Promise<number | undefined>((resolve, reject) => {
+          const post = request(
+            endpoint,
+            { method: "POST", headers: headers(credential) },
+            (response) => {
+              resolve(response.statusCode);
+              response.destroy();
+              post.destroy();
+            },
+          );
+          post.on("error", reject);
+          post.flushHeaders();
+          if (prefix) post.write(prefix);
+        });
+      await reset();
+      trips.length = 0;
+      expect(await unfinished("invalid", "")).toBe(401);
+      expect(trips).toHaveLength(0);
+      await sql("UPDATE clockgrove.world_mcp_budgets SET work_units=239");
+      await sql("UPDATE clockgrove_birth.kept_worlds SET played_at='epoch'");
+      const act = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "play_act",
+          arguments: { token: signed.token, action: { kind: "sleep", minutes: 1 } },
+        },
+      });
+      expect(await unfinished(world.player.credential, act.padEnd(limit))).toBe(429);
+      expect(trips).toHaveLength(1);
+      expect(await budget()).toBe("1|240");
+      expect(
+        await sql("SELECT count(*) FROM clockgrove_birth.kept_worlds WHERE played_at>'epoch'"),
+      ).toBe("0");
+      await reset();
+      await sql("UPDATE clockgrove.world_mcp_budgets SET work_units=239");
+      expect(await unfinished(world.player.credential, "{".padEnd(limit))).toBe(429);
+      expect(await budget()).toBe("1|240");
+      await reset();
       const home = await guest("play_start", { name: "River" });
       const visitor = await account("play_join", { invitation: home.invitation, name: "Fern" });
       expect(visitor.token).toBeDefined();

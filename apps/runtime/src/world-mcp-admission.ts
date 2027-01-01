@@ -6,6 +6,7 @@ import {
 import { isGuestCredentialPrincipal } from "./guest-shared.js";
 import { type McpExchange, readMcpExchange } from "./mcp-file.js";
 import { memberPlay } from "./member-play.js";
+import { admissionChecks } from "./play-caller.js";
 import { authenticationRefusalBody, authenticationRefusalStatus } from "./trusted-composition.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import { memberFileTools } from "./world-mcp-media.js";
@@ -48,28 +49,33 @@ export async function handleAdmittedWorldMcpRequest(
         ? memberPlay(application.play, principalId, credential, new URL(request.url).origin)
         : undefined;
     if (playOnly && !play) return refusal(403, "authorization_refused");
-    // Before the body: a file in it is sent as it is read, and only a POST runs a tool.
+    // Only a POST runs a tool. File handling starts after exchange admission.
     if (request.method !== "POST") {
       await admission.chargeBody(principalId, 0);
       return refusal(405, "method_refused");
     }
     let body: McpExchange | Response;
     let charged = false;
+    const chargeMaximum = async () => {
+      if (charged) return;
+      await admission.chargeBody(principalId, WORLD_MCP_MAX_REQUEST_BYTES);
+      charged = true;
+    };
     try {
-      body = await readMcpExchange(request, WORLD_MCP_MAX_REQUEST_BYTES, {
-        ...memberFileTools(
-          application,
-          credential,
-          async () => {
-            // A file's exchange takes the most an exchange can, before any of the file is read.
-            charged = true;
-            await admission.chargeBody(principalId, WORLD_MCP_MAX_REQUEST_BYTES);
-          },
-          play?.shared,
-          playOnly,
-        ),
-        runs: (...tried) => runsTool(request, ...tried),
-      });
+      const checks = admissionChecks();
+      const prefix = checks?.prefix;
+      if (checks) delete checks.prefix;
+      // Even an unfinished message owes the full charge once the prefix fills.
+      if (prefix?.byteLength === WORLD_MCP_MAX_REQUEST_BYTES) await chargeMaximum();
+      body = await readMcpExchange(
+        request,
+        WORLD_MCP_MAX_REQUEST_BYTES,
+        {
+          ...memberFileTools(application, credential, chargeMaximum, play?.shared, playOnly),
+          runs: (...tried) => runsTool(request, ...tried),
+        },
+        prefix,
+      );
     } catch (error) {
       if (error instanceof WorldMcpAdmissionRefusedError) throw error;
       body = mcpBodyRefusal(error);

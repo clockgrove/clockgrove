@@ -243,7 +243,6 @@ export async function checkCaller(
       row && {
         play: {
           work: target.play.work,
-          exchange: row.exchange === true,
           admitted: row.admitted === true,
           played: row.played === true,
           commandId: target.play.commandId,

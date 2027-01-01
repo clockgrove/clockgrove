@@ -115,6 +115,26 @@ class Base64Text {
   }
 }
 
+// A byte reader caps even the last read. Leave EOF detection and any file tail to
+// readMcpExchange after admission. A non-byte stream takes ordinary admission first.
+export async function readMcpPrefix(body: ReadableStream<Uint8Array>, max: number) {
+  const reader = body.getReader({ mode: "byob" });
+  let buffer = new ArrayBuffer(max);
+  let size = 0;
+  try {
+    while (size < max) {
+      const { value, done } = await reader.read(new Uint8Array(buffer, size));
+      if (!value) throw new Error("MCP body cancelled");
+      buffer = value.buffer;
+      if (done) break;
+      size += value.byteLength;
+    }
+    return new Uint8Array(buffer, 0, size);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 const text = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
 /** Where the file of a call opens in the start of its body, and what stands before it. */
@@ -189,6 +209,7 @@ export async function readMcpExchange(
   request: Pick<Request, "body">,
   max: number,
   tools: FileTools,
+  prefix?: Uint8Array,
 ): Promise<McpExchange | Response> {
   const reader = request.body?.getReader();
   if (!reader) return { text: "", byteLength: 0 };
@@ -205,7 +226,7 @@ export async function readMcpExchange(
     return false;
   };
 
-  const chunks: Uint8Array[] = [];
+  const chunks: Uint8Array[] = prefix ? [prefix] : [];
   if (await fill(chunks, max)) {
     const whole = Buffer.concat(chunks);
     const body = text(whole);

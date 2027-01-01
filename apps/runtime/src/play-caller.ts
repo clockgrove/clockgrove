@@ -36,6 +36,7 @@ function once<T>(keep: (value: T) => boolean = (value) => value !== undefined) {
 // context: each inner route must still check its own grant and construct its own metadata.
 class PlayChecks {
   request?: Request;
+  prefix?: Uint8Array;
   visiting = false;
   guestBytes?: number;
   door?: CheckedCaller;

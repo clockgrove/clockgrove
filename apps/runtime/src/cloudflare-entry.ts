@@ -244,6 +244,7 @@ import {
 } from "./local-clock.js";
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
+import { readMcpPrefix } from "./mcp-file.js";
 import { checkSlot, containerFactory, type FactoryState, mediaSlot } from "./media-container.js";
 import { finishDue, type MediaGonePorts, resumeWithdrawals } from "./media-gone.js";
 import { mediaSearchIndex } from "./media-search-index.js";
@@ -2947,15 +2948,11 @@ async function doorRequest(
   }
   const request = checks.request;
   delete checks.request;
-  if (
-    !request ||
-    !env.RUNTIME_SIGNING_SECRET ||
-    Number(request.headers.get("content-length")) > WORLD_MCP_MAX_REQUEST_BYTES
-  )
-    return;
+  if (!request?.body || !env.RUNTIME_SIGNING_SECRET) return;
   try {
-    const { text, byteLength: bytes } = await boundedWorldMcpBody(request.clone());
-    const call = JSON.parse(text);
+    checks.prefix = await readMcpPrefix(request.body, WORLD_MCP_MAX_REQUEST_BYTES);
+    const bytes = checks.prefix.byteLength;
+    const call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(checks.prefix));
     const { token = "world" } = call?.params?.arguments ?? {};
     if (call?.method !== "tools/call" || !atPlace(call.params?.name) || typeof token !== "string")
       return;
@@ -2983,9 +2980,8 @@ function mcpAdmission(
       reserve: async (principalId, phase, work) => {
         const door = admissionChecks()?.door;
         if (door?.play && door.principalId === principalId)
-          return phase === "exchange"
-            ? door.play.exchange
-            : door.play.admitted && work === door.play.work;
+          // Both answers are already known. Refuse before reading any tail.
+          return door.play.admitted && (phase === "exchange" || work === door.play.work);
         return withHyperdrivePostgreSqlClient(connection, (client) =>
           new PostgreSqlWorldMcpAdmission(client).reserve(principalId, phase, work),
         );
