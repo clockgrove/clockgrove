@@ -6138,11 +6138,7 @@ export function activationHintNotifier(
                   env.HYPERDRIVE?.connectionString ?? "",
                   async (client) => {
                     for (;;) {
-                      await entry.run(async () => {
-                        await pass(client, eventTypes);
-                        // Release the read under its own call before the socket lingers.
-                        if (!pending()) await client.releaseRead?.();
-                      });
+                      await entry.run(() => pass(client, eventTypes));
                       clearTimeout(timer);
                       if (!pending()) await nextHint(entry);
                       if (!pending()) return;

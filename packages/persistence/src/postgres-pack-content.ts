@@ -33,6 +33,10 @@ export async function contentFor(
   const held = packs.get(hash);
   if (held) return held;
   const content = await loadContent(client, tenantId, pack, authorization);
+  return rememberContent(hash, content);
+}
+
+function rememberContent(hash: string, content: PackContent) {
   // Another request may have filled the slot while this one read from its own connection.
   const existing = packs.get(hash);
   if (existing) return existing;
@@ -66,7 +70,34 @@ async function loadContent(
       )
     : await client.query(resourcesSql, key);
   if (authorization && !result.rows.length) throw new Error("Missing installed pack resources");
-  const resources = result.rows.map((value) => {
+  const declarations = authorization
+    ? result
+    : await client.query(factsSql, [...key, pack.contentHash]);
+  const facts = (declarations.rows[0] as { facts?: unknown } | undefined)?.facts;
+  return decodeContent(result.rows, facts);
+}
+
+export function alarmContent(hash: string, rows: unknown, facts: unknown) {
+  const held = heldContent(hash);
+  if (held) return held;
+  if (!Array.isArray(rows) || !rows.length) throw new Error("Missing alarm pack resources");
+  return rememberContent(
+    hash,
+    decodeContent(
+      rows.map((value) => {
+        const row = record(value, "alarm resource");
+        return {
+          ...row,
+          content: Uint8Array.from(atob(text(row, "content")), (c) => c.charCodeAt(0)),
+        };
+      }),
+      facts,
+    ),
+  );
+}
+
+function decodeContent(rows: readonly unknown[], facts: unknown) {
+  const resources = rows.map((value) => {
     const stored = record(value, "installed resource");
     const content = stored.content;
     const version = stored.resource_version;
@@ -81,10 +112,6 @@ async function loadContent(
       content: new Uint8Array(content),
     };
   });
-  const declarations = authorization
-    ? result
-    : await client.query(factsSql, [...key, pack.contentHash]);
-  const facts = (declarations.rows[0] as { facts?: unknown } | undefined)?.facts;
   return {
     resources,
     facts: !Array.isArray(facts)
@@ -113,6 +140,10 @@ export async function declaresGames(
     packVersion: text(installation, "pack_version"),
     contentHash: text(installation, "content_hash"),
   });
+  return packDeclaresGames(resources);
+}
+
+export function packDeclaresGames(resources: PackContent["resources"]) {
   return resources.some(({ kind, content }) => {
     if (kind !== "policies") return false;
     const policy = JSON.parse(new TextDecoder().decode(content));

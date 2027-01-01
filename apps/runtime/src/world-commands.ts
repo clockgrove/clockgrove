@@ -17,6 +17,7 @@ import {
   catchUpWorkflowReference,
   clockEarnedSimulationTime,
   clockRunsOnItsOwn,
+  clockTarget,
   continueWorldCommand,
   decodeCanonicalNode,
   decodeClockCommand,
@@ -738,6 +739,8 @@ export function refuseOnlooker(context: Pick<TrustedExecutionContext, "roles">):
  * batches, and the signal that an act is stepped into that memory, so its owner may take the next.
  */
 export interface OwnedPlace {
+  readonly freshAlarm?: boolean;
+  readonly admission?: NonNullable<PlaceActOptions["admission"]>;
   readonly looks?: KeptLooks;
   readonly journal: PostgreSqlPlaceJournal;
   readonly stepped?: () => void;
@@ -3221,6 +3224,7 @@ export class PostgreSqlCommandOwner {
           {
             fence: { routingEpoch: facts.routingEpoch, authorityEpoch: facts.routingEpoch },
             ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
+            ...(place.admission && { admission: place.admission }),
             stepped: (ms) => {
               stepMs = ms;
               stepped.resolve();
@@ -3637,7 +3641,43 @@ export class PostgreSqlCommandOwner {
    * system principal through the ordinary command path, at the partition's stored time, fenced by the
    * owner's generation. A retry of a decided command returns its stored outcome.
    */
-  async submitRule(scope: RuntimeScope, firing: RuleFiringCommand, ownerGeneration?: bigint) {
+  async submitRule(
+    scope: RuntimeScope,
+    firing: RuleFiringCommand,
+    ownerGeneration?: bigint,
+    journal?: PostgreSqlPlaceJournal,
+    principal?: string,
+  ) {
+    const facts = journal?.clockFacts(scope);
+    if (journal && facts && principal === `system:world:${scope.worldId}`) {
+      const authorization: RuntimeAuthorizationContext = {
+        tenantId: scope.tenantId,
+        principalId: decodeOpaqueId(principal, "PrincipalId"),
+        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+      };
+      return executeRuleCommand(
+        {
+          authorization,
+          target: scope,
+          route: {
+            partitionId: decodeOpaqueId(facts.partitionId, "PartitionId"),
+            spaceId: scope.spaceId,
+            streamId: decodeOpaqueId(facts.streamId, "StreamId"),
+          },
+        },
+        firing,
+        {
+          journal: journal.forAct(
+            {
+              fence: { routingEpoch: facts.routingEpoch, authorityEpoch: facts.routingEpoch },
+              ...(this.notifier && { notifier: this.notifier }),
+            },
+            facts.policy.version,
+          ),
+          ...this.behaviorPorts(authorization, scope, journal),
+        },
+      );
+    }
     const owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
     const { authorization } = owner;
@@ -3891,10 +3931,38 @@ export class PostgreSqlCommandOwner {
   async claimClockOwner(
     scope: RuntimeScope,
     ownerId: string,
-    observedGeneration: bigint,
+    observedGeneration:
+      | bigint
+      | {
+          retry: boolean;
+          load: boolean;
+          acquired: (
+            generation: bigint,
+            state: ClockOwnerState,
+            town: boolean,
+            empty: boolean,
+            snapshot?: Record<string, unknown>,
+          ) => void;
+        },
     /** The claiming object's route and seat; an object that was replaced is refused. */
     held?: Readonly<{ route: string; seat: string | null }>,
   ): Promise<bigint> {
+    if (typeof observedGeneration !== "bigint") {
+      let generation: bigint | undefined;
+      await this.reader.clockOwner(scope, undefined, undefined, undefined, true, {
+        id: ownerId,
+        held,
+        retry: observedGeneration.retry,
+        load: observedGeneration.load,
+        acquired: (value, ...facts) => {
+          generation = value;
+          observedGeneration.acquired(value, ...facts);
+        },
+      });
+      if (generation === undefined)
+        throw new AuthorizationRefusedError("ready clock scope required");
+      return generation;
+    }
     return new PostgreSqlClockAdmissionReader(this.client).claimOwner(
       await this.clockAuthorization(scope),
       scope,
@@ -4059,18 +4127,19 @@ export class PostgreSqlCommandOwner {
    * Whether nobody has been in this private world lately, nor waits to be told what its time brings;
    * null for a town (`world_unattended`, `world_awaits_news`).
    */
-  async unattended(scope: RuntimeScope): Promise<boolean | null> {
-    const authorization = await this.clockAuthorization(scope);
-    const rests = (news: readonly string[]) =>
-      new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId, news);
-    const unattended = await rests(NEWS_BY_TIME);
-    // Someone waits for a turn alone: nothing but the games' own deadlines brings one in a round.
-    if (unattended !== false || !(await rests(NEWS_BY_TIME_IN_ROUNDS))) return unattended;
-    const { visitorPolicy } = await this.readInstalled(authorization, scope);
-    return roundsWait(
-      visitorPolicy?.games ?? [],
-      await this.reader.openGames(authorization, scope),
+  async unattended(
+    scope: RuntimeScope,
+    claimed?: RuntimeAuthorizationContext,
+  ): Promise<boolean | null> {
+    const rest = await this.reader.alarmRest(
+      claimed ?? (await this.clockAuthorization(scope)),
+      scope,
+      NEWS_BY_TIME,
+      NEWS_BY_TIME_IN_ROUNDS,
     );
+    return rest === null || typeof rest === "boolean"
+      ? rest
+      : roundsWait(visitorPolicyOf([rest.policy])?.games ?? [], rest.games);
   }
 
   private async clockAuthorization(scope: RuntimeScope) {
@@ -4173,6 +4242,7 @@ export class PostgreSqlCommandOwner {
     place?: PostgreSqlPlaceJournal,
     /** Given the clock the plan was made from, when that was read from PostgreSQL. */
     read?: (clock: ClockOwnerState) => void,
+    claimed?: ClockOwnerState,
   ): Promise<AlarmPlan> {
     // A place's memory holds what the clock row would say once written, and the earliest deadline
     // of the acts still waiting for their write: the alarm covers the place whether or not they commit.
@@ -4188,7 +4258,8 @@ export class PostgreSqlCommandOwner {
             ? { ...plan, policyVersion: earliest.policyVersion }
             : earliest,
         );
-    const owner = await this.reader.clockOwner(scope, ownerGeneration, undefined, undefined, true);
+    const owner =
+      claimed ?? (await this.reader.clockOwner(scope, ownerGeneration, undefined, undefined, true));
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
     read?.(owner);
     return alarmPlanOf(owner, wallTime);
@@ -4215,6 +4286,42 @@ export class PostgreSqlCommandOwner {
     try {
       facts = place?.journal.clockFacts(scope);
       if (place !== undefined && facts !== undefined) {
+        // A fresh native alarm can write its receipt with its first due step. A retry,
+        // or a cap too short to reach any step, still needs the standalone admission.
+        if (
+          activation?.admit &&
+          activation.ownerGeneration !== undefined &&
+          place.freshAlarm &&
+          facts.policy.running &&
+          facts.policy.version === activation.policyVersion
+        ) {
+          const horizon = clockTarget(facts.policy, facts.horizon, wallTime);
+          if (
+            facts.continuation ||
+            (facts.nextDueAt !== null &&
+              facts.nextDueAt <= owedThrough(facts.policy, horizon, wallTime))
+          ) {
+            this.recordProjectionLag(scope, facts, wallTime);
+            const admission = {
+              id: activation.activationId,
+              version: activation.policyVersion.toString(),
+              horizon: horizon.toString(),
+              prior: facts.horizon.toString(),
+            };
+            const result = await (
+              await this.dueWorkInPlace(
+                { ...place, admission },
+                scope,
+                facts,
+                nextThrough(facts),
+                undefined,
+                false,
+              )
+            ).answer;
+            place.journal.admitted(scope, horizon);
+            return result;
+          }
+        }
         const activated = await this.activateInPlace(place, scope, wallTime, facts, activation);
         if (activated === "lost") return lone(place);
         facts = activated;

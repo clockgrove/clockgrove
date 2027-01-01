@@ -12,6 +12,13 @@ After a world command commits, the space's owner schedules a rule pass beside th
 `apps/runtime/src/rule-firings.ts`). The command never waits for it. Passes run one at a time per
 owner, as the world's system principal `system:world:<world>`.
 
+For a live place, the owner keeps the state before the act and the complete committed events
+separate from the player’s receipt. The batch returns the rule sources, cursor and pending-work
+status at its cut. With contiguous coverage the pass evaluates locally, then one statement checks
+the line and cursor and records the result. Each emitting firing gets a place save and a separate
+settlement. A missing cut, failed pass or change of rule sources uses journal recovery. With no
+rules or pending firings the batch itself advances coverage.
+
 A pass:
 
 1. When the host allows rule commands, resumes the partition's pending firings, oldest first, at

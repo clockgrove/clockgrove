@@ -127,6 +127,10 @@ interface Lines {
  */
 export class WaitingActs {
   private known: Promise<Lines> | undefined;
+  /** The claim found neither waiting acts nor refusals. */
+  emptyAtClaim(): void {
+    this.known ??= Promise.resolve({ players: new Map(), refused: new Map() });
+  }
   /** Each player's acts are taken in the order they came: the last one, and how many are being taken. */
   private readonly arriving = new Map<string, { last: Promise<unknown>; count: number }>();
 
