@@ -98,7 +98,7 @@ export interface CommandEventSpan {
 }
 
 export interface CommandLinkRows {
-  /** The space the command was routed to; absent on receipts stored before it was recorded. */
+  /** World-scoped operations such as timeline forks have no routed space. */
   readonly routedSpaceId?: SpaceId;
   readonly eventSpan?: CommandEventSpan;
   /** The commands with which other places answered who it sent there or back, an undone one too. */

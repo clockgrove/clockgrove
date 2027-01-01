@@ -1352,7 +1352,7 @@ export async function readScenePerceptions(
           (await unlessRefused(visitorHeard(client, caller, visitorScope, last))));
   const describe =
     sensing && heard?.length && request.guestEvidence?.describeHearings
-      ? describeHearing(sensing, state)
+      ? describeHearing(sensing)
       : undefined;
   for (const row of heard ?? []) {
     const { change, sequence, simulationTime, spaceId } = row;

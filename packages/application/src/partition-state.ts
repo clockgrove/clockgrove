@@ -1,5 +1,5 @@
 import type { ScriptedCognitionState, WorldState } from "@clockgrove/domain";
-import { physicalWorldState, scriptedAbout } from "@clockgrove/domain";
+import { PRIVATE_STATE_FIELDS, physicalWorldState, scriptedAbout } from "@clockgrove/domain";
 import type { ScheduledItem, ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import {
   canonicalBytes,
@@ -386,7 +386,7 @@ export function decodeStateDocument(
   }
   const content = value[body];
   const state = body === "header" ? content.state : content;
-  if (!isRecord(state) || Object.hasOwn(state, "scriptedCognition"))
+  if (!isRecord(state) || PRIVATE_STATE_FIELDS.some((field) => Object.hasOwn(state, field)))
     throw new PartitionStateIntegrityError("malformed-document");
   if (sha256Hex(canonicalBytes(value)) !== stored.documentHash) {
     throw new PartitionStateIntegrityError("document-hash-mismatch");

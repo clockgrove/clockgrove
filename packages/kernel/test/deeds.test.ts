@@ -180,7 +180,6 @@ describe("perceiving", () => {
     {
       modality = "sight",
       access = [] as object[],
-      following = 0,
       away = [] as string[],
       more = {},
       property = {},
@@ -216,27 +215,22 @@ describe("perceiving", () => {
         ...{ type, payload },
       },
     })) as unknown as PerceptionSourceEvent[];
-    const { perceptions } = perceiveWorldCognition(
-      state,
-      events.slice(0, events.length - following),
-      {
-        ...{ policyVersion: "eyes@1", actors: ["smith"], modality, modalities: {} },
-        policy: {
-          ...{ version: 3, modalities: [{ modality, range: 1000 }], access, attention: [] },
-          ...{ occlusions: [], subscribers: [], viewers: [] },
-        },
-        deeds: policy,
-        ownership: {
-          schemaVersion: 1,
-          belongings: ["crate", "jar"].map((objectId) => ({
-            objectId: objectId as ObjectId,
-            owner: owner as Owner,
-          })),
-          ...property,
-        },
+    const { perceptions } = perceiveWorldCognition(state, events, {
+      ...{ policyVersion: "eyes@1", actors: ["smith"], modality, modalities: {} },
+      policy: {
+        ...{ version: 3, modalities: [{ modality, range: 1000 }], access, attention: [] },
+        ...{ occlusions: [], subscribers: [], viewers: [] },
       },
-      { following: events.slice(events.length - following) },
-    );
+      deeds: policy,
+      ownership: {
+        schemaVersion: 1,
+        belongings: ["crate", "jar"].map((objectId) => ({
+          objectId: objectId as ObjectId,
+          owner: owner as Owner,
+        })),
+        ...property,
+      },
+    });
     const { revisions } = reviseWorldBeliefs(perceptions, {
       ...{ policy: DEFAULT_BELIEF_POLICY, scope, history: [] },
     });
@@ -300,13 +294,16 @@ describe("perceiving", () => {
     const put = (containerId: string) => ["containment.put", { objectId: "jar", containerId }];
     const settled = { tradeId: "offer", actorId: "ada", offererActorId: "keeper" };
     const food = { kind: "food", quantity: 2 };
+    const taken = { ...food, fromObjectId: "crate", toObjectId: "purse" };
+    const changes = [
+      { type: "resource.transferred", payload: taken },
+      {
+        type: "resource.transferred",
+        payload: { ...food, quantity: 1, fromObjectId: "purse", toObjectId: "crate" },
+      },
+    ];
     const trade = [
-      ["resource.transferred", { ...food, fromObjectId: "crate", toObjectId: "purse" }],
-      [
-        "resource.transferred",
-        { ...food, quantity: 1, fromObjectId: "purse", toObjectId: "crate" },
-      ],
-      ["trade.settled", { ...settled, receiveObjectId: "purse" }],
+      ["trade.settled", { ...settled, receiveObjectId: "purse", moves: { changes, hands: [] } }],
     ];
     const believed = async (acts: unknown[], options = {}) =>
       (await watching(acts as never, options)).believed;
@@ -317,16 +314,16 @@ describe("perceiving", () => {
         put("bag"),
         ["containment.removed", { objectId: "jar", containerId: "bag" }],
       ]),
-      await believed([trade[0]]),
+      await believed([["resource.transferred", taken]]),
       await believed(trade),
-      await believed(trade, { following: 1 }),
+      await believed([["resource.transferred", taken], ...trade]),
       // The shelf is nobody's, but the keeper's jar stands on it.
       await believed([
         put("shelf"),
         ["containment.put", { objectId: "shelf", containerId: "bag" }],
         ["containment.removed", { objectId: "jar", containerId: "shelf" }],
       ]),
-    ]).toEqual([["took jar"], [], ["took jar"], ["took crate"], [], [], ["took jar"]]);
+    ]).toEqual([["took jar"], [], ["took jar"], ["took crate"], [], ["took crate"], ["took jar"]]);
   });
 
   it("tells a part taken, put back or used up from one only divided off where it lies", async () => {

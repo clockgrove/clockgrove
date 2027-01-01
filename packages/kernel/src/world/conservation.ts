@@ -180,9 +180,11 @@ export function addResourceQuantityChanges(
       }
       // A settlement by hand holds the changes of amounts it made.
       case "delivery.acted":
+        if (event.payload.moves) addResourceQuantityChanges(changes, event.payload.moves.changes);
+        break;
       case "delivery.given":
       case "trade.settled":
-        addResourceQuantityChanges(changes, event.payload.moves?.changes ?? []);
+        addResourceQuantityChanges(changes, event.payload.moves.changes);
         break;
       case "lifecycle.died": {
         const { objectId, lost } = event.payload;

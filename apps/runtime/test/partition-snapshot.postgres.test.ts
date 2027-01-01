@@ -121,19 +121,21 @@ describe("partition snapshots", () => {
   it("refuses private cognition in a public header even with a valid document hash", async () => {
     const { stored } = await live();
     const { header } = decodeCanonicalNode(stored.document) as { header: { state: object } };
-    const forged = encodeStateDocument(
-      { ...header, state: { ...header.state, scriptedCognition: {} } },
-      decodePartitionState(stored),
-    );
-    await truth(replaceStoredState(scope.partitionId, { ...stored, ...forged }));
-    try {
-      await expect(createPartitionSnapshot(auth, scope, ports)).rejects.toMatchObject({
-        name: "SnapshotIntegrityError",
-        reason: "malformed-document",
-      });
-      expect(await counts()).toBe("0|0");
-    } finally {
-      await truth(replaceStoredState(scope.partitionId, stored));
+    for (const privateState of [{ scriptedCognition: {} }, { confrontationMemories: [] }]) {
+      const forged = encodeStateDocument(
+        { ...header, state: { ...header.state, ...privateState } },
+        decodePartitionState(stored),
+      );
+      await truth(replaceStoredState(scope.partitionId, { ...stored, ...forged }));
+      try {
+        await expect(createPartitionSnapshot(auth, scope, ports)).rejects.toMatchObject({
+          name: "SnapshotIntegrityError",
+          reason: "malformed-document",
+        });
+        expect(await counts()).toBe("0|0");
+      } finally {
+        await truth(replaceStoredState(scope.partitionId, stored));
+      }
     }
   });
 

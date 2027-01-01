@@ -319,8 +319,8 @@ export async function inspectCommand(
     readonly verifyProjection?: ProjectionReplayPorts;
     /**
      * Only a command of this world, timeline and space is found; any other answers as unknown. The
-     * space is the one the command was routed to, else (older receipts) the one its readable events
-     * were committed in. Checked in the first transaction, before any event is read.
+     * space is the routed space or, for a world-scoped command, its readable event span.
+     * Checked in the first transaction, before reading events.
      */
     readonly scope?: InspectionScope;
     /** A link to another place of the world is followed there: any space of the timeline will do. */

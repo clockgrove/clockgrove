@@ -356,17 +356,13 @@ export function clashOf(payload: unknown) {
   };
 }
 
-/**
- * What a visitor's act on amounts records: every change it made. A journal from before trades settled as
- * one event has the offer it settled too (`tradeId`), and what that handed over in `passes`.
- */
+/** Every change a visitor made to amounts in one act. */
 export interface VisitorAmountFact {
   readonly action: "amounts";
   readonly giverKind?: "character" | "persona";
   readonly personaId: string;
   readonly changes: readonly AmountChange[];
   readonly clash?: z.infer<typeof result>;
-  readonly tradeId?: string;
   /** Whose a new thing became by it: its maker's. */
   readonly passes?: readonly OwnershipPass[];
 }
@@ -378,10 +374,9 @@ const factSchema = z
     personaId: name,
     changes: z.array(amountChangeSchema).max(2),
     clash: result.optional(),
-    tradeId: name.optional(),
     passes: z.array(z.custom<OwnershipPass>(isOwnershipPass)).min(1).optional(),
   })
-  .refine((f) => !f.clash || (!f.changes.length && !f.tradeId && !f.passes));
+  .refine((f) => !f.clash || (!f.changes.length && !f.passes));
 /** A recorded visitor amounts fact, or undefined when `value` is not one. */
 export function parseVisitorAmountFact(value: unknown): VisitorAmountFact | undefined {
   const parsed = factSchema.safeParse(value);

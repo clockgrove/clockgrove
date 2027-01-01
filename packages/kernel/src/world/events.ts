@@ -208,7 +208,11 @@ export function pouredBy(
     event.type !== "delivery.given"
   )
     return [];
-  return (event.payload.moves?.changes ?? []).flatMap((change) =>
+  const changes =
+    event.type === "delivery.acted"
+      ? (event.payload.moves?.changes ?? [])
+      : event.payload.moves.changes;
+  return changes.flatMap((change) =>
     change.type === "resource.transferred" ? [change.payload] : [],
   );
 }

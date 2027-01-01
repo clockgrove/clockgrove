@@ -151,12 +151,12 @@ it("sends what changed since the last capture, and replays every decision from i
     }
 
     const truth = truthOf(fixture);
-    // A row as they were recorded before: the whole capture, naming no other.
-    const old = wholeText(captured[1]![7]);
+    // A whole capture anchors a chain without naming another row.
+    const anchor = wholeText(captured[1]![7]);
     await truth(`INSERT INTO clockgrove.decision_utility_inputs
       (tenant_id,timeline_id,partition_id,command_id,draft_index,principal_id,authority_decision_id,document,input_hash)
       SELECT tenant_id,timeline_id,partition_id,command_id,1000,principal_id,authority_decision_id,
-             '${old.replaceAll("'", "''")}',input_hash
+             '${anchor.replaceAll("'", "''")}',input_hash
         FROM clockgrove.decision_utility_inputs WHERE command_id='${chunks[1]!.id}' AND draft_index=7`);
     const traces: DecisionTrace[][] = [];
     for (const { id } of chunks) {
@@ -174,7 +174,7 @@ it("sends what changed since the last capture, and replays every decision from i
         asWorldOwner(client, authorization, key, async () => {
           const read = (commandId: string, draftIndex: number) =>
             readUtilityInput(client, { ...key, commandId, draftIndex });
-          expect(JSON.stringify(await read(chunks[1]!.id, 1000))).toBe(old);
+          expect(JSON.stringify(await read(chunks[1]!.id, 1000))).toBe(anchor);
           for (const [index, { id }] of chunks.entries())
             for (const [draftIndex, expected] of captured[index]!.entries()) {
               const node = await read(id, draftIndex);
