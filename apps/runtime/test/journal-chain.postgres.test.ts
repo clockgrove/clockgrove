@@ -187,11 +187,15 @@ it("checks the same suffix at ten and three hundred days", async () => {
         new URL("../../../db/migrations/202701011921-journal-chain.sql", import.meta.url),
         "utf8",
       );
-      await read(`SET ROLE clockgrove_migrator; DROP TABLE clockgrove.journal_chains;
+      const locks =
+        await read(`BEGIN; SET ROLE clockgrove_migrator; DROP TABLE clockgrove.journal_chains;
          DROP FUNCTION clockgrove.audit_next_journal(uuid),clockgrove.claim_journal_audit(),clockgrove.open_journal_chain(),clockgrove.extend_journal_chain(),
          clockgrove.journal_leaf(clockgrove.journal_events),clockgrove.journal_fold(bytea,bytea[]),clockgrove.journal_matches(text,text,text,boolean),
          clockgrove.journal_receipts_match(text,text,text) CASCADE;
-         ${upgrade}`);
+         ${upgrade}
+         SELECT count(*) FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory';
+         COMMIT`);
+      expect(locks.split("\n").at(-2)).toBe("0");
       expect(await read(hashes)).toBe(expected);
       expect((await read(check)).split("\n").at(-1)).toBe("t");
     });

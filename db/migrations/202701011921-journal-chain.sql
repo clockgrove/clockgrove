@@ -265,11 +265,25 @@ FROM clockgrove.timeline_partitions p LEFT JOIN clockgrove.journal_events e
 GROUP BY p.tenant_id,p.world_id,p.timeline_id,p.partition_id;
 
 -- Never trust a pre-existing journal just because we could hash it.
+-- The new table is private to this transaction. Worker claims would retain
+-- one advisory lock per timeline until the entire upgrade commits.
 DO $$
+DECLARE
+  timeline record;
+  good boolean;
 BEGIN
-  LOOP
-    PERFORM FROM clockgrove.audit_next_journal(clockgrove.claim_journal_audit());
-    EXIT WHEN NOT FOUND;
+  FOR timeline IN SELECT DISTINCT tenant_id,world_id,timeline_id FROM clockgrove.journal_chains LOOP
+    BEGIN
+      good := clockgrove.journal_receipts_match(timeline.tenant_id,timeline.world_id,timeline.timeline_id)
+          AND clockgrove.journal_matches(timeline.tenant_id,timeline.world_id,timeline.timeline_id,true);
+    EXCEPTION WHEN data_exception OR SQLSTATE 'XX001' OR SQLSTATE 'XX002' THEN
+      good := false;
+    END;
+    UPDATE clockgrove.journal_chains
+      SET attempted_on=(statement_timestamp() AT TIME ZONE 'UTC')::date, damaged=good IS NOT TRUE,
+          checked_hash=CASE WHEN good THEN head_hash ELSE checked_hash END,
+          checked_sequence=CASE WHEN good THEN head_sequence ELSE checked_sequence END
+      WHERE (tenant_id,timeline_id)=(timeline.tenant_id,timeline.timeline_id);
   END LOOP;
 END $$;
 
