@@ -130,7 +130,9 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         }),
       });
       try {
-        const { token } = (await call("play_join")).value;
+        const joined = (await call("play_join")).value;
+        expect(joined.error).toBeUndefined();
+        const { token } = joined;
         if (mode === "turns")
           expect((await call("play_games", { token })).value.playing[0].turn).toMatchObject({
             id: "walk",
@@ -181,7 +183,8 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
           opened.clear();
           executions.length = trips.length = 0;
           const { value } = await call(args ? "play_act" : "play_look", { token, ...args });
-          if (args) expect(value.outcome, JSON.stringify(args)).toMatchObject(outcome);
+          if (args)
+            expect(value.outcome, JSON.stringify([args, value.outcome])).toMatchObject(outcome);
           else expect(value.look.place.id).toBe("beacon.hall");
           expect(value).toMatchObject({
             time: expect.anything(),
@@ -452,7 +455,9 @@ it("counts the judgement of heard words on acceptance and refusal", async ({ onT
       },
     });
     try {
-      const { token } = (await call("play_join")).value;
+      const joined = (await call("play_join")).value;
+      expect(joined.error).toBeUndefined();
+      const { token } = joined;
       await call("play_join", { name: "Ada" });
       await call("play_look", { token });
       const sql = (query: string) => adminSql(source.environment, query);

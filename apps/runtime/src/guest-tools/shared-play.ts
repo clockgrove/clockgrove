@@ -315,14 +315,17 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           ? (input: Request) => operation(path, input)
           : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
-    const request = new Request(operation || read ? new URL("/mcp", origin) : `${origin}${path}`, {
-      method: body === undefined ? "GET" : "POST",
-      headers,
-      ...(body !== undefined && {
-        body: file || typeof body === "string" ? body : JSON.stringify(body),
-      }),
-      ...(file && { duplex: "half" }),
-    } as RequestInit);
+    const request = new Request(
+      operation || read ? new URL(operation ? "/mcp" : "/", origin) : `${origin}${path}`,
+      {
+        method: body === undefined ? "GET" : "POST",
+        headers,
+        ...(body !== undefined && {
+          body: file || typeof body === "string" ? body : JSON.stringify(body),
+        }),
+        ...(file && { duplex: "half" }),
+      } as RequestInit,
+    );
     if (internal) privateReads.set(request, internal);
     if (read && !operation) placeReads.set(request, read);
     if (history === deletionReceipt) deletionReads.add(request);
