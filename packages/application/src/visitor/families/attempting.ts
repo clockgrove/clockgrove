@@ -447,17 +447,30 @@ function chosenOf(
     }
     return names.size ? { alternatives: [...names] } : "none";
   }
-  const listed = pickedOf(menu, reply);
-  if (!listed) return undefined;
-  if (listed.says === request.action && original === null && (listed.whole || listed.asks))
-    return { offer: listed, operands: { missing: ["the original words"] } };
-  const action = listed.says === request.action ? (original ?? request.action) : request.action;
-  const { whole, ...rest } = listed;
-  const offer = whole ? { ...rest, payload: { ...rest.payload, [whole]: action } } : listed;
+  const offer = pickedOf(menu, reply);
+  if (!offer) return undefined;
+  if (offer.says === request.action && original === null && (offer.whole || offer.asks))
+    return { offer, operands: { missing: ["the original words"] } };
+  const action = offer.says === request.action ? (original ?? request.action) : request.action;
+  const { whole, ...rest } = offer;
+  if (whole) {
+    const text = offer.act.speech === "report" ? `[Reported speech] ${action}` : action;
+    if (!validSpeechText(text))
+      return { offer, operands: { over: ["a shorter description of the speech"] } };
+    return { ...rest, payload: { ...rest.payload, [whole]: text } };
+  }
   if (!offer.asks) return offer;
   const operands = "operands" in proposal ? (proposal.operands as VisitorOperands) : undefined;
   if (!operands) return undefined;
   if (!("given" in operands)) return { offer, operands };
+  if (offer.act.speech === "excerpt") {
+    const range = operands.given.text;
+    if (!range || typeof range !== "object" || !("from" in range)) return undefined;
+    const text = action.slice(range.from, range.to);
+    if (!validSpeechText(text)) return undefined;
+    const { asks: _, ...chosen } = offer;
+    return { ...chosen, payload: { ...offer.payload, text } };
+  }
   const filled = withOperands(offer, operands, action, "typed");
   return filled.writes && action !== request.action
     ? { ...filled, clarifiedWriting: true }

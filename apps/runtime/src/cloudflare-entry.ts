@@ -47,6 +47,7 @@ import {
   sweepDispatches,
   WorldMcpAdmission,
   WorldMcpAdmissionRefusedError,
+  worldMcpBodyWork,
 } from "@clockgrove/application";
 import {
   type ActorMuteRequest,
@@ -210,7 +211,12 @@ import {
 } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
 import { accepted } from "./guest-tools/accepted.js";
-import { answerPlay, type GuestToolContext, type PlayVisit } from "./guest-tools/registry.js";
+import {
+  answerPlay,
+  atPlace,
+  type GuestToolContext,
+  type PlayVisit,
+} from "./guest-tools/registry.js";
 import { type SharedGuest, SharedRefusal, sharedPlay } from "./guest-tools/shared-play.js";
 import { heldWordsId } from "./held-words.js";
 import { hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js";
@@ -238,10 +244,11 @@ import {
 } from "./local-clock.js";
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
+import { readMcpPrefix } from "./mcp-file.js";
 import { checkSlot, containerFactory, type FactoryState, mediaSlot } from "./media-container.js";
 import { finishDue, type MediaGonePorts, resumeWithdrawals } from "./media-gone.js";
 import { mediaSearchIndex } from "./media-search-index.js";
-import { memberPlay } from "./member-play.js";
+import { memberPlay, playDestinationToken } from "./member-play.js";
 import { hasMemberPlay } from "./member-play-bindings.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { recordModelCost } from "./model-accounting.js";
@@ -284,6 +291,7 @@ import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
 import {
   admissionChecks,
   playAdmission,
+  playDestination,
   playRoute,
   withPlayAdmission,
   withPlayCalls,
@@ -294,6 +302,7 @@ import {
   includeOwnerMetrics,
   measuredOwner,
   measuringPlay,
+  recordDoor,
 } from "./play-metrics.js";
 import {
   carriesAsset,
@@ -434,7 +443,12 @@ import {
 } from "./world-commands.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
-import { answerStatelessMcp, boundedWorldMcpBody, worldWebhookSender } from "./world-mcp-server.js";
+import {
+  answerStatelessMcp,
+  boundedWorldMcpBody,
+  WORLD_MCP_MAX_REQUEST_BYTES,
+  worldWebhookSender,
+} from "./world-mcp-server.js";
 import { webhookCredential, webhookCredentials } from "./world-mcp-subscriptions.js";
 import { worldMediaStore } from "./world-media-store.js";
 import { worldNews } from "./world-news.js";
@@ -2071,6 +2085,9 @@ async function atHome(
 ): Promise<{ readonly scope: RuntimeScope; readonly context: TrustedContext }> {
   const connection = env.HYPERDRIVE?.connectionString;
   if (!connection || scope.timelineId.startsWith("branch:")) return { scope, context };
+  const prepared = playDestination(scope, context.principalId)?.home;
+  if (prepared)
+    return { scope: { ...scope, spaceId: prepared }, context: { ...context, spaceId: prepared } };
   const key = JSON.stringify([scope.tenantId, scope.worldId, scope.spaceId]);
   let home = homes.get(key);
   if (home === undefined) {
@@ -2599,11 +2616,6 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
   readonly RESEARCH_EXECUTOR_DATABASE_URL?: string;
   readonly MCP_CREDENTIAL_KEY?: string;
   readonly MANAGEMENT_DATABASE_URL?: string;
-  /**
-   * The `clockgrove_guest_admission` connection, beside the Management reader's storage: it only
-   * admits shared-play guests (`admit_world_guest`). Absent, guests never join a shared space.
-   */
-  readonly GUEST_ADMISSION_DATABASE_URL?: string;
   /** The token issuers this world trusts (issue 669): a JSON list of trusted issuer settings. */
   readonly TRUSTED_ISSUERS?: string;
   /** A JSON list of the browser origins whose pages may read answers (CORS); `cors.ts`. */
@@ -2919,6 +2931,38 @@ export function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefi
   );
 }
 
+/** Called only after issuer verification. The SDK still validates and dispatches the original. */
+async function doorRequest(
+  checks: NonNullable<ReturnType<typeof admissionChecks>>,
+  env: RuntimeEnvironment,
+): Promise<{ bytes: number; scope?: RuntimeScope; subject?: string } | undefined> {
+  if (checks.guestBytes !== undefined) {
+    const bytes = checks.guestBytes;
+    delete checks.guestBytes;
+    return { bytes };
+  }
+  const request = checks.request;
+  delete checks.request;
+  if (!request?.body || !env.RUNTIME_SIGNING_SECRET) return;
+  try {
+    checks.prefix = await readMcpPrefix(request.body, WORLD_MCP_MAX_REQUEST_BYTES);
+    const bytes = checks.prefix.byteLength;
+    const call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(checks.prefix));
+    const { token = "world" } = call?.params?.arguments ?? {};
+    if (call?.method !== "tools/call" || !atPlace(call.params?.name) || typeof token !== "string")
+      return;
+    if (token === "world") return { bytes };
+    const { scope, subject } = await playDestinationToken(
+      token,
+      new TextEncoder().encode(env.RUNTIME_SIGNING_SECRET),
+    );
+    return { bytes, scope: decodeBrowserScope(scope), subject };
+  } catch {
+    // Invalid, oversized and file requests take ordinary admission and refusal.
+    return;
+  }
+}
+
 function mcpAdmission(
   env: RuntimeEnvironment,
   authentication: Pick<RuntimeAuthenticationDependencies, "mapping" | "provider">,
@@ -2928,10 +2972,15 @@ function mcpAdmission(
     provider: authentication.provider,
     mapping: authentication.mapping,
     store: {
-      reserve: (principalId, phase, work) =>
-        withHyperdrivePostgreSqlClient(connection, (client) =>
+      reserve: async (principalId, phase, work) => {
+        const door = admissionChecks()?.door;
+        if (door?.play && door.principalId === principalId)
+          // Both answers are already known. Refuse before reading any tail.
+          return door.play.admitted && (phase === "exchange" || work === door.play.work);
+        return withHyperdrivePostgreSqlClient(connection, (client) =>
           new PostgreSqlWorldMcpAdmission(client).reserve(principalId, phase, work),
-        ),
+        );
+      },
     },
   });
 }
@@ -2992,6 +3041,8 @@ export function guestMcpCharge(env: RuntimeEnvironment) {
     const { authentication } = composeRuntime(env);
     const admission = mcpAdmission(env, authentication);
     try {
+      const checks = admissionChecks();
+      if (checks?.visiting) checks.guestBytes = bodyBytes;
       await admission.chargeBody(await admission.begin(token), bodyBytes);
     } catch (error) {
       if (error instanceof AuthenticationRefusedError)
@@ -3571,38 +3622,6 @@ function composeOwnedMcpOperator(
   });
 }
 
-const GUEST_ADMISSION_ROLE = "clockgrove_guest_admission";
-
-/**
- * Guest admission over its own role's connection, on the Management reader's storage and, deployed,
- * its direct verified transport; with no such connection there is none, and guests are refused.
- */
-function guestAdmission(
-  connection: string | undefined,
-  management: URL,
-  deployed: boolean,
-): Pick<IdentityLinkPort, "admitGuest"> {
-  if (connection === undefined) return {};
-  assertReaderConnection(connection, GUEST_ADMISSION_ROLE);
-  const storage = new URL(connection);
-  if (
-    storage.hostname !== management.hostname ||
-    storage.port !== management.port ||
-    storage.pathname !== management.pathname ||
-    storage.searchParams.get("host") !== management.searchParams.get("host") ||
-    (deployed &&
-      (storage.searchParams.get("sslmode") !== "verify-full" || storage.searchParams.has("host")))
-  )
-    throw new IdentityConfigurationError("mismatched authority storage");
-  return {
-    admitGuest: (issuer, subject, scope) =>
-      authenticationRead(connection, GUEST_ADMISSION_ROLE, (client) =>
-        new PostgreSqlGuestAdmission(client).admitGuest(issuer, subject, scope),
-      ),
-  };
-}
-
-/** Scalar bindings only; generated credentials use distinct least-privilege roles. */
 function defaultRuntimeComposition(
   env: RuntimeEnvironment,
 ): ReturnType<RuntimeCompositionFunction> {
@@ -3624,10 +3643,14 @@ function defaultRuntimeComposition(
       ),
   });
   const lookup = (issuer: string, subject: string, target?: CallerTarget) => {
-    const read = () =>
-      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-        checkCaller(client, issuer, subject, target),
+    const read = async () => {
+      const caller = await withHyperdrivePostgreSqlClient(
+        env.HYPERDRIVE?.connectionString ?? "",
+        (client) => checkCaller(client, issuer, subject, target),
       );
+      if (caller?.play) admissionChecks()?.install(caller);
+      return caller;
+    };
     const scope = target?.scope;
     return (
       admissionChecks()?.caller(
@@ -3694,11 +3717,12 @@ function defaultRuntimeComposition(
         throw new IdentityConfigurationError("invalid direct PostgreSQL transport");
     }
     identityLinks = async (issuer, subject, target, token) => {
-      // MCP charges the principal before reading the body. Use the verified guest destination
-      // or the installation's town, and never reuse those facts for another scope.
-      if (!target && admissionChecks()) {
+      const checks = admissionChecks();
+      if (!target && checks) {
+        const play = await doorRequest(checks, env);
         const guest = token && verifiedGuestScope(token);
         if (guest) target = { scope: decodeBrowserScope(guest), activity: "list" };
+        else if (play?.scope) target = { scope: play.scope, activity: null };
         else {
           const games = internalGuests(env, true);
           if (games) {
@@ -3714,22 +3738,26 @@ function defaultRuntimeComposition(
               };
           }
         }
+        if (target && play)
+          target = {
+            ...target,
+            play: {
+              work: worldMcpBodyWork(play.bytes),
+              commandId: crypto.randomUUID(),
+              ...(play.subject && { subject: play.subject }),
+            },
+          };
       }
       return lookup(issuer, subject, target);
     };
     identityLinking = {
       linkIdentity: (issuer, subject, principalId, linkedBy) =>
         management((reader) => reader.linkIdentity(issuer, subject, principalId, linkedBy)),
+      admitGuest: (issuer, subject, scope) =>
+        runtimeMembership(env, (client) =>
+          new PostgreSqlGuestAdmission(client).admitGuest(issuer, subject, scope),
+        ),
     };
-    try {
-      // A bad guest connection turns off guest admission only, never identity linking.
-      identityLinking = {
-        ...identityLinking,
-        ...guestAdmission(env.GUEST_ADMISSION_DATABASE_URL, managementStorage, deployed),
-      };
-    } catch (error) {
-      reportIdentityConfiguration(error, authentication.codeVersion, env.PROVIDER_ENVIRONMENT);
-    }
   } catch (error) {
     // Invalid configuration leaves no identity links, so every token is refused: say why.
     reportIdentityConfiguration(error, authentication.codeVersion, env.PROVIDER_ENVIRONMENT);
@@ -3938,6 +3966,7 @@ export function visitPlace(
         throw error;
       }
       try {
+        recordDoor();
         const reply = await callWorldOwner(() =>
           ownerObject(env, env.SPACE_DO, route).playTurn!(turn),
         );
@@ -5273,6 +5302,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     const authentication = dependencies.authentication.provider;
     const owners = env.MCP_OPERATOR_DO;
     const playGames = internalGuests(env, true);
+    const checks = admissionChecks();
+    if (checks && playGames && env.RUNTIME_SIGNING_SECRET) checks.request = request;
     return handleWorldMcpEndpoint(request, {
       resourceURL,
       authentication,

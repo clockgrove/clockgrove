@@ -1535,7 +1535,7 @@ BEGIN
     RAISE EXCEPTION 'autonomous principal escaped exact ready scope';
   END IF;
   FOREACH role_name IN ARRAY ARRAY['clockgrove_support', 'clockgrove_backup',
-      'clockgrove_management_reader', 'clockgrove_guest_admission'] LOOP
+      'clockgrove_management_reader'] LOOP
     IF has_function_privilege(role_name,
       'clockgrove.resolve_ready_clock_principal(text,text,text,text)', 'EXECUTE') THEN
       RAISE EXCEPTION 'external role can resolve autonomous authority: %', role_name;
@@ -1565,7 +1565,7 @@ DO $$
 DECLARE role_name text;
 BEGIN
   PERFORM * FROM clockgrove.observable_world_scopes();
-  FOREACH role_name IN ARRAY ARRAY['clockgrove_guest_admission', 'clockgrove_support', 'clockgrove_backup',
+  FOREACH role_name IN ARRAY ARRAY['clockgrove_support', 'clockgrove_backup',
       'clockgrove_management_reader'] LOOP
     IF has_function_privilege(role_name, 'clockgrove.observable_world_scopes()', 'EXECUTE') THEN
       RAISE EXCEPTION 'non-reader role can list world memberships: %', role_name;

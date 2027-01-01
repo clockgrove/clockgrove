@@ -3,6 +3,7 @@ import { now } from "./clock.js";
 
 function counters() {
   return {
+    door: undefined as { connections: number; statements: number } | undefined,
     placeVisits: 0,
     runtimeRequests: 0,
     looks: 0,
@@ -48,6 +49,11 @@ export async function withPlayMetrics(work: () => Promise<Response>): Promise<Re
         console.log(JSON.stringify({ event: "play_call", ...call, totalMs: now() - start }));
     }
   });
+}
+
+export function recordDoor() {
+  const call = current.getStore();
+  if (call) call.door = { connections: call.connections, statements: call.statements };
 }
 
 export function identifyPlayTool(tool: string): void {

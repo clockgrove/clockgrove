@@ -70,7 +70,6 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | `clockgrove_runtime` | Application traffic; not a superuser, no RLS bypass, cannot inherit the migrator |
 | `clockgrove_support`, `clockgrove_backup` | Read-only deployment duties |
 | `clockgrove_management_reader` | Only executes `clockgrove_management.link_identity` (`SECURITY DEFINER`) linking identities to live principals with attribution and timestamp |
-| `clockgrove_guest_admission` | Only executes `clockgrove_management.admit_world_guest`, for guest towns or private worlds under the installed policy; no table privileges |
 | `clockgrove_mcp_secrets` | See [MCP secret provider prerequisite](#mcp-secret-provider-prerequisite) |
 | `clockgrove_research_executor` | Fixture staging [grants](../../scripts/database/research-grants.sql) cover turn/policy lookup, encrypted conversation artifacts, admissions, effect attempts and external-effect dispatches. The partition clock view excludes event payloads. Runtime retains journal commands, dispatch leases and retry conversations. No self-approval, provider credentials or role inheritance. |
 
@@ -103,7 +102,7 @@ Every new connection inherits the database default, including local admin sessio
 
 The Hyperdrive adapter uses `pg` 8.23.1 with one connection per operation, closed in `finally`; cleanup rolls back unfinished transactions. A connection error seen during cleanup fails the operation.
 
-Linking and first admission use dedicated logins. Release sends no confirmation query. A server termination during a query fails the operation.
+Identity linking uses the Management reader. Runtime admits guests through `clockgrove_management.admit_world_guest` under the installed visitor policy, with no direct access to membership or Management tables. Release sends no confirmation query. A server termination during a query fails the operation.
 
 Hyperdrive sends the opening, transaction-local settings and first statement in one write under one PostgreSQL Sync. An error skips the rest of that group. Writes await commit. A read-only commit travels with the next query or drains at release. The `play_call` field `roundTrips` counts SQL writes including release, excluding connection setup. `statements` includes every statement in those writes.
 [Caller checks](../protocols/runtime-world-commands.md#checking-the-caller) use one statement on the runtime binding, with no separate confirmation query.

@@ -202,6 +202,7 @@ import {
   wallMsBehind,
 } from "./place-pace.js";
 import { placeWords } from "./place-words.js";
+import { playChecks, playDestination } from "./play-caller.js";
 import { includeOwnerMetrics, type OwnerMetrics, placeLoaded, playWait } from "./play-metrics.js";
 import { playerAssists } from "./player-assists.js";
 import { type HistoryRequest, playerHistory } from "./player-history.js";
@@ -1096,17 +1097,26 @@ export class PostgreSqlCommandOwner {
     )
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
-    const route = await this.reader.route(
-      authorization,
-      scope,
-      false,
-      forWords,
-      forWords
-        ? wordIntroductions(scope, { worldMembershipId, personaId }, authorization.principalId)
-        : undefined,
-      { worldMembershipId, personaId },
-      confirm,
-    );
+    const prepared = playDestination(scope, context.principalId)?.preparation;
+    const place = prepared?.tenantMember && !playChecks()?.used ? prepared.place : undefined;
+    const route =
+      place && forWords === undefined
+        ? place
+        : await this.reader.route(
+            authorization,
+            scope,
+            false,
+            forWords,
+            forWords
+              ? wordIntroductions(
+                  scope,
+                  { worldMembershipId, personaId },
+                  authorization.principalId,
+                )
+              : undefined,
+            { worldMembershipId, personaId },
+            confirm,
+          );
     const partitionId = route.partitionId;
     const sequence =
       history && "save" in history && history.save.outcome.status === "refused"
@@ -1132,6 +1142,7 @@ export class PostgreSqlCommandOwner {
       routingEpoch: route.routingEpoch.toString(),
       authorityEpoch: route.routingEpoch.toString(),
       ...(revision && {
+        // Catch-up at the place can advance the partition after admission.
         partitionRevision: (await this.reader.revision(authorization, scope)).toString(),
       }),
     };
@@ -1800,17 +1811,33 @@ export class PostgreSqlCommandOwner {
     const confirm = words
       ? (input.command.payload as { confirmCommandId?: unknown }).confirmCommandId
       : undefined;
-    const asked = await askForWorldAct<WorldCommandValue>(this.client, {
-      scope: input.scope,
-      principalId,
-      correlationId: context.correlationId,
-      words,
-      ...(typeof confirm === "string" && { confirm }),
-      ...(input.command.type === READ_HOLDINGS
-        ? {}
-        : { commandId, commandBytes: worldCommandBytes(input, principalId) }),
-      ...screeningQuestion(screening),
-    });
+    const checks = playChecks();
+    const door = playDestination(input.scope, principalId);
+    // Only the first fresh ID allocated by this exchange was checked. Replays, retries
+    // and text requiring a judge or resources must ask their own questions.
+    const prior =
+      checks &&
+      !checks.used &&
+      !words &&
+      door?.commandId === commandId &&
+      !screening?.judgeCall &&
+      !screening?.sensitive
+        ? door.preparation
+        : undefined;
+    if (checks) checks.used = true;
+    const asked =
+      prior ??
+      (await askForWorldAct<WorldCommandValue>(this.client, {
+        scope: input.scope,
+        principalId,
+        correlationId: context.correlationId,
+        words,
+        ...(typeof confirm === "string" && { confirm }),
+        ...(input.command.type === READ_HOLDINGS
+          ? {}
+          : { commandId, commandBytes: worldCommandBytes(input, principalId) }),
+        ...screeningQuestion(screening),
+      }));
     if (!asked.tenantMember) return { tenantMember: false, ready: false };
     const outcome = asked.receipt?.outcome;
     if (outcome !== undefined) {
@@ -1865,14 +1892,30 @@ export class PostgreSqlCommandOwner {
     options: PrepareBuiltOptions = {},
   ): Promise<PreparedBuiltCommand> {
     const { correlationId, needs, screening } = options;
-    const asked = await askForWorldAct<WorldCommandValue>(this.client, {
-      scope,
-      principalId,
-      ...(correlationId === undefined ? {} : { correlationId }),
-      commandId,
-      ...(needs === undefined ? {} : { neededCommandId: needs.commandId }),
-      ...screeningQuestion(screening),
-    });
+    const checks = playChecks();
+    const door = playDestination(scope, principalId);
+    // A fresh pick uses the exchange's ID with the worker's child suffix.
+    const picked =
+      checks &&
+      !checks.used &&
+      checks.picked?.commandId === commandId &&
+      door &&
+      commandId === `${door.commandId}:act`;
+    if (picked) checks.used = true;
+    const prior =
+      picked && !needs && !options.priorPrincipal && !screening?.judgeCall && !screening?.sensitive
+        ? door.preparation
+        : undefined;
+    const asked =
+      prior ??
+      (await askForWorldAct<WorldCommandValue>(this.client, {
+        scope,
+        principalId,
+        ...(correlationId === undefined ? {} : { correlationId }),
+        commandId,
+        ...(needs === undefined ? {} : { neededCommandId: needs.commandId }),
+        ...screeningQuestion(screening),
+      }));
     if (!asked.tenantMember) return { tenantMember: false, ready: false };
     /** The input a prior attempt was accepted as, when it is this same command. */
     const rebuilt = (id: CommandId, prior: Uint8Array, build: typeof buildCommand) => {
@@ -1928,7 +1971,9 @@ export class PostgreSqlCommandOwner {
       ...(options.revision === true
         ? {
             expectedRevision:
-              asked.place?.revision ?? (await this.reader.revision(authorization, scope)),
+              // Catch-up or another visitor can advance the place while the model answers.
+              (prior ? checks?.picked?.revision : asked.place?.revision) ??
+              (await this.reader.revision(authorization, scope)),
           }
         : {}),
     });

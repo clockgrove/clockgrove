@@ -16,7 +16,11 @@ it("keeps the player's question and addressee after a single nomination and resi
   const talk = act("talk", { to: "wick.bettany" });
   const garden = await (await guestWorlds(onTestFinished))("talk", true, wickerfold, {
     refereeScript: {
-      [words]: [{ kind: "which" }, talk, { kind: "none" }],
+      [words]: [
+        { kind: "which" },
+        talk,
+        { kind: "none", absentAct: { ...talk.act, speech: "report" } },
+      ],
       [name]: talk,
       [next]: { ...act("say"), previous: { act: { ...talk.act, spaceId: "wick.village" }, words } },
     },

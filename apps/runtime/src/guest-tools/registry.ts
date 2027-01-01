@@ -1,5 +1,6 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import type { GuestEdition, PublishedCitations } from "../gazette.js";
+import { admissionChecks } from "../play-caller.js";
 import type { Fields } from "./schema.js";
 import type { Claim, SharedPlay } from "./shared-play.js";
 
@@ -106,8 +107,10 @@ export function placeVisitor(
   member?: PlayVisit["member"],
 ) {
   if (!visit) return;
-  return async (name: PlaceTool, args: Fields, meta?: Fields) =>
-    visit({
+  return async (name: PlaceTool, args: Fields, meta?: Fields) => {
+    const checks = admissionChecks();
+    if (checks) checks.visiting = true;
+    return visit({
       name,
       args,
       meta,
@@ -115,4 +118,5 @@ export function placeVisitor(
       origin,
       ...(member && { member }),
     });
+  };
 }

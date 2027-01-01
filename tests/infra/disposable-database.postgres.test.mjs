@@ -68,7 +68,7 @@ it("recreates a database holding an older schema for an environment marked dispo
       tools,
       environment,
       `DROP ROLE clockgrove_runtime, clockgrove_support, clockgrove_backup,
-         clockgrove_management_reader, clockgrove_guest_admission,
+         clockgrove_management_reader,
          clockgrove_mcp_secrets;
        CREATE ROLE neon_superuser NOLOGIN;
        ALTER ROLE clockgrove_migrator LOGIN CREATEROLE CREATEDB;
@@ -119,10 +119,6 @@ it("recreates a database holding an older schema for an environment marked dispo
             MIGRATION_DATABASE_URL: url("clockgrove_migrator", environment.PGPASSWORD),
             DATABASE_URL: url("clockgrove_runtime", rolePasswords.runtime),
             MANAGEMENT_DATABASE_URL: url("clockgrove_management_reader", rolePasswords.management),
-            GUEST_ADMISSION_DATABASE_URL: url(
-              "clockgrove_guest_admission",
-              rolePasswords.guestAdmission,
-            ),
           },
           rolePasswords,
           migrationEnv,

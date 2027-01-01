@@ -19,8 +19,8 @@ needsOwnDatabaseServer(
   "it counts logins per role, preloads pg_stat_statements and revokes the caller check",
 );
 
-const ROLES = ["clockgrove_management_reader", "clockgrove_guest_admission", "clockgrove_runtime"];
-const READERS = ROLES.slice(0, 2);
+const ROLES = ["clockgrove_management_reader", "clockgrove_runtime"];
+const READERS = ROLES.slice(0, 1);
 // Every login into the world's database, by role; the world's copy of the database keeps the trigger.
 const COUNT_LOGINS = `CREATE EXTENSION pg_stat_statements;
   CREATE TABLE public.logins (role text NOT NULL);
@@ -89,8 +89,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
         process.stdout.write(
           `caller-authority [logins, caller statements] ${name} ${JSON.stringify(counts)}\n`,
         );
-      expect(logins(cold)).toEqual([0, 0]);
-      expect(logins(warm)).toEqual([0, 0]);
+      expect(logins(cold)).toEqual([0]);
+      expect(logins(warm)).toEqual([0]);
       expect(statements(warm)).toBe(1);
       expect(statements(cold)).toBe(1);
 
@@ -151,13 +151,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
       // Past the former 30 s cache window the token still resolves. An expired token refuses.
       await owner.clock.advance(31_000);
-      expect(logins(await measured(player))).toEqual([0, 0]);
+      expect(logins(await measured(player))).toEqual([0]);
       const short = await (await fixtureIssuer()).mint("local-subject", {
         issuedAt: Math.floor(owner.clock.now() / 1000),
         expiresIn: 5,
       });
       await accepted(short);
-      expect(logins(await measured(short))).toEqual([0, 0]);
+      expect(logins(await measured(short))).toEqual([0]);
       await owner.clock.advance(6_000);
       expect(await act(short)).toEqual({
         status: 401,

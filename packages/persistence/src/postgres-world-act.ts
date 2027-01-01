@@ -161,7 +161,17 @@ export async function askForWorldAct<TResult>(
     if (!(await beforeUpgrade(client, error))) throw error;
     return askApart(client, question);
   }
-  const row = record(rows[0], "world act preparation");
+  return decodeWorldAct<TResult>(client, question, rows[0]);
+}
+
+/** Both direct preparation and the play door select the same act and installation columns. */
+export async function decodeWorldAct<TResult>(
+  client: PostgreSqlClient,
+  question: WorldActQuestion,
+  value: unknown,
+): Promise<WorldActAnswer<TResult>> {
+  const { scope, principalId } = question;
+  const row = record(value, "world act preparation");
   if (row.tenant_member !== true) return { tenantMember: false };
   const identity =
     row.installation == null ? undefined : record(row.installation, "act installation");

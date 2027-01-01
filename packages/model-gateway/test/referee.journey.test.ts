@@ -260,4 +260,29 @@ it("fits a private referee decision to its alias by shortening descriptions, nev
   );
   expect(laden.proposal("act_100")).toEqual(puts[0]);
   expect(laden.proposal("act_480")).toEqual(wait);
+
+  const spoken = visitorRefereeDecision(
+    {
+      ...packed,
+      offers: [
+        ...packed.offers,
+        ...["report", "excerpt"].map((speech) => ({
+          kind: "act" as const,
+          act: { kind: "talk", to: ids[0]!, speech },
+          says:
+            speech === "report" ? "describe speech without a direct line" : "speak the quoted line",
+        })),
+      ],
+    },
+    limit,
+    512,
+  )!;
+  expect(spoken.question.instructions).toContain(
+    '"talk report to": such as "describe speech without a direct line"',
+  );
+  expect(spoken.question.instructions).toContain(
+    '"talk excerpt to": such as "speak the quoted line"',
+  );
+  expect(spoken.question.options.act_481).toBe("talk report #1");
+  expect(spoken.question.options.act_482).toBe("talk excerpt #1");
 });

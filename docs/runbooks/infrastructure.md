@@ -307,13 +307,13 @@ Database owner `clockgrove_migrator` is the sole Neon API role (`neon_role.datab
 After provisioning, deployment waits up to 180 seconds for Neon. `clockgrove_migrator` runs [`deployment-grants.sql`](../../scripts/database/deployment-grants.sql) atomically.
 
 1. It rejects restricted roles with memberships or outside `clockgrove_migrator` administration.
-2. It creates any missing `clockgrove_runtime`, `clockgrove_support`, `clockgrove_backup`, `clockgrove_management_reader`, `clockgrove_guest_admission` and `clockgrove_mcp_secrets`, with no elevated attributes.
+2. It creates any missing `clockgrove_runtime`, `clockgrove_support`, `clockgrove_backup`, `clockgrove_management_reader` and `clockgrove_mcp_secrets`, with no elevated attributes.
 3. It sets passwords from `random_password.database["<key>"]`. Only fixture staging enables `clockgrove_mcp_secrets` (`mcpSecrets`) and creates `clockgrove_research_executor` (`researchExecutor`) logins.
 4. It refuses any role left elevated, then revokes `CREATE` on schema `public` and the database from `PUBLIC`.
 
 Passwords reach `psql` only on standard input ([`deployment-roles.mjs`](../../scripts/database/deployment-roles.mjs)) as bound parameters, never in statement text or logs; `pnpm run test:db` proves it. They still leak with `log_statement = all`, a low `log_min_duration_statement` or `pg_stat_statements.track = all`. None is Neon's default.
 
-After fixture staging migration, the migrator applies [research grants](../../scripts/database/research-grants.sql) atomically. Deployment verifies effective privileges, forced RLS and migrator ownership before publication. Every world Worker receives a verified direct `GUEST_ADMISSION_DATABASE_URL`; only fixture staging’s also receives `MCP_SECRETS_DATABASE_URL` and `RESEARCH_EXECUTOR_DATABASE_URL`. Retirement destroys both passwords and their Neon project.
+After fixture staging migration, the migrator applies [research grants](../../scripts/database/research-grants.sql) atomically. Deployment verifies effective privileges, forced RLS and migrator ownership before publication. Guest admission uses the runtime Hyperdrive binding. Only fixture staging receives `MCP_SECRETS_DATABASE_URL` and `RESEARCH_EXECUTOR_DATABASE_URL`. Retirement destroys both passwords and their Neon project.
 
 **Rotating a generated password.** With the lock held and a backup taken, run `tofu state rm 'random_password.database["<key>"]'`, then deploy. Reader connections fail until secret publication. The runtime key cannot rotate this way, because Hyperdrive carries its password. A failed release restores the prior reader passwords. Restore the pre-rotation state backup before attempting a new rotation.
 
@@ -328,7 +328,7 @@ Preflight checks five required secrets, routing metadata, both readiness variabl
 - Fixture staging alone publishes nonblank `VERCEL_AI_GATEWAY_API_KEY` as `QUALIFICATION_DEMO_GATEWAY_KEY` (Wave 8) and `RUBRIC_PILOT_GATEWAY_KEY` (conversation pilot). To preserve scripted probes, omit Worker-wide `VERCEL_AI_GATEWAY_API_KEY` and `ANTHROPIC_API_KEY` bindings.
 - `RUNTIME_ORIGIN` is `https://` plus `domains.runtime`. `PROVIDER_ENVIRONMENT` matches the manifest environment.
 
-Each OpenTofu stage (provision, bindings, routing) applies its saved, reviewed plan unchanged. Review permits only declared resources and create/read/update/no-op actions; routing may also delete old `cloudflare_ruleset`s. Routing requires role checks, migrations and Worker publication.
+Each OpenTofu stage (provision, bindings, routing) applies its saved, reviewed plan unchanged. Review permits only declared resources and create/read/update/no-op actions. Provision may drop the obsolete guest password from state. The shared login remains valid until activation succeeds, when the migrator clears its password and disables login. Routing may also delete old `cloudflare_ruleset`s. Routing requires role checks, migrations and Worker publication.
 
 Provision uses `-parallelism=1` because Neon rejects concurrency (HTTP 423). Retry Neon-only apply failures after 15, 30 and 60 seconds (four runs maximum, `provisionRetry` in `scripts/ci/evidence.mjs`). Never retry failed Neon project creation.
 

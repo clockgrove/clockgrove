@@ -140,6 +140,7 @@ export function describePerception(
     if (size + phrase.length - end <= MAX_DESCRIPTION)
       return phrase.replace(token, (_, key: string) => fields[key]!);
   }
+  if (forPlayer) return "Something happened.";
   const type = event.type.length < MAX_DESCRIPTION ? event.type.trim() || "An event" : "An event";
   const actorName = event.actorId ? fields.actor! : "";
   const targetName = event.targetId ? fields.target! : "";

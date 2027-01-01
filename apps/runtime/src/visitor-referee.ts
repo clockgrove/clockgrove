@@ -552,7 +552,14 @@ async function answerWords(
   function nomination(offer: Offer) {
     if ("offer" in offer && offer.offer !== undefined) {
       const act = menu.acts[offer.offer]!;
-      return { name: act.says, index: offer.offer, unseen: act.unseen };
+      const { kind, to } = act.act;
+      const speech = kind === "say" || kind === "talk" || kind === "whisper";
+      return {
+        name: act.says,
+        index: offer.offer,
+        unseen: act.unseen,
+        group: speech ? JSON.stringify([kind, to]) : undefined,
+      };
     }
     return strikes.get(offer);
   }
@@ -601,6 +608,9 @@ async function answerWords(
           if (!hidden) matches.set(match.name, match.index);
           offers = offers.slice(skipped).filter((offer) => {
             const other = nomination(offer)!;
+            // Keep the selected wording, but nominate each audience once per speech act.
+            if ("group" in match && match.group && "group" in other && other.group === match.group)
+              return false;
             return !(hidden && "unseen" in other && other.unseen) && other.name !== match.name;
           });
         } else {

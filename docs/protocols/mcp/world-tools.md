@@ -45,7 +45,13 @@ token `azp` or fallback `client_id`, 1–128 printable characters) and required 
 
 Arguments allow 64 KiB UTF-8 JSON, requests 128 KiB before parsing (`WORLD_MCP_MAX_REQUEST_BYTES`).
 `clockgrove.reserve_world_mcp_request` (`db/schema/12_mcp.sql`) charges authenticated
-principals across credentials/worlds/connections before reading bodies, including refusals.
+principals across credentials/worlds/connections before dispatch, including refusals.
+On a world with signed-in play, after bearer verification the runtime can inspect up to
+the request limit for the destination and byte count only. The reader stops at the
+limit regardless of Content-Length, without waiting for another chunk. For a visit,
+the caller statement reserves the exchange and actual body work together. A refusal
+ends the request before dispatch or further reads. Other requests retain separate
+reservations. Upload dispatch still waits for the maximum body charge.
 Each UTC database minute allows 60 exchanges and 240 units (1/exchange plus 1/started
-4 KiB, 32 for invalid/oversized bodies). No refunds. Storage failures deny.
+4 KiB, 32 for invalid UTF-8 or oversized bodies). No refunds. Storage failures deny.
 Errors have fixed categories. Tools trigger no models or billable actions.

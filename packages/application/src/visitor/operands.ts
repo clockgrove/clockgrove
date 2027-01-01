@@ -11,6 +11,8 @@ export type VisitorAsk =
       readonly kind: "words";
       readonly says: string;
       readonly most?: number;
+      /** Speech can consist of punctuation or symbols alone. */
+      readonly symbols?: true;
       /** The words are kept apart: no record of the choice or the act holds them. */
       readonly apart?: true;
     }
@@ -85,9 +87,9 @@ export type VisitorOperands =
  * The player's words in order, each with where it stands in what they said. A label is only a word's
  * place: the receipts of the call keep the labels answered, and the words may have to be erased.
  */
-function wordsOf(said: string) {
+function wordsOf(said: string, symbols = false) {
   return [...new Intl.Segmenter("en", { granularity: "word" }).segment(said)]
-    .filter(({ isWordLike }) => isWordLike)
+    .filter(({ isWordLike, segment }) => isWordLike || (symbols && segment.trim() !== ""))
     .map(({ segment, index }, at) => ({
       label: String(at + 1),
       segment,
@@ -108,25 +110,30 @@ export function operandQuestions(
   said: string,
   project?: (word: string, from: number, to: number) => string,
 ): Readonly<Record<string, OperandQuestion>> {
-  const words = Object.fromEntries([
-    [NONE, "They do not say it."],
-    ...wordsOf(said).map(({ label, segment, from, to }) => [
-      label,
-      project?.(segment, from, to) ?? segment,
-    ]),
-  ]);
+  const optionsFor = (symbols = false) =>
+    Object.fromEntries([
+      [NONE, "They do not say it."],
+      ...wordsOf(said, symbols).map(({ label, segment, from, to }) => [
+        label,
+        project?.(segment, from, to) ?? segment,
+      ]),
+    ]);
   const question = (options: OperandQuestion["options"], instructions: string) =>
     ({ type: "choice", options, instructions: `${DATA} ${instructions}` }) as const;
   return Object.fromEntries(
     Object.values(asks).flatMap((ask, index): [string, OperandQuestion][] => {
-      if (ask.kind === "words")
+      if (ask.kind === "words") {
+        const words = optionsFor(ask.symbols);
         return (["first", "last"] as const).map((end) => [
           `a${index}_${end}`,
           question(
             words,
-            `Which is the ${end} word of the part of the action that gives ${ask.says}? Each option is a word's number, in order, and the word. Leave out words that only introduce it.`,
+            ask.symbols
+              ? `Which numbered segment is the ${end} of ${ask.says}? Include punctuation and symbols belonging to the line. Exclude introductions and enclosing quotation marks.`
+              : `Which is the ${end} word of the part of the action that gives ${ask.says}? Each option is a word's number, in order, and the word. Leave out words that only introduce it.`,
           ),
         ]);
+      }
       if (ask.kind === "amount")
         return Array.from(
           { length: String(ask.most).length },
@@ -173,11 +180,11 @@ export function operandsOf(
   const picked: Record<string, number> = {};
   const missing: string[] = [];
   const over: string[] = [];
-  const words = wordsOf(said);
   for (const [index, [field, ask]] of Object.entries(asks).entries()) {
     const answer = (part: string | number) => answers[`a${index}_${part}`];
     let value: Given | undefined;
     if (ask.kind === "words") {
+      const words = wordsOf(said, ask.symbols);
       const [first, last] = [answer("first"), answer("last")].map((label) =>
         words.find((word) => word.label === label),
       );

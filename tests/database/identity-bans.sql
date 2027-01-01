@@ -19,6 +19,13 @@ BEGIN
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;
+  BEGIN
+    PERFORM clockgrove_management.admit_world_guest(
+      'urn:clockgrove:private-games','closed','tenant-a','world-a','timeline-a');
+    RAISE EXCEPTION 'guest entered without an installed guest policy';
+  EXCEPTION WHEN insufficient_privilege THEN
+    IF SQLERRM <> 'this world does not let guests join its shared space' THEN RAISE; END IF;
+  END;
   a := clockgrove.check_caller('test','subject-a','tenant-a','world-a','timeline-a','space-a','a','a',NULL);
   b := clockgrove.check_caller('test','subject-b','tenant-b','world-b','timeline-b','space-b','b','b',NULL);
   IF (a->>'principal_id', a#>>'{workspace,membership_id}', a#>>'{membership,membership_id}')
@@ -72,11 +79,23 @@ BEGIN
       OR EXISTS (SELECT FROM clockgrove_management.guest_places WHERE tenant_id='tenant-a') THEN
     RAISE EXCEPTION 'caller check admitted a new guest';
   END IF;
-  SET LOCAL ROLE clockgrove_guest_admission;
+  SET LOCAL ROLE clockgrove_runtime;
+  BEGIN
+    PERFORM clockgrove_management.admit_world_guest('test','subject-a','tenant-a','world-a','timeline-a');
+    RAISE EXCEPTION 'guest admission accepted an ordinary member identity';
+  EXCEPTION WHEN insufficient_privilege THEN
+    IF SQLERRM <> 'guest admission needs a private-game guest issuer' THEN RAISE; END IF;
+  END;
   SELECT admitted_principal_id INTO STRICT guest FROM clockgrove_management.admit_world_guest(
       issuer_name,'return','tenant-a','world-a','timeline-a');
   PERFORM clockgrove_management.admit_world_guest(issuer_name,'other','tenant-a','world-a','timeline-a');
   RESET ROLE;
+  IF NOT EXISTS (SELECT FROM clockgrove.world_memberships WHERE principal_id=guest
+      AND tenant_id='tenant-a' AND world_id='world-a' AND timeline_id='timeline-a'
+      AND roles=ARRAY['world-member','world-guest']
+      AND grants=ARRAY['runtime:world-observe','runtime:world-command']) THEN
+    RAISE EXCEPTION 'admission did not grant exactly guest play';
+  END IF;
   UPDATE clockgrove_management.guest_places SET last_seen=-1 WHERE principal_id=guest;
   SET LOCAL ROLE clockgrove_runtime;
   answer := clockgrove.check_caller(issuer_name,'return','tenant-a','world-a','timeline-a','space-a','r','r',NULL);
@@ -260,7 +279,7 @@ BEGIN
         WHERE oid = signature::regprocedure AND acl.grantee = 0) THEN
     RAISE EXCEPTION 'a role other than the runtime may read the membership stamp: %', coalesce(stranger, 'PUBLIC');
   END IF;
-  FOREACH stranger IN ARRAY ARRAY['clockgrove_guest_admission', 'clockgrove_management_reader'] LOOP
+  FOREACH stranger IN ARRAY ARRAY['clockgrove_management_reader'] LOOP
     EXECUTE format('SET LOCAL ROLE %I', stranger);
     BEGIN
       EXECUTE stamp;
