@@ -3114,7 +3114,8 @@ export class SpaceDO extends OwnerAdapter {
   /** The visitors' acts here that wait for an earlier one of theirs. */
   private readonly waiting = new WaitingActs({
     now: () => this.now(),
-    store: (scope, work) => this.withOwner(async (owner) => work(await owner.waitingActs(scope))),
+    store: (scope, work) =>
+      this.withOwner(async (owner) => work(await owner.waitingActs(scope, this.place?.journal))),
     clock: async (scope) =>
       this.place?.journal.clockFacts(scope) ??
       (await this.withOwner((owner) => owner.reader.clockOwner(scope))),
