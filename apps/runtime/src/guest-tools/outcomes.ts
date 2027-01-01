@@ -30,7 +30,10 @@ export function withReceipt(
   commandId: unknown,
   actSentence = false,
   caption = actSentence ||
-    (typeof value.actText === "string" && value.actText === outcome.text) ||
+    (typeof value.actText === "string" &&
+      (value.actText === outcome.text ||
+        (value.examined !== undefined &&
+          outcome.text === `${value.actText} ${message(value.examined)?.text}`))) ||
     Array.isArray(value.sounds),
 ) {
   receipts.set(outcome, { value, commandId, actSentence, caption });

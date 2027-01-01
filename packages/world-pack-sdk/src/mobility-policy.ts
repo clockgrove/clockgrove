@@ -25,7 +25,7 @@ export interface VisitorMobility {
   readonly archetypes: readonly {
     readonly id: string;
     readonly mobility: "anchored" | "space" | "world";
-    readonly container?: { readonly open: boolean };
+    readonly container?: { readonly open: boolean; readonly placement?: "on" | "in" };
   }[];
   readonly acceptsGifts: readonly string[];
   readonly bindings: readonly MobilityPolicyBinding[];
@@ -51,9 +51,14 @@ function unique(value: unknown, path: string, seen: Set<string>): string {
 }
 
 function container(value: unknown, path: string) {
-  const { open } = exact(value, ["open"], [], path, "INVALID_POLICY");
+  const { open, placement } = exact(value, ["open"], ["placement"], path, "INVALID_POLICY");
   if (typeof open !== "boolean") fail("INVALID_POLICY", `${path}.open`, "expected a boolean");
-  return { open };
+  return {
+    open,
+    ...(placement !== undefined && {
+      placement: choice(placement, ["on", "in"], `${path}.placement`),
+    }),
+  };
 }
 
 export function parseVisitorMobility(

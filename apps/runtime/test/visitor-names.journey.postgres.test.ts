@@ -13,6 +13,7 @@ it("keeps name readings in looks, exits and witnessed handling", async ({ onTest
     time: "play",
     bell: true,
     modelsOff: true,
+    facts: [{ subject: hammer, fact: "mass", value: 1800, secret: true }],
     policy: (policy) => ({
       notebook: true,
       spaces: policy.spaces.map((space) =>
@@ -87,12 +88,12 @@ it("keeps name readings in looks, exits and witnessed handling", async ({ onTest
     await play(action);
   const expected = [
     "You put Hammer in that Chest.",
-    "You take Hammer out of that Chest.",
+    "You take Hammer out of that Chest. It has some weight to it.",
     "You listen. You find the humming stone.",
     "You lit that Chest.",
     "You put out that Chest.",
   ];
-  expect(texts).toEqual(["You pick up Hammer.", ...expected]);
+  expect(texts).toEqual(["You pick up Hammer. It has some weight to it.", ...expected]);
   const { entries, acts } = (await call("play_notebook", { token: a.token })).value;
   expect(entries).toContainEqual(
     expect.objectContaining({ text: "You listen. You find the humming stone.", heard: true }),
