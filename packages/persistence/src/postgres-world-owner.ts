@@ -6,6 +6,7 @@ import type {
   RuntimeAuthorizationContext,
   RuntimeAuthorizationScope,
   TimelineClockPolicy,
+  WorldVisitors,
 } from "@clockgrove/application";
 import {
   AuthorizationRefusedError,
@@ -49,6 +50,7 @@ import {
   playersElsewhereSql,
 } from "./postgres-place-elsewhere.js";
 import { rememberRows } from "./postgres-place-glance.js";
+import { lookRoster } from "./postgres-place-visitors.js";
 import { decodeSceneReplay, heldSceneBirth, sceneReplaySql } from "./postgres-scene-replay.js";
 import {
   DUE_ORDER,
@@ -550,20 +552,15 @@ export class PostgreSqlWorldOwnerReader {
           withWorld
             ? `coalesce((SELECT guest_assists FROM clockgrove.member_feed_cursors
            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()),true) AS assists,
+          clockgrove.look_company($1,$2,$3,head.partition_id,$4,$5,$6) AS company,
           CASE WHEN EXISTS (SELECT FROM clockgrove.timeline_partitions other
             WHERE other.tenant_id=$1 AND other.world_id=$2 AND other.timeline_id=$3 AND other.partition_id<>head.partition_id)
-            THEN jsonb_build_object(
-              'members',clockgrove.look_company($1,$2,$3,head.partition_id,$4,$5,$6),
-              'away',ARRAY(SELECT to_jsonb(away) FROM (${playersElsewhereSql("head.partition_id")}) away)
-            ) END AS crossing,
+            THEN ARRAY(SELECT to_jsonb(away) FROM (${playersElsewhereSql("head.partition_id")}) away)
+          END AS away,
           clockgrove.may_undo($2,$3,true) AS running_undo,
           clockgrove.may_undo($2,$3,false) AS stopped_undo,
           CASE WHEN EXISTS (SELECT FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2 AND NOT branch)
             THEN $2=ANY(clockgrove.my_kept_worlds($1)) END AS restore,
-          (SELECT jsonb_object_agg(field#>>'{1,1}',clockgrove.placed_visitor_roles($1,$2,$3,head.partition_id,$4,field#>>'{1,1}'))
-             FROM clockgrove.partition_state_rows body CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
-             WHERE body.tenant_id=$1 AND body.timeline_id=$3 AND body.partition_id=head.partition_id
-               AND body.collection='visitor' AND field->>0='placedBy') AS visitor_roles,
           (SELECT count(DISTINCT field#>>'{1,1}')>1 FROM clockgrove.partition_state_rows body
             CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
             WHERE body.tenant_id=$1 AND body.timeline_id=$3 AND body.collection='visitor' AND field->>0='principalId'
@@ -710,12 +707,12 @@ export class PostgreSqlWorldOwnerReader {
     if (!Array.isArray(row.waited)) throw new TypeError("Missing waited acts");
     if (!Array.isArray(row.brought)) throw new TypeError("Missing brought things");
     const brought = decodeBrought(row.brought);
-    const crossing = row.crossing == null ? undefined : record(row.crossing, "crossing");
+    const crossing = row.company == null ? undefined : record(row.company, "company");
     const company = crossing && Array.isArray(crossing.members) && decodeParty(crossing.members);
     const elsewhere =
-      crossing && company && Array.isArray(crossing.away)
+      company && Array.isArray(row.away)
         ? {
-            ...decodePlayersElsewhere(crossing.away, authorization.principalId),
+            ...decodePlayersElsewhere(row.away, authorization.principalId),
             company,
             memberships: company.get(authorization.principalId) ?? [],
           }
@@ -751,10 +748,11 @@ export class PostgreSqlWorldOwnerReader {
               undo: (clockRunsOnItsOwn(clockPolicy) ? row.running_undo : row.stopped_undo) === true,
               restore: row.restore === null ? undefined : row.restore === true,
               admitted,
+              roster: (visitors: WorldVisitors) => lookRoster(visitors, admitted),
               elsewhere,
               shared: row.shared === true,
               roles: new Map(
-                Object.entries((row.visitor_roles ?? {}) as Record<string, string[] | null>),
+                Object.entries((crossing?.roles ?? {}) as Record<string, string[] | null>),
               ),
             }
           : undefined,

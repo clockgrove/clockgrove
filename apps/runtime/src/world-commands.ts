@@ -1203,6 +1203,7 @@ export class PostgreSqlCommandOwner {
               fresh && requests
                 ? {
                     ...state,
+                    ...fresh.roster(visitors),
                     visitorAnchor: standingIn(body),
                     visitorSenses: sensesOf(visitors, self),
                     holdings: { possessions: sight.possessions, presentPersonas: [] },

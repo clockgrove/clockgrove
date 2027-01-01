@@ -3,7 +3,7 @@
 // test-seconds: 7
 // test-claim: Joined looks, assisted choices and typed surroundings send one statement plus one for a cold pack or stale head in one place, several places and sealed rounds. Pauses, assists, dark introductions, mutes, suspensions, watcher inscriptions, passed media, confirmations, wait reports, waiting acts and undo and restart requests refresh without moving the head.
 import { visitorKey } from "@clockgrove/application";
-import { decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
+import { decodeCanonicalNode, decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it, vi } from "vitest";
@@ -107,7 +107,9 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
             async (raw) => {
               // Provisioning uses the same process and loads the pack. Start a fresh owner module graph.
               vi.resetModules();
-              const { PostgreSqlCommandOwner } = await import("../src/world-commands.js");
+              const { PostgreSqlCommandOwner, worldAuthorization } = await import(
+                "../src/world-commands.js"
+              );
               const { KeptLooks } = await import("../src/kept-looks.js");
               const owner = new PostgreSqlCommandOwner(raw);
               const first = await owner.look(scope, context, new KeptLooks(() => undefined));
@@ -161,6 +163,24 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
               }
               expect(cold).toMatchObject({ people: [{ id: other.personaId }] });
               expect(await look(false)).toEqual(cold);
+              if (variant === "two-players") {
+                const snapshot = await owner.reader.lookSnapshot(
+                  worldAuthorization(context),
+                  scope,
+                  identity,
+                  false,
+                  false,
+                  () => {},
+                  false,
+                  true,
+                );
+                expect(snapshot?.requests.world?.roles).toEqual(
+                  new Map([
+                    ["join:event:0", ["member"]],
+                    ["other:event:0", ["member"]],
+                  ]),
+                );
+              }
               const combined = async () => {
                 const expected = await owner.visitorWorld(scope, context);
                 executions.length = 0;
@@ -183,6 +203,21 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                 return world;
               };
               for (let attempt = 0; attempt < 3; attempt++) await combined();
+              if (variant === "places") {
+                const births = "clockgrove_birth.world_birth_states";
+                const clock = decodeCanonicalNode(
+                  JSON.parse(await sql(`SELECT clock_policy FROM ${births}`)),
+                );
+                const played = JSON.stringify(
+                  encodeCanonicalNode({ ...(clock as object), time: "play" }),
+                );
+                await sql(
+                  `SET session_replication_role = replica; UPDATE ${births} SET clock_policy = '${played}'`,
+                );
+                expect((await combined())?.ready).toContainEqual(
+                  expect.objectContaining({ kind: "sleep" }),
+                );
+              }
               if (variant === "two-players") {
                 await sql(`INSERT INTO clockgrove.member_feed_cursors
                  (tenant_id,world_id,timeline_id,principal_id,journal_position,guest_assists)
