@@ -4,6 +4,12 @@ Application owns `Journal` and `JournalEventReader`. Persistence owns `PostgreSq
 
 See [visitor anchors](../protocols/visitor-anchors.md).
 
+## Player erasure and older worlds
+
+The player erasure upgrade must leave existing worlds running with their original rows and hash chains. A world created before that upgrade can contain readable player data in immutable history. Refuse erasure before revoking access or deleting anything. Tell the requester “This world predates player erasure. Its owner can recreate it to support erasure.” Recreating a world does not erase the original.
+
+For erasure support, encrypt player contributions with a key specific to the player and world before hashing the event. Receipts must refer to that event or reuse its ciphertext. Verify the original chain and replay the anonymous physical effects without opening the contribution. Never rewrite old events or start a replacement chain.
+
 ## Canonical transaction
 
 `Journal.execute()` runs one short transaction with tenant, principal and privacy installed by transaction-local `set_config`. Each request carries an allow or deny `authorityDecision` without the database-assigned `decidedAt`.
