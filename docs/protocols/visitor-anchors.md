@@ -591,7 +591,9 @@ Words that fit nothing are refused with `no-effect` and up to four acts open now
 Joining and withdrawing media are not on the list; [leaving](#leaving) is. A long list is asked in order, one closed choice per page including none.
 If several pages nominate an act, the referee chooses again among just those nominees
 in the same order. No nominees means no effect. An unaskable page or a comparison
-that cannot reduce the list makes the referee unavailable. An act picked in one room is refused with `scene-changed`
+that cannot reduce the list makes the referee unavailable. Follow-up questions about
+the chosen act share one call when they fit. A long list of targets or words uses
+the same page and comparison rule, keeping the original labels. An act picked in one room is refused with `scene-changed`
 if the player has moved to another before it runs, as is a new invitation list once the room's
 invitations have changed.
 

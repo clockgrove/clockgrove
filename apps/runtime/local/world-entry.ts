@@ -142,7 +142,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
   };
   installLocalReferee({
     alias,
-    words: decisionWords(wordsAlias, ({ action, proposal, partial }) => {
+    words: decisionWords(wordsAlias, ({ action, proposal, partial, questions: askedQuestions }) => {
       const ruled = ruling(action, true);
       if (!ruled || "code" in ruled) return ruled;
       // A recorded act names its kind and operands; a strike or find is written as it is proposed.
@@ -166,12 +166,25 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
             reportedCostUsd: 0,
             responseModel: null,
           };
+          // Mirror the provider rejection from #3486 independently of the alias.
+          for (const choice of [question, ...Object.values(questions)]) {
+            if (choice.type === "choice" && Object.keys(choice.options).length > 255)
+              throw new Error("Too many Choice options");
+          }
           // What the act takes from the words is recorded beside it, by question; the gateway
           // passes the first question apart from the others.
           if (!proposal) {
             const { first, ...others } = written.answers ?? {};
+            const label = others[Object.keys(askedQuestions)[0]!] ?? first;
             return {
-              answer: reply(first),
+              answer: reply(
+                partial &&
+                  label &&
+                  question.type === "choice" &&
+                  !Object.hasOwn(question.options, label)
+                  ? "none"
+                  : label,
+              ),
               answers: Object.fromEntries(
                 Object.keys(questions).map((name) => [name, reply(others[name])]),
               ),
@@ -179,8 +192,6 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
             };
           }
           const labels = question.type === "choice" ? Object.keys(question.options) : [];
-          // Mirror the provider rejection from #3486 independently of the alias.
-          if (labels.length > 255) throw new Error("Too many Choice options");
           const label = labels.find((label) => {
             const offered = proposal(label);
             const listed = offered?.kind === "act" ? offered.act : offered;

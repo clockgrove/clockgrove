@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 40
-// test-claim: Typed play reaches both ends and the middle of a crowded menu and preserves small-menu cost.
+// test-claim: Typed play reaches both ends and the middle of a crowded menu, resolves sound targets and preserves small-menu cost.
 // test-reason: The play tool routes a guest's words through the Worker and PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,6 +13,8 @@ import { adminSql } from "./admin-sql.js";
 import { guestWorlds, moveNorth, pair, scratch, startWorld } from "./guest-shared-world.js";
 
 const unrelated = "Orbit the moon.";
+const clap = "Clap my hands.";
+const whistle = "Whistle toward p290.";
 const take = "Take passage 150.";
 const inspect = "What is that desk made of?";
 const first = { kind: "mark", grade: 1, ...pair };
@@ -50,6 +52,8 @@ it("chooses through a crowded menu", async ({ onTestFinished }) => {
       refereeScript: {
         [unrelated]: { kind: "none" },
         [scratch]: first,
+        [clap]: { kind: "act", act: { kind: "clap" }, answers: { first: "none" } },
+        [whistle]: { kind: "act", act: { kind: "whistle" }, answers: { first: "302" } },
         [inspect]: { kind: "act", act: { kind: "examine" }, answers: { first: "5" } },
         // Both north and pickup advance. The comparison must resolve to the last act.
         [pick]: [
@@ -75,6 +79,14 @@ it("chooses through a crowded menu", async ({ onTestFinished }) => {
         status: "committed",
         ruling: { mark: 1, ...pair },
       });
+      expect(await play(clap)).toMatchObject({
+        status: "committed",
+        ruling: { act: { kind: "clap" } },
+      });
+      expect(await play(whistle)).toMatchObject({
+        status: "committed",
+        ruling: { act: { kind: "whistle", at: "p290" } },
+      });
       expect(await play(pick)).toMatchObject({ status: "committed", ruling: { act: last } });
       expect(await play(take)).toMatchObject({ status: "committed", ruling: { act: middle } });
       expect(
@@ -82,7 +94,7 @@ it("chooses through a crowded menu", async ({ onTestFinished }) => {
           fixture.environment,
           "SELECT count(*) FROM clockgrove.feature_model_calls WHERE evidence->>'feature'='visitor-words'",
         ),
-      ).toBe("18");
+      ).toBe("28");
       expect(
         await adminSql(
           fixture.environment,
