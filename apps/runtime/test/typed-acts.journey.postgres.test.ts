@@ -303,6 +303,12 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         const ora = await operator("play_join", { name: "Ora" });
         expect(ora.token).toBeTypeOf("string");
         const access = { token: ora.token, credential: async () => world.owner.credential };
+        // As for the guest, finish first-act placement before comparing warm calls.
+        const first = await operator("play_act", {
+          token: ora.token,
+          action: { kind: "say", text: "Hello." },
+        });
+        expect(first.outcome.status).toBe("committed");
         for (const input of [
           undefined,
           { action: { kind: "say" as const, text: say } },
@@ -421,7 +427,7 @@ function compare(words: string, actual: string[], expected: string[]) {
     .soft(
       [...delta]
         .filter(([, count]) => count !== 0)
-        .map(([sql, count]) => [count, sql.replaceAll(/\s+/gu, " ").slice(0, 640)]),
+        .map(([sql, count]) => [count, sql.replaceAll(/\s+/gu, " ").slice(0, 130)]),
       `${words} sent ${actual.length}, expected ${expected.length}`,
     )
     .toEqual([]);
