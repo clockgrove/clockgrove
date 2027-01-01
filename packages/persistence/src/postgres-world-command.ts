@@ -119,13 +119,7 @@ import {
   withAtomicWorldCommands,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import {
-  holdLine,
-  otherPlaces,
-  restoreElsewhere,
-  takeBack,
-  talkTakenBack,
-} from "./postgres-undo.js";
+import { holdLine, otherPlaces, restoreElsewhere, takeBack } from "./postgres-undo.js";
 import {
   admitVisitor,
   holdMediaWriting,
@@ -138,6 +132,7 @@ import {
   withVisitorEvidence,
 } from "./postgres-visitors.js";
 import { worldNameTaken, writeWorldGraphInTransaction } from "./postgres-world-graph.js";
+import { WorldModeRefusedError, worldModeRefusesActions } from "./postgres-world-modes.js";
 
 /** Every fault point of a world command: the SQL stages, plus the gap after the kernel call. */
 export type WorldCommandFailureStage = JournalFailureStage | "after-kernel";
@@ -752,11 +747,25 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             // Read with the caller's identity, before the physical step assumes the world's.
             admitted = { ...admitted, canRestore: await mayRestore(this.client, place, roles) };
           }
-          if (
-            type === VISITOR_ANSWER &&
-            (await talkTakenBack(this.client, key.tenantId, request.command.commandId))
-          )
-            admitted = { ...admitted, unsaid: true };
+          if (type === VISITOR_ANSWER) {
+            // A lone retry has already checked receipts. Apply the same fences as commit_place_batch.
+            const { rows } = await this.client.query(
+              `SELECT clockgrove.talk_taken_back($1,$2) AS unsaid, mode, reason
+                 FROM clockgrove.world_mode($1,$3,$4,$5)`,
+              [
+                key.tenantId,
+                request.command.commandId,
+                place.worldId,
+                key.timelineId,
+                place.spaceId,
+              ],
+            );
+            const state = rows[0] as import("@clockgrove/contracts").WorldModeState & {
+              unsaid: boolean;
+            };
+            if (worldModeRefusesActions(state)) throw new WorldModeRefusedError(state);
+            if (state.unsaid) admitted = { ...admitted, unsaid: true };
+          }
         } else if (request.command.type === MEDIA_WITHDRAWAL)
           admitted = await lockedGoneThing(this.client, place, request.command.payload);
         // An undo goes on from the world as it was, which every read below then finds in place.

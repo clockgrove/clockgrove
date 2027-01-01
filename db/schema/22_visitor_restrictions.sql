@@ -1,9 +1,19 @@
 -- Serialize a removal with new memberships, even in a space with no row to lock.
 CREATE FUNCTION clockgrove.lock_visitor_admission(t text,w text,person text) RETURNS void
-LANGUAGE sql SET search_path TO pg_catalog AS $$
-  SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array(t,w,p)::text,3395))
-    FROM unnest(clockgrove.visitor_principals(t,w,person)) p ORDER BY p COLLATE "C"
-$$;
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+DECLARE town text;
+BEGIN
+  -- A private admission joins the town's retirement fence before taking
+  -- local moderation locks or inserting membership foreign keys.
+  SELECT k.town_world_id INTO town FROM clockgrove_birth.kept_worlds k
+    WHERE (k.tenant_id,k.world_id)=(t,w);
+  IF town IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended(jsonb_build_array(t,town,p)::text,3395))
+      FROM unnest(clockgrove.visitor_principals(t,town,person)) p ORDER BY p COLLATE "C";
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(jsonb_build_array(t,w,p)::text,3395))
+    FROM unnest(clockgrove.visitor_principals(t,w,person)) p ORDER BY p COLLATE "C";
+END $$;
 REVOKE ALL ON FUNCTION clockgrove.lock_visitor_admission(text,text,text) FROM PUBLIC;
 
 CREATE FUNCTION clockgrove.guard_visitor_admission() RETURNS trigger

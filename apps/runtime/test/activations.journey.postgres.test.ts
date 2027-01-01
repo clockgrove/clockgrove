@@ -201,12 +201,12 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
       ).toBe("principal-runtime/rain-root/evidence:rain-root");
 
       await configure("pulse", "heartbeat");
-      await agent({ op: "fault", phase: "hold:context_ready" });
+      await agent({ op: "fault", phase: "hold:model_running" });
       const firstPulse = wake("pulse", "pulse-root", { kind: "heartbeat", heartbeatId: "pulse" });
       await expect
         .poll(() =>
           owner.sql(
-            `SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase = 'context_ready'`,
+            `SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase = 'model_running'`,
           ),
         )
         .toBe("1");
@@ -543,12 +543,12 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
       );
 
       await configure("gate", "scheduled_intention");
-      await agent({ op: "fault", phase: "hold:context_ready" });
+      await agent({ op: "fault", phase: "hold:model_running" });
       const gated = wake("gate", "gate-root", { kind: "scheduled_intention", scheduleId: "gate" });
       await expect
         .poll(() =>
           owner.sql(
-            `SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase='context_ready'`,
+            `SELECT count(*) FROM clockgrove.conversation_turn_fibers WHERE phase='model_running'`,
           ),
         )
         .toBe("1");

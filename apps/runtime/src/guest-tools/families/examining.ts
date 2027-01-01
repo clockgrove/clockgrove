@@ -1,4 +1,5 @@
 import { sentenceName } from "@clockgrove/contracts";
+import { listeningText } from "../../listening-text.js";
 import type { GuestFamily } from "../family.js";
 import { list, message } from "../schema.js";
 
@@ -12,18 +13,13 @@ export const examiningGuestFamily: GuestFamily<"examining"> = {
   id: "examining",
   /** What a close look told, whether it was named or the player's own words became it. */
   answered({ value }) {
-    if (Array.isArray(value.sounds)) {
-      const sounds = value.sounds.map((sound: string) =>
-        /[.!?…]$/u.test(sound.trimEnd()) ? sound : `${sound.trimEnd()}.`,
-      );
-      const found = list(value.found).map(
-        (thing) => `You find ${sentenceName(thing as Parameters<typeof sentenceName>[0])}.`,
-      );
-      const heard = [...sounds, ...found];
+    if (Array.isArray(value.sounds))
       return {
-        text: heard.length ? `You listen. ${heard.join(" ")}` : "You listen but hear nothing.",
+        text: listeningText(
+          value.sounds,
+          list(value.found) as { name: string; article?: string }[],
+        ),
       };
-    }
     const examined = message(value.examined);
     if (!examined) return undefined;
     if (typeof value.actText === "string")

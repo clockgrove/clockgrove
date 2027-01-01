@@ -58,8 +58,6 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
         text: "Look up the fixture",
       });
       let fiber = (await store.claimTurn(participant, accepted.fiber!, "owner-a", 1))!;
-      fiber = (await store.assembleTurn(participant, fiber))!;
-      fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
       const limits = { maxModelSteps: 4, maxCostMicrousd: 250000, reserveMicrousd: 50000 };
       expect(await store.reserveModelStep(participant, fiber, limits)).toBe("reserved");
       fiber = (await store.answerTurn(participant, fiber, {
@@ -203,8 +201,6 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
         text: "Look it up again",
       });
       let step = (await store.claimTurn(participant, settled.fiber!, "owner-s", 1))!;
-      step = (await store.assembleTurn(participant, step))!;
-      step = (await store.advanceTurn(participant, step, "model_running"))!;
       const measured = { ...limits, reserveMicrousd: 200_000 };
       expect(await store.reserveModelStep(participant, step, measured)).toBe("reserved");
       step = (await store.answerTurn(participant, step, {
@@ -260,8 +256,6 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
         text: "Keep researching",
       });
       let bound = (await store.claimTurn(participant, bounded.fiber!, "bound-owner", 1))!;
-      bound = (await store.assembleTurn(participant, bound))!;
-      bound = (await store.advanceTurn(participant, bound, "model_running"))!;
       bound = (await store.answerTurn(participant, bound, {
         text: "UNVERIFIED GUESS",
         command: { capability: "inspect", input: {} },
@@ -311,9 +305,8 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
           messageId,
           text: "Count it",
         });
-        let next = (await store.claimTurn(participant, accepted.fiber!, owner, 1))!;
-        next = (await store.assembleTurn(participant, next))!;
-        return (await store.advanceTurn(participant, next, "model_running"))!;
+        const next = (await store.claimTurn(participant, accepted.fiber!, owner, 1))!;
+        return next;
       };
       const unknown = {
         inputTokens: null,

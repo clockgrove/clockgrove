@@ -3193,7 +3193,7 @@ BEGIN
       'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN') THEN
     RAISE EXCEPTION 'a participant has direct access to private memory selections';
   END IF;
-  UPDATE clockgrove.conversation_turn_fibers SET phase = 'context_pending', attempt = 1, lease_epoch = 1;
+  UPDATE clockgrove.conversation_turn_fibers SET phase = 'model_running', attempt = 1, lease_epoch = 1;
   -- A referral the message decoder would refuse never freezes: every key, nonempty strings, and
   -- no protocol edge JavaScript's trim() removes (U+FEFF, U+3000, U+00A0 among them).
   FOR stored IN SELECT value FROM jsonb_array_elements(
@@ -3223,7 +3223,7 @@ BEGIN
   END;
   UPDATE clockgrove.conversation_turn_fibers SET phase = 'cancelled';
   BEGIN
-    UPDATE clockgrove.conversation_turn_fibers SET phase = 'context_ready';
+    UPDATE clockgrove.conversation_turn_fibers SET phase = 'model_running';
     RAISE EXCEPTION 'finished turn changed' USING ERRCODE = 'XX999';
   EXCEPTION WHEN SQLSTATE 'CG020' THEN NULL;
   END;

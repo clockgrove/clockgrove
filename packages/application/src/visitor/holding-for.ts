@@ -1,4 +1,4 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, sentenceName } from "@clockgrove/contracts";
 import {
   findEntity,
   fitPart,
@@ -80,7 +80,8 @@ export const replayHold = (state: WorldState, payload: unknown) =>
 function tell(act: VisitorAct, hold: HoldFor, action: HoldFact["action"]) {
   const lit = !visitorDark(act.policy, act.spaceId, act.state, act.senses);
   const held = same(hold.asker, act) ? !hold.agreed || action === "accepted" : hold.agreed;
-  const name = namedApart(act.policy, act, hold.objectId, lit, held)?.name ?? "something";
+  const view = namedApart(act.policy, act, hold.objectId, lit, held);
+  const name = view ? sentenceName(view.item) : "something";
   const actText =
     action === "asked" || (action === "accepted" && hold.asker.personaId === act.personaId)
       ? commonsResults["ask-hold"](name, hold.agreed)

@@ -942,6 +942,7 @@ DECLARE
   v_stream_head bigint;
   v_epoch integer;
   v_content text;
+  v_answer_checked boolean := false;
   v_act jsonb;
   v_caller jsonb;
   v_classes jsonb := '[]'::jsonb;
@@ -1164,6 +1165,25 @@ BEGIN
     END IF;
     RAISE EXCEPTION 'place act already decided' USING ERRCODE = 'CG041', DETAIL = v_fault.command_id;
   END IF;
+
+  -- hold_line precedes this statement, so an undo we waited for is visible and no undo
+  -- can run between this check and the answer. A lone retry reads its refusal under that lock.
+  FOR v_act IN SELECT act FROM jsonb_array_elements(p_acts) AS acts(act)
+                WHERE act->>'commandType' = 'visitor.answer'
+  LOOP
+    PERFORM clockgrove.install_place_caller(p_writes#>ARRAY['callers', v_act->>'by']);
+    -- Admission predates the character turn. Check the effective mode, including the town's.
+    IF NOT v_answer_checked THEN
+      IF NOT EXISTS (SELECT FROM clockgrove.world_mode(v_tenant, v_world, v_timeline, v_space)
+                      WHERE mode IN ('active', 'restricted')) THEN
+        RAISE EXCEPTION 'answer refused by world mode' USING ERRCODE = 'CG042';
+      END IF;
+      v_answer_checked := true;
+    END IF;
+    IF clockgrove.talk_taken_back(v_tenant, v_act->>'commandId') THEN
+      RAISE EXCEPTION 'talk taken back' USING ERRCODE = 'CG041', DETAIL = v_act->>'commandId';
+    END IF;
+  END LOOP;
 
   FOR v_act IN SELECT act FROM jsonb_array_elements(p_acts) AS acts(act) WHERE act ? 'ask'
   LOOP

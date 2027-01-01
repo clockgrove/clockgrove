@@ -85,7 +85,7 @@ export async function shelfMap() {
     mobility: {
       archetypes: [
         { id: "cave.portable", mobility: "world" },
-        { id: "cave.shelf-kind", mobility: "anchored", container: { open: true } },
+        { id: "cave.shelf-kind", mobility: "anchored", container: { open: true, placement: "on" } },
       ],
       acceptsGifts: [],
       bindings: [

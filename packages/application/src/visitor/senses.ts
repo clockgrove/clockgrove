@@ -24,6 +24,7 @@ import {
   livingLook,
   lookAsVisitor,
   type MobilityState,
+  nameReading,
   playerMap,
   replayVisitorSense,
   residentUses,
@@ -195,7 +196,7 @@ function settle(input: Settlement | PhysicalSettlement) {
       hearings.push({ ...payload, eventId, own: sameVisitor(payload, input) });
   }
   let lightOutcome: string | undefined;
-  const found: { id: ObjectId; name: string }[] = [];
+  const found: ({ id: ObjectId; name: string } & ReturnType<typeof nameReading>)[] = [];
   let after: WorldState | ThingLookup = before;
   if ("after" in action) {
     after = action.after;
@@ -232,8 +233,8 @@ function settle(input: Settlement | PhysicalSettlement) {
     senses = replayVisitorSense(senses, fact);
     append(VISITOR_SENSE, fact);
     const item = visitorItemById(policy, fact.objectId)!;
-    const { id, name } = visitorItem(policy, { personaId: fact.personaId, senses }, item, false)!;
-    found.push({ id, name });
+    const view = visitorItem(policy, { personaId: fact.personaId, senses }, item, false)!;
+    found.push({ id: view.id, name: view.name, ...nameReading(view) });
   } else {
     if (!("spaceId" in input)) throw new TypeError("Missing visitor anchor");
     const { personaId, spaceId, current } = input;

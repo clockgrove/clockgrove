@@ -418,8 +418,6 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
           });
           if (!accepted.fiber) throw new Error("missing fiber");
           let fiber = (await store.claimTurn(participant, accepted.fiber, "fixture", 0))!;
-          fiber = (await store.assembleTurn(participant, fiber))!;
-          fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
           fiber = (await store.answerTurn(participant, fiber, {
             text: "using tool",
             command: { capability: proposedCapability, input: { q } },

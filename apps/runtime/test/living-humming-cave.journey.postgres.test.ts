@@ -74,6 +74,7 @@ it("wins Humming Cave by putting the stone found in darkness on the shelf", asyn
           containerId: "cave.shelf",
         });
         const placed = await act({ kind: "put", objectId, containerId: "cave.shelf" });
+        expect(placed.outcome.text).toBe("You put the stone on shelf.");
         expect(placed.outcome.performed).toEqual({ kind: "put", target: objectId });
         const win = { result: "win", score: 2 };
         expect(await games()).toMatchObject([

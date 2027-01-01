@@ -1070,7 +1070,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
               SET lease_epoch = lease_epoch + 1, attempt = attempt + 1, lease_holder = $4,
                   run_id = coalesce($5, run_id), capability_revision = $6,
                   answer_grounding = CASE WHEN reply_artifact_id IS NULL THEN $7::jsonb ELSE answer_grounding END,
-                  phase = CASE phase WHEN 'accepted' THEN 'context_pending' ELSE phase END
+                  input_revision = CASE WHEN phase = 'accepted' THEN $8 ELSE input_revision END,
+                  phase = CASE phase WHEN 'accepted' THEN 'model_running' ELSE phase END
             WHERE ${FIBER_KEY}
             RETURNING ${FIBER_COLUMNS}`,
           [
@@ -1079,6 +1080,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             start?.run.runId ?? null,
             capabilityRevision,
             start?.grounding ?? null,
+            start?.manifest.inputRevision ?? null,
           ],
         );
         return fiberOf(claimed.rows[0] as Row, { ...fiber.scope, spaceId: stored.spaceId });
@@ -1088,15 +1090,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
         throw new ConversationRefusedError("conversation_full");
       throw error;
     }
-  }
-
-  async assembleTurn(
-    participant: ConversationParticipant,
-    fiber: TurnFiber,
-  ): Promise<TurnFiber | undefined> {
-    const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
-    const inputRevision = Number(stored.row.message_count);
-    return this.moveTurn(participant, fiber, "context_ready", { inputRevision });
   }
 
   async actorOf(
@@ -2351,11 +2344,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const moved = await this.client.query(
       `UPDATE clockgrove.conversation_turn_fibers
           SET phase = $6,
-              input_revision = coalesce($7, input_revision),
-              reply_artifact_id = coalesce($8, reply_artifact_id),
-              outcome_code = coalesce($9, outcome_code),
-              lease_holder = CASE WHEN $10 THEN NULL ELSE lease_holder END,
-              proposal_artifact_id = coalesce($11, proposal_artifact_id)
+              reply_artifact_id = coalesce($7, reply_artifact_id),
+              outcome_code = coalesce($8, outcome_code),
+              lease_holder = CASE WHEN $9 THEN NULL ELSE lease_holder END,
+              proposal_artifact_id = coalesce($10, proposal_artifact_id)
         WHERE ${FIBER_KEY} AND lease_epoch = $4 AND phase = $5
         RETURNING ${FIBER_COLUMNS}`,
       [
@@ -2363,7 +2355,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
         fiber.leaseEpoch,
         fiber.phase,
         to,
-        changes.inputRevision ?? null,
         changes.replyArtifactId ?? null,
         changes.outcomeCode ?? null,
         terminal,
@@ -3642,7 +3633,6 @@ function cognition(
 class TurnFencedError extends Error {}
 
 type FiberChanges = {
-  readonly inputRevision?: number;
   readonly replyArtifactId?: string;
   readonly outcomeCode?: string | null;
   readonly proposalArtifactId?: string;
