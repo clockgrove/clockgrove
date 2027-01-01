@@ -66,7 +66,6 @@ export function production(world) {
           support: "clockgrove_support",
           backup: "clockgrove_backup",
           management: "clockgrove_management_reader",
-          guestAdmission: "clockgrove_guest_admission",
         },
         region: "aws-us-west-2",
       },

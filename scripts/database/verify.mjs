@@ -97,11 +97,11 @@ async function verifySchema(tools, environment, { worldsEmpty }) {
     (SELECT bool_and(has_function_privilege(role, 'clockgrove_management.link_identity(text,text,text,text,text,text)', 'EXECUTE')
                      = (role = 'clockgrove_management_reader'))
        FROM unnest(ARRAY['clockgrove_management_reader', 'clockgrove_runtime',
-                         'clockgrove_support', 'clockgrove_backup', 'clockgrove_guest_admission']) AS role),
+                         'clockgrove_support', 'clockgrove_backup']) AS role),
     (SELECT bool_and(has_function_privilege(role, 'clockgrove_management.admit_world_guest(text,text,text,text,text)', 'EXECUTE')
-                     = (role = 'clockgrove_guest_admission'))
+                     = (role = 'clockgrove_runtime'))
        FROM unnest(ARRAY['clockgrove_management_reader', 'clockgrove_runtime',
-                         'clockgrove_support', 'clockgrove_backup', 'clockgrove_guest_admission']) AS role)`,
+                         'clockgrove_support', 'clockgrove_backup']) AS role)`,
   );
   if (authority.trim() !== "t|t|t|t|t|t") throw new Error("authority schema isolation failed");
   const result = await psqlQuery(

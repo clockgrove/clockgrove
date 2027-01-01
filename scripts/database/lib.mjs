@@ -525,7 +525,6 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
     "clockgrove_support",
     "clockgrove_backup",
     "clockgrove_management_reader",
-    "clockgrove_guest_admission",
   ];
   // Only a SCRAM verifier enters SQL, so no statement, error or log carries the password.
   const passwords = [];
@@ -544,7 +543,6 @@ async function bootstrapRolesAndDatabase(tools, environment, password) {
      CREATE ROLE clockgrove_support LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
      CREATE ROLE clockgrove_backup LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
      CREATE ROLE clockgrove_management_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
-     CREATE ROLE clockgrove_guest_admission LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
      GRANT clockgrove_migrator TO clockgrove_admin;
      ${passwords.join("\n")}`,
   );

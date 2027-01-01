@@ -107,7 +107,6 @@ async function bindings(world: string, target: string, gatewayKey?: string) {
     "s".repeat(32),
     {
       MANAGEMENT_DATABASE_URL: url("management"),
-      GUEST_ADMISSION_DATABASE_URL: url("guest"),
       MCP_SECRETS_DATABASE_URL: url("mcp"),
       RESEARCH_EXECUTOR_DATABASE_URL: url("research"),
     },
@@ -963,46 +962,36 @@ describe("restricted database roles", () => {
     ).resolves.toMatch(/^restored/u);
   });
 
-  it("publishes a dedicated direct TLS guest admission login to every world Worker", async () => {
+  it("retires the guest password at routing and omits it from Worker secrets", async () => {
     for (const environment of ["development", "staging"]) {
       const config = await readJson(root, hosted(environment));
-      expect(config.resources.database.roles.guestAdmission).toBe("clockgrove_guest_admission");
-      expect(resourceAddresses(config).has('random_password.database["guestAdmission"]')).toBe(
-        true,
+      expect(config.resources.database.roles).not.toHaveProperty("guestAdmission");
+      const prior = structuredClone(config);
+      prior.resources.database.roles.guestAdmission = "clockgrove_guest_admission";
+      expect(fixtureSchema.parse(prior).resources.database.roles).toEqual(
+        config.resources.database.roles,
       );
-      const owned = {
-        ...credentials(config),
-        project_id: "test",
-        branch_id: "branch",
-        host: "db.example.test",
-        database: config.resources.database.database,
-      };
-      const connections = roleConnections(owned, config);
-      const secrets = workerSecrets(
-        "s".repeat(32),
-        connections,
-        undefined,
-        undefined,
-        environment === "staging",
+      const address = 'random_password.database["guestAdmission"]';
+      const review = (stage: string, actions: string[]) =>
+        verifyPlan({ resource_changes: [{ address, change: { actions } }] }, config, stage, true);
+      expect(() => review("routing", ["delete"])).not.toThrow();
+      expect(() => review("provision", ["delete"])).toThrow();
+      expect(() => review("routing", ["create"])).toThrow();
+      const connections = roleConnections(
+        {
+          ...credentials(config),
+          project_id: "test",
+          branch_id: "branch",
+          host: "db.example.test",
+          database: config.resources.database.database,
+        },
+        config,
       );
-      expect(new URL(String(secrets.GUEST_ADMISSION_DATABASE_URL))).toMatchObject({
-        protocol: "postgresql:",
-        username: "clockgrove_guest_admission",
-        password: owned.roles.guestAdmission.password,
-        host: "db.example.test:5432",
-        pathname: `/${owned.database}`,
-        search: "?sslmode=verify-full",
-        hash: "",
-      });
-      expect(secrets.GUEST_ADMISSION_DATABASE_URL).not.toBe(secrets.MANAGEMENT_DATABASE_URL);
-      const { guestAdmission: _, ...roles } = owned.roles;
-      expect(() => roleConnections({ ...owned, roles }, config)).toThrow(
-        /missing generated GUEST_ADMISSION_DATABASE_URL role credential/u,
-      );
+      expect(connections).not.toHaveProperty("GUEST_ADMISSION_DATABASE_URL");
+      expect(
+        workerSecrets("s".repeat(32), connections, undefined, undefined, environment === "staging"),
+      ).not.toHaveProperty("GUEST_ADMISSION_DATABASE_URL");
     }
-    const development = await readJson(root, hosted("development"));
-    delete development.resources.database.roles.guestAdmission;
-    expect(fixtureSchema.safeParse(development).success).toBe(false);
   });
 
   it("recovers the migration connection after an interrupted provision without root outputs", async () => {
@@ -1118,7 +1107,7 @@ describe("restricted database roles", () => {
       Object.keys(passwords).map((key) => `\\set password_${key} '${passwords[key]}'`),
     );
     expect(input).not.toContain("password_worldAuthorization");
-    expect(input).toContain("\\bind 'clockgrove_guest_admission' :password_guestAdmission \\g");
+    expect(input).not.toContain("password_guestAdmission");
     for (const unsafe of [`${generated()}'`, `${generated()}\n\\! id`, generated().slice(0, 20)])
       await expect(deploymentRolesInput({ ...passwords, backup: unsafe })).rejects.toThrow(
         /backup role password/u,
@@ -1386,7 +1375,6 @@ describe("trusted issuer keys", () => {
       "s".repeat(32),
       {
         MANAGEMENT_DATABASE_URL: url("management"),
-        GUEST_ADMISSION_DATABASE_URL: url("guest"),
       },
       trustedIssuerKeys(issuers, keys),
       undefined,
@@ -1450,7 +1438,6 @@ describe("artifact keyring", () => {
     const url = (host: string) => `postgres://${host}.example.test/db`;
     const connections = {
       MANAGEMENT_DATABASE_URL: url("management"),
-      GUEST_ADMISSION_DATABASE_URL: url("guest"),
     };
     expect(workerSecrets(signing, connections, undefined, artifactKeyring(valid))).toEqual({
       RUNTIME_SIGNING_SECRET: signing,

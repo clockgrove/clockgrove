@@ -15,7 +15,7 @@ import {
   publishWorker,
   workerVariables,
 } from "../../scripts/ci/deploy.mjs";
-import { retainMediaResources, verifyPlan } from "../../scripts/ci/deployment-authority.mjs";
+import { retainRetiredResources, verifyPlan } from "../../scripts/ci/deployment-authority.mjs";
 import {
   bindFactory,
   bindPlayerMedia,
@@ -259,10 +259,10 @@ it("retires only the former service after publication", async () => {
     resource_changes: inventory.map((item) => ({ ...item, change: { actions: ["delete"] } })),
   };
   for (const stage of ["provision", "bindings"]) {
-    expect(retainMediaResources(inventory, stage)).toEqual(addresses.map((a) => "-exclude=" + a));
+    expect(retainRetiredResources(inventory, stage)).toEqual(addresses.map((a) => "-exclude=" + a));
     expect(() => verifyPlan(plan, config, stage, true)).toThrow("destructive");
   }
-  expect(retainMediaResources(inventory, "routing")).toEqual([]);
+  expect(retainRetiredResources(inventory, "routing")).toEqual([]);
   verifyPlan(plan, config, "routing", true);
   expect(() =>
     verifyPlan(
