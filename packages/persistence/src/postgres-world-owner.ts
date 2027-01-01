@@ -321,24 +321,7 @@ export class PostgreSqlWorldOwnerReader {
     },
   ): Promise<ClockOwnerState | undefined> {
     const load = claim?.load && !scope.timelineId.startsWith("branch:");
-    const snapshot = load
-      ? `
-      ${PHYSICAL_SNAPSHOT}
-      ${BROUGHT_SNAPSHOT} AS brought,
-      state.covered_head_sequence::text AS "coveredHeadSequence",
-      installation.content_hash AS "packContentHash",installation.pack_id,installation.pack_version,
-      installation.shop_quote_salt, artifact.authoring_declarations->'facts' AS facts,
-      (SELECT jsonb_agg(jsonb_build_object('resource_kind',resource_kind,'resource_id',resource_id,
-        'resource_version',resource_version,'path',path,'sha256',sha256,'content',encode(content,'base64')) ORDER BY path)
-        FROM clockgrove_birth.pack_artifact_resources r WHERE r.tenant_id=$1
-        AND r.pack_id=installation.pack_id AND r.pack_version=installation.pack_version) AS resources,
-      state.continuation AS open_continuation,state.continuation_hash,state.continuation_command_id,
-      state.clock_policy::text AS clock_policy_text,
-      head.head_sequence::text AS head_sequence,stream.current_sequence::text AS stream_sequence,
-      EXISTS (SELECT FROM clockgrove.undo_lines WHERE tenant_id=$1 AND timeline_id=$3) AS takes_back,
-    `
-      : "";
-    const query = `SELECT ${snapshot} head.partition_id, head.space_id, stream.stream_id,
+    const query = `SELECT head.partition_id, head.space_id, stream.stream_id,
                 head.routing_epoch::text AS routing_epoch,
                 state.simulation_time::text AS simulation_time,
                 ${planningAlarm ? GAME_DEADLINE_SQL : ""}
@@ -368,12 +351,6 @@ export class PostgreSqlWorldOwnerReader {
                     AND schedule.status = 'pending'
                   ORDER BY ${DUE_ORDER} LIMIT 1))::text AS next_due_at
            ${ROUTE_FROM}
-           ${
-             load
-               ? `LEFT JOIN clockgrove_birth.pack_installations installation USING(tenant_id,world_id)
-           LEFT JOIN clockgrove_birth.pack_artifacts artifact USING(tenant_id,pack_id,pack_version,content_hash)`
-               : ""
-           }
            ${
              rules === undefined
                ? ""
@@ -416,8 +393,13 @@ export class PostgreSqlWorldOwnerReader {
     if (claim)
       return withClientStatement(
         this.client,
-        `SELECT owner.*, snapshot.*,clockgrove.world_unattended($1,$2) IS NULL AS town FROM clockgrove.claim_alarm($1,$2,$3,$4,$5,$6,$7,$8,$9) owner
-       LEFT JOIN LATERAL (${query} AND owner.accepted OFFSET 0) snapshot ON true`,
+        `SELECT state.principal, state.claimed_generation, state.seat, state.accepted, state.empty_line,
+                state.snapshot, ${GAME_DEADLINE_SQL}
+                CASE WHEN timeline.kind='branch' THEN NOT clockgrove.admit_preview_activity($1,$2,$3)
+                     ELSE false END AS preview_stopped,
+                clockgrove.world_unattended($1,$2) IS NULL AS town
+           FROM clockgrove.claim_alarm($1,$2,$3,$4,$5,$6,$7,$8,$9) state
+           CROSS JOIN LATERAL (SELECT state.kind) timeline`,
         [...args, claim.id, claim.held?.route ?? null, claim.held?.seat ?? null, claim.retry, load],
       ).then(({ rows }) => {
         if (!rows.length) return undefined;
@@ -430,8 +412,18 @@ export class PostgreSqlWorldOwnerReader {
           );
         if (row.accepted !== true)
           throw new JournalRevisionConflictError("owner-generation", generation - 1n, generation);
+        const { physical, ...snapshot } = record(row.snapshot, "claimed clock");
         const state = decode(
-          { rows },
+          {
+            rows: [
+              {
+                ...snapshot,
+                preview_stopped: row.preview_stopped,
+                game_deadline: row.game_deadline,
+                sealed_deadline: row.sealed_deadline,
+              },
+            ],
+          },
           {
             tenantId: scope.tenantId,
             principalId: decodeOpaqueId(row.principal, "PrincipalId"),
@@ -443,7 +435,7 @@ export class PostgreSqlWorldOwnerReader {
           state,
           row.town === true,
           row.empty_line === true,
-          load ? row : undefined,
+          load ? { ...snapshot, ...record(physical, "claimed place") } : undefined,
         );
         return state;
       });

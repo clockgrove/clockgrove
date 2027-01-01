@@ -97,6 +97,10 @@ it("counts executions from a place alarm", async () => {
           await settle();
           return sent;
         };
+        // A rejected statement leaves no claim to recover. The same owner can try again.
+        await sql("REVOKE EXECUTE ON FUNCTION clockgrove.claim_alarm FROM clockgrove_runtime");
+        await expect(alarm()).rejects.toThrow("PostgreSQL query failed");
+        await sql("GRANT EXECUTE ON FUNCTION clockgrove.claim_alarm TO clockgrove_runtime");
         const cold = await alarm();
         expect(await alarm()).toEqual([]);
         const resume = (world: typeof provisioned) =>
@@ -132,7 +136,37 @@ it("counts executions from a place alarm", async () => {
         await resume(provisioned);
         // Drain the fixture’s already overdue minute before measuring a single new deadline.
         owner = makeOwner();
-        const overdue = await alarm();
+        // Hold the resumed policy uncommitted until the cold claim is waiting for the row.
+        // The alarm must see the resume when the lock passes to it, in the same execution.
+        const policy = await sql("SELECT clock_policy::text FROM clockgrove.partition_states");
+        await sql("UPDATE clockgrove.partition_states SET clock_policy=NULL");
+        const overdue = await withClient(
+          fixture.environment,
+          async (writer) => {
+            await writer.query("BEGIN");
+            await writer.query("UPDATE clockgrove.partition_states SET clock_policy=$1::jsonb", [
+              policy,
+            ]);
+            const { rows } = await writer.query("SELECT pg_backend_pid() AS pid");
+            const { pid } = rows[0] as { pid: number };
+            const delivery = alarm();
+            await Promise.race([
+              delivery.then(() => {
+                throw new Error("Claim did not lock the place");
+              }),
+              expect
+                .poll(() =>
+                  sql(`SELECT EXISTS (SELECT FROM pg_stat_activity
+              WHERE datname=current_database() AND ${pid}=ANY(pg_blocking_pids(pid)))`),
+                )
+                .toBe("t"),
+            ]);
+            await writer.query("COMMIT");
+            return delivery;
+          },
+          undefined,
+          fixture.environment.PGUSER,
+        );
         expect(overdue).toEqual(["claim", "save"]);
         const result = await owner.submitWorldCommand(
           {

@@ -4308,18 +4308,22 @@ export class PostgreSqlCommandOwner {
               horizon: horizon.toString(),
               prior: facts.horizon.toString(),
             };
-            const result = await (
-              await this.dueWorkInPlace(
+            try {
+              const step = await this.dueWorkInPlace(
                 { ...place, admission },
                 scope,
                 facts,
                 nextThrough(facts),
                 undefined,
                 false,
-              )
-            ).answer;
-            place.journal.admitted(scope, horizon);
-            return result;
+              );
+              if (step.stepMs === undefined) return lone(place);
+              place.journal.admitted(scope, horizon);
+              return step.answer;
+            } catch (error) {
+              if (error instanceof PlaceTimeStaleError && error.apart) return lone(place);
+              throw error;
+            }
           }
         }
         const activated = await this.activateInPlace(place, scope, wallTime, facts, activation);

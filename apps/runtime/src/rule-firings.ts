@@ -19,7 +19,7 @@ import {
   watchesThing,
 } from "@clockgrove/application";
 import { type CommandId, decodeOpaqueId, decodeRuleFiringId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import { physicalWorldState, type WorldState, withoutSealed } from "@clockgrove/domain";
 import {
   type RuleCooldownEntry,
   type RuleHeldGroup,
@@ -47,6 +47,36 @@ const RULE_PASS_PAGE = 2_000n;
 /** Pending firings a pass resumes before it evaluates the next transition. */
 const RULE_PASS_PENDING = 64;
 const KERNEL_EVENT_TYPES: ReadonlySet<string> = new Set(WORLD_KERNEL_EVENT_TYPES);
+
+// A live head (or replay snapshot) includes facts recorded only by private sense and holding events.
+function ruleState(state: WorldState): WorldState {
+  const {
+    privateHoldings: _hands,
+    quoteRevisions: _quotes,
+    visitors,
+    games,
+    ...world
+  } = physicalWorldState(state);
+  const publicGames = games && withoutSealed(games);
+  return {
+    ...world,
+    ...(visitors && {
+      visitors: visitors.map(
+        ({ touchFinds: _touch, felt: _felt, coverId: _cover, activity: _activity, ...body }) => ({
+          ...body,
+          discoveries: [],
+        }),
+      ),
+    }),
+    ...(publicGames && {
+      games: {
+        ...publicGames,
+        open: publicGames.open.map(({ assignments: _starts, ...game }) => game),
+      },
+    }),
+  };
+}
+
 /** The durable partition cut delivered by a commit or read during paused-clock recovery. */
 export interface RulePassTarget {
   readonly transition?: ReturnType<typeof PostgreSqlPlaceJournal.transition>;
@@ -296,7 +326,8 @@ export async function recordCommittedRuleFirings(
     answers ? "perceptions" : "rules",
   );
   const partition = { tenantId, timelineId, partitionId };
-  const command: PhysicalReplayEvent[] = [...(live?.events ?? [])];
+  const command: PhysicalReplayEvent[] =
+    live?.events.filter((event) => events.carriesPayload(event)) ?? [];
   for (
     let from = covered + 1n;
     !live && emptyChunk === undefined && from <= to;
@@ -312,13 +343,7 @@ export async function recordCommittedRuleFirings(
   }
   const head = command[0];
   const commandId = emptyChunk?.nextCommandId ?? head?.commandId;
-  const through = command.at(-1)?.partitionSequence ?? (emptyChunk ? covered : to);
-  if (commandId === undefined) {
-    if (through === covered) return { continue: false };
-    const moved = await store.record(authorization, scope, line, cursor, through, carry, []);
-    return { continue: moved === "recorded" && through < to };
-  }
-
+  const through = live ? to : (command.at(-1)?.partitionSequence ?? (emptyChunk ? covered : to));
   const changes = ruleChanges(command);
   const { kernelEvents, visitorChanges, handled, visiting, afterCommand } = changes;
   // Rules read the acts of visitors only as what a character perceived of them, or by what became of a thing.
@@ -332,11 +357,15 @@ export async function recordCommittedRuleFirings(
     if (moved === "recorded") {
       const start =
         kept ??
-        (live && { packHash: live.before.packContentHash!, state: live.before.document.state });
+        (live && {
+          packHash: live.before.packContentHash!,
+          state: ruleState(live.before.document.state),
+        });
       if (start) reach({ ...start, carry, state: afterCommand(start.state) });
     }
     return { continue: moved === "recorded" && through < to };
   };
+  if (commandId === undefined) return through === covered ? { continue: false } : passOver();
   const evaluable = answers || (handled && packRules.some(watchesThing));
   if (visiting && visitorChanges.length > 0 && (held !== undefined || !evaluable))
     return passOver();
@@ -399,23 +428,24 @@ export async function recordCommittedRuleFirings(
     return passOver();
 
   // The state at the cursor: where the owner's last pass left it, or else replayed.
-  const atCursor =
-    reached(covered, packHash) ??
-    (live
-      ? { state: live.before.document.state }
-      : branch
-        ? await branch.replay(covered, packHash)
-        : await replayToSequence(authorization, scope, covered, packHash, {
-            events,
-            snapshots: new PostgreSqlSnapshotStore(client),
-            artifacts,
-            birth: new PostgreSqlWorldProvisioningStore(client),
-            decodeResource,
-          }));
-
-  const transition = ruleTransition(changes, atCursor.state, rules, perception, held?.group);
-  if (!transition)
-    return passOver({ packHash, state: atCursor.state, ...(perception && { perception }) });
+  const state =
+    reached(covered, packHash)?.state ??
+    ruleState(
+      live
+        ? live.before.document.state
+        : (branch
+            ? await branch.replay(covered, packHash)
+            : await replayToSequence(authorization, scope, covered, packHash, {
+                events,
+                snapshots: new PostgreSqlSnapshotStore(client),
+                artifacts,
+                birth: new PostgreSqlWorldProvisioningStore(client),
+                decodeResource,
+              })
+          ).state,
+    );
+  const transition = ruleTransition(changes, state, rules, perception, held?.group);
+  if (!transition) return passOver({ packHash, state, ...(perception && { perception }) });
 
   const { from, toTime, acted, evaluated, after } = transition;
   const cause = head?.ruleFiringId;

@@ -2,10 +2,12 @@
 // test-reason: Native owner and disposable PostgreSQL
 // test-seconds: 23
 // test-claim: A warm act answers before one statement per rule or activation hint pass.
+//   Due work and the act behind it save together and both rule passes follow the answer.
 //   A firing adds its own save and settlement. Retry settles a saved act once.
 import { setTimeout } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
+import { configureAutonomousOwner } from "./world-owner/autonomous-parity.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -97,6 +99,34 @@ it.each(["fixture", "lamp-hall"])(
             WHERE disposition='committed' AND event_type='weather.changed'`),
           ).toBe("8");
         }
+
+        const wall = 1_000_000_000n;
+        await configureAutonomousOwner(owner, wall, 4, false);
+        for (const [type, payload] of [
+          [
+            "SetClockPolicy",
+            {
+              schemaVersion: 1,
+              simulationMillisecondsPerWallMillisecond: 1,
+              catchUpCapMs: 60_000n,
+            },
+          ],
+          ["ResumeWorld", { schemaVersion: 1 }],
+        ] as const)
+          expect(
+            (await owner.submit({ ...advanceCommand(owner.world, type, 0n, null), type, payload }))
+              .status,
+          ).toBe(200);
+        await owner.request(`/scene/rule-passes?${new URLSearchParams(owner.scope)}`, null);
+        await configureAutonomousOwner(owner, wall + 1n, 4, false);
+        // A connection opened too early may still reach the proxy after the reply.
+        // Check the start of the pass against both commit notifications as well.
+        const order = `/scene/rule-fault?${new URLSearchParams(owner.scope)}&stage=order`;
+        await owner.request(`${order}&on=true`, null);
+        expect(await weather("due", 600)).toEqual([rule, rule]);
+        expect((await owner.request(order, null)).body).toEqual({
+          order: [expect.stringMatching(/^trusted:advance:/), "due", "pass", "pass"],
+        });
       },
       { ruleExecution: "on", databaseDelay: { delayMs: 0, sent: wire([], undefined, executions) } },
     );

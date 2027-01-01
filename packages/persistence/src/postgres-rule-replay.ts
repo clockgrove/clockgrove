@@ -75,6 +75,20 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
     private readonly reads: keyof typeof PROJECTIONS = "rules",
   ) {}
 
+  private payloadClass(type: string, payload: unknown) {
+    if (evidenceCrosses(type, payload, this.reads === "recovery")) return "operator_evidence";
+    if (type === VISITOR_SPEECH && personaWhisper(payload)) return undefined;
+    return (this.reads === "rules" ? physicalTypes : perceivedTypes).has(type)
+      ? "public_scene"
+      : undefined;
+  }
+
+  /** Apply the journal projection to a committed draft before a live pass can read it. */
+  carriesPayload(event: PhysicalReplayEvent): boolean {
+    const expected = this.payloadClass(event.type, event.payload);
+    return expected !== undefined && expected === event.privacyClass;
+  }
+
   async partitionHead(scope: PartitionScope): Promise<bigint> {
     return withClientTransaction(
       this.client,
@@ -154,11 +168,8 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
             events.push(position);
             continue;
           }
-          const evidence = evidenceCrosses(p.type, p.physical.payload, this.reads === "recovery");
-          if (
-            !(evidence || (this.reads === "rules" ? physicalTypes : perceivedTypes).has(p.type)) ||
-            (p.type === VISITOR_SPEECH && personaWhisper(p.physical.payload))
-          )
+          const expectedClass = this.payloadClass(p.type, p.physical.payload);
+          if (expectedClass === undefined)
             throw new JournalReadIntegrityError(
               "malformed-event",
               "nonphysical payload in rule replay",
@@ -182,7 +193,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
             event.timelineId !== scope.timelineId ||
             event.partitionId !== scope.partitionId ||
             event.partitionSequence !== position.partitionSequence ||
-            event.privacyClass !== (evidence ? "operator_evidence" : "public_scene") ||
+            event.privacyClass !== expectedClass ||
             event.commandId !== p.physical.commandId ||
             event.schemaVersion !== p.physical.schemaVersion ||
             event.payloadHash !== p.physical.payloadHash ||

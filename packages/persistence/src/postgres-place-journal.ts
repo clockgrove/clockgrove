@@ -655,6 +655,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       );
     if (act.receiptOnly) return receiptOnly();
     const alone = () => {
+      // Only a batch writes the alarm receipt. Let the owner admit before running a lone step.
+      if (act.admission) throw new PlaceTimeStaleError(true);
       if (group?.speculative) {
         // A lone run writes what is queued first: not a boundary nobody has checked a receipt for.
         if (act.followed) throw new PlaceTimeStaleError(true);
@@ -716,6 +718,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         if (waiting === undefined) return alone();
       }
       if (waiting !== undefined) {
+        if (act.admission) return alone();
         act.stepped?.(0);
         try {
           return await waiting.answer;

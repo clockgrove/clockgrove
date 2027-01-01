@@ -217,6 +217,7 @@ import { hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js"
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   HyperdrivePostgreSqlClient,
+  PostgreSqlStatementRefused,
   withHyperdrivePostgreSqlClient,
 } from "./hyperdrive-postgres.js";
 import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
@@ -441,6 +442,10 @@ import { worldNews } from "./world-news.js";
 import { claimGuest, playerStay } from "./world-passes.js";
 
 installEngineTelemetry(workerEnv, waitUntil);
+
+export function statementRefused(error: unknown): boolean {
+  return error instanceof PostgreSqlStatementRefused;
+}
 
 /**
  * One invocation owns the connection for its reads and journal work, then closes it. Inside an owner
