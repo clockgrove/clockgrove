@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 12
-// test-claim: one stored pack is born many times, each world with today's first state and events, its own identity and one wire statement, with atomic admission and distinct concurrent deals
+// test-claim: one stored pack is born many times, each world with today's first state and events, its own identity and one wire statement and atomic admission
 import {
   executeWorldCommand,
   reconstructBirthState,
@@ -283,56 +283,4 @@ it("returns the caller's worlds at the limit and still replays the key", async (
       `UPDATE clockgrove_birth.world_start_rules SET worlds_per_person=10 WHERE tenant_id='${TOWN}'`,
     );
   }
-});
-
-it("takes distinct deals under the town lock and never deals on replay", async () => {
-  const world = await testWorld("fixture");
-  const pack = packBirth(world);
-  const { authorization, partition } = await provisionTestWorld(fixture, world, "dealer");
-  const { tenantId, worldId, timelineId } = partition.target;
-  const truth = truthOf(fixture);
-  await truth(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${tenantId}','other');
-    INSERT INTO clockgrove_birth.world_start_rules(tenant_id,worlds_per_person) VALUES ('${tenantId}',2);
-    INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
-    SELECT '${tenantId}','${worldId}','${timelineId}','${partition.route.spaceId}',id,'member-'||id,'player-'||id,ARRAY['player'],ARRAY['runtime:world-command'],'{"version":1,"allowedCategories":["public_scene"]}',now()
-    FROM unnest(ARRAY['dealer','other']) id`);
-  const deals: (string | null)[] = [];
-  await onWire(async (environment, statements) => {
-    const deal = (caseId: string, person: string) =>
-      withClient(environment, (client) =>
-        startWorld(
-          {
-            authorization: { ...authorization, principalId: decodeOpaqueId(person, "PrincipalId") },
-            caseId,
-            pack,
-            keeper: { personId: person, guest: false },
-            from: { townWorldId: worldId, entry: "one" },
-          },
-          {
-            start: (input) =>
-              new PostgreSqlKeptWorldStore(client).start({
-                ...input,
-                deal: (cursor) => {
-                  deals.push(cursor);
-                  return { start: input, next: String(Number(cursor) + 1) };
-                },
-              }),
-          },
-        ),
-      );
-    const [a, b] = await Promise.all([deal("first-deal", "dealer"), deal("second-deal", "other")]);
-    expect(a.worldId).not.toEqual(b.worldId);
-    const perClient = Map.groupBy(statements, (item) => item.connection);
-    expect([...perClient.values()].map((rows) => rows.map((r) => r.statement))).toEqual([
-      [birthStatement, birthStatement],
-      [birthStatement, birthStatement],
-    ]);
-    statements.length = 0;
-    expect(await deal("first-deal", "dealer")).toEqual(a);
-    expect(statements.map((r) => r.statement)).toEqual([birthStatement]);
-  });
-  expect(deals).toEqual([null, "1"]);
-  expect(
-    await truth(`SELECT private_deal_cursor FROM clockgrove.worlds WHERE world_id='${worldId}'`),
-  ).toBe("2");
 });

@@ -27,8 +27,6 @@ import {
 
 import { currentTrace } from "./trace-context.js";
 
-type StatementContinuation = (row: unknown) => readonly unknown[] | undefined;
-
 /** Adapter-local structural boundary; provider client types do not leak inward. */
 export interface PostgreSqlClient {
   /** Drain a deferred read commit before returning a held connection to idle. */
@@ -38,12 +36,6 @@ export interface PostgreSqlClient {
     begin: string,
     settings: { text: string; values: string[] }[],
   ): (commit: boolean) => Promise<void>;
-  /** Read one row, then optionally bind the statement again before releasing its locks. */
-  queryThen?(
-    text: string,
-    values: readonly unknown[],
-    next: StatementContinuation,
-  ): Promise<{ readonly rows: readonly unknown[] }>;
   query(text: string, values?: readonly unknown[]): Promise<{ readonly rows: readonly unknown[] }>;
 }
 
@@ -192,29 +184,16 @@ export async function withClientTransaction<T>(
   }
 }
 
-/**
- * A statement that installs its own authority must own the connection. With a continuation,
- * the first execution only reads and locks. The second executes under those locks.
- * Clients without portal support keep the locks with an explicit transaction.
- */
+/** A statement that installs its own authority must own the connection. */
 export async function withClientStatement(
   client: PostgreSqlClient,
   statement: string,
   values: readonly unknown[],
-  next?: StatementContinuation,
 ): Promise<{ readonly rows: readonly unknown[] }> {
   if (inFlight.has(client) || commandGroups.has(client))
     throw new ConcurrentClientTransactionError();
-  if (next && !client.queryThen) {
-    return withClientTransaction(client, {}, async () => {
-      const first = await client.query(statement, values);
-      const more = next(first.rows[0]);
-      return more ? client.query(statement, more) : first;
-    });
-  }
   inFlight.add(client);
   try {
-    if (next && client.queryThen) return await client.queryThen(statement, values, next);
     return await client.query(statement, values);
   } finally {
     inFlight.delete(client);
