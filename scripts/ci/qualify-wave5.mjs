@@ -391,11 +391,11 @@ const sessionDepth = Object.values(peakDepth("session"));
 const actorDepth = Object.values(peakDepth("actor"));
 /**
  * Phase time: each in-flight fiber phase is the run step that does its work, timed from the step's
- * start to its end. `accepted` and `finalizing` run no step of their own; they are inside
+ * start to its end. Context retrieval runs during the claim of an accepted turn. Finalization is included in
  * turnDurationMs, which spans the run.
  */
 const PHASE_STEPS = {
-  context_pending: "context_retrieval",
+  accepted: "context_retrieval",
   model_running: "model_attempt",
   proposal_validating: "validation",
   approval_waiting: "approval",

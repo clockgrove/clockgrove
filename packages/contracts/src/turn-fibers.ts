@@ -13,8 +13,6 @@ import {
 /** The recoverable turn fiber's phases, in order, then its terminal phases. */
 export const TURN_PHASES = [
   "accepted",
-  "context_pending",
-  "context_ready",
   "model_running",
   "proposal_validating",
   "approval_waiting",
@@ -39,8 +37,6 @@ export const TERMINAL_TURN_PHASES: readonly TurnPhase[] = [
 /** The phases a cancel still stops: nothing is committed before `committing`. */
 export const CANCELLABLE_TURN_PHASES: readonly TurnPhase[] = [
   "accepted",
-  "context_pending",
-  "context_ready",
   "model_running",
   "proposal_validating",
   "approval_waiting",
