@@ -137,7 +137,10 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
         : String(recorded[0]!.command);
     expect(command).toMatch(/:act$/u);
     const [kept] = await read(
-      "SELECT inputs->'referee' AS referee,inputs->>'principalId' AS player FROM clockgrove.authority_decisions WHERE command_id=$1",
+      `SELECT d.inputs->'referee' AS referee,d.inputs->>'principalId' AS player
+       FROM clockgrove.authority_decisions d JOIN clockgrove.command_receipts r USING (tenant_id,command_id)
+       JOIN clockgrove.command_receipts a ON a.tenant_id=r.tenant_id AND a.command_id=r.command_id||':act'
+        AND a.xmin=r.xmin WHERE d.command_id=$1`,
       [command.slice(0, -":act".length)],
     );
     expect(kept?.referee).toMatchObject({ chosen: became ?? picks.act });
@@ -389,5 +392,12 @@ it("turns a guest's own words into one act of every family, or none", {
     ruling: { act: { kind: "talk", to: "wick.bettany" } },
     reply: { speaker: { id: "wick.bettany" }, text: expect.any(String) },
   });
+  // The first line of a resident talk saves the choice before the resident replies.
+  expect(
+    await journalOf(lane).read(`SELECT line.command_id FROM clockgrove.command_receipts line
+    JOIN clockgrove.command_receipts ask ON line.tenant_id=ask.tenant_id AND line.xmin=ask.xmin
+    WHERE line.command_id LIKE '%:said' AND ask.referee_answer IS NOT NULL
+      AND ask.result#>>'{value,chosen,act,kind}'='talk'`),
+  ).toHaveLength(1);
   await journalOf(lane).replays();
 });

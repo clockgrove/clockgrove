@@ -42,7 +42,7 @@ export async function visitorTurn(
   if (
     turnMedia === undefined ||
     (turnMedia === "preferred" && (!result.look || result.unobserved !== undefined)) ||
-    (turnMedia !== "available" && message(result.outcome)?.status === "refused")
+    (turnMedia !== "available" && message(result.outcome)?.status === "refused" && !result.items)
   )
     return { content: [] };
   const missing = { content: [UNAVAILABLE] };

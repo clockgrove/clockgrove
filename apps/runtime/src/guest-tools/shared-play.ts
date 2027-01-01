@@ -9,6 +9,7 @@ import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
+import { freshAttempts, isWordsCommand, visitorContexts } from "../attempt-envelope.js";
 import { nowDate } from "../clock.js";
 import { GUEST_RETRY_MS } from "../guest-actions.js";
 import {
@@ -61,8 +62,9 @@ import {
   withReceipt,
 } from "./outcomes.js";
 import { withPassage } from "./passage.js";
+import { lookForPlay } from "./play.js";
 import { definePlayedAct, keepRun, type Run, sequenceSteps } from "./played-acts.js";
-import { namedPersona } from "./recipient.js";
+import { resolveNames } from "./recipient.js";
 import {
   atPlace,
   defineGuestTool,
@@ -286,6 +288,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     turn?: GuestTurn,
     history?: HistoryRequest | typeof deletionReceipt,
     internal?: PrivateRead,
+    beforePick?: (type: string, payload: Fields) => Promise<void>,
   ): Promise<Response> {
     const file = body instanceof ReadableStream;
     const headers = new Headers({
@@ -317,6 +320,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (history === deletionReceipt) deletionReads.add(request);
     else if (history) historyRequests.set(request, history);
     if (turn) guestTurns.set(request, turn);
+    if (beforePick) freshAttempts.set(request, beforePick);
     const dispatch = () => handler(request);
     const response = await (serve === "runtime"
       ? playRoute(dispatch)
@@ -341,6 +345,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   }
   const required = async (...args: Parameters<typeof send>) => accepted(await send(...args));
   /** One read of the world, asked again while it lives through the time since anyone was last there. */
+
   async function observe(
     path: string,
     token: string,
@@ -355,7 +360,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       // A look, report or catch-up delay can outlive the claim.
       if (held) await held();
       try {
-        return await required(
+        const response = await required(
           "runtime",
           path,
           token,
@@ -365,6 +370,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           history,
           internal,
         );
+        if (path === "/v1/runtime/visitors/context" && !history)
+          visitorContexts.set(observe, { token, context: response });
+        return response;
       } catch (error) {
         if (
           !(error instanceof SharedRefusal) ||
@@ -480,6 +488,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     listener?: string,
     ticket?: string,
     mayHaveCommitted = false,
+    beforePick?: (type: string, payload: Fields) => Promise<void>,
   ) {
     if (!guest.retrySecret)
       throw new SharedRefusal({ ok: false, status: 503, error: "retry-unavailable" });
@@ -493,7 +502,17 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
       if (status >= 500 && !personalDetailsHold(message(body)?.error)) uncertain = true;
       try {
-        ({ status, body } = await call("runtime", "/v1/runtime/commands", token, bytes, ticket));
+        ({ status, body } = await call(
+          "runtime",
+          "/v1/runtime/commands",
+          token,
+          bytes,
+          ticket,
+          undefined,
+          undefined,
+          undefined,
+          attempt === 0 ? beforePick : undefined,
+        ));
       } catch (error) {
         if (error instanceof SharedRefusal) throw error;
         status = 503;
@@ -606,12 +625,24 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const revised = guestCommands.get(type)?.partitionRevision === true;
     // An act that starts from no one state is sent while the world still catches up: its own answer
     // says so, with a retry.
-    const context = await observe(
-      "/v1/runtime/visitors/context",
-      token,
-      scope,
-      revised ? {} : { revision: false },
-    );
+    const visiting = visitorContexts.get(observe);
+    const initial =
+      isWordsCommand(type) &&
+      guest.operation &&
+      visiting?.token === token &&
+      visiting.context.partitionRevision !== undefined &&
+      !payload.toolId &&
+      !payload.targetId
+        ? visiting.context
+        : undefined;
+    const context =
+      initial ??
+      (await observe(
+        "/v1/runtime/visitors/context",
+        token,
+        scope,
+        revised ? {} : { revision: false },
+      ));
     const checks = playChecks();
     const commandId = outran.leaveId ?? checks?.commandId ?? crypto.randomUUID();
     if (checks) delete checks.commandId;
@@ -644,7 +675,43 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       bytes,
       listener,
     };
-    const outcome = await submit(token, claimed.bytes, claimed.listener, ticket);
+    const beforePick = async (picked: string, fields: Fields) => {
+      // A pick already identifies its target. Never retarget it to a new namesake.
+      const resolved = await resolveNames(
+        lookAt,
+        token,
+        scope,
+        picked.slice("visitor.".length),
+        fields,
+      );
+      const current = await observe(
+        "/v1/runtime/visitors/context",
+        token,
+        scope,
+        guestCommands.get(picked)?.partitionRevision ? {} : { revision: false },
+      );
+      if (
+        resolved !== fields ||
+        current.personaId !== personaId ||
+        current.worldMembershipId !== context.worldMembershipId
+      )
+        throw new SharedRefusal({ ok: false, status: 409, error: "world_command_conflict" });
+      if (checks && !checks.used)
+        checks.picked = {
+          commandId: `${commandId}:act`,
+          ...(current.partitionRevision !== undefined && {
+            revision: BigInt(String(current.partitionRevision)),
+          }),
+        };
+    };
+    const outcome = await submit(
+      token,
+      claimed.bytes,
+      claimed.listener,
+      ticket,
+      false,
+      initial && claimed.bytes === bytes ? beforePick : undefined,
+    );
     if (outcome.code === "world_command_conflict" && outran.attempt < COMMAND_ATTEMPTS)
       return command(token, scope, kind, payload, listener, ticket, claim, {
         attempt: outran.attempt + 1,
@@ -742,17 +809,21 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const consumes = entering || outcome.status === "committed" || outcome.status === "waited";
       // Leave effects for the next feed read. A retried command already has its own cue.
       const current = receiptId(committed);
+      const unmatched = isWordsCommand(type) && outcome.code === "no-effect" && !outcome.ruling;
+      const includeEffect = (id: unknown) => consumes && id !== current;
       const reportBeforeNews = entering ? command.report : words?.report;
-      const look = await lookAt(
-        token,
-        scope,
-        undefined,
-        (id) => consumes && id !== current,
-        undefined,
-        undefined,
-        consumes && !reportBeforeNews ? !!entering : undefined,
-        held,
-      );
+      const look = unmatched
+        ? await lookForPlay({ lookAt }, token, scope, undefined, true, includeEffect, held)
+        : await lookAt(
+            token,
+            scope,
+            undefined,
+            includeEffect,
+            undefined,
+            undefined,
+            consumes && !reportBeforeNews ? !!entering : undefined,
+            held,
+          );
       if (entering) {
         const report = await command.report?.(observe, token, scope, payload);
         const { opening, ...unread } = await perceptions(
@@ -764,6 +835,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         );
         return { ...(opening !== undefined && { opening }), ...report, outcome, look, ...unread };
       }
+      if (unmatched)
+        return {
+          outcome,
+          look,
+          ...(await perceptions(token, scope, look, { entering: true }, held)),
+        };
       if (!consumes) return { outcome, look };
       const report = await words?.report?.(observe, token, scope, payload);
       const unread = await perceptions(token, scope, look, undefined, held);
@@ -800,28 +877,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     ticket?: string,
     claim?: Claim,
   ) {
-    // A recipient's membership is checked before dispatch. Only a public name
-    // in this player's own look can stand for a persona there.
-    const action = message(payload.action);
-    const target = message(action?.at) ?? action ?? message(payload.instruction) ?? payload;
-    const field =
-      kind === "examine"
-        ? "target"
-        : target.kind === "strike"
-          ? "targetId"
-          : ["personaId", "personId", "to"].find((key) => typeof target[key] === "string");
-    if (field && typeof target[field] === "string" && !target[field].startsWith("persona-guest-")) {
-      const person = namedPersona(await lookAt(token, scope), target[field]);
-      if (person) {
-        const named = { ...target, [field]: person.id };
-        payload =
-          target === payload
-            ? named
-            : action
-              ? { ...payload, action: target === action ? named : { ...action, at: named } }
-              : { ...payload, instruction: named };
-      }
-    }
+    payload = await resolveNames(lookAt, token, scope, kind, payload);
     const type = `visitor.${kind}`;
     const outcome =
       guestCommands.get(type)?.refuse?.(payload) ??
@@ -1225,6 +1281,13 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     const token = String(args.token);
     // A queued command may already have been recorded before the caller recovers its answer.
     const commandId = receiptId(outcome);
+    if (
+      typeof commandId === "string" &&
+      typeof args.words === "string" &&
+      outcome.code === "no-effect" &&
+      !outcome.ruling
+    )
+      return { ...result, refusalId: commandId };
     const id =
       typeof commandId === "string"
         ? commandId

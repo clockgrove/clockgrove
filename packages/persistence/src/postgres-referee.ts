@@ -9,7 +9,6 @@ import {
   type PostgreSqlClient,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { lineage } from "./postgres-visitors.js";
 
 export async function configureReferee(
   client: PostgreSqlClient,
@@ -55,19 +54,30 @@ export interface RefereeVisitor {
   readonly personaId: string;
 }
 
-/** The last act in this visit, never the event's narration, other participants' replies
- * or erased writing. A typed pick is recorded on the parent of the named command. */
-export async function previousVisitorAct(
-  client: PostgreSqlClient,
-  tenantId: string,
-  visitor: RefereeVisitor,
-) {
-  const { rows } = await client.query(
-    `WITH last_act AS (
+export interface WordHistory {
+  warning?: {
+    commandId: string;
+    hash: string;
+    prepared: unknown;
+    answer: import("@clockgrove/application").RefereeAnswer;
+  };
+  previous?: { act: Readonly<Record<string, unknown>>; words: string | null };
+  question?: { command_id: string; names: string[]; words: string | null };
+}
+
+// Both the initial route and a standalone referee read under the visitor's own role.
+// Only the latest ask can supply words, and a retry skips its own earlier asks.
+const previousSql = `WITH last_act AS (
        SELECT command_id, event_type, payload
-       ${lineage}
+       FROM clockgrove.journal_events events
+       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+         AND partition_id=visit.partition AND space_id=visit.space
+         AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
+           WHERE (gone.tenant_id,gone.timeline_id,gone.partition_id)=($1,$3,visit.partition)
+             AND gone.after_sequence < events.partition_sequence
+             AND gone.through_sequence >= events.partition_sequence)
          AND principal_id=clockgrove.runtime_principal_id()
-         AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
+         AND attribution->>'worldMembershipId'=visit.membership AND attribution->>'personaId'=visit.persona
          AND (event_type LIKE 'visitor.%' OR (event_type='VisitorSpeech' AND NOT payload ? 'speakerActorId')
            OR (event_type='VisitorTransition' AND payload->>'kind'='moved'))
        ORDER BY partition_sequence DESC LIMIT 1
@@ -89,24 +99,69 @@ export async function previousVisitorAct(
        AND d.command_id=regexp_replace(e.command_id, ':act$', '')
        AND d.inputs ? 'referee' AND d.inputs->>'principalId'=clockgrove.runtime_principal_id()
      LEFT JOIN clockgrove.player_attempt_words a ON a.tenant_id=d.tenant_id AND a.command_id=d.command_id
-       AND a.principal_id=clockgrove.runtime_principal_id()`,
+       AND a.principal_id=clockgrove.runtime_principal_id()`;
+const questionSql = `WITH latest AS (
+        SELECT d.command_id, d.inputs#>'{referee,clarification}' AS names, r.committed_at
+        FROM clockgrove.command_receipts r
+        JOIN clockgrove.authority_decisions d USING (tenant_id, command_id, authority_decision_id)
+        WHERE d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
+          AND r.referee_dispatch#>>'{route,partitionId}'=visit.partition AND r.routed_space_id=visit.space
+          AND r.attribution->>'worldMembershipId'=visit.membership AND r.attribution->>'personaId'=visit.persona
+          AND r.attribution->>'principalId'=clockgrove.runtime_principal_id()
+          AND d.inputs ? 'referee'
+          AND d.command_id <> ALL(visit.earlier::text[])
+        ORDER BY r.committed_at DESC, r.command_id DESC LIMIT 1
+      )
+      SELECT l.command_id, l.names, a.words FROM latest l
+      LEFT JOIN clockgrove.player_attempt_words a ON a.tenant_id=$1 AND a.command_id=l.command_id
+        AND a.principal_id=clockgrove.runtime_principal_id()
+      WHERE l.names IS NOT NULL AND NOT EXISTS (
+        SELECT FROM clockgrove.undo_lines u WHERE u.tenant_id=$1 AND u.timeline_id=$3 AND u.line>0
+        AND EXISTS (SELECT FROM generate_series(1, cardinality(u.out_of_play), 2) AS bounds(i)
+          WHERE tstzrange(u.out_of_play[i],u.out_of_play[i+1], '[)') @> l.committed_at)
+      )`;
+
+/** A confirmed pick reuses the warning receipt under the same caller as the act. */
+export function wordWarningSql(commandId: "$11" | "$12") {
+  return `SELECT jsonb_build_object('commandId',command_id,'hash',result#>>'{value,refusal,actHash}',
+      'prepared',referee_dispatch->'prepared','answer',referee_answer)
+    FROM clockgrove.command_receipts
+    WHERE tenant_id=$1 AND command_id=${commandId} AND status='rejected'
+      AND target_address->>'worldId'=$2 AND target_address->>'timelineId'=$3
+      AND attribution->>'principalId'=clockgrove.runtime_principal_id()
+      AND result#>>'{value,refusal,code}'='confirmation-required'
+      AND referee_dispatch->'prepared' IS NOT NULL AND referee_answer IS NOT NULL`;
+}
+
+export const wordHistorySql = `SELECT jsonb_build_object(
+  'warning', (${wordWarningSql("$11")}),
+  'previous', (SELECT to_jsonb(p) FROM (${previousSql}) p),
+  'question', (SELECT to_jsonb(q) FROM (${questionSql}) q))
+  FROM (SELECT head.partition_id AS partition, $4::text AS space,
+    $9::text AS membership, $10::text AS persona, ARRAY[]::text[] AS earlier) visit`;
+
+/** The last act in this visit, excluding other participants' replies and erased writing. */
+export async function previousVisitorAct(
+  client: PostgreSqlClient,
+  tenantId: string,
+  visitor: RefereeVisitor,
+) {
+  const { rows } = await client.query(
+    `SELECT p.* FROM (SELECT $4::text AS partition,$5::text AS space,$6::text AS membership,$7::text AS persona) visit,
+      LATERAL (${previousSql}) p`,
     [
       tenantId,
       visitor.worldId,
       visitor.timelineId,
       visitor.partitionId,
       visitor.spaceId,
-      null,
-      0,
       visitor.worldMembershipId,
       visitor.personaId,
     ],
   );
-  return rows[0] as { act: Readonly<Record<string, unknown>>; words: string | null } | undefined;
+  return rows[0] as WordHistory["previous"];
 }
 
-/** An exact menu reply may supply a missing choice, never replace the words to speak or divide.
- * Only the latest attempt in this visit can still be waiting for an answer. */
 export async function clarificationWords(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -114,46 +169,35 @@ export async function clarificationWords(
   label: string,
   pending?: { commandId: string; words: string },
   earlierAsks: readonly string[] = [],
+  history?: WordHistory,
 ) {
-  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
-    const { rows } = await client.query(
-      `WITH latest AS (
-        SELECT d.command_id, d.inputs#>'{referee,clarification}' AS names, r.committed_at
-        FROM clockgrove.command_receipts r
-        JOIN clockgrove.authority_decisions d USING (tenant_id, command_id, authority_decision_id)
-        WHERE d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
-          AND r.referee_dispatch#>>'{route,partitionId}'=$4 AND r.routed_space_id=$5
-          AND r.attribution->>'worldMembershipId'=$6 AND r.attribution->>'personaId'=$7
-          AND r.attribution->>'principalId'=clockgrove.runtime_principal_id()
-          AND d.inputs ? 'referee'
-          AND d.command_id <> ALL($9::text[])
-        ORDER BY r.committed_at DESC, r.command_id DESC LIMIT 1
-      )
-      SELECT l.command_id, a.words FROM latest l
-      LEFT JOIN clockgrove.player_attempt_words a ON a.tenant_id=$1 AND a.command_id=l.command_id
-        AND a.principal_id=clockgrove.runtime_principal_id()
-      WHERE l.names ? $8 AND NOT EXISTS (
-        SELECT FROM clockgrove.undo_lines u WHERE u.tenant_id=$1 AND u.timeline_id=$3 AND u.line>0
-        AND EXISTS (SELECT FROM generate_series(1, cardinality(u.out_of_play), 2) AS bounds(i)
-          WHERE tstzrange(u.out_of_play[i],u.out_of_play[i+1], '[)') @> l.committed_at)
-      )`,
-      [
-        authorization.tenantId,
-        visitor.worldId,
-        visitor.timelineId,
-        visitor.partitionId,
-        visitor.spaceId,
-        visitor.worldMembershipId,
-        visitor.personaId,
-        label,
-        earlierAsks,
-      ],
-    );
-    const row = rows[0] as { command_id: string; words: string | null } | undefined;
-    if (!row) return undefined;
-    // A withheld sentence lost with its worker must be asked for again.
-    return row.words ?? (pending?.commandId === row.command_id ? pending.words : null);
-  });
+  const row =
+    history && !earlierAsks.length
+      ? history.question
+      : await withClientTransaction(
+          client,
+          { authorization, begin: "BEGIN READ ONLY" },
+          async () => {
+            const { rows } = await client.query(
+              `SELECT q.* FROM (SELECT $4::text AS partition,$5::text AS space,$6::text AS membership,
+          $7::text AS persona,$8::text[] AS earlier) visit, LATERAL (${questionSql}) q`,
+              [
+                authorization.tenantId,
+                visitor.worldId,
+                visitor.timelineId,
+                visitor.partitionId,
+                visitor.spaceId,
+                visitor.worldMembershipId,
+                visitor.personaId,
+                earlierAsks,
+              ],
+            );
+            return rows[0] as WordHistory["question"];
+          },
+        );
+  if (!row?.names?.includes(label)) return undefined;
+  // A withheld sentence lost with its worker must be asked for again.
+  return row.words ?? (pending?.commandId === row.command_id ? pending.words : null);
 }
 
 /** Commit the gateway ceiling before dispatch. Even an interrupted call consumes its ceiling. */

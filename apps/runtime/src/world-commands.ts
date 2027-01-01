@@ -189,6 +189,7 @@ import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
 import { readAccountEvidence } from "./game-account.js";
 import { readGuestPerceptions } from "./guest-perceptions.js";
+import { offeredAct } from "./guest-tools/offered-words.js";
 import { KeptLooks } from "./kept-looks.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { OwnerMovedError } from "./owner-object.js";
@@ -201,6 +202,7 @@ import {
   simulationBehind,
   wallMsBehind,
 } from "./place-pace.js";
+import { placeWords } from "./place-words.js";
 import { playChecks, playDestination } from "./play-caller.js";
 import { includeOwnerMetrics, type OwnerMetrics, placeLoaded, playWait } from "./play-metrics.js";
 import { playerAssists } from "./player-assists.js";
@@ -223,7 +225,7 @@ import {
 import { type SpaceAdmissionGrant, spaceAdmission } from "./usage-admission.js";
 import { choices } from "./visitor-looks/choices.js";
 import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
-import { recognitionHint } from "./visitor-looks/people.js";
+import { recognitionHint, wordIntroductions } from "./visitor-looks/people.js";
 import {
   glancedThings,
   lookFields,
@@ -247,6 +249,14 @@ import { NEWS_BY_TIME, NEWS_BY_TIME_IN_ROUNDS, roundsWait } from "./world-news-k
 export type { VisitorLook } from "./visitor-looks/family.js";
 
 export interface WorldCommandInput {
+  readonly freshWords?: true;
+  readonly wordHistory?: import("@clockgrove/persistence").WordHistory;
+  readonly introductions?: readonly string[];
+  readonly passed?: VisitorSurroundings["passed"];
+  readonly resumeWords?: import("@clockgrove/persistence").PendingWords;
+  readonly ask?: import("@clockgrove/persistence").PendingAsk & {
+    readonly settledMode?: WorldModeState;
+  };
   /** Only the worker supplies this act’s fresh installation. */
   readonly installation?: ActInstallation;
   /** Only a server-built leave can end another player's membership. */
@@ -447,6 +457,7 @@ export interface ActScreening {
 
 /** What a `prepareBuilt` caller asks for beyond the server-chosen fields. */
 export interface PrepareBuiltOptions {
+  readonly settledMode?: WorldModeState;
   readonly correlationId?: import("@clockgrove/contracts").CorrelationId;
   /** Read the space's revision for a first attempt (one more transaction; purchases only). */
   readonly revision?: true;
@@ -507,6 +518,10 @@ export function authorizeVisitorReceipt(
 }
 
 export interface PreparedBuiltCommand {
+  readonly wordHistory?: import("@clockgrove/persistence").WordHistory;
+  readonly introductions?: readonly string[];
+  readonly passed?: VisitorSurroundings["passed"];
+  readonly resumeWords?: import("@clockgrove/persistence").PendingWords;
   readonly installation?: ActInstallation;
   readonly tenantMember: boolean;
   readonly ready: boolean;
@@ -1075,6 +1090,8 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
     revision = true,
     history?: HistoryRequest,
+    forWords?: false | ((context: import("@clockgrove/persistence").WordContext) => void),
+    confirm?: string,
   ) {
     assertWorldCommandContext(context, scope);
     const { worldMembershipId, personaId } = context;
@@ -1088,7 +1105,24 @@ export class PostgreSqlCommandOwner {
     const authorization = worldAuthorization(context);
     const prepared = playDestination(scope, context.principalId)?.preparation;
     const place = prepared?.tenantMember && !playChecks()?.used ? prepared.place : undefined;
-    const route = place ?? (await this.reader.route(authorization, scope));
+    const route =
+      place && forWords === undefined
+        ? place
+        : await this.reader.route(
+            authorization,
+            scope,
+            false,
+            forWords,
+            forWords
+              ? wordIntroductions(
+                  scope,
+                  { worldMembershipId, personaId },
+                  authorization.principalId,
+                )
+              : undefined,
+            { worldMembershipId, personaId },
+            confirm,
+          );
     const partitionId = route.partitionId;
     const sequence =
       history && "save" in history && history.save.outcome.status === "refused"
@@ -1779,6 +1813,10 @@ export class PostgreSqlCommandOwner {
     screening?: ActScreening,
   ): Promise<Omit<PreparedBuiltCommand, "input" | "storedPersonaId">> {
     const { commandId, context } = input.command;
+    const words = input.command.type === VISITOR_REFEREE;
+    const confirm = words
+      ? (input.command.payload as { confirmCommandId?: unknown }).confirmCommandId
+      : undefined;
     const checks = playChecks();
     const door = playDestination(input.scope, principalId);
     // Only the first fresh ID allocated by this exchange was checked. Replays, retries
@@ -1786,6 +1824,7 @@ export class PostgreSqlCommandOwner {
     const prior =
       checks &&
       !checks.used &&
+      !words &&
       door?.commandId === commandId &&
       !screening?.judgeCall &&
       !screening?.sensitive
@@ -1798,6 +1837,8 @@ export class PostgreSqlCommandOwner {
         scope: input.scope,
         principalId,
         correlationId: context.correlationId,
+        words,
+        ...(typeof confirm === "string" && { confirm }),
         ...(input.command.type === READ_HOLDINGS
           ? {}
           : { commandId, commandBytes: worldCommandBytes(input, principalId) }),
@@ -1809,11 +1850,14 @@ export class PostgreSqlCommandOwner {
       const { result: stored } = replayedCommand(commandId, outcome);
       return { tenantMember: true, ready: true, stored };
     }
-    return undecidedAct(
-      input.scope,
-      await this.placeAsked(input.scope, principalId, asked),
-      screening,
-    );
+    return {
+      ...undecidedAct(
+        input.scope,
+        await this.placeAsked(input.scope, principalId, asked),
+        screening,
+      ),
+      ...(asked.pendingWords && { resumeWords: asked.pendingWords }),
+    };
   }
   /**
    * What was asked of a room that is run with others of its place, whose mode stops its acts too. The
@@ -1854,14 +1898,30 @@ export class PostgreSqlCommandOwner {
     options: PrepareBuiltOptions = {},
   ): Promise<PreparedBuiltCommand> {
     const { correlationId, needs, screening } = options;
-    const asked = await askForWorldAct<WorldCommandValue>(this.client, {
-      scope,
-      principalId,
-      ...(correlationId === undefined ? {} : { correlationId }),
-      commandId,
-      ...(needs === undefined ? {} : { neededCommandId: needs.commandId }),
-      ...screeningQuestion(screening),
-    });
+    const checks = playChecks();
+    const door = playDestination(scope, principalId);
+    // A fresh pick uses the exchange's ID with the worker's child suffix.
+    const picked =
+      checks &&
+      !checks.used &&
+      checks.picked?.commandId === commandId &&
+      door &&
+      commandId === `${door.commandId}:act`;
+    if (picked) checks.used = true;
+    const prior =
+      picked && !needs && !options.priorPrincipal && !screening?.judgeCall && !screening?.sensitive
+        ? door.preparation
+        : undefined;
+    const asked =
+      prior ??
+      (await askForWorldAct<WorldCommandValue>(this.client, {
+        scope,
+        principalId,
+        ...(correlationId === undefined ? {} : { correlationId }),
+        commandId,
+        ...(needs === undefined ? {} : { neededCommandId: needs.commandId }),
+        ...screeningQuestion(screening),
+      }));
     if (!asked.tenantMember) return { tenantMember: false, ready: false };
     /** The input a prior attempt was accepted as, when it is this same command. */
     const rebuilt = (id: CommandId, prior: Uint8Array, build: typeof buildCommand) => {
@@ -1917,12 +1977,20 @@ export class PostgreSqlCommandOwner {
       ...(options.revision === true
         ? {
             expectedRevision:
-              asked.place?.revision ?? (await this.reader.revision(authorization, scope)),
+              // Catch-up or another visitor can advance the place while the model answers.
+              (prior ? checks?.picked?.revision : asked.place?.revision) ??
+              (await this.reader.revision(authorization, scope)),
           }
         : {}),
     });
     const placed = await this.placeAsked(scope, principalId, asked);
-    return { ...undecidedAct(scope, placed, screening), input, ...needed };
+    // Only reused admission predates the model. A fresh preparation already read the mode.
+    return {
+      ...undecidedAct(scope, placed, screening),
+      ...(prior && options.settledMode && { mode: options.settledMode }),
+      input,
+      ...needed,
+    };
   }
   /** The space's mode (0085): a `read_only` or `paused` space takes no command but the clock's. */
   mode(scope: RuntimeScope, authorization?: RuntimeAuthorizationContext): Promise<WorldModeState> {
@@ -2858,11 +2926,32 @@ export class PostgreSqlCommandOwner {
       command.type === "visitor.commons"
         ? await readAccountEvidence(this.client, this.reader, input.scope, context, command.payload)
         : undefined;
+    const placeAct = {
+      fence,
+      ...(input.ask && { ask: input.ask }),
+      ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
+      ...(place?.stepped === undefined ? {} : { stepped: place.stepped }),
+      onLoad: placeLoaded,
+      ...(place?.meter === undefined ? {} : { meter: place.meter }),
+      ...place?.turn,
+    };
+    const local =
+      command.type === VISITOR_REFEREE && place && !place.turn?.receiptOnly && !input.probe;
     const words =
-      command.type === VISITOR_REFEREE && this.model?.words && namesNothing(command.payload)
+      command.type === VISITOR_REFEREE &&
+      (this.model?.words || local) &&
+      namesNothing(command.payload)
         ? {
-            alias: this.model.words.alias,
-            around: await this.surroundings(input.scope, context, place?.looks),
+            alias: this.model?.words?.alias ?? "",
+            ...(local && { direct: offeredAct }),
+            around: local
+              ? ({
+                  people: [],
+                  residents: [],
+                  passed:
+                    input.passed ?? (await passedMedia(this.client, authorization, input.scope)),
+                } as VisitorSurroundings)
+              : await this.surroundings(input.scope, context, place?.looks),
             ...(input.held &&
               context.worldMembershipId &&
               context.personaId && {
@@ -2878,10 +2967,36 @@ export class PostgreSqlCommandOwner {
                   input.held.words,
                   input.pendingClarification,
                   input.earlierAsks,
+                  input.wordHistory,
                 ),
               }),
             ...(input.held && { held: input.held.words }),
           }
+        : undefined;
+    let choice: WorldCommandInput["ask"];
+    const asking =
+      local && place && words && context.worldMembershipId && context.personaId
+        ? placeWords(
+            this.client,
+            place.journal,
+            placeAct,
+            run?.policyVersion,
+            {
+              ...input.scope,
+              partitionId: canonical.partitionId,
+              worldMembershipId: context.worldMembershipId,
+              personaId: context.personaId,
+            },
+            this.model,
+            words,
+            (await readContent()).installed,
+            input.introductions,
+            (ask, settledMode) => {
+              choice = settledMode ? { ...ask, settledMode } : ask;
+            },
+            input.resumeWords,
+            input.wordHistory,
+          )
         : undefined;
     const history =
       input.history ??
@@ -2942,18 +3057,9 @@ export class PostgreSqlCommandOwner {
         ...(history && { visitorHistory: history.capture }),
         journal:
           input.probe ??
+          asking ??
           (place
-            ? place.journal.forAct(
-                {
-                  fence,
-                  ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
-                  ...(place.stepped === undefined ? {} : { stepped: place.stepped }),
-                  onLoad: placeLoaded,
-                  ...(place.meter === undefined ? {} : { meter: place.meter }),
-                  ...place.turn,
-                },
-                run?.policyVersion,
-              )
+            ? place.journal.forAct(placeAct, run?.policyVersion)
             : new PostgreSqlWorldCommandJournal(
                 this.client,
                 this.notifier,
@@ -2964,16 +3070,17 @@ export class PostgreSqlCommandOwner {
                 ownerGeneration,
                 this.metrics,
                 input.removePlayer,
+                input.ask,
               )),
         ...(accountEvidence && { accountEvidence }),
         ...this.behaviorPorts(authorization, input.scope, place?.journal, readContent),
         ...(command.type === "visitor.referee" &&
-        this.model &&
+        (this.model || asking) &&
         context.worldMembershipId &&
         context.personaId
           ? {
               referee: {
-                alias: this.model.alias.alias,
+                alias: this.model?.alias.alias ?? "",
                 ...(words && { words }),
                 ...(input.held && !words && { held: input.held.words }),
                 dispatch: async (prepared, anchor, receipt) => {
@@ -3017,8 +3124,10 @@ export class PostgreSqlCommandOwner {
       },
       { capturedWeather: input.capturedWeather === true },
     );
+    if (choice) return Object.assign(result, { ask: choice });
     if (
       history &&
+      !asking &&
       !input.probe &&
       result.value.status === "refused" &&
       result.value.refusal.reason &&

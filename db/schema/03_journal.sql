@@ -452,6 +452,44 @@ BEGIN
 END;
 $$;
 
+-- A standalone refusal installs its caller. A chosen act already has its own caller installed.
+CREATE FUNCTION clockgrove.save_ask(p_ask jsonb, p_act jsonb DEFAULT NULL) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+  req jsonb := (p_ask->>'request')::jsonb;
+  caller jsonb := p_ask->'caller';
+BEGIN
+  IF p_act IS NULL THEN
+    PERFORM set_config('app.tenant_id', caller->>'tenantId', true);
+    PERFORM clockgrove.install_place_caller(caller);
+  ELSIF req#>>'{target,worldId}' IS DISTINCT FROM p_act#>>'{target,worldId}'
+     OR req#>>'{target,timelineId}' IS DISTINCT FROM p_act#>>'{target,timelineId}' THEN
+    RAISE EXCEPTION 'ask outside the act world' USING ERRCODE = '42501';
+  END IF;
+  IF req->'askResult' IS NULL OR req ? 'ask'
+     OR caller->>'tenantId' IS DISTINCT FROM clockgrove.runtime_tenant_id()
+     OR caller->>'principalId' IS DISTINCT FROM clockgrove.runtime_principal_id() THEN
+    RAISE EXCEPTION 'ask caller mismatch' USING ERRCODE = '42501';
+  END IF;
+  PERFORM clockgrove.begin_command(decode(p_ask->>'commandHex', 'hex'), req);
+  IF p_act IS NULL AND req#>>'{askResult,stableResult,refusal,code}' = 'no-effect' THEN
+    INSERT INTO clockgrove.player_history
+      (tenant_id,world_id,timeline_id,principal_id,act_id,partition_id,through_sequence,summary)
+    SELECT caller->>'tenantId',req#>>'{target,worldId}',req#>>'{target,timelineId}',
+      caller->>'principalId',req->>'commandId',req#>>'{route,partitionId}',
+      coalesce((SELECT guest_partition_sequence FROM clockgrove.member_feed_cursors
+        WHERE tenant_id=caller->>'tenantId' AND world_id=req#>>'{target,worldId}'
+        AND timeline_id=req#>>'{target,timelineId}' AND principal_id=caller->>'principalId'
+        AND guest_partition_id=req#>>'{route,partitionId}'),0),
+      jsonb_build_object('kind','attempt','outcome',jsonb_build_object(
+        'status','refused','code','no-effect','refusalId',req->>'commandId',
+        'reason',req#>>'{askResult,stableResult,refusal,reason}'))
+    ON CONFLICT DO NOTHING;
+  END IF;
+END;
+$$;
+
 CREATE FUNCTION clockgrove.begin_command(p_command_bytes bytea, p_request jsonb, p_failure_stage text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql
     AS $$
@@ -470,6 +508,7 @@ DECLARE
   v_outcome text := p_request#>>'{authorityDecision,outcome}';
   v_aggregate boolean := coalesce((p_request->>'aggregate')::boolean, false);
   v_line bigint;
+  v_ask jsonb := p_request->'askResult';
   v_visitor boolean := v_aggregate AND p_request @> '{"visitor": true}'::jsonb;
   v_timeline_kind text;
   v_timeline_world text;
@@ -537,6 +576,18 @@ BEGIN
   IF nullif(current_setting('app.journal_command', true), '') IS NOT NULL THEN
     RAISE EXCEPTION 'a journal command is already open in this transaction' USING ERRCODE = '22023';
   END IF;
+  IF p_request ? 'ask' THEN
+    PERFORM clockgrove.save_ask(p_request->'ask', p_request);
+  END IF;
+  IF v_ask IS NOT NULL AND (
+       NOT v_visitor OR v_outcome <> 'allow'
+       OR v_attribution->>'principalId' IS DISTINCT FROM clockgrove.runtime_principal_id()
+       OR v_ask->'events' IS DISTINCT FROM '[]'::jsonb
+       OR v_ask->'dispatches' IS DISTINCT FROM '[]'::jsonb
+       OR v_ask ?| ARRAY['state', 'schedules']
+  ) THEN
+    RAISE EXCEPTION 'malformed ask receipt' USING ERRCODE = '22023';
+  END IF;
   -- The target world and timeline must belong to the authorized tenant. Row-level security hides
   -- every other tenant's timelines, so a foreign or unknown scope writes nothing.
   SELECT timeline.kind, timeline.world_id, timeline.state, timeline.own_event_count
@@ -576,6 +627,14 @@ BEGIN
     RAISE EXCEPTION 'command ID reused with different bytes' USING ERRCODE = 'CG001';
   END IF;
   IF stored_receipt.status IN ('committed', 'rejected') THEN
+    IF v_ask IS NOT NULL AND (
+      stored_receipt.attribution IS DISTINCT FROM v_attribution
+      OR stored_receipt.target_address IS DISTINCT FROM p_request->'target'
+      OR stored_receipt.status IS DISTINCT FROM v_ask->>'outcome'
+      OR stored_receipt.result->'value' IS DISTINCT FROM v_ask->'stableResult'
+    ) THEN
+      RAISE EXCEPTION 'ask already decided differently' USING ERRCODE = 'CG001';
+    END IF;
     -- Another request can commit after the worker's preparation read.
     IF v_aggregate AND (stored_receipt.result->'value') ?| ARRAY['found','soundChanges'] AND (
       v_outcome <> 'allow' OR v_attribution->>'personaId' IS NULL
@@ -609,7 +668,15 @@ BEGIN
        OR stored_receipt.referee_dispatch->>'principalId' IS DISTINCT FROM clockgrove.runtime_principal_id() THEN
       RAISE EXCEPTION 'referee dispatch scope mismatch' USING ERRCODE = '42501';
     END IF;
-    IF stored_receipt.referee_answer IS NULL THEN
+    IF v_ask IS NOT NULL AND stored_receipt.referee_dispatch->>'authorityDecisionId' IS DISTINCT FROM v_decision_id THEN
+      RAISE EXCEPTION 'referee decision mismatch' USING ERRCODE = '42501';
+    END IF;
+    IF stored_receipt.referee_answer IS NULL AND v_ask->>'outcome' = 'rejected'
+       AND p_request#>'{answer,ok}' = 'false'::jsonb THEN
+      -- A refused reservation or hook has no model settlement to store the answer.
+      UPDATE clockgrove.command_receipts SET referee_answer = p_request->'answer'
+       WHERE tenant_id = v_tenant AND command_id = v_command_id;
+    ELSIF stored_receipt.referee_answer IS NULL THEN
       RAISE EXCEPTION 'referee dispatch pending' USING ERRCODE = '55P03';
     END IF;
   END IF;
@@ -652,6 +719,23 @@ BEGIN
   END IF;
   IF p_failure_stage = 'after-receipt' THEN
     RAISE EXCEPTION 'injected failure after receipt';
+  END IF;
+
+  -- The ask itself changes no head or state. Only its chosen act needs the aggregate.
+  IF v_ask IS NOT NULL THEN
+    IF stored_receipt.utility_dispatch IS NOT NULL OR stored_receipt.character_dispatch IS NOT NULL
+       OR stored_receipt.attribution IS DISTINCT FROM v_attribution
+       OR stored_receipt.target_address IS DISTINCT FROM p_request->'target'
+       OR clockgrove.visitor_authorized(v_tenant, v_world, v_timeline, v_primary_partition,
+         v_primary_space, v_attribution->>'worldMembershipId', v_attribution->>'personaId') IS NOT TRUE THEN
+      RAISE EXCEPTION 'ask scope mismatch' USING ERRCODE = '42501';
+    END IF;
+    PERFORM set_config('app.journal_command', jsonb_build_object(
+      'tenantId', v_tenant, 'commandId', v_command_id, 'worldId', v_world,
+      'timelineId', v_timeline, 'authorityDecisionId', v_decision_id,
+      'visitorDecision', v_decision, 'route', p_request->'route'
+    )::text, true);
+    RETURN jsonb_build_object('status', 'decided', 'result', clockgrove.append_command(v_ask));
   END IF;
 
   -- The destination policy depends on the visitor anchor read under the partition lock.
@@ -1076,6 +1160,12 @@ BEGIN
     END IF;
     RAISE EXCEPTION 'place act already decided' USING ERRCODE = 'CG041', DETAIL = v_fault.command_id;
   END IF;
+
+  FOR v_act IN SELECT act FROM jsonb_array_elements(p_acts) AS acts(act) WHERE act ? 'ask'
+  LOOP
+    PERFORM clockgrove.install_place_caller(p_writes#>ARRAY['callers', v_act->>'by']);
+    PERFORM clockgrove.save_ask(v_act->'ask', v_act);
+  END LOOP;
 
   -- Row security, once for each caller and append ceiling in the batch and not once a row: under each,
   -- the function every policy below calls says whether it may write each privacy class its acts write.
@@ -2586,6 +2676,9 @@ CREATE POLICY tenant_privacy_isolation ON clockgrove.journal_events USING (clock
 
 REVOKE ALL ON FUNCTION clockgrove.append_command(p_request jsonb, p_failure_stage text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.append_command(p_request jsonb, p_failure_stage text) TO clockgrove_runtime;
+
+REVOKE ALL ON FUNCTION clockgrove.save_ask(jsonb, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.save_ask(jsonb, jsonb) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.begin_command(p_command_bytes bytea, p_request jsonb, p_failure_stage text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.begin_command(p_command_bytes bytea, p_request jsonb, p_failure_stage text) TO clockgrove_runtime;

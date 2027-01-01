@@ -727,6 +727,8 @@ export async function dispatchVisitorReferee(
   model: RefereeModel | undefined,
   signal?: AbortSignal,
   receipt?: Consultation["receipt"],
+  identities?: readonly import("./model-players.js").ModelPlayer[],
+  history?: import("@clockgrove/persistence").WordHistory,
 ): Promise<RefereeAnswer> {
   const { request } = prepared;
   if (
@@ -740,7 +742,14 @@ export async function dispatchVisitorReferee(
     visitor.personaId !== request.personaId
   )
     return { ok: false, reason: "This action is outside your current visit." } as const;
-  const visit: Consultation = { client, authorization, visitor, ...(receipt && { receipt }) };
+  const visit: Consultation = {
+    ...(identities && { identities }),
+    ...(history && { history }),
+    client,
+    authorization,
+    visitor,
+    ...(receipt && { receipt }),
+  };
   if (!model || (request.menu && !model.words))
     return { ok: false, code: "referee-off", reason: "The referee is off for this game." };
   const answer = await decide(visit, request, model, signal);
@@ -752,6 +761,8 @@ export async function dispatchVisitorReferee(
 }
 
 interface Consultation extends Visit {
+  identities?: readonly import("./model-players.js").ModelPlayer[];
+  history?: import("@clockgrove/persistence").WordHistory;
   finish?: FinishCall;
 }
 
@@ -766,15 +777,16 @@ async function decide(
   const { client, authorization, visitor } = visit;
   // Settle a failed dispatch once, even if admission or the provider threw.
   try {
-    const [identities, previous] = await withClientTransaction(
-      client,
-      { authorization, begin: "BEGIN READ ONLY" },
-      () =>
-        Promise.all([
-          playerMentions(client, { ...request, timelineId: visitor.timelineId }),
-          request.menu ? previousVisitorAct(client, request.tenantId, visitor) : undefined,
-        ]),
-    );
+    const [identities, previous] =
+      visit.identities && (!request.menu || visit.history)
+        ? [visit.identities, visit.history?.previous]
+        : await withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, () =>
+            Promise.all([
+              visit.identities ??
+                playerMentions(client, { ...request, timelineId: visitor.timelineId }),
+              request.menu ? previousVisitorAct(client, request.tenantId, visitor) : undefined,
+            ]),
+          );
     const players = modelPlayers([
       { ...request, worldMembershipId: visitor.worldMembershipId },
       ...identities,
@@ -817,7 +829,7 @@ async function decide(
       return { ok: true, reply: { ...reply, code: "unavailable" } };
     return { ok: true, reply };
   } catch (error) {
-    if (error instanceof ChoiceWriteFailed) throw error;
+    if (error instanceof ChoiceWriteFailed || visit.receipt?.claim) throw error;
     return UNAVAILABLE;
   }
 }

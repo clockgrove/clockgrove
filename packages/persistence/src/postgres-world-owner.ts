@@ -58,6 +58,7 @@ import {
 } from "./postgres-place-elsewhere.js";
 import { rememberRows } from "./postgres-place-glance.js";
 import { lookRoster } from "./postgres-place-visitors.js";
+import { type WordHistory, wordHistorySql } from "./postgres-referee.js";
 import {
   decodeSceneReplay,
   type RecognitionHint,
@@ -119,6 +120,13 @@ export interface HydratedWorldOwner extends LockedPartitionState {
 }
 
 /** A space's canonical placement: what routing a command needs, without its state document. */
+export interface WordContext {
+  readonly wordHistory: WordHistory;
+  readonly introductions?: readonly string[];
+  readonly revision: string;
+  readonly installation: ActInstallation;
+  readonly passed: Awaited<ReturnType<typeof import("./postgres-visitors.js").passedMedia>>;
+}
 export interface WorldOwnerRoute {
   readonly partitionId: PartitionId;
   readonly spaceId: SpaceId;
@@ -597,6 +605,12 @@ export class PostgreSqlWorldOwnerReader {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
     requireLive = false,
+    forWords?: false | ((context: WordContext) => void),
+    known?: Pick<RecognitionHint, "partition" | "pack" | "sequence"> & {
+      names: ReadonlySet<string>;
+    },
+    visitor?: { worldMembershipId: string; personaId: string },
+    confirm?: string,
   ): Promise<WorldOwnerRoute> {
     const stored = await withClientTransaction(
       this.client,
@@ -604,16 +618,74 @@ export class PostgreSqlWorldOwnerReader {
       async () => {
         const result = await this.client.query(
           `SELECT head.partition_id, head.space_id, stream.stream_id,
-                head.routing_epoch::text AS routing_epoch
+                head.routing_epoch::text AS routing_epoch${
+                  forWords === undefined
+                    ? ""
+                    : `,
+                CASE WHEN $6::text=head.partition_id AND $7::text=installation.content_hash
+                    AND $8::bigint <= state.covered_head_sequence
+                  THEN $8::bigint = state.covered_head_sequence OR (
+                    NOT EXISTS (SELECT FROM clockgrove.taken_back
+                      WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=head.partition_id
+                        AND through_sequence>$8)
+                    AND NOT EXISTS (SELECT FROM clockgrove.journal_events events
+                      WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
+                        AND space_id=$4 AND event_type='VisitorTransition'
+                        AND partition_sequence>$8 AND partition_sequence<=state.covered_head_sequence
+                        AND principal_id=clockgrove.runtime_principal_id()
+                        AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives'))
+                  ) END AS same_visit,
+                CASE WHEN $5 THEN (${wordHistorySql}) END AS word_history,
+                CASE WHEN $5 THEN state.revision::text END AS words_revision,
+                CASE WHEN $5 AND NOT EXISTS (SELECT FROM clockgrove.world_mode($1,$2,$3,$4) WHERE mode IN ('read_only','paused')) THEN jsonb_build_object(
+                  'packId',installation.pack_id,'packVersion',installation.pack_version,
+                  'contentHash',installation.content_hash,'shopQuoteSalt',installation.shop_quote_salt
+                ) END AS installation,
+                CASE WHEN $5 THEN ARRAY(SELECT to_jsonb(upload) FROM (${passedMediaSql}) upload) END AS uploads`
+                }
            ${ROUTE_FROM}
-           JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
+           ${forWords === undefined ? "" : "JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)"}
           WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3 AND head.space_id = $4
             ${requireLive ? "AND EXISTS (SELECT 1 FROM clockgrove.timelines t WHERE t.tenant_id=head.tenant_id AND t.world_id=head.world_id AND t.timeline_id=head.timeline_id AND t.kind='live')" : ""}`,
-          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.spaceId,
+            ...(forWords === undefined
+              ? []
+              : [
+                  !!forWords,
+                  known?.partition ?? null,
+                  known?.pack ?? null,
+                  known?.sequence ?? null,
+                  visitor?.worldMembershipId ?? null,
+                  visitor?.personaId ?? null,
+                  confirm ?? null,
+                ]),
+          ],
         );
         if (result.rows.length === 0) return undefined;
         if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
-        return routeOf(record(result.rows[0], "owner route"));
+        const row = record(result.rows[0], "owner route");
+        if (forWords && row.installation)
+          forWords({
+            wordHistory: Object.fromEntries(
+              Object.entries(record(row.word_history, "word history")).filter(
+                ([, value]) => value !== null,
+              ),
+            ),
+            revision: text(row, "words_revision"),
+            ...(known && row.same_visit === true && { introductions: [...known.names] }),
+            installation: {
+              ...(row.installation as ActInstallation),
+              tenantId: scope.tenantId,
+              worldId: scope.worldId,
+              principalId: authorization.principalId,
+            },
+            passed: decodeUploads(row.uploads),
+          });
+        return routeOf(row);
       },
     );
     if (stored !== undefined) return stored;
