@@ -149,9 +149,12 @@ painting choose the piece matching the most facts, breaking ties by scope
 In looks without any combined pieces, try scopes first, choosing the first
 lexical match before a bare key within each scope.
 
-Letter only facts left out of the drawn pieces, including facts for tokens
-that did not fit. Keep every selected reading in the description and in the
-painting request and reader check.
+By default, the caption strip letters only facts left out of the drawn pieces,
+including facts for tokens that did not fit. Its text scales to at least 11 points
+when the picture is 390 points wide. Set `"captions": false` in `look.json` to
+omit the strip, including light and changes, and keep the look's original height.
+The description, painting request, painter's layout and reader check still
+include every selected reading.
 
 - For a thing use `thing:<id>`, then `family:<name>`, then `thing`. For example,
   `"families": {"box": "chests"}` allows `family:chests@lid=open`.

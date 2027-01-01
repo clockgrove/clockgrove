@@ -289,6 +289,7 @@ function styled(
   things(view.carried, look.slots.carried);
   body.push(...standing.flatMap(({ images }) => images));
   crop();
+  if (!scene && look.captions === false) return svg(width, height, body);
   const shown = (subject: string, reading: { fact: string; value: string }) =>
     pictureShows(drawn.get(subject) ?? "", reading);
   const readings = view.visibleFacts ?? [];
@@ -329,15 +330,16 @@ function styled(
     return svg(width, height + blockHeight(lines), body);
   }
   if (details.length > 0) {
-    // A 14px monospace cell is about 8.4px. Reserve 9px and two cells for non-ASCII.
-    const lines = wrap(details.join(" "), width - 2 * EDGE, 9);
-    const pitch = 18;
-    for (const [index, line] of lines.entries()) {
-      body.push(
-        `<text x="${EDGE}" y="${bottomLabel + pitch * (index + 1)}" font-family="monospace" font-size="14" fill="#000000">${xmlText(line)}</text>`,
-      );
+    // #3495: at least 11pt across a 390pt screen. Keep the original minimum on small cards.
+    const size = Math.max(14, Math.ceil((width * 11) / 390));
+    const lines = wrap(details.join(" "), width - 2 * EDGE, size);
+    // Leave a third of an em between lines and below the last baseline for descenders.
+    const gap = Math.ceil(size / 3);
+    for (const line of lines) {
+      bottomLabel += size + gap;
+      body.push(label(EDGE, bottomLabel, line, "start", size));
     }
-    return svg(width, bottomLabel + pitch * lines.length + EDGE, body);
+    return svg(width, bottomLabel + Math.max(EDGE, gap), body);
   }
   return svg(width, bottomLabel, body);
 }
