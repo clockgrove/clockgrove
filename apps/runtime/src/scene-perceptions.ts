@@ -508,6 +508,11 @@ export function gameNotice(ending: NonNullable<ReturnType<typeof gameEndingFor>>
 /** What came of the reader's own orders. A guest reads its category without the mark: `round`. */
 export const ROUND_ALONE = "round-alone";
 export const DELIVERY = "delivery";
+
+/** What a game or the clock tells a player, which nobody's act explains. */
+const notices = new Set([ROUND_TURN, "game", ROUND, ROUND_ALONE, DELIVERY, "skip"]);
+export const isNotice = (category: string) => notices.has(category);
+
 /** A warning felt by one body alone. */
 export const DANGER = "danger";
 export const HARM_RESOLVER = "visitor-harm@1";

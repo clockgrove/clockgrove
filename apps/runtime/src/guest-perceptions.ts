@@ -31,7 +31,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
 import { citationOf, guestCitation, openedEvents } from "./guest-citations.js";
-import { explanation, isNotice, ownAct, residentOrigin } from "./guest-why.js";
+import { explanation, ownAct, residentOrigin } from "./guest-why.js";
 import { historicalMoment } from "./historical-look.js";
 import { type HistoryRequest, playerHistory } from "./player-history.js";
 import {
@@ -40,6 +40,7 @@ import {
   gameNotice,
   HARM_RESOLVER,
   HOLDING_ALONE,
+  isNotice,
   type PerceivedSource,
   ROUND_ALONE,
   readScenePerceptions,
