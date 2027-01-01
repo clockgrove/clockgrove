@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner and reserve wake evidence after model admission.
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, check sanctions and mutes when accepting, and reserve wake evidence after model admission.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -65,6 +65,20 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         const position = (name: string) =>
           executions.findIndex(({ statement }) => statement.includes(`clockgrove.${name}(`));
         expect.soft(position("check_caller")).toBe(0);
+        const insert = executions.findIndex(({ statement }) =>
+          statement.includes("INSERT INTO clockgrove.conversation_turn_fibers"),
+        );
+        expect(insert).toBeGreaterThan(0);
+        const connection = executions[insert]?.connection;
+        const prior = executions
+          .slice(0, insert)
+          .filter((execution) => execution.connection === connection)
+          .map(({ statement }) => statement.trim());
+        const boundary = prior.findLastIndex((sql) => /^(BEGIN|COMMIT|ROLLBACK)\b/iu.test(sql));
+        expect(prior[boundary]).toMatch(/^BEGIN\b/iu);
+        const accepting = prior.slice(boundary + 1).join("\n");
+        expect.soft(accepting).toContain("clockgrove.principal_turn_sanction(");
+        expect.soft(executions[insert]?.statement).toContain("clockgrove.actor_muted(");
         expect.soft(position("reserve_turn_model_step")).toBeGreaterThan(0);
         expect.soft(position("admit_usage")).toBeGreaterThan(position("reserve_turn_model_step"));
         expect.soft(position("reserve_wake_triage")).toBeGreaterThan(position("admit_usage"));

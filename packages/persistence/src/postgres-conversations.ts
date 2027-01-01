@@ -111,7 +111,11 @@ import {
   SCRIPTED_MODEL,
   type TalkRunStart,
 } from "./postgres-runs.js";
-import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import {
+  authorizedRead,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 import {
   conversationTakenBack,
   holdConversationInPlay,
@@ -737,7 +741,35 @@ export class PostgreSqlConversationStore implements ConversationStore {
     request: OwnerTalkRequest,
   ): Promise<TurnAcceptance> {
     const { sessionId, messageId } = request;
-    const stored = await this.stored(participant, request.scope, sessionId);
+    // Probe both replay keys in the session snapshot. A new message needs neither
+    // the completed turn's command history nor its decrypted messages.
+    const { rows } = await authorizedRead(
+      this.client,
+      participant,
+      `SELECT ${SESSION_COLUMNS},
+         (SELECT row_to_json(fiber) FROM (
+            SELECT ${FIBER_COLUMNS} FROM clockgrove.conversation_turn_fibers
+             WHERE tenant_id=caller.tenant AND session_id=$4 AND message_id=$5
+          ) fiber) AS existing_fiber,
+         EXISTS (SELECT 1 FROM clockgrove.conversation_messages
+                  WHERE tenant_id=caller.tenant AND session_id=$4 AND message_id=$5) AS has_message
+       FROM clockgrove.conversation_sessions
+       WHERE tenant_id=caller.tenant AND ${SESSION_SCOPE} AND state <> 'deleted'`,
+      [
+        request.scope.tenantId,
+        request.scope.worldId,
+        request.scope.timelineId,
+        sessionId,
+        messageId,
+      ],
+    );
+    const row = rows[0] as Row | undefined;
+    if (row === undefined) throw new ConversationRefusedError("conversation_not_found");
+    const stored = {
+      row,
+      partitionId: decodeOpaqueId(row.partition_id, "PartitionId"),
+      spaceId: decodeOpaqueId(row.space_id, "SpaceId"),
+    };
     const scope = { ...request.scope, spaceId: stored.spaceId };
     if (stored.row.voice_mode === "canonical")
       throw new ConversationRefusedError("canonical_talk_use_why");
@@ -774,8 +806,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
       );
       if (reply.rows.length !== 1) throw new ConversationRefusedError("reply_not_found");
     }
-    const receipt = await this.retried(participant, stored, messageId, request.text);
-    const existing = await this.fiberOf(participant, scope, sessionId, messageId);
+    const receipt = row.has_message
+      ? await this.retried(participant, stored, messageId, request.text)
+      : undefined;
+    const existing =
+      row.existing_fiber === null ? undefined : fiberOf(row.existing_fiber as Row, scope);
     // A stored receipt which predates a turn fiber has an ordinary, unmarked origin.
     if ((existing || receipt) && existing?.previewFixtureRunKey !== request.previewFixtureRunKey)
       throw new ConversationRefusedError("message_id_reused");
@@ -787,22 +822,21 @@ export class PostgreSqlConversationStore implements ConversationStore {
       if (Number(stored.row.message_count) + 2 > this.messageLimit)
         throw new ConversationRefusedError("conversation_full");
     }
-    // A sanctioned principal starts no new turn (issue 270); a turn already accepted keeps
-    // running. Its own transaction commits the warning's delivery with the refusal. The check is
-    // repeated under the principal's sanction lock where the fiber is inserted, below.
-    // A paired preview fixture's caller answers any refusal as a branch conflict, so it never
-    // delivers the warning either.
+    // Refuse before the independent artifact writes. Return a warning from the
+    // transaction so its delivery stamp commits even though no turn starts.
     const conveys = this.conveysWarnings && request.previewFixtureRunKey === undefined;
-    if (receipt === undefined && existing === undefined) {
-      const sanction = await this.transaction(participant, () =>
-        principalTurnSanction(this.client, scope, sessionId, messageId, conveys),
-      );
-      if (sanction !== null) throw new ConversationRefusedError(`principal_${sanction}`);
-    }
-    // A muted actor or conversation starts no turn (issue 374, G8): checked before anything is
-    // written or any model is asked; a receipt already committed is still answered above.
-    if (receipt === undefined)
-      await this.transaction(participant, async () => {
+    if (receipt === undefined) {
+      const sanction = await this.transaction(participant, async () => {
+        if (existing === undefined) {
+          const status = await principalTurnSanction(
+            this.client,
+            scope,
+            sessionId,
+            messageId,
+            conveys,
+          );
+          if (status !== null) return status;
+        }
         if (await actorMuted(this.client, scope, String(stored.row.actor_id), sessionId))
           throw new ConversationRefusedError("conversation_muted");
         // Refuse before storing accepted input; claim rechecks the current scene separately.
@@ -814,7 +848,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
             ["scriptedConversationLines"],
             true,
           );
+        return null;
       });
+      if (sanction !== null) throw new ConversationRefusedError(`principal_${sanction}`);
+    }
     const admit =
       receipt !== undefined
         ? undefined
@@ -885,13 +922,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
           );
           if (sanction !== null) return sanction;
           await admit?.();
+          // A mute can commit during artifact storage or while admission waits on the session.
           const accepted = await this.client.query(
-            `INSERT INTO clockgrove.conversation_turn_fibers (
-               tenant_id, session_id, message_id, world_id, timeline_id, actor_id, principal_id,
-               persona_id, input_artifact_id, inbound_artifact_id, preview_fixture_run_key
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-             ON CONFLICT (tenant_id, session_id, message_id) DO NOTHING
-             RETURNING ${FIBER_COLUMNS}`,
+            `WITH admission AS MATERIALIZED (
+               SELECT clockgrove.actor_muted($1,$4,$5,$6,$2) AS muted
+             ), inserted AS (
+               INSERT INTO clockgrove.conversation_turn_fibers (
+                 tenant_id, session_id, message_id, world_id, timeline_id, actor_id, principal_id,
+                 persona_id, input_artifact_id, inbound_artifact_id, preview_fixture_run_key
+               ) SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11 FROM admission WHERE NOT muted
+               ON CONFLICT (tenant_id, session_id, message_id) DO NOTHING
+               RETURNING ${FIBER_COLUMNS}
+             )
+             SELECT admission.muted, inserted.* FROM admission LEFT JOIN inserted ON true`,
             [
               scope.tenantId,
               sessionId,
@@ -906,15 +949,16 @@ export class PostgreSqlConversationStore implements ConversationStore {
               request.previewFixtureRunKey ?? null,
             ],
           );
+          const result = accepted.rows[0] as Row;
+          if (result.muted) throw new ConversationRefusedError("conversation_muted");
           // Asked once the turn is written: an undo from here on waits, and ends its conversation.
           if (await talkTakenBack(this.client, scope.tenantId, messageId))
             throw new ConversationRefusedError("conversation_not_active");
-          return accepted;
+          return result;
         });
         if (typeof inserted === "string")
           throw new ConversationRefusedError(`principal_${inserted}`);
-        const row = inserted.rows[0] as Row | undefined;
-        if (row !== undefined) return { fiber: fiberOf(row, scope) };
+        if (inserted.message_id !== null) return { fiber: fiberOf(inserted, scope) };
       } catch (error) {
         const code = (error as { code?: unknown }).code;
         // Another turn of this session is open: turns are ordered within a session.
