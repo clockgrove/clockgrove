@@ -192,6 +192,7 @@ import {
   durableObject,
   hintPerceivers,
   type IngestionWorkflowParams,
+  outsidePlaySession,
   ownerObject,
   type PlaceTurn,
   perceiveListing,
@@ -314,7 +315,13 @@ import { measuresOwners, moveTo, OwnerSeat } from "./owner-seat.js";
 import * as owners from "./owners.js";
 import { placeAnswerFailure } from "./place-messages.js";
 import { PlacePacer } from "./place-pace.js";
-import { playChecks, playDestination } from "./play-caller.js";
+import {
+  deferPlayHint,
+  type PlayHints,
+  playChecks,
+  playDestination,
+  turnHints,
+} from "./play-caller.js";
 import { bindPlayMetrics, countPlay, measuredOwner, placeLoaded } from "./play-metrics.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
@@ -818,9 +825,6 @@ const STORM_STEPS = 20;
 /** Decision: well over a pass's usual second; a slower one is finished by the new owner's passes. */
 const SETTLE_PASSES_MS = 5_000;
 
-type PlayHints = Array<() => Promise<unknown>>;
-const turnHints = new AsyncLocalStorage<PlayHints>();
-
 export class SpaceDO extends OwnerAdapter {
   // A mailbox entry or journal batch can run under another turn's async context.
   private readonly hintsByAct = new WeakMap<
@@ -880,9 +884,12 @@ export class SpaceDO extends OwnerAdapter {
     if (this.movesWithPlay && turn.name === "play_act") await this.settledRules();
     if (turn.name !== "private_join") {
       const hints: PlayHints = [];
+      const batch: { pending?: PlayHints } = { pending: hints };
       try {
-        return await turnHints.run(hints, answer);
+        return await turnHints.run(batch, answer);
       } finally {
+        // A timed-out clock can still commit. Its later hints must run immediately.
+        delete batch.pending;
         // Yield the RPC answer before starting independent passes. Outside the turn these
         // use their own connections, never the caller's admission or its journal session.
         if (hints.length)
@@ -2824,7 +2831,10 @@ export class SpaceDO extends OwnerAdapter {
         // The journal exposes this transition only during notification. Capture it before deferring.
         const transition = PostgreSqlPlaceJournal.transition(result);
         const act = input && this.answering.get(input.command.commandId);
-        const rules = () => this.scheduleRulePass(result, unshown, act?.rules.promise, transition);
+        const rules = () =>
+          outsidePlaySession(() =>
+            this.scheduleRulePass(result, unshown, act?.rules.promise, transition),
+          );
         const send = async () => {
           const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
           const hint = () => activationHintNotifier(this.environment, waitUntil).notify(result);
@@ -2841,7 +2851,10 @@ export class SpaceDO extends OwnerAdapter {
           play.rules.push(rules);
           play.hints.push(send);
         } else {
-          const schedule = () => Promise.allSettled([rules(), send()]);
+          const schedule = () =>
+            outsidePlaySession(() =>
+              Promise.allSettled([rules(), ...(deferPlayHint(send) ? [] : [send()])]),
+            );
           if (after) this.state.waitUntil(after.then(schedule));
           else await schedule();
         }
@@ -3399,10 +3412,9 @@ export class SpaceDO extends OwnerAdapter {
   private livePlayed(scope: RuntimeScope): void {
     this.movesWithPlay = true;
     const earlier = this.played ?? Promise.resolve();
-    const living = earlier.then(
-      () => this.playedThrough(scope),
-      () => this.playedThrough(scope),
-    );
+    // The caller can stop waiting between any two steps, even during a transaction.
+    const advance = () => outsidePlaySession(() => this.playedThrough(scope));
+    const living = earlier.then(advance, advance);
     this.played = living;
     this.state.waitUntil(
       living
@@ -3745,7 +3757,7 @@ export class SpaceDO extends OwnerAdapter {
             ) {
               await this.claimAlarmGeneration(input.scope, undefined, true);
             }
-            const hints = turnHints.getStore();
+            const hints = turnHints.getStore()?.pending;
             if (!hints || input.previewStep || !isVisitorCommand(input.command.type))
               return this.waiting.take(input, context);
             await this.loadPlayPlace(input.scope, context);

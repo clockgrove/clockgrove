@@ -1256,7 +1256,8 @@ export class RuntimeWorker {
     let input: WorldCommandInput | undefined;
     // What waits until the act has an answer, so that nothing but its question asks PostgreSQL
     // before its place does (issue 2051).
-    const afterwards: (() => void | Promise<void>)[] = [];
+    const afterwards: (() => void)[] = [];
+    let resume: (() => void | Promise<void>) | undefined;
     try {
       const identified = options.readBody
         ? await this.authenticator.identifyWith(request, options.readBody)
@@ -1501,8 +1502,7 @@ export class RuntimeWorker {
         }
       }
       if (heard !== undefined) {
-        const resume = personalDetails?.defer?.();
-        if (resume !== undefined) afterwards.unshift(resume);
+        resume = personalDetails?.defer?.();
         const held = await this.personalDetails(
           heard,
           input.scope,
@@ -1569,7 +1569,14 @@ export class RuntimeWorker {
         input !== undefined && isVisitorCommand(input.command.type),
       );
     } finally {
-      for (const run of afterwards) await run();
+      await resume?.();
+      if (afterwards.length) {
+        // A seen judgement takes its prepared grant before cleanup checks for an unused one.
+        const observe = async () => {
+          for (const run of afterwards) await run();
+        };
+        if (!this.bindings.personalDetails?.deferObservation?.(observe)) await observe();
+      }
     }
   }
 

@@ -90,6 +90,16 @@ class PlayChecks {
 }
 
 const exchange = new AsyncLocalStorage<{ checks?: PlayChecks }>();
+export type PlayHints = Array<() => Promise<unknown>>;
+export const turnHints = new AsyncLocalStorage<{ pending?: PlayHints }>();
+
+export function deferPlayHint(send: () => Promise<unknown>): boolean {
+  const hints = turnHints.getStore()?.pending;
+  if (!hints) return false;
+  hints.push(send);
+  return true;
+}
+
 const inner = new AsyncLocalStorage<true>();
 
 /** Only shared play enters this context. Neither a header nor a serialized request carries it. */

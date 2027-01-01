@@ -227,6 +227,7 @@ import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   HyperdrivePostgreSqlClient,
   inPlaceSession,
+  outsidePlaySession,
   PostgreSqlStatementRefused,
   withHyperdrivePostgreSqlClient,
   withPlaceSession,
@@ -298,6 +299,7 @@ import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
 import {
   admissionChecks,
   withPlayCalls as bindPlayCalls,
+  deferPlayHint,
   playAdmission,
   playDestination,
   playRoute,
@@ -571,6 +573,7 @@ function personalDetailsPort<
     policy,
     optOut: env.PERSONAL_DETAILS === "opt-out",
     secret: env.RUNTIME_SIGNING_SECRET ?? "",
+    deferObservation: deferPlayHint,
     retain: waitUntil,
     // Models are off for this check without a configured judge or the gateway's key. A branch
     // timeline, whose live provider bindings are withheld, is known by its stored kind (`world`).
@@ -1049,6 +1052,8 @@ const sharedPersonalDetailsPort = (env: RuntimeEnvironment) =>
       ),
     (_scope, context) => worldAuthorization(context),
   );
+
+export { outsidePlaySession };
 
 /** Open an independent Hyperdrive connection for each database operation. */
 export function runtimeConnection(

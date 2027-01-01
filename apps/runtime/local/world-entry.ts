@@ -344,6 +344,14 @@ let offsetMs = 0;
 installRuntimeClock(offsetClock(() => offsetMs));
 
 export class SpaceDO extends ProductionSpaceDO {
+  // Joins and clock steps can enqueue rules directly, outside sendPlayHints.
+  protected override async scheduleRulePass(
+    ...args: Parameters<ProductionSpaceDO["scheduleRulePass"]>
+  ) {
+    if ((this.environment as LocalEnvironment).LOCAL_MANUAL_PLAY_HINTS) return;
+    await super.scheduleRulePass(...args);
+  }
+
   protected override async sendPlayHints(hints: Parameters<ProductionSpaceDO["sendPlayHints"]>[0]) {
     if ((this.environment as LocalEnvironment).LOCAL_MANUAL_PLAY_HINTS) {
       console.log("play hints deferred");

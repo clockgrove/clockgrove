@@ -93,6 +93,8 @@ export interface PersonalDetailsPort<Caller extends PersonalDetailsCaller = Trus
   readonly optOut: boolean;
   /** Signs confirmation and correction tickets. */
   readonly secret: string;
+  /** Queue observation and unused-grant cleanup together behind a play answer. */
+  deferObservation?(work: () => Promise<void>): boolean;
   /** Keeps background work alive after the response (the Worker's `waitUntil`). */
   readonly retain?: (work: Promise<unknown>) => void;
 }

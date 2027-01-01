@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   DueSchedule,
   DueWorkReader,
@@ -263,6 +264,7 @@ interface PlaceTransition {
 const transitions = new WeakMap<JournalExecuteResult, PlaceTransition>();
 
 interface QueuedAct {
+  readonly writeBatch: (done: () => void, joining?: boolean) => Promise<void>;
   readonly before: LockedPartitionState;
   transition?: PlaceTransition;
   readonly request: JournalExecuteRequest;
@@ -1063,6 +1065,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       };
       const queued = new Promise<JournalExecuteResult>((resolve, reject) => {
         this.#queue.push({
+          // The preceding writer may pump this batch while reading its own answer.
+          writeBatch: AsyncLocalStorage.bind((done, joining) => this.#writeQueued(done, joining)),
           before: locked,
           request,
           commandHex,
@@ -1869,14 +1873,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       written.resolve();
       this.#pump();
     };
+    const write = this.#queue[0]!.writeBatch;
     const open = this.#lingering;
     this.#lingering = undefined;
     // A join shares its place connection with the first look. Retire any idle rule writer.
     if (this.#queue.some(({ request }) => request.command.type === "visitor.join")) {
       open?.();
-      void this.#writeQueued(done, true);
+      void write(done, true);
     } else if (open) open(done);
-    else void this.#writeQueued(done);
+    else void write(done);
   }
 
   /** Hands the open connection to the next write, or `undefined` once none has come for a while. */

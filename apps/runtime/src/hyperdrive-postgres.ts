@@ -389,9 +389,11 @@ function sqlState(error: unknown): string | undefined {
     : undefined;
 }
 
-// A place turn owns one lazy runtime session. Each statement or transaction
-// still acquires the persistence client's exclusive lock and sets its own authority.
-const turn = new AsyncLocalStorage<{ connectionString: string; client?: PostgreSqlClient }>();
+// Only sequential answer work may borrow the turn's client. Background work can
+// overlap that work or continue after the caller stops waiting.
+const turn = new AsyncLocalStorage<
+  { connectionString: string; client?: PostgreSqlClient } | undefined
+>();
 export const inPlaceSession = () => !!turn.getStore()?.client;
 export function withPlaceSession<T>(connectionString: string, work: () => Promise<T>) {
   return withHyperdrivePostgreSqlClient(connectionString, async (client) => {
@@ -410,11 +412,18 @@ export function withPlaceSession<T>(connectionString: string, work: () => Promis
 /**
  * Scope sockets to an invocation; no client or request authority survives in isolate state.
  */
-const playing = new AsyncLocalStorage<{
-  connectionString: string;
-  active: () => boolean;
-  client?: PostgreSqlClient;
-}>();
+const playing = new AsyncLocalStorage<
+  | {
+      connectionString: string;
+      active: () => boolean;
+      client?: PostgreSqlClient;
+    }
+  | undefined
+>();
+
+export function outsidePlaySession<T>(work: () => T): T {
+  return turn.run(undefined, () => playing.run(undefined, work));
+}
 
 export function withPlayConnection<T>(
   connectionString: string,
