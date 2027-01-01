@@ -73,6 +73,7 @@ import {
   type TimelineClockPolicy,
   VISITOR_ANSWER,
   VISITOR_REFEREE,
+  VISITOR_SPEECH,
   VISITOR_WRITE,
   type VisitorSurroundings,
   type VisitorView,
@@ -152,6 +153,7 @@ import {
   mayUndo,
   type PlaceActGroup,
   type PlaceActOptions,
+  PlaceAnswerRefusedError,
   PlaceBatchStaleError,
   type PlaceClockFacts,
   type PlaceGlance,
@@ -179,12 +181,14 @@ import {
   visitorsWhoMay,
   type WorldActAnswer,
   type WorldActResource,
+  WorldModeRefusedError,
   withAtomicWorldCommands,
   withClientTransaction,
   worldMode,
   worldModeRefusesActions,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { type AnswerLine, answerFields } from "./answer-lines.js";
 import { now, nowDate } from "./clock.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { runEcologyInterventionPass } from "./ecology-interventions.js";
@@ -257,6 +261,8 @@ import { NEWS_BY_TIME, NEWS_BY_TIME_IN_ROUNDS, roundsWait } from "./world-news-k
 export type { VisitorLook } from "./visitor-looks/family.js";
 
 export interface WorldCommandInput {
+  /** Only the worker can submit a resident answer. Its first command carries the rest. */
+  readonly answerLines?: readonly AnswerLine[];
   readonly freshWords?: true;
   readonly wordHistory?: import("@clockgrove/persistence").WordHistory;
   readonly introductions?: readonly string[];
@@ -466,6 +472,7 @@ export interface ActScreening {
 
 /** What a `prepareBuilt` caller asks for beyond the server-chosen fields. */
 export interface PrepareBuiltOptions {
+  readonly talkMessage?: string;
   readonly settledMode?: WorldModeState;
   readonly correlationId?: import("@clockgrove/contracts").CorrelationId;
   /** Read the space's revision for a first attempt (one more transaction; purchases only). */
@@ -2085,9 +2092,35 @@ export class PostgreSqlCommandOwner {
       checks.picked?.commandId === commandId &&
       door &&
       commandId === `${door.commandId}:act`;
+    // A 5xx can restart the talk inside this exchange. Repeating the player's
+    // line consumes any outstanding answer slot and reads receipts for both sides.
+    let freshTalk = false;
+    if (
+      checks &&
+      door &&
+      options.talkMessage === door.commandId &&
+      options.talkMessage !== undefined
+    ) {
+      if (!checks.used && commandId.endsWith(":said")) {
+        freshTalk = true;
+        checks.answerFor = commandId.slice(0, -":said".length);
+      } else {
+        freshTalk =
+          checks.answerFor !== undefined &&
+          (commandId === `${checks.answerFor}:answer-0` ||
+            commandId === `${checks.answerFor}:plain`);
+        delete checks.answerFor;
+      }
+      checks.used = true;
+    }
     if (picked) checks.used = true;
     const prior =
-      picked && !needs && !options.priorPrincipal && !screening?.judgeCall && !screening?.sensitive
+      door &&
+      (picked || freshTalk) &&
+      !needs &&
+      !options.priorPrincipal &&
+      !screening?.judgeCall &&
+      !screening?.sensitive
         ? door.preparation
         : undefined;
     const asked =
@@ -2324,18 +2357,20 @@ export class PostgreSqlCommandOwner {
       context.correlationId,
       place,
       (run, place) =>
-        this.submitAt(
-          input,
-          context,
-          trustedWallTime,
-          ownerGeneration,
-          run,
-          undefined,
-          undefined,
-          undefined,
-          place,
-          inLine,
-        ),
+        input.command.type === VISITOR_ANSWER && input.answerLines
+          ? this.submitAnswer(input, context, trustedWallTime, ownerGeneration, run, place)
+          : this.submitAt(
+              input,
+              context,
+              trustedWallTime,
+              ownerGeneration,
+              run,
+              undefined,
+              undefined,
+              undefined,
+              place,
+              inLine,
+            ),
       (place) =>
         this.submitAt(
           input,
@@ -2350,6 +2385,89 @@ export class PostgreSqlCommandOwner {
         ),
       !isVisitorCommand(input.command.type),
     );
+  }
+
+  /** Earn time once. All later lines use this same caller and stand or fall with the first. */
+  private async submitAnswer(
+    input: WorldCommandInput,
+    context: TrustedExecutionContext,
+    wall: () => bigint,
+    generation: bigint | undefined,
+    run: ClockRun | undefined,
+    place?: OwnedPlace,
+  ): Promise<WorldCommandResult> {
+    const { answerLines = [], ...first } = input;
+    const { ask: _ask, visitorSpaceId: _standing, ...following } = first;
+    const lines = [
+      () => first,
+      ...answerLines.map((line) => (previous: readonly string[]): WorldCommandInput => {
+        const commandId = decodeOpaqueId(line.id, "CommandId");
+        return {
+          ...following,
+          command: {
+            ...first.command,
+            commandId,
+            attribution: {
+              ...first.command.attribution,
+              causalRootActionId: decodeOpaqueId(`action-${commandId}`, "ActionId"),
+            },
+            payload: { schemaVersion: 1, ...answerFields(line, previous) },
+          },
+        };
+      }),
+    ];
+    const authorization = worldAuthorization(context);
+    try {
+      if (place && !place.turn?.alone) {
+        const group = place.turn?.group;
+        if (group?.speculative) throw new PlaceTimeStaleError(true);
+        if (group) place.journal.release(group);
+        const results = await place.journal.answer(
+          lines.map(
+            (build) => (previous: readonly string[]) =>
+              this.submitAt(
+                build(previous),
+                context,
+                wall,
+                generation,
+                run,
+                undefined,
+                undefined,
+                undefined,
+                place,
+              ),
+          ),
+        );
+        return results[0]!;
+      }
+      const save = () =>
+        withAtomicWorldCommands(this.client, authorization, async (scoped) => {
+          const owner = new PostgreSqlCommandOwner(scoped, this.metrics, this.notifier);
+          const previous: string[] = [];
+          let result: WorldCommandResult | undefined;
+          for (const build of lines) {
+            const answer = await owner.submitAt(build(previous), context, wall, generation, run);
+            const speech = answer.events.find((event) => event.type === VISITOR_SPEECH);
+            if (answer.outcome === "rejected" || !speech) throw new PlaceAnswerRefusedError();
+            previous.push(speech.eventId);
+            result ??= answer;
+          }
+          return result!;
+        });
+      return await (place ? place.journal.exclusive(save) : save());
+    } catch (error) {
+      if (!(error instanceof PlaceAnswerRefusedError || error instanceof WorldModeRefusedError))
+        throw error;
+      return {
+        commandId: first.command.commandId,
+        outcome: "rejected",
+        events: [],
+        value: {
+          status: "refused",
+          refusal: { path: "payload.recipient", code: "absent", reason: "They did not answer." },
+        },
+      };
+    }
   }
 
   /**

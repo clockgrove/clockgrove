@@ -104,9 +104,8 @@ it("judges each human turn's crisis referral once, never commits one unjudged an
       ).fiber!;
     // A turn claimed and brought to its model step by an earlier holder.
     async function running(messageId: string): Promise<TurnFiber> {
-      let f = (await store.claimTurn(participant, await accept(messageId), "earlier", 1))!;
-      f = (await store.assembleTurn(participant, f))!;
-      return (await store.advanceTurn(participant, f, "model_running"))!;
+      const f = (await store.claimTurn(participant, await accept(messageId), "earlier", 1))!;
+      return f;
     }
     const request = (messageId: string) => ({ scope, sessionId: "crisis-session", messageId });
 

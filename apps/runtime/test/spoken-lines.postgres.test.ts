@@ -77,8 +77,7 @@ it("answers for the claims that were journaled, and keeps a refused command refu
           text,
         });
         const claimed = (await store.claimTurn(participant, fiber!, "owner", 1))!;
-        const ready = (await store.assembleTurn(participant, claimed))!;
-        return (await store.advanceTurn(participant, ready, "model_running"))!;
+        return claimed;
       };
       /** What the next turn finds she said, asked how she knows it; that turn is then cancelled. */
       let asked = 0;

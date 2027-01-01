@@ -58,6 +58,8 @@ class PlayChecks {
   door?: CheckedCaller;
   commandId?: string;
   picked?: { commandId: string; revision?: bigint };
+  /** The first talk attempt can still use admission for its answer. */
+  answerFor?: string;
   used = false;
   install(caller: CheckedCaller) {
     this.door = caller;

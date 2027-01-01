@@ -21,6 +21,7 @@ import {
 } from "@clockgrove/contracts/trusted";
 import { sha256Hex } from "@clockgrove/kernel";
 import {
+  type ActInstallation,
   ALOUD_THREAD,
   type PostgreSqlClient,
   PostgreSqlWorldOwnerReader,
@@ -272,14 +273,17 @@ export async function readPlainLine(
   authorization: RuntimeAuthorizationContext,
   scope: { readonly tenantId: string; readonly worldId: string },
   actorId: string,
+  installation?: ActInstallation,
 ): Promise<string> {
-  const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
-    authorization,
-    scope as Parameters<PostgreSqlWorldOwnerReader["installedResources"]>[1],
-    "policies",
-  );
+  const reader = new PostgreSqlWorldOwnerReader(client);
+  const world = scope as Parameters<PostgreSqlWorldOwnerReader["installedResources"]>[1];
+  const installed = installation
+    ? (await reader.actContent(authorization, world, installation)).installed
+    : await reader.installedResources(authorization, world, "policies");
   const policy = visitorPolicyOf(
-    installed.resources.map((resource) => decodeResource(resource.content, resource.path)),
+    installed.resources
+      .filter(({ kind }) => kind === "policies")
+      .map((resource) => decodeResource(resource.content, resource.path)),
   );
   return policy?.entities.find(({ id }) => id === actorId)?.unavailable ?? DEFAULT_PLAIN_LINE;
 }

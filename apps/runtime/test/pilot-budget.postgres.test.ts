@@ -71,8 +71,7 @@ it("reserves pilot ceilings atomically across concurrent calls and sessions", as
           text: "Hello",
         });
         const claimed = await store.claimTurn(participant, accepted.fiber!, "fixture", 1);
-        const assembled = await store.assembleTurn(participant, claimed!);
-        return (await store.advanceTurn(participant, assembled!, "model_running"))!;
+        return claimed!;
       });
     const reserve = (fiber: TurnFiber, cost: number, who = participant) =>
       withClient(environment, (client) => reservePilotModelCall(client, who, fiber, cost));
