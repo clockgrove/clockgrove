@@ -2384,6 +2384,14 @@ CREATE INDEX events_game_table_idx ON clockgrove.journal_events (tenant_id, time
 
 CREATE INDEX events_visitor_idx ON clockgrove.journal_events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE (event_type = 'VisitorTransition'::text);
 
+-- When a player last arrived in a room, which every look asks. Their moves since then aren't read.
+CREATE INDEX events_arrival_idx ON clockgrove.journal_events (tenant_id, timeline_id, partition_id, principal_id, partition_sequence)
+  WHERE event_type = 'VisitorTransition' AND (payload->>'kind' = 'joined' OR payload->>'crossing' = 'arrives');
+
+-- What a player asked to hear, or not to, which every look and act reads.
+CREATE INDEX events_hearing_idx ON clockgrove.journal_events (tenant_id, timeline_id, partition_id, partition_sequence)
+  WHERE event_type = 'visitor.hearing';
+
 CREATE INDEX events_clock_policy_idx ON clockgrove.journal_events USING btree (tenant_id, timeline_id, partition_id, partition_sequence) WHERE (event_type = 'ClockPolicyChanged'::text);
 
 -- What a world of many places takes from outside, which its first place hands to the others in order.
