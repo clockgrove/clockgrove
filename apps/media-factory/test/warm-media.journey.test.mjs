@@ -32,6 +32,8 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
   const pair = Promise.withResolvers();
   let reads = 0;
   let uploads = 0;
+  let installing = false;
+  let overlap = false;
   const art = new Map();
   const install = (name) => {
     const sounds = Object.fromEntries(
@@ -63,16 +65,22 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
     async setInactivityTimeout() {},
     getTcpPort: () => ({
       async fetch(url, init) {
-        if (init.method === "PUT") uploads++;
+        if (init.method === "PUT") {
+          uploads++;
+          if (installing) overlap = true;
+          installing = true;
+        }
         if (init.method === "POST") {
           jobs.push(new URL(url).pathname);
           if (jobs.length === 2) pair.resolve();
           await pair.promise;
         }
-        return fetch(
+        const response = await fetch(
           url.replace("http://factory", "http://127.0.0.1:" + server.address().port),
           init,
         );
+        if (init.method === "PUT") installing = false;
+        return response;
       },
     }),
   };
@@ -137,6 +145,18 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
     expect(types(changed)).toEqual(["text", "image"]);
     expect(changed.content[1].data === first.content[1].data).toBe(false);
     expect([reads, uploads, workers().length]).toEqual([2, 2, 3]);
+    // Both packs are misses. A second upload cannot displace the first
+    // between installation and dispatch, even when both worlds start together.
+    const simultaneous = await Promise.all(
+      ["ink", "sepia"].map((style) =>
+        worldTurn({ ...factory, settings: install(style) }, { ...away, holder: style }, "pictures"),
+      ),
+    );
+    expect(overlap).toBe(false);
+    expect(simultaneous.map((result) => result.content[1]?.data === first.content[1].data)).toEqual(
+      [true, false],
+    );
+    expect(simultaneous[1].content[1]?.data === changed.content[1].data).toBe(true);
     for (const fault of ["crash", "hang"]) {
       const child = workers().at(-1);
       // Stop before dispatch so a fast draw cannot win the race with the fault.

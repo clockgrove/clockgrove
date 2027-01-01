@@ -74,6 +74,28 @@ function commandSlot(
   let starting: Promise<void> | undefined;
   let active = 0;
   let installed: { digest: string; work: Promise<void> } | undefined;
+  // Same-pack requests share installation and run together. Each replacement
+  // waits for all users of its predecessor, including their command responses.
+  let batch:
+    | {
+        digest: string;
+        ready: Promise<void>;
+        idle: PromiseWithResolvers<void>;
+        users: number;
+      }
+    | undefined;
+  function join(digest: string) {
+    if (batch?.digest !== digest) {
+      batch = {
+        digest,
+        ready: batch?.idle.promise ?? Promise.resolve(),
+        idle: Promise.withResolvers<void>(),
+        users: 0,
+      };
+    }
+    batch.users++;
+    return batch;
+  }
   async function start() {
     if (!started && container.running) await container.destroy();
     if (!container.running) {
@@ -92,7 +114,9 @@ function commandSlot(
     if (free ? active >= 4 : busy) return busyResponse();
     if (free) active++;
     else busy = true;
+    const group = free?.digest ? join(free.digest) : undefined;
     try {
+      if (group) await group.ready;
       const body = typeof input === "function" ? await input() : input;
       signal?.throwIfAborted();
       // Discard any credentials inherited from an earlier deployment.
@@ -149,6 +173,10 @@ function commandSlot(
       }
       return busyResponse();
     } finally {
+      if (group && --group.users === 0) {
+        if (group === batch) batch = undefined;
+        group.idle.resolve();
+      }
       if (free) active--;
       else busy = false;
     }

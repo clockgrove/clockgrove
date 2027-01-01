@@ -13,7 +13,7 @@ import { writeSourceLists } from "./source-lists.mjs";
 
 writeSourceLists();
 
-const { previewWind } = await import("../apps/media-factory/src/radio/set.ts");
+const { previewWind, readySet } = await import("../apps/media-factory/src/radio/set.ts");
 const { containerFactory, mediaSlot } = await import("../apps/runtime/src/media-container.ts");
 const { worldTurn } = await import("../apps/runtime/src/world-media.ts");
 
@@ -21,8 +21,12 @@ const sounds = Object.fromEntries(
   ["dark", "daylight", "illuminated"].map((light) => ["light." + light, "place.wav"]),
 );
 const art = JSON.stringify({
-  look: { ...ink, sounds },
-  files: { ...files, "place.wav": Buffer.from(previewWind(10)).toString("base64") },
+  look: { ...ink, sounds: { ...sounds, "person.visitor": "steps.wav" } },
+  files: {
+    ...files,
+    "steps.wav": Buffer.from(readySet().get("footsteps").bytes).toString("base64"),
+    "place.wav": Buffer.from(previewWind(10)).toString("base64"),
+  },
 });
 const digest = createHash("sha256").update(art).digest("hex");
 const dir = await mkdtemp(join(tmpdir(), "turn-media-"));
@@ -94,21 +98,29 @@ try {
       presents: "both",
     };
     const times = [];
-    for (const n of [0, 1, 2, 3, 4, 5, 5]) {
+    const clips = new Map();
+    for (const n of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10]) {
+      const selection = n > 5 ? n - 5 : n;
+      const door = selection % 2 === 1;
+      const light = ["lantern", "daylight", "dark"][Math.floor(selection / 2)];
       jobs.length = 0;
       const start = performance.now();
       const { content } = await worldTurn(
         factory,
         {
           ...turn,
+          door,
           answer: {
             ...answer,
             turn: n,
+            light,
             people: [
               {
                 id: "guest-8",
                 kind: "visitor",
-                name: ["Kay", "Ada", "Lin", "Dan", "Jo", "Bea"][n],
+                name: ["Kay", "Ada", "Lin", "Dan", "Jo", "Bea", "Ian", "Al", "Flo", "Max", "Sam"][
+                  n
+                ],
               },
             ],
             look: { ...answer.look, name: n === 5 ? "Chart gallery" : "Lighthouse hall" },
@@ -117,18 +129,23 @@ try {
         "both",
       );
       const ms = Math.round(performance.now() - start);
-      console.log({ n, ms, reads, jobs });
+      console.log({ n, light, door, ms, reads, jobs });
       assert.deepEqual(
         content.filter((x) => x.type !== "text").map((x) => x.type),
         ["image", "audio"],
         JSON.stringify(content.filter((x) => x.type === "text")),
       );
-      if (n && times.length < 5) {
+      const clip = content.find((x) => x.type === "audio").data;
+      if (n > 5) assert.ok(clip === clips.get(selection));
+      else clips.set(selection, clip);
+      if (door) assert.ok(clip !== clips.get(selection - 1));
+      if (n && times.length < 10) {
         assert.equal(jobs.length, 2);
         times.push(ms);
       }
     }
-    console.log("fresh median ms", times.sort((a, b) => a - b)[2]);
+    console.log("fresh median ms", times.slice(0, 5).sort((a, b) => a - b)[2]);
+    console.log("revisited median ms", times.slice(5).sort((a, b) => a - b)[2]);
   } finally {
     clearInterval(throttle);
     group("SIGKILL");

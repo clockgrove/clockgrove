@@ -91,11 +91,14 @@ returns 503 with `Retry-After: 5` before dispatch, oversized input 413 and comma
 Disconnecting cancels the child. Paid commands keep a separate process per job.
 
 For free turns the private slot installs the verified pack with `PUT /assets`
-and its SHA-256 hex `Digest` header once per digest and container lifetime.
-It sends `X-Free: 1` on drawings and clips with the digest in the frame.
-Two credential-free children keep the parsed look and the last mastered
-sound selection in memory. Each form runs one job at a time, with room
-for two pairs and a ten-second deadline including queue time. Failed
+and its SHA-256 hex `Digest` header when the active digest changes.
+Requests for the same pack run together. A replacement waits for active jobs
+before uploading the next pack.
+The slot sends `X-Free: 1` on drawings and clips with the digest in the frame.
+Two credential-free children keep the parsed look and up to 16 mastered
+sound combinations in memory. They rebuild captions from the current view.
+The clip renderer prepares normalized float WAVs as 24-bit PCM once per pack.
+Each form runs one job at a time, with room for two pairs and a ten-second deadline including queue time. Failed
 children are replaced on demand. The slot keeps up to 32 MiB of verified
 frames by player, scope, view and pack. The world checks grants on every
 request and again before delivery.

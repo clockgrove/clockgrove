@@ -28,7 +28,7 @@ export function localMedia(
         status: 503,
         headers: { "Retry-After": String(mediaRetrySeconds) },
       });
-    return free ? cached(request, () => run(request, job, true)) : run(request, job, false);
+    return run(request, job, free);
   };
   async function run(request: Request, job: string, free: boolean) {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(jobTimeout)]);
@@ -64,38 +64,42 @@ export function localMedia(
       const paid = job === "paint" || (job === "sound" && input.making !== undefined);
       if (free && paid) return refuse(400);
       signal.throwIfAborted();
-      const settle = paid ? account?.spend.reserveMedia(input.limitMicrousd) : undefined;
-      if (paid && !settle) return refuse(402);
-      // The free command's work once its modules and input are loaded. Decision: 5 s, half of the 10 s
-      // a turn waits per form, because mixing a clip takes about 1 s and passed 2 s on a busy host.
-      // Paid work continues to settlement even after the turn has answered.
-      const commandSignal = paid ? signal : AbortSignal.any([signal, deadline.signal]);
-      const running = command(job, frame, {
-        signal: commandSignal,
-        ...(!paid && {
-          ready: () => {
-            timer ??= setTimeout(() => deadline.abort(), 5000);
-          },
-        }),
-        ...(paid && account && { gatewayKey: account.key }),
-      });
-      const result = paid
-        ? running
-        : Promise.race([
-            running,
-            new Promise<never>((_, reject) => {
-              commandSignal.throwIfAborted();
-              commandSignal.addEventListener("abort", () => reject(commandSignal.reason), {
-                once: true,
-              });
-            }),
-          ]);
-      const headers = { "content-type": "application/octet-stream", "cache-control": "no-store" };
-      const output = await result;
-      const end = output.indexOf(10);
-      if (end < 0) return refuse(502);
-      if (settle) settle(JSON.parse(output.toString("utf8", 0, end)).spentMicrousd);
-      return new Response(new Uint8Array(output), { headers });
+      // Drain and validate the binding request even on a hit so its connection can be reused.
+      const execute = async () => {
+        const settle = paid ? account?.spend.reserveMedia(input.limitMicrousd) : undefined;
+        if (paid && !settle) return refuse(402);
+        // The free command's work once its modules and input are loaded. Decision: 5 s, half of the 10 s
+        // a turn waits per form, because mixing a clip takes about 1 s and passed 2 s on a busy host.
+        // Paid work continues to settlement even after the turn has answered.
+        const commandSignal = paid ? signal : AbortSignal.any([signal, deadline.signal]);
+        const running = command(job, frame, {
+          signal: commandSignal,
+          ...(!paid && {
+            ready: () => {
+              timer ??= setTimeout(() => deadline.abort(), 5000);
+            },
+          }),
+          ...(paid && account && { gatewayKey: account.key }),
+        });
+        const result = paid
+          ? running
+          : Promise.race([
+              running,
+              new Promise<never>((_, reject) => {
+                commandSignal.throwIfAborted();
+                commandSignal.addEventListener("abort", () => reject(commandSignal.reason), {
+                  once: true,
+                });
+              }),
+            ]);
+        const headers = { "content-type": "application/octet-stream", "cache-control": "no-store" };
+        const output = await result;
+        const end = output.indexOf(10);
+        if (end < 0) return refuse(502);
+        if (settle) settle(JSON.parse(output.toString("utf8", 0, end)).spentMicrousd);
+        return new Response(new Uint8Array(output), { headers });
+      };
+      return await (free ? cached(request, execute) : execute());
     } catch {
       // Once admitted, a lost or unreadable bill leaves the full charge in place.
       return refuse(deadline.signal.aborted ? 504 : 502);

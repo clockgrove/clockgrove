@@ -104,11 +104,13 @@ export function chooseSounds(view: View, sounds: ReadonlyMap<string, LookSound>)
 }
 
 export type MixCache = {
-  track?: {
-    key: string;
-    audio: Omit<MixedClip, "transcript">;
-    timing: { id: string; start: number; end: number }[];
-  };
+  tracks?: Map<
+    string,
+    {
+      audio: Omit<MixedClip, "transcript">;
+      timing: { id: string; start: number; end: number }[];
+    }
+  >;
 };
 
 export interface Sounds {
@@ -180,14 +182,12 @@ export async function createSounds(
       let mixed: MixedClip;
       try {
         const chosen = chooseSounds(view, sounds);
-        const files = new Map(
-          chosen.map(({ key, part }) => [part.file, (sounds.get(key) as LookSound).bytes]),
-        );
         // The schedule depends only on installed sound keys. Keep no player words:
         // reattach this view's names to the mastered track by part id on every hit.
         const key = JSON.stringify(chosen.map(({ key }) => key));
-        if (installation?.track?.key === key) {
-          const { audio, timing } = installation.track;
+        const cached = installation?.tracks?.get(key);
+        if (cached) {
+          const { audio, timing } = cached;
           mixed = {
             ...audio,
             transcript: timing.map((line) => {
@@ -199,16 +199,18 @@ export async function createSounds(
         } else {
           mixed = await mixer.mix(
             chosen.map(({ part }) => part),
-            files,
+            new Map(chosen.map(({ key, part }) => [part.file, sounds.get(key)!.bytes])),
             { signal: AbortSignal.timeout(MIX_DEADLINE_MS) },
           );
           if (installation) {
             const { transcript, ...audio } = mixed;
-            installation.track = {
-              key,
+            const tracks = (installation.tracks ??= new Map());
+            // Three light beds with and without a door, plus room for effect variants.
+            if (tracks.size >= 16) tracks.delete(tracks.keys().next().value!);
+            tracks.set(key, {
               audio,
               timing: transcript.map(({ id, start, end }) => ({ id, start, end })),
-            };
+            });
           }
         }
       } finally {

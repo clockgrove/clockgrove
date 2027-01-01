@@ -193,25 +193,40 @@ async function sound(
   installed?: Installation,
 ): Promise<Answer> {
   const signal = new AbortController().signal;
-  const { localMixer } = await import("./adapters/assetgrove.js");
-  const mixer = localMixer();
+  const { localMixer, prepareClipSound } = await import("./adapters/assetgrove.js");
+  const mixer = localMixer(!!installed);
   ready?.();
   if (body.kind === "clip") {
-    let source: Pick<Look, "sounds"> | undefined = look;
-    if (!look?.sounds.size && body.preview === true) {
-      const { previewWind } = await import("./radio/set.js");
-      const bytes = previewWind(CLIP_SECONDS);
-      source = { sounds: new Map(BED_SOUNDS.map((key) => [key, { key, path: "wind", bytes }])) };
-    }
-    if (source?.sounds.size && body.door === true) {
-      const { doorSound } = await import("./radio/set.js");
-      const sounds = new Map(source.sounds);
-      sounds.set("door", { key: "door", path: "", bytes: doorSound() });
-      source = { sounds };
-    }
     const kind = body.door === true ? "door" : "ordinary";
-    const sounds = installed?.[kind] ?? (await createSounds(source, mixer, installed));
-    if (installed && sounds) installed[kind] = sounds;
+    let sounds = installed?.[kind];
+    if (!sounds) {
+      let source = installed?.prepared ?? look?.sounds;
+      if (!source?.size && body.preview === true) {
+        const { previewWind } = await import("./radio/set.js");
+        const bytes = previewWind(CLIP_SECONDS);
+        source = new Map(BED_SOUNDS.map((key) => [key, { key, path: "wind", bytes }]));
+      }
+      if (!source?.size) return { error: "no-sounds" };
+      if (installed && !installed.prepared) {
+        const files = new Map<string, Uint8Array>();
+        const prepared = new Map(source);
+        for (const [key, sound] of source) {
+          const bytes = files.get(sound.path) ?? prepareClipSound(sound.bytes);
+          files.set(sound.path, bytes);
+          prepared.set(key, { ...sound, bytes });
+        }
+        source = installed.prepared = prepared;
+        const { doorSound } = await import("./radio/set.js");
+        installed.cue = prepareClipSound(doorSound());
+      }
+      if (kind === "door") {
+        const { doorSound } = await import("./radio/set.js");
+        const bytes = installed?.cue ?? doorSound();
+        source = new Map(source).set("door", { key: "door", path: "", bytes });
+      }
+      sounds = await createSounds({ sounds: source }, mixer, installed);
+      if (installed && sounds) installed[kind] = sounds;
+    }
     if (!sounds) return { error: "no-sounds" };
     const clip = await sounds.clip(body.answer, body.before, body.seen);
     if (typeof clip === "string") return { error: clip };
@@ -290,7 +305,13 @@ async function sound(
 }
 
 /** A free renderer keeps only the current installation. Paid commands never supply this cache. */
-export type Installation = MixCache & { look?: Look; door?: Sounds; ordinary?: Sounds };
+export type Installation = MixCache & {
+  look?: Look;
+  prepared?: Look["sounds"];
+  cue?: Uint8Array;
+  door?: Sounds;
+  ordinary?: Sounds;
+};
 
 export async function run(
   job: string,
