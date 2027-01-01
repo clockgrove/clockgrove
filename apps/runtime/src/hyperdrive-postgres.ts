@@ -1,8 +1,53 @@
 import { Socket } from "node:net";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
-import { Client } from "pg";
+import { Client, type Connection, Query } from "pg";
 import { observeBudgets } from "./engine-telemetry.js";
-import { playConnection, playWait } from "./play-metrics.js";
+import { playConnection, playStatement, playWait } from "./play-metrics.js";
+
+type Continuation = Parameters<NonNullable<PostgreSqlClient["queryThen"]>>[2];
+
+/**
+ * pg's single-row portal flushes a result without Sync. Rebind the unnamed
+ * statement at suspension, so the read lock lasts until the final Sync. Both
+ * executions return one row. The first only obtains locks and reads inputs.
+ */
+function continuedQuery(
+  client: Client,
+  text: string,
+  values: readonly unknown[],
+  next: Continuation,
+) {
+  return new Promise<{ rows: unknown[] }>((resolve, reject) => {
+    let row: unknown;
+    let cancelled = false;
+    const query = new Query(text, [...values], (error) => {
+      if (error) {
+        cancelled = true;
+        // A server error before suspension needs Sync to leave error recovery.
+        if (portal.rows && sqlState(error)) client.connection.sync();
+        reject(error);
+      } else resolve({ rows: [row] });
+    });
+    query.on("row", (value) => {
+      row = value;
+    });
+    const portal = Object.assign(query, {
+      rows: 1,
+      handlePortalSuspended(connection: Connection) {
+        portal.rows = 0;
+        const more = cancelled ? undefined : next(row);
+        if (more) {
+          playStatement();
+          Object.assign(portal, { values: [...more] });
+          portal.submit(connection);
+          return;
+        }
+        connection.sync();
+      },
+    });
+    client.query(portal);
+  });
+}
 
 /** One operation owns one connection, including all authorization and transaction SQL. */
 export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
@@ -81,9 +126,29 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     return client;
   }
 
-  async query(
+  query(text: string, values: readonly unknown[] = []) {
+    return this.execute(text, values);
+  }
+
+  async queryThen(text: string, values: readonly unknown[], next: Continuation) {
+    // Finish the read-only portal before propagating an application error.
+    let failure: { error: unknown } | undefined;
+    const result = await this.execute(text, values, (row) => {
+      try {
+        return next(row);
+      } catch (error) {
+        failure = { error };
+        return undefined;
+      }
+    });
+    if (failure) throw failure.error;
+    return result;
+  }
+
+  private async execute(
     text: string,
-    values: readonly unknown[] = [],
+    values: readonly unknown[],
+    next?: Continuation,
   ): Promise<{ readonly rows: readonly unknown[] }> {
     if (this.closed) throw new Error("PostgreSQL operation client is closed");
     this.assertConnectionHealthy();
@@ -101,6 +166,13 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       await this.connection;
       this.assertConnectionHealthy();
       // pg preserves serialized JSON strings and binary views without another serializer.
+      if (next) {
+        const result = await playWait("statements", () =>
+          continuedQuery(this.client, text, values, next),
+        );
+        this.assertConnectionHealthy();
+        return result;
+      }
       const result = await playWait("statements", () => this.client.query(text, [...values]));
       // Any opening form (`BEGIN READ ONLY`, an isolation level) opens the transaction too.
       if (/^BEGIN\b/u.test(text.trim())) this.transactionOpen = true;
