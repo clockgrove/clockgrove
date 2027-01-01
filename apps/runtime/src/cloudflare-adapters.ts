@@ -236,6 +236,7 @@ import {
   CONVERSATION_REFUSAL_STATUS,
   type ConversationStores,
   encodeTalkFrame,
+  lastTalkFrame,
   scriptedConversationReply,
   type TurnOwnerAnswer,
   transferAnswer,
@@ -5415,6 +5416,14 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     if (stored && stored.id !== scheduled.id) await this.cancelSchedule(stored.id);
   }
 
+  /** Guest play already waits for the terminal frame. Snapshot counters only after that work. */
+  async playTalk(...args: Parameters<ActorAgentDO["talk"]>) {
+    return measuredOwner(true, async () => {
+      const last = await lastTalkFrame(await this.talk(...args));
+      return { frame: last && encodeTalkFrame(last) };
+    });
+  }
+
   /** Talk: accepts the message as a turn and answers its NDJSON stream of `TalkStreamFrame`s. */
   async talk(
     scope: RuntimeScope,
@@ -7062,7 +7071,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
           if (result === "deferred" || result === "noop" || result === "completed")
             throw new ActivationGateBlockedError(result === "completed" ? "noop" : result);
         }
-        if (!autonomous) {
+        return autonomous;
+      },
+      shadowModel: async (participant, fiber, input, autonomous) => {
+        const moderation = async () => {
+          if (autonomous) return;
           try {
             const policy = moderationShadowPolicy(this.environment.MODERATION_SHADOW_CONFIG);
             if (policy !== undefined)
@@ -7104,52 +7117,54 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
               }),
             );
           }
-        }
-        try {
-          const policy = wakeTriagePolicy(this.environment.WAKE_TRIAGE_CONFIG);
-          if (policy !== undefined)
-            await withWakeTriageClient(this.environment, (client) =>
-              shadowActorWake(
-                client,
-                participant,
-                fiber,
-                input,
-                policy,
-                this.admittedShadow(
+        };
+        const wake = async () => {
+          try {
+            const policy = wakeTriagePolicy(this.environment.WAKE_TRIAGE_CONFIG);
+            if (policy !== undefined)
+              await withWakeTriageClient(this.environment, (client) =>
+                shadowActorWake(
+                  client,
                   participant,
                   fiber,
-                  "wake_triage",
-                  this.triageDecider(
-                    policy,
+                  input,
+                  policy,
+                  this.admittedShadow(
+                    participant,
                     fiber,
-                    this.decisionRecorder(participant, fiber, "prompt", client),
+                    "wake_triage",
+                    this.triageDecider(
+                      policy,
+                      fiber,
+                      this.decisionRecorder(participant, fiber, "prompt", client),
+                    ),
+                    policy.policyVersion,
                   ),
-                  policy.policyVersion,
+                  async () =>
+                    (
+                      await this.grants(
+                        participant,
+                        fiber.scope,
+                        fiber.actorId,
+                        fiber.sessionId,
+                        spokenTurn(fiber),
+                      )
+                    )?.available(),
                 ),
-                async () =>
-                  (
-                    await this.grants(
-                      participant,
-                      fiber.scope,
-                      fiber.actorId,
-                      fiber.sessionId,
-                      spokenTurn(fiber),
-                    )
-                  )?.available(),
-              ),
+              );
+          } catch {
+            // Shadow evidence must never prevent the existing full turn, including database outages.
+            console.warn(
+              JSON.stringify({
+                event: "wake-triage-evidence-failed",
+                actorId: fiber.actorId,
+                sessionId: fiber.sessionId,
+                messageId: fiber.messageId,
+              }),
             );
-        } catch {
-          // Shadow evidence must never prevent the existing full turn, including database outages.
-          console.warn(
-            JSON.stringify({
-              event: "wake-triage-evidence-failed",
-              actorId: fiber.actorId,
-              sessionId: fiber.sessionId,
-              messageId: fiber.messageId,
-            }),
-          );
-        }
-        return autonomous;
+          }
+        };
+        await Promise.all([moderation(), wake()]);
       },
       durable,
     };

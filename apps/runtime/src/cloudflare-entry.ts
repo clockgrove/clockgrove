@@ -308,6 +308,7 @@ import {
 } from "./play-caller.js";
 import {
   capturePlayMetrics,
+  collectingPlayMetrics,
   countPlay,
   includeOwnerMetrics,
   measuredOwner,
@@ -1849,8 +1850,9 @@ export function composeTurnOwners(
     );
   };
   return {
-    talk: async (actorId, participant, context, request) =>
-      (await owner(request.scope, actorId)).talk(
+    talk: async (actorId, participant, context, request) => {
+      const actor = await owner(request.scope, actorId);
+      const args: Parameters<ActorAgentDO["talk"]> = [
         request.scope,
         context,
         participant,
@@ -1858,7 +1860,12 @@ export function composeTurnOwners(
         request,
         currentTrace()?.traceId,
         currentTrace()?.spanId,
-      ),
+      ];
+      if (!collectingPlayMetrics() || !actor.playTalk) return actor.talk(...args);
+      const result = await actor.playTalk(...args);
+      includeOwnerMetrics(result);
+      return new Response(result.frame ?? "").body!;
+    },
     status: async (actorId, participant, context, request) =>
       (await owner(request.scope, actorId)).turnStatus(
         request.scope,
@@ -2819,7 +2826,7 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
       | "moderationShadowReport"
       | "toolCompleted"
     > &
-      Partial<Pick<ActorAgentDO, "takeOver" | "retireExpiredWorld">> &
+      Partial<Pick<ActorAgentDO, "playTalk" | "takeOver" | "retireExpiredWorld">> &
       Partial<ReplaceableOwner>
   >;
   readonly WORLD_REACTIONS_QUEUE: QueueBinding;
