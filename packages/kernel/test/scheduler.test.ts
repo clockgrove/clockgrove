@@ -35,7 +35,7 @@ describe("catch-up differential pairs", () => {
     );
   });
 
-  // Scheduler scale (plan §9.1 Performance): 8192 exact schedules due over 8 s, drained in calls of
+  // Scheduler scale: 8192 exact schedules due over 8 s, drained in calls of
   // 1024 inputs, the kernel's per-call maximum (world.ts maxInputs); decision: 8 x 1024 schedules.
   // The expected counts follow from that arithmetic, not from a measured run or the host's speed.
   it("drains a declared large queue in bounded kernel calls, chunks and queue size", () => {

@@ -2,7 +2,7 @@ import type { BeliefRevisedPayload } from "./cognitive-events.js";
 import { collector } from "./validation.js";
 
 /**
- * Consolidation jobs (`docs/protocols/consolidation.md`, Wave 6 §11, RW-0608): a bounded job over a
+ * Consolidation jobs (`docs/protocols/consolidation.md`): a bounded job over a
  * frozen manifest of one actor's own cognition that proposes belief revisions, which commit as
  * cognitive events. Actor scope only.
  */

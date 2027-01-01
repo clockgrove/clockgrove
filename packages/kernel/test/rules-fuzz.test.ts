@@ -9,7 +9,7 @@ import { canonicalSerialize } from "../src/canonical.js";
 import { evaluateRules } from "../src/index.js";
 import { drawNamedRandomStream, initializeNamedRandomStreams } from "../src/random.js";
 
-// Fuzz of bounded rule ASTs (plan §9.1 Fuzz, §5.8), seeded like executor-fuzz-v1: only the named
+// Fuzz of bounded rule ASTs, seeded like executor-fuzz-v1: only the named
 // stream `fuzz` drives it. Each variant's refusal code and path follow from its fault and
 // packages/domain/docs/rules.md; `expected` derives evaluations from packages/kernel/docs/rules.md.
 const ruleFuzzSeed = { version: 1, seed: "rule-ast-fuzz-v1" } as const;

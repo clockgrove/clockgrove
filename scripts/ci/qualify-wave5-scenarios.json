@@ -1,5 +1,5 @@
 {
-  "source": "Wave 5 §17, §18, §20 (the plan left docs/ when the wave closed, issue 706); this file is the record",
+  "source": "Qualification scenarios and evidence for issue 706",
   "commands": [
     "test:conversations",
     "test:cognition:fibers",
@@ -12,7 +12,7 @@
     "test:e2e:approvals",
     "qualify:wave5:staging"
   ],
-  "note": "Each row maps one Wave 5 item to the literal markers of the tests that prove it; qualify:wave5 re-checks every marker in its file and takes the row's result from the suites that run that file. coverage is the reviewer's claim: full, partial (deviation names what is not proven) or gap. Eviction at a terminal fiber phase has nothing left to recover, so the crash matrix covers the in-flight phases and lists the terminal ones. The engine has no user interface: the §17 browser suites are listed in notEngineSuites and not run, a row whose claim is only what a person sees is notApplicable with its reason, and every other row is proven by the engine evidence it cites.",
+  "note": "Each row maps one Wave 5 item to the literal markers of the tests that prove it; qualify:wave5 re-checks every marker in its file and takes the row's result from the suites that run that file. coverage is the reviewer's claim: full, partial (deviation names what is not proven) or gap. Eviction at a terminal fiber phase has nothing left to recover, so the crash matrix covers the in-flight phases and lists the terminal ones. The engine has no user interface: the browser suites are listed in notEngineSuites and not run, a row whose claim is only what a person sees is notApplicable with its reason, and every other row is proven by the engine evidence it cites.",
   "suites": [
     {
       "name": "test:conversations",
@@ -1092,7 +1092,7 @@
           "marker": "opens the breaker after three overloads and routes around it visibly"
         }
       ],
-      "note": "Scripted overloads through a real ModelGateway in the native owner, no real model call: three overloaded turns open the route's breaker, a later turn after the cooldown is the half-open trial that closes it, and each transition is a clockgrove.model_breaker_transitions row (migration 0077) the run inspector returns and the §18 sample measures."
+      "note": "Scripted overloads through a real ModelGateway in the native owner, no real model call: three overloaded turns open the route's breaker, a later turn after the cooldown is the half-open trial that closes it, and each transition is a clockgrove.model_breaker_transitions row (migration 0077) the run inspector returns and the observability sample measures."
     }
   ],
   "exitItems": [

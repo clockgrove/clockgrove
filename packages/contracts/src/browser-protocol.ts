@@ -1334,7 +1334,7 @@ export function decodeEntitySelection(value: unknown): EntitySelection {
 }
 
 /**
- * The evidence class of an inspector value (Wave 3 §14, Wave 4 §11.1): `canonical` is PostgreSQL
+ * The evidence class of an inspector value: `canonical` is PostgreSQL
  * journal truth as read; `derived` is computed from it (issue 740's earned-time values); `transient` is
  * request-local; `operational` is runtime or provider state observed at a time, possibly stale. The
  * one closed vocabulary for every inspector response (issue 852 the runtime-state view, issue 819 the rest).
@@ -1449,7 +1449,7 @@ export interface PublicPerceivedCause {
   readonly eventId: EventId;
   readonly commandId: CommandId;
 }
-/** A schedule row the recorded command scheduled or consumed: trigger and deadline (§11.1). */
+/** A schedule row the recorded command scheduled or consumed: trigger and deadline. */
 export interface PublicScheduledAction {
   readonly scheduleId: string;
   readonly idempotencyKey: string;

@@ -10,7 +10,7 @@ import {
   string,
 } from "./validation.js";
 
-/** The recoverable turn fiber's phases (Wave 5 §7.1), in order, then its terminal phases. */
+/** The recoverable turn fiber's phases, in order, then its terminal phases. */
 export const TURN_PHASES = [
   "accepted",
   "context_pending",
@@ -147,7 +147,7 @@ export function decodeTalkStreamFrame(value: unknown, path = "talkStream"): Talk
 }
 
 /**
- * The `ActorProcess` extension contract (Wave 5 §1): a stable process identity owning a long-lived
+ * The `ActorProcess` extension contract: a stable process identity owning a long-lived
  * objective, a checkpoint and a lease epoch, advanced by a sequence of bounded run segments. Each
  * segment claims a new epoch; a write under an older one is refused.
  */

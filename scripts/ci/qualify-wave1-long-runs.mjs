@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Wave 1 long-run qualification (plan §9.3, §10, §13): the 30-day and one-year scenarios of
+// Wave 1 long-run qualification: the 30-day and one-year scenarios of
 // fixture-hall@1 and test-world@1, each on Node and on workerd with summarised recording.
 // Usage: pnpm run qualify:wave1:long-runs [<evidence-dir>] [--concurrency <n>]
 // It checks the long-run invariants and the declared small-step versus aggregate equivalence,
@@ -45,7 +45,7 @@ export const WAVE1_LONG_RUNS = [
 export const BUDGET_SOURCE =
   "2x the run's maximum in Qualification run 39604752325 on b58578a (2026-10-27), except test-world one-year workerd peak memory: 6534 MiB, 2x the highest peak, 3267 MiB in Qualification run 39525850979, across seven Qualification runs (3267, 2549, 2991, 1871, 1667, 1301 and 1657 MiB) (2026-10-27), and except four fixture-hall wall times, re-derived the same way from Qualification run 46743468212 on 2a085dc (2026-12-01) after the scenario runner began settling cognition after each step (bcff553, #516): 30 days 35.2 s on Node (2x 17.6 s) and 33.6 s on workerd (2x 16.8 s), one year 257.8 s on workerd (2x 128.9 s) (issue #580) and 259.0 s on Node (2x 129.5 s, the same run; issue #906)";
 /**
- * Wall-time and peak-memory budget of each long run per runtime (plan §9.1 Performance), keyed by
+ * Wall-time and peak-memory budget of each long run per runtime, keyed by
  * pack id, not version, so a pack version bump keeps them. Source: BUDGET_SOURCE.
  */
 const BUDGET_TABLE = [

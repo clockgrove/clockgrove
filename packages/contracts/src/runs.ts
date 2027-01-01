@@ -10,7 +10,7 @@ import {
 } from "./validation.js";
 
 /**
- * Run and step evidence (Wave 5 §8, RW-0502). Every cognitive attempt for an actor is one run of
+ * Run and step evidence. Every cognitive attempt for an actor is one run of
  * ordered steps; each ends in exactly one terminal disposition (`docs/protocols/runs.md`).
  */
 export const RUN_STATUSES = [
@@ -31,7 +31,7 @@ export const STEP_STATUSES = [
   "superseded",
 ] as const;
 export type StepStatus = (typeof STEP_STATUSES)[number];
-/** The step kinds of Wave 5 §8. */
+/** Run step kinds. */
 export const STEP_KINDS = [
   "context_retrieval",
   "model_attempt",

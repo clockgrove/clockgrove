@@ -1,4 +1,4 @@
-// Hand-authored changesets for the Wave 7 plan's scenarios (§18), against one small base world.
+// Hand-authored changesets for changeset qualification, against one small base world.
 import { z } from "zod";
 import {
   type ChangesetValidationInput,

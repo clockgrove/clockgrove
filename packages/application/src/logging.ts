@@ -1,5 +1,5 @@
 /**
- * Structured server logs (Wave 0 §14, Wave 3 §20). A record names its event from a closed,
+ * Structured server logs. A record names its event from a closed,
  * versioned set and carries only opaque IDs, closed codes and numbers, never payloads, headers,
  * credentials, display names or caller text. Logs are not canonical: a lost record changes nothing.
  */

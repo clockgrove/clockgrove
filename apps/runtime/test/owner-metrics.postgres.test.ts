@@ -54,7 +54,7 @@ const settled = (
   ["activation_db_transactions", kind, ...sql],
 ];
 
-describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
+describe("native physical-owner runtime metrics", () => {
   it.skipIf(isNativeWorldOwnerChild())(
     "owns a finite native runtime and disposable PostgreSQL",
     async () => {

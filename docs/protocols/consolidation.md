@@ -7,7 +7,7 @@
 **Scope:** actor cognition and public family, space and world summary audiences. Summary adoption is defined
 [below](#cited-consolidation-summary-documents).
 
-An actor reflects in a consolidation job (Wave 6 §11, RW-0608). The job reads a frozen manifest of
+An actor reflects in a consolidation job. The job reads a frozen manifest of
 the actor's cognition and proposes candidate belief revisions. Proposals pass validation and then
 commit as cognitive events. A job never rewrites an existing episode or belief revision: it only
 appends new revisions.

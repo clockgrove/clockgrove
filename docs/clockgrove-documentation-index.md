@@ -9,7 +9,7 @@ When two documents disagree, the higher one wins:
 1. Accepted ADRs in [`docs/adr/`](adr/).
 2. Protocol contracts in [`docs/protocols/`](protocols/) and package contracts in `packages/<package>/docs/`.
 3. Runbooks in [`docs/runbooks/`](runbooks/).
-4. The active wave plan in [`docs/waves/`](waves/), for sequencing and exit evidence only.
+4. The [1.0 release bar](release-bar.md) for release evidence.
 5. Agent skills in `.agents/skills/`: guidance, never authority.
 
 The code is current behaviour. A document that disagrees with it is a bug: fix the document or file the defect. Record a real conflict between two documents as a new ADR; never pick the convenient one.
@@ -28,8 +28,8 @@ The code is current behaviour. A document that disagrees with it is a bug: fix t
 | [`docs/protocols/player-media.md`](protocols/player-media.md) | World routes for turn pictures and sound, player files and consent |
 | [`docs/runbooks/`](runbooks/) | Development, testing, design checklist, database, journal and replay, runtime, infrastructure, release |
 | [`docs/policy/ai-content-disclosure.md`](policy/ai-content-disclosure.md) | How AI-made content is disclosed to players |
-| [`docs/schemas/doc-validator-usage.md`](schemas/doc-validator-usage.md) | The ADR and wave-plan metadata validator (`pnpm run verify:docs`) |
-| [`docs/waves/`](waves/) | Wave plans. Waves 6–9 are the active plans; Wave 9 is the open-source GA release. GitHub issues hold live status |
+| [Validator usage](schemas/doc-validator-usage.md) | ADR metadata and documentation links (`pnpm run verify:docs`) |
+| [Release bar](release-bar.md) | What Clockgrove 1.0 must do and how to prove it |
 | [`BRAND.md`](../BRAND.md), [`STYLE.md`](../STYLE.md) | Brand and visual style for Clockgrove's own art |
 | [`SECURITY.md`](../SECURITY.md) | Reporting a vulnerability |
 
@@ -48,7 +48,7 @@ Changing one needs an ADR.
 - Closed world: every resource increase has a journaled cause ([kernel ecology](../packages/kernel/docs/ecology.md#closed-world)).
 - Identity is `Principal -> WorldMembership -> WorldPersona -> Presence`. Workspace membership is separate.
 - Inventory and object mobility are local to one world and timeline. Mobility narrows world, space, role or persona, archetype, instance; deny wins.
-- A logical actor implies no resident process, model call or Durable Object. One million logical actors per world is a qualification target.
+- A logical actor implies no resident process, model call or Durable Object.
 - Privacy has five categories. Only `public_scene` enters shared projection ([shared contracts](protocols/shared-contracts.md)).
 - The engine is world-agnostic. Platform code names no world but `worlds/fixture` and `worlds/playground`; `scripts/world-boundaries.json` lists the refused names and `pnpm check` enforces them.
 - The loose-quadtree index and any renderer sit behind the spatial and scene contracts. Their identifiers never enter domain contracts.
@@ -83,5 +83,5 @@ A decision change is complete when the same pull request updates:
 
 1. the ADR that records it;
 2. every protocol, package contract and runbook it affects;
-3. the affected wave plans;
+3. the release bar if the required evidence changes;
 4. this index.

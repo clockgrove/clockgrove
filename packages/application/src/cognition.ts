@@ -26,7 +26,7 @@ export function personalityCommunicationStyle(value: unknown): string {
 }
 
 /**
- * Authorized context assembly (Wave 5 §9, RW-0505; `docs/protocols/context-assembly.md`). Each
+ * Authorized context assembly (`docs/protocols/context-assembly.md`). Each
  * candidate is decided from its metadata alone; only an authorized candidate's text is read. The
  * ordering, token estimate and truncation are pure functions of the recorded inputs, so the same
  * inputs assemble the same manifest and prompt.

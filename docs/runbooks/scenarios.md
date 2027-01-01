@@ -1,6 +1,6 @@
 # Local scenario obligations
 
-Wave 8 [§16.1](../waves/clockgrove-wave-8-living-neighborhood-demo-implementation-plan.md#161-all-ten-named-scenarios)
+Local qualification
 requires all ten frozen scenario identities to satisfy eleven obligations. The identities and inputs
 remain in [the entry declaration](../../tests/ci/wave8-entry.json); neither that freeze nor its goldens
 is changed by qualification tooling.

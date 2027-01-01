@@ -4,7 +4,7 @@ const freeze = JSON.parse(
   readFileSync(new URL("../../tests/ci/wave8-entry.json", import.meta.url)),
 );
 export const SCENARIO_IDS = Object.freeze(freeze.scenarios.map(({ id }) => id));
-// Wave 8 §16.1: every scenario must satisfy every obligation.
+// Every scenario must satisfy every obligation.
 export const SCENARIO_OBLIGATIONS = Object.freeze([
   "journal",
   "projection",

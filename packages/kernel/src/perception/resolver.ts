@@ -71,7 +71,7 @@ function atTime(entity: WorldEntity, time: bigint) {
 
 /**
  * Version 2 drops `spaces`: ancestor places come from the state's declared semantic hierarchy.
- * Version 3 adds `attention`, the observers whose attention is elsewhere (Wave 6 RW-0605). A version
+ * Version 3 adds `attention`, the observers whose attention is elsewhere. A version
  * 2 policy is still read, as one that declares no attention.
  */
 export const PERCEPTION_POLICY_VERSION = 3;

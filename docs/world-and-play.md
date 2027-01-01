@@ -65,7 +65,7 @@ give them a meaning of their own: `pnpm check` refuses a document under `docs/` 
 
 Each document here explains how time, turns, private worlds or guests work in one part of Clockgrove.
 It links to this page and repeats none of its definitions. One that only mentions them in passing, a
-decision record or a wave plan is not listed, nor is one whose only times are real-world limits, such
+decision record or the release bar is not listed, nor is one whose only times are real-world limits, such
 as when a credential expires. Keep the list sorted; `pnpm check` refuses a listed document that
 doesn't link here.
 

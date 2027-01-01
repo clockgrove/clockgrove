@@ -512,7 +512,7 @@ function checkBehaviorPack(pack: WorldBehaviorPack, attempt: Attempt): void {
 /**
  * The physical world state: everything but the actors' private cognition (`scriptedCognition`, class
  * `private_cognition`). State hashes cover this view, so a reader that cannot read private cognition
- * still reproduces them by replay (issue 483, Wave 6 §2 amendment).
+ * still reproduces them by replay (issue 483).
  */
 export function physicalWorldState(state: WorldState): WorldState {
   if (!PRIVATE_STATE_FIELDS.some((key) => Object.hasOwn(state, key))) return state;

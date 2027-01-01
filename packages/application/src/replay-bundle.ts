@@ -287,8 +287,7 @@ const OFFLINE: RuntimeAuthorizationContext = {
  * Verifies a bundle with no database and no credentials: the section hashes first, then the
  * compatibility set, then replay of the birth and every event through the unchanged replay path over
  * in-memory ports, whose final hash must equal the manifest's. A bundle is hashed, not signed: compare
- * the returned `finalStateHash` with an independent reference to anchor authenticity. Manifest signing
- * belongs to Wave 9 RW-0902's private export (Wave 9 plan §6.2, issue 837).
+ * the returned `finalStateHash` with an independent reference to anchor authenticity.
  */
 export async function verifyReplayBundle(
   bytes: Uint8Array,

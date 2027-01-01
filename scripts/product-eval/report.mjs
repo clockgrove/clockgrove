@@ -45,11 +45,11 @@ export async function readProductRubric(file = new URL("rubric.json", directory)
   }
   const rubric = JSON.parse(bytes);
   assert.equal(rubric.formatVersion, 1, "invalid rubric version");
-  assert.equal(rubric.items.length, 13, "rubric must cover all thirteen §16.2 items");
+  assert.equal(rubric.items.length, 13, "rubric must cover all thirteen product rubric items");
   const declared = [];
   rubric.items.forEach((item, index) => {
     assert.equal(item.id, `r${String(index + 1).padStart(2, "0")}`, "invalid rubric item");
-    assert.equal(item.sourceItem, index + 1, "invalid §16.2 source item");
+    assert.equal(item.sourceItem, index + 1, "invalid product rubric source item");
     assert.equal(typeof item.text, "string");
     assert(item.text.length > 0, "empty rubric item");
     assert(Array.isArray(item.measures), "missing declared measures");

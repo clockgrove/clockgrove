@@ -1,6 +1,6 @@
 {
   "wave": 2,
-  "note": "Wave 2's exit-evidence items, frozen when the wave closed and its plan left docs/ (issue 706).",
+  "note": "Wave 2's exit-evidence items, frozen when the wave closed (issue 706).",
   "items": [
     "RW-0201 through RW-0210 merged in dependency order.",
     "All migrations pass empty/current/prior fixture matrices.",

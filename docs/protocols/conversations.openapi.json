@@ -610,7 +610,7 @@
     "/v1/runtime/conversations/delete": {
       "post": {
         "summary": "Delete a session",
-        "description": "Terminal: the session and its messages are no longer listed or readable and take no messages. Their ciphertext is retained until Wave 9 crypto-shred (db/retention.json).",
+        "description": "Terminal: the session and its messages are no longer listed or readable and take no messages. Their ciphertext is retained until key destruction under issue #3569 (db/retention.json).",
         "security": [
           {
             "bearer": []

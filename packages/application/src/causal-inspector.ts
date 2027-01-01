@@ -156,7 +156,7 @@ export interface LinkedEvents {
 }
 
 /**
- * Event entry (§11.1): the event, its command, the readable events of the command's parent and child
+ * Event entry: the event, its command, the readable events of the command's parent and child
  * commands, and the projection the command recorded at its last event.
  */
 export interface CausalEventView {
@@ -177,7 +177,7 @@ export const EVENT_VIEW_EVIDENCE = Object.freeze({
 } as const satisfies Record<string, InspectorEvidenceClass>);
 
 /**
- * Scheduled-action entry (§11.1): the schedule row's trigger (the command that scheduled it) and
+ * Scheduled-action entry: the schedule row's trigger (the command that scheduled it) and
  * deadline (`dueAt`), then the command that consumed it with its events; null while pending.
  */
 export interface CausalScheduleView {

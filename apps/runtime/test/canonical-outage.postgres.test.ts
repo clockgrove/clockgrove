@@ -91,7 +91,7 @@ async function wake(owner: NativeWorldOwner, wallTime: bigint, catchUp: boolean)
   return () => configureAutonomousOwner(owner, wallTime, 1, true, catchUp);
 }
 
-describe("canonical-database outage (Wave 3 §17)", () => {
+describe("canonical-database outage", () => {
   it.skipIf(isNativeWorldOwnerChild())(
     "owns the native process and disposable PostgreSQL",
     async () => {

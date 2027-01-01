@@ -1,5 +1,5 @@
 /**
- * WorldChangeset v1 (Wave 7 RW-0706, plan §10.1): a world change expressed as data. The domain's
+ * WorldChangeset v1 (docs/protocols/changesets.md): a world change expressed as data. The domain's
  * `validateWorldChangeset` parses, validates and normalizes it against a declared base; see
  * docs/protocols/changesets.md. Rule and region payloads are the domain's `RuleDefinition` and
  * `SpatialRegion`, so this package types them by parameter and never imports the domain.

@@ -1,7 +1,7 @@
 // The Wave 3 evidence manifest (its items in wave3-exit-checklist.json): built from one Qualification
 // run's receipts and its load curves, and validated by recomputing every disposition from those facts. An item passes only from
 // receipts and evidence bound to the candidate. An item whose proof needs judgement names its review;
-// scope a dated plan amendment moved out of Wave 3 is deferred to its wave; an item that needs real
+// deferred scope is recorded with its owner; an item that needs real
 // Cloudflare stays pending without a matching hosted-evidence artifact.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -50,8 +50,7 @@ const REVIEW = "independent review of the exact candidate";
 /** The local qualification receipts cannot prove a hosted claim. */
 export const HOSTED = {
   cloudflare: {
-    scope:
-      "real Cloudflare staging qualification: plan §18.2 and the hosted rows of the §17 matrix",
+    scope: "real Cloudflare staging qualification: hosted checks and fault matrix cases",
     issues: [],
   },
   deploymentParity: {
@@ -63,17 +62,17 @@ export const HOSTED = {
     issues: [2],
   },
 };
-/** Scope the plan's dated amendments moved out of Wave 3, with the wave that owns it. */
+/** Deferred qualification scope and ownership. */
 export const DEFERRED = {
-  actorAgent: { scope: "the ActorAgentDO foundation (RW-0307)", owner: "Wave 5 (plan §9.3)" },
-  transfer: { scope: "cross-space transfer (RW-0308)", owner: "Wave 11 (plan §13)" },
+  actorAgent: { scope: "the ActorAgentDO foundation (RW-0307)", owner: "Wave 5" },
+  transfer: { scope: "cross-space transfer (RW-0308)", owner: "Cross-space transfers" },
   fidelity: {
     scope: "hot/warm/dormant tiers and runtime cells; Wave 3 fidelity is awake/asleep",
-    owner: "Wave 11 (plan §10.2)",
+    owner: "Runtime fidelity",
   },
 };
 
-/** The literal §23 checklist items and §18.2 hosted items of the Wave 3 plan, as frozen in CHECKLIST. */
+/** The qualification items frozen in CHECKLIST. */
 export async function literalItems(root) {
   const { items, hosted } = JSON.parse(await readFile(path.join(root, CHECKLIST), "utf8"));
   return { checklist: items, hosted };
@@ -425,7 +424,7 @@ function budgetDisposition(budget) {
 
 const receiptStatus = qualificationStatus;
 
-/** Each §17 case takes its status from the corresponding local receipt or §18.2 item. */
+/** Each scenario case takes its status from the corresponding local receipt or hosted item. */
 export const faults = (matrixBytes, tests, cloud) => ({
   digest: digest(matrixBytes),
   cases: JSON.parse(matrixBytes.toString("utf8")).rows.map((entry) => {
@@ -444,7 +443,7 @@ export const faults = (matrixBytes, tests, cloud) => ({
   }),
 });
 
-/** Only the final dispatch proves §18.2. The start command precedes the redeploy. */
+/** Only the final dispatch proves hosted qualification. The start command precedes the redeploy. */
 async function stagingProof(directory, candidate, hosted) {
   if (!directory) return undefined;
   const command = "qualify:wave3:staging";
@@ -456,7 +455,7 @@ async function stagingProof(directory, candidate, hosted) {
   assert.match(record.qualification?.runId, /^[1-9]\d*$/u);
   assert.match(record.deploy.runId, /^[1-9]\d*$/u);
   const result = JSON.parse(await readFile(path.join(directory, "out", "wave3.json"), "utf8"));
-  assert.deepEqual(result.items, hosted, "staging must prove every §18.2 item");
+  assert.deepEqual(result.items, hosted, "staging must prove every hosted item");
   const measurements = {};
   for (const load of ["hotSpace", "catchUpStorm"]) {
     measurements[load] = {};
@@ -484,7 +483,7 @@ export const cloudQualification = (hosted, staging) =>
         },
   );
 
-/** One disposition per literal §23 item, derived only from the manifest's own facts. */
+/** One disposition per literal checklist item, derived only from the manifest's own facts. */
 export function exitChecklist(manifest, items) {
   const receipts = (...names) => qualificationEvidence(manifest, names);
   const rules = [
@@ -579,7 +578,7 @@ export function exitChecklist(manifest, items) {
     },
     {
       evidence: [...receipts("test-runtime", "test-db"), "faults"],
-      review: `${REVIEW}: the runtime-state view and causal chain diagnose each tested §17 case with causal links`,
+      review: `${REVIEW}: the runtime-state view and causal chain diagnose each tested scenario case with causal links`,
     },
     {
       evidence: [
@@ -600,7 +599,7 @@ export function exitChecklist(manifest, items) {
       observed: "a frozen install and local recovery and independent builds reproduce",
     },
   ];
-  assert.equal(rules.length, items.length, "a §23 item has no disposition rule");
+  assert.equal(rules.length, items.length, "a checklist item has no disposition rule");
   return items.map((item, index) => {
     const rule = rules[index];
     const statuses = (rule.needs ?? []).map((name) => receiptStatus(manifest, name));
@@ -801,7 +800,7 @@ export async function validateWave3Manifest(
       assert.equal(item.exitCode, 0, `${item.name} exit code`);
     }
   }
-  assert.deepEqual(manifest.runtimeCommands, await runtimeCommands(root), "§18.1 commands");
+  assert.deepEqual(manifest.runtimeCommands, await runtimeCommands(root), "runtime commands");
   for (const budget of manifest.loadCurves.budgets ?? [])
     assert.deepEqual(budget.disposition, budgetDisposition(budget), `${budget.name} disposition`);
   if (manifest.loadCurves.status === "passed")
@@ -851,17 +850,17 @@ export async function validateWave3Manifest(
   assert.deepEqual(
     manifest.faults,
     faults(await readFile(path.join(root, FAULT_MATRIX)), manifest.tests, cloud),
-    "§17 fault cases do not follow the fault matrix and their receipts",
+    "scenario fault cases do not follow the fault matrix and their receipts",
   );
   assert.deepEqual(
     manifest.cloudQualification,
     cloud,
-    "§18.2 dispositions differ from hosted evidence",
+    "hosted dispositions differ from hosted evidence",
   );
   assert.deepEqual(
     manifest.exitChecklist.map((entry) => entry.item),
     checklist,
-    "exactly one disposition per literal §23 item",
+    "exactly one disposition per literal checklist item",
   );
   assert.deepEqual(
     manifest.exitChecklist,

@@ -1,4 +1,4 @@
-// Example environment files (Wave 0 plan §6, issue 842): `.env.example` and `.dev.vars.example` at the
+// Example environment files (issue 842): `.env.example` and `.dev.vars.example` at the
 // repository root list every secret name of the catalog `requiredSecrets` (infra/check-configuration.mjs)
 // with no value. `.dev.vars.example` holds the Worker secret bindings `runtimeBindingManifest`
 // declares; `.env.example` holds the other, operator and tooling, names. Each name's comment gives

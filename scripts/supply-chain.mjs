@@ -219,7 +219,7 @@ function licenseAllowed(license) {
     return false;
   }
 }
-// The repository provenance inventory (parent plan §2.3, issue 845): every path that is not original
+// The repository provenance inventory (issue 845): every path that is not original
 // Clockgrove work, with its source, SPDX license expression and reason. Third-party npm
 // dependencies stay in the SBOM below, which `dependencies.producer` names.
 const provenanceFile = "provenance.json";

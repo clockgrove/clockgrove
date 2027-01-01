@@ -23,7 +23,7 @@ import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "./
 /**
  * Version 3 keeps the world's header row, the named random state and the hash of the schedule queue in
  * the document. Every other row of the world (one per thing and per-thing record, issue 1964) is
- * stored on its own, as each scheduled occurrence is (Wave 2 plan §7.3).
+ * stored on its own, as each scheduled occurrence is.
  */
 export const PARTITION_STATE_DOCUMENT_VERSION = 3;
 const DOCUMENT_KIND = "clockgrove.partition-state";

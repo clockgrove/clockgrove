@@ -1,5 +1,5 @@
 // Affected-only tier 0 (docs/runbooks/testing.md, "Test tiers", issues 726 and 1141): a change no
-// package test reads (a workflow, a wave plan, an agent skill, a document) runs none of the uncached
+// package test reads (a workflow, a runbook, an agent skill, a document) runs none of the uncached
 // suites, and a runtime source change runs the runtime and database suites but not replay. Each
 // change is a real commit on HEAD, written to the object store through a scratch index (no ref,
 // working tree or index of the checkout changes), and Turborepo decides what it affects. Turborepo
@@ -45,10 +45,10 @@ function suites(commit) {
 const none = { runtime: false, database: false, replay: false };
 const every = { runtime: true, database: true, replay: true };
 
-it("runs no uncached suite for a workflow, wave plan, agent skill or document change", async () => {
+it("runs no uncached suite for a workflow, runbook, agent skill or document change", async () => {
   for (const file of [
     ".github/workflows/pendulum.yml",
-    "docs/waves/affected-probe.md",
+    "docs/runbooks/affected-probe.md",
     ".agents/skills/affected-probe/SKILL.md",
     "docs/affected-probe.md",
   ])

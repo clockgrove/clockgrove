@@ -31,7 +31,7 @@ import type { TraceContext } from "./trace-context.js";
 
 type Row = Record<string, unknown>;
 
-/** The scripted model fixture's identity on its runs (Wave 5 §17). */
+/** The scripted model fixture's identity on its runs. */
 export const SCRIPTED_MODEL = "scripted-fixture-v1";
 export const SCRIPTED_PROMPT_VERSION = CONTEXT_PROMPT_VERSION;
 /** Decision: a walk returns at most this many runs, as one conversation read page. */

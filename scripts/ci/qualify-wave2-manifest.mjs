@@ -46,7 +46,7 @@ export const REQUIRED_CHECKS = [
   "checkpoints",
   "bundle",
 ];
-/** The test:db suites that inject crash windows (plan §14). */
+/** The test:db suites that inject crash windows. */
 export const FAULT_SUITES = [
   "scripts/database/test.mjs",
   "apps/runtime/test/world-command.postgres.test.ts",
@@ -81,8 +81,8 @@ export const DEFERRED = {
   },
   timelines: {
     scope:
-      "timeline/fork foundation, experimental re-execution and canonical rebuild by re-execution (plan §9.3, §9.4, §10); Wave 2 rebuild is replay verification",
-    owner: "Wave 7, beside re-execution and preview branches (plan §10 amendment; issue 677)",
+      "timeline/fork foundation, experimental re-execution and canonical rebuild by re-execution; Wave 2 rebuild is replay verification",
+    owner: "Re-execution and preview branches (issue 677)",
     issues: [677],
   },
   priorRelease: {
@@ -94,7 +94,7 @@ export const DEFERRED = {
   },
 };
 
-/** The literal §19 checklist items of the Wave 2 plan, as frozen in CHECKLIST. */
+/** The qualification items frozen in CHECKLIST. */
 export async function literalChecklist(root) {
   return JSON.parse(await readFile(path.join(root, CHECKLIST), "utf8")).items;
 }
@@ -297,7 +297,7 @@ export function exitChecklist(manifest, items) {
     },
     {
       evidence: [...receipts("test-db"), "faults"],
-      review: `${REVIEW}: the faults cases cover plan §14's crash windows with no lost or duplicate acknowledged mutation`,
+      review: `${REVIEW}: the faults cases cover journal crash windows with no lost or duplicate acknowledged mutation`,
     },
     {
       evidence: receipts("test-db"),
@@ -346,7 +346,7 @@ export function exitChecklist(manifest, items) {
       deferred: ["deployable"],
     },
   ];
-  assert.equal(rules.length, items.length, "a §19 item has no disposition rule");
+  assert.equal(rules.length, items.length, "a checklist item has no disposition rule");
   return items.map((item, index) => {
     const rule = rules[index];
     let disposition;
@@ -580,7 +580,7 @@ export async function validateWave2Manifest(
   assert.deepEqual(
     manifest.exitChecklist.map((entry) => entry.item),
     items,
-    "exactly one disposition per literal §19 item",
+    "exactly one disposition per literal checklist item",
   );
   assert.deepEqual(
     manifest.exitChecklist,

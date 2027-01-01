@@ -1,6 +1,6 @@
 {
   "wave": 0,
-  "note": "The 17 literal Wave 0 exit items from the archived plan (issue 706). The candidate evidence records provisional dispositions. The freeze command uses each item's exit recipe to settle the archived disposition.",
+  "note": "The 17 literal Wave 0 exit items frozen at qualification (issue 706). The candidate evidence records provisional dispositions. The freeze command uses each item's exit recipe to settle the archived disposition.",
   "items": [
     {
       "item": "Repository layout and dependency rules are enforced.",

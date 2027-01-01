@@ -1,6 +1,6 @@
 {
   "wave": 1,
-  "note": "Wave 1's exit-evidence items, frozen when the wave closed and its plan left docs/ (issue 706).",
+  "note": "Wave 1's exit-evidence items, frozen when the wave closed (issue 706).",
   "items": [
     "RW-0101 through RW-0110 merged in dependency order.",
     "`green-lake-yard@1` and `test-world@1` validate and hash reproducibly.",

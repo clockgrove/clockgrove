@@ -742,7 +742,7 @@ export function createPlanExecution(
     readonly outcome: ReturnType<typeof executeWorldKernel>;
   }[] = [];
 
-  // Summarised recording only: what the §9.3 long-run invariants and declared equivalences need,
+  // Summarised recording only: what the long-run invariants and declared equivalences need,
   // in memory that does not grow with the horizon.
   const subjects = new SubjectTable();
   const causes = new SubjectTable();
