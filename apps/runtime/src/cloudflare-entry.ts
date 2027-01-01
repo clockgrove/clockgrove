@@ -231,6 +231,7 @@ import {
   inPlaceSession,
   outsidePlaySession,
   PostgreSqlStatementRefused,
+  releaseMediaAdmission,
   withHyperdrivePostgreSqlClient,
   withPlaceSession,
   withPlayConnection,
@@ -770,6 +771,7 @@ function playerMediaPort(
   if (!access) return;
   return {
     ...access,
+    intake: { ...access.intake, releaseAdmission: releaseMediaAdmission },
     expiresWithWorld: (scope, context) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
         withClientTransaction(

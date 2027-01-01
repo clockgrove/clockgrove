@@ -144,7 +144,7 @@ export function withPlayCalls<
   withPlayConnection: (
     connection: string,
     serve: () => Promise<Response>,
-    active: () => boolean,
+    active: (() => boolean) | "media",
   ) => Promise<Response>,
 ) {
   return function wrapPlayRequest<T extends E>(
@@ -156,7 +156,7 @@ export function withPlayCalls<
         return withPlayConnection(
           env.HYPERDRIVE?.connectionString ?? "",
           () => serve(request, env),
-          () => true,
+          "media",
         );
       if (
         request.method !== "POST" ||

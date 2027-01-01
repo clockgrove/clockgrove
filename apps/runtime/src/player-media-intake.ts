@@ -24,7 +24,7 @@ import {
   validTimes,
   type WorldMode,
 } from "./player-media.js";
-import { playerMediaKey, playerMediaStore } from "./player-media-store.js";
+import { playerMediaStore } from "./player-media-store.js";
 import { countCall, holdSpaceCall, type JobCalls, type SpaceCaller } from "./space-spend.js";
 import type { RuntimeScope } from "./types.js";
 import { callsOf } from "./world-media.js";
@@ -41,6 +41,7 @@ function checkCalls(kind: MediaKind, { violence, hate }: MediaFilters): JobCalls
 }
 
 export interface Intake {
+  releaseAdmission?(): Promise<void>;
   connect: Parameters<typeof playerMediaStore>[0];
   bucket: Pick<R2BucketLike, "put"> & R2ObjectEraser;
   slot(): Parameters<typeof checkUpload>[0];
@@ -151,8 +152,23 @@ export async function takePlayerMedia(
   const { authorization, scope, upload, kind, mode, filters, keep } = input;
   const sender = authorization.principalId;
   const store = playerMediaStore(intake.connect, scope, intake.allowanceMicrousd);
-  const job = await store.begin(sender, kind, mode, intake.limitMicrousd);
-  if (!job) {
+  const caller: SpaceCaller = {
+    connect: intake.connect,
+    scope,
+    source: "media",
+    usageSecret: intake.usageSecret,
+    authorization,
+    calls: checkCalls(kind, filters),
+  };
+  let job;
+  let hold;
+  try {
+    job = await store.begin(sender, kind, mode, intake.limitMicrousd);
+    if (job) hold = await holdSpaceCall(caller);
+  } finally {
+    await intake.releaseAdmission?.();
+  }
+  if (!job || !hold) {
     await intake.connect((client) =>
       new PostgreSqlMediaUploads(client).answer(
         authorization,
@@ -163,15 +179,6 @@ export async function takePlayerMedia(
     );
     return {};
   }
-  const caller: SpaceCaller = {
-    connect: intake.connect,
-    scope,
-    source: "media",
-    usageSecret: intake.usageSecret,
-    authorization,
-    calls: checkCalls(kind, filters),
-  };
-  const hold = await holdSpaceCall(caller);
   let result: Awaited<ReturnType<typeof checkPlayerMedia>>;
   if (hold.admitted) {
     let spent: number | "unknown" = 0;
@@ -249,7 +256,7 @@ export async function takePlayerMedia(
     );
     if (!written) return {};
   }
-  const attached = await store.finish(job, sender, result.cost, {
+  await store.finish(job, sender, result.cost, {
     result: retain ? "file" : "words",
     async record(client) {
       await installAuthorization(client, authorization);
@@ -280,9 +287,6 @@ export async function takePlayerMedia(
       return undefined;
     },
   });
-  // A sweep or world retirement can overtake a slow put. Only a definitive
-  // refusal permits deletion here: a lost commit reply may mean it is live.
-  if (!attached && retain) await intake.bucket.delete(playerMediaKey(job));
   return {};
 }
 

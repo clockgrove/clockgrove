@@ -18,6 +18,7 @@ CREATE TABLE clockgrove.player_media_checks (
   appealed_at timestamptz,
   -- Same deadline as begin_world_media, including startup and settlement.
   expires_at timestamptz DEFAULT clock_timestamp() + interval '5 minutes',
+  writing_until timestamptz,
   CHECK ((state='refused') = (category IS NOT NULL)),
   CHECK (appeal IS NULL OR state='refused'),
   CHECK ((appeal IS NULL) = (appealed_at IS NULL)),
@@ -86,6 +87,30 @@ BEGIN
   RETURN id;
 END $$;
 
+-- A put can outlive both the check and its world. Transfer the writer's
+-- lease to the removal queue on deletion. A lost reply or worker leaves
+-- cleanup due after one ordinary removal retry interval.
+CREATE FUNCTION clockgrove.player_media_write(t text,w text,id uuid,player text,action text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE deadline timestamptz;
+BEGIN
+  PERFORM clockgrove.require_media_account(t,w);
+  IF action NOT IN ('start','renew','stored') OR action IS NULL THEN RETURN false; END IF;
+  IF action <> 'stored' THEN deadline := clock_timestamp()+interval '5 minutes'; END IF;
+  UPDATE clockgrove.player_media_checks SET writing_until=deadline
+    WHERE tenant_id=t AND world_id=w AND job=id AND sender=player AND state='pending'
+      AND CASE WHEN action='start' THEN writing_until IS NULL AND expires_at>clock_timestamp()
+               ELSE writing_until IS NOT NULL END;
+  IF FOUND THEN RETURN true; END IF;
+  IF action <> 'start' THEN
+    UPDATE clockgrove.player_media_removals SET next_at=coalesce(deadline,clock_timestamp())
+      WHERE tenant_id=t AND digest=clockgrove.media_world_digest(t,w) AND job=id AND attempts=0;
+  END IF;
+  RETURN false;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.player_media_write(text,text,uuid,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.player_media_write(text,text,uuid,text,text) TO clockgrove_runtime;
+
 -- Lock just this intake before attaching the clean object. The caller commits
 -- finish and the player's record together. A rollback leaves a pending job.
 CREATE FUNCTION clockgrove.lock_player_media(t text,w text,id uuid,player text) RETURNS boolean
@@ -134,8 +159,9 @@ END $$;
 CREATE FUNCTION clockgrove.queue_player_media_removal() RETURNS trigger
 LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
 BEGIN
-  INSERT INTO clockgrove.player_media_removals(tenant_id,digest,job)
-    VALUES(OLD.tenant_id,clockgrove.media_world_digest(OLD.tenant_id,OLD.world_id),OLD.job);
+  INSERT INTO clockgrove.player_media_removals(tenant_id,digest,job,next_at)
+    VALUES(OLD.tenant_id,clockgrove.media_world_digest(OLD.tenant_id,OLD.world_id),OLD.job,
+      coalesce(OLD.writing_until,statement_timestamp()));
   RETURN OLD;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.queue_player_media_removal() FROM PUBLIC;

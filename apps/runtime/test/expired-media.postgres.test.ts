@@ -10,6 +10,7 @@ import { broughtObjectId } from "@clockgrove/kernel";
 import { expect, it, onTestFinished } from "vitest";
 import { expireKeptWorlds, recoverPlayerMedia, syncWithdrawals } from "../src/cloudflare-entry.js";
 import { answerMediaOwner } from "../src/player-media-owner.js";
+import { playerMediaStore } from "../src/player-media-store.js";
 import { worldMediaStore } from "../src/world-media-store.js";
 import { openTown, packBirth, start, TOWN } from "./kept-world-fixture.js";
 import { connectionString, holdCluster, testWorld, truthOf, withClient } from "./world-fixture.js";
@@ -131,8 +132,35 @@ it("recovers bucket deletions after retirement and player withdrawal", async () 
   await sql("UPDATE clockgrove.player_media_removals SET next_at=now()");
   await recoverPlayerMedia(env);
   expect(await readdir(files)).toEqual([survivor]);
-  await sql(`UPDATE clockgrove_birth.kept_worlds SET surrendered=true WHERE world_id='${live}'`);
-  expect((await expireKeptWorlds(env))?.worlds).toBe(1);
+  const store = playerMediaStore(
+    (run) => withClient(db.fixture.environment, run),
+    { tenantId: TOWN, worldId: live },
+    100,
+  );
+  const pending = await store.begin("host", "photo", "invited", 1);
+  if (!pending) throw new Error("missing claim");
+  await expect(
+    store.write(pending, "host", async (key) => {
+      await sql(
+        `UPDATE clockgrove_birth.kept_worlds SET surrendered=true WHERE world_id='${live}'`,
+      );
+      expect((await expireKeptWorlds(env))?.worlds).toBe(1);
+      await recoverPlayerMedia(env);
+      await writeFile(join(directory, key), "late");
+      failing.add(key);
+      throw new Error("lost put reply");
+    }),
+  ).rejects.toThrow("lost put reply");
+  expect(
+    await sql(
+      "SELECT job FROM clockgrove.player_media_removals WHERE attempts=0 AND next_at>now()",
+    ),
+  ).toBe(pending);
+  await sql("UPDATE clockgrove.player_media_removals SET next_at=now()");
+  await recoverPlayerMedia(env);
+  expect(await readdir(files)).toEqual([pending]);
+  failing.clear();
+  await sql("UPDATE clockgrove.player_media_removals SET next_at=now()");
   await recoverPlayerMedia(env);
   expect(await readdir(files)).toEqual([]);
   for (const table of ["player_media_removals", "player_media_checks", "media_items"])

@@ -45,6 +45,16 @@ it("admits files in four trips and erases them in bounded trips", async () => {
       const status = await media(player, "status");
       const agree = (status.body.notice as { version: string }).version;
       expect((await media(player, "consent", { agree })).status).toBe(200);
+      const db = await sql("SELECT quote_ident(current_database())");
+      await sql(`ALTER DATABASE ${db} CONNECTION LIMIT 0`);
+      try {
+        expect(await send(player, "offline")).toMatchObject({
+          status: 503,
+          body: { error: "inspector_unavailable" },
+        });
+      } finally {
+        await sql(`ALTER DATABASE ${db} CONNECTION LIMIT -1`);
+      }
       const put = uploads.playerMedia.bucket.put;
       const transactions: string[] = [];
       uploads.playerMedia.bucket.put = async (key, value, options) => {
@@ -72,6 +82,14 @@ it("admits files in four trips and erases them in bounded trips", async () => {
         withHyperdrivePostgreSqlClient(connection, (client) =>
           sweepPlayerMedia((run) => run(client), uploads.playerMedia.bucket),
         );
+      const measure = uploads.playerMedia.slot.fetch;
+      uploads.playerMedia.slot.fetch = async (request) => {
+        // Simulate losing idle sessions while the checker runs.
+        await sql(
+          "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND state='idle' AND usename='clockgrove_runtime'",
+        );
+        return measure(request);
+      };
       for (let i = 0; i < 3; i++) {
         reset();
         const kind = i === 2 ? "sound" : "photo";
