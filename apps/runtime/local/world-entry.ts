@@ -58,6 +58,7 @@ import {
 } from "../src/local-clock.js";
 import { enableLocalModelLog } from "../src/local-model-log.js";
 import { admitRequest } from "../src/request-admission.js";
+import { withRequestTrace } from "../src/request-trace.js";
 import { researchArtifactStore } from "../src/research.js";
 import { decisionWords, installLocalReferee } from "../src/visitor-referee.js";
 import { isWorldMcpRoute } from "../src/world-mcp-endpoint.js";
@@ -524,35 +525,37 @@ export default {
         let owner: Request | undefined;
         const played =
           env.LOCAL_RECORD && request.method === "POST" ? await request.clone().text() : undefined;
-        const answer = await withCors(request, origins, async () => {
-          const refused = await admitRequest(
-            request,
-            env,
-            verifyCaller(env),
-            undefined,
-            request.headers.get(PROGRAM_HEADER),
-          );
-          if (refused) return refused;
-          const runtimeEnv = { ...admitted, RUNTIME_ORIGIN: origin };
-          const guest = await handleGuestMcpRequest(request, {
-            ...(games && {
-              games: (inner: Request) => games.fetch(inner),
-              runtime: (inner: Request) => worker.fetch(inner, runtimeEnv),
-              retrySecret: env.RUNTIME_SIGNING_SECRET,
-              newsKeys: newsKeys(env),
-              visit: visitPlace(runtimeEnv),
-              charge: guestMcpCharge({ ...env, RUNTIME_ORIGIN: origin }),
-              gazette: guestGazette(runtimeEnv),
-              entryHome: guestEntryHome(runtimeEnv),
-              citations: guestCitations(runtimeEnv),
-            }),
-            ownOrigin: origin,
-            clientOrigins: origins,
-          });
-          if (guest instanceof Response) return guest;
-          owner = guest;
-          return new Response(null, { status: 204 });
-        });
+        const answer = await withRequestTrace(request, () =>
+          withCors(request, origins, async () => {
+            const refused = await admitRequest(
+              request,
+              env,
+              verifyCaller(env),
+              undefined,
+              request.headers.get(PROGRAM_HEADER),
+            );
+            if (refused) return refused;
+            const runtimeEnv = { ...admitted, RUNTIME_ORIGIN: origin };
+            const guest = await handleGuestMcpRequest(request, {
+              ...(games && {
+                games: (inner: Request) => games.fetch(inner),
+                runtime: (inner: Request) => worker.fetch(inner, runtimeEnv),
+                retrySecret: env.RUNTIME_SIGNING_SECRET,
+                newsKeys: newsKeys(env),
+                visit: visitPlace(runtimeEnv),
+                charge: guestMcpCharge({ ...env, RUNTIME_ORIGIN: origin }),
+                gazette: guestGazette(runtimeEnv),
+                entryHome: guestEntryHome(runtimeEnv),
+                citations: guestCitations(runtimeEnv),
+              }),
+              ownOrigin: origin,
+              clientOrigins: origins,
+            });
+            if (guest instanceof Response) return guest;
+            owner = guest;
+            return new Response(null, { status: 204 });
+          }),
+        );
         if (owner === undefined) {
           if (played !== undefined && answer.ok)
             await env.LOCAL_RECORD!.fetch("https://local/record", {

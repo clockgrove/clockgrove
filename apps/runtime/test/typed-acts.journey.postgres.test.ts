@@ -1,14 +1,16 @@
 // test-tier: 1
 // test-seconds: 65
-// test-claim: Guest and member MCP looks and acts use one door check, one place read and only the act save,
+// test-claim: Guest, operator and member MCP looks and acts use one door check, one place read and only the act save,
 //   model reservations and settlements, and cold loads they need. Compare every wire execution and startup.
 //   Exact phrases and unmatched words add only the model statements and any standalone ask save.
 //   Typed acts report speech, arrival, listening and pickup.
-// test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
+//   App looks, chosen acts and words use one request and the same SQL apart from MCP reservation.
+// test-reason: The Worker must use real PostgreSQL connections through both HTTP and MCP.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { WorldClient } from "../../../packages/client/src/index.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
@@ -128,7 +130,9 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         }),
       });
       try {
-        const { token } = (await call("play_join")).value;
+        const joined = (await call("play_join")).value;
+        expect(joined.error).toBeUndefined();
+        const { token } = joined;
         if (mode === "turns")
           expect((await call("play_games", { token })).value.playing[0].turn).toMatchObject({
             id: "walk",
@@ -179,7 +183,8 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
           opened.clear();
           executions.length = trips.length = 0;
           const { value } = await call(args ? "play_act" : "play_look", { token, ...args });
-          if (args) expect(value.outcome, JSON.stringify(args)).toMatchObject(outcome);
+          if (args)
+            expect(value.outcome, JSON.stringify([args, value.outcome])).toMatchObject(outcome);
           else expect(value.look.place.id).toBe("beacon.hall");
           expect(value).toMatchObject({
             time: expect.anything(),
@@ -230,11 +235,56 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
           ).toEqual([]);
           return;
         }
+        // Repeat the immediately preceding tool call on the same warm world. Saying
+        // the same words twice leaves the player in the same place for both calls.
+        const app = async (
+          access: { token: string; credential?: () => Promise<string> },
+          place: string,
+          input?: { action: { kind: "say"; text: string } } | { words: string },
+        ) => {
+          const expected = executions.map(({ statement }) =>
+            statement
+              .replace("clockgrove.reserve_world_mcp_request('exchange',1)", "true")
+              .replace(
+                "clockgrove.reserve_world_mcp_request('body',$10)",
+                "$10::integer IS NOT NULL",
+              ),
+          );
+          const requests: string[] = [];
+          const client = new WorldClient(world.origin, {
+            fetch: (resource, init) => {
+              const request = new Request(resource, init);
+              requests.push(request.method + " " + new URL(request.url).pathname);
+              return fetch(request);
+            },
+          });
+          opened.clear();
+          executions.length = trips.length = 0;
+          const value = input ? await client.turn(access, input) : await client.look(access);
+          expect(requests).toEqual(["POST /v1/runtime/play"]);
+          expect(value).toMatchObject({
+            look: { place: { id: place } },
+            items: expect.any(Array),
+            may: { act: expect.any(Array), undo: expect.any(Boolean) },
+            ...(input && {
+              outcome: {
+                status: "committed",
+                ...("words" in input && { ruling: { act: { kind: "say" } } }),
+              },
+            }),
+          });
+          compare(
+            "app " + JSON.stringify(input),
+            executions.map(({ statement }) => statement),
+            expected,
+          );
+        };
         // Load membership and placement before both sides, including after cross-place arrival.
         await measure({ action: { kind: "say", text: "Hello." } });
         await expect.poll(() => dispatched).toBe(true);
         const look = await measure();
         check();
+        await app({ token }, "beacon.hall");
         const none = await measure({ words: gold }, { status: "refused", code: "no-effect" });
         check("ask", 1);
         compare(gold, none, [...look, ...model, "SELECT clockgrove.save_ask($1::jsonb)"]);
@@ -245,8 +295,33 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         const said = "You said: Good evening everyone!";
         const spoken = await chosen({ kind: "say", text: say }, said);
         check("save");
+        await app({ token }, "beacon.hall", { action: { kind: "say", text: say } });
         compare(say, await typed(say, { kind: "say" }, said), [...spoken, ...model]);
         check("save", 1);
+        await app({ token }, "beacon.hall", { words: say });
+        const operator = await member(world.origin, world.owner.credential);
+        const ora = await operator("play_join", { name: "Ora" });
+        expect(ora.token).toBeTypeOf("string");
+        const access = { token: ora.token, credential: async () => world.owner.credential };
+        // As for the guest, finish first-act placement before comparing warm calls.
+        const first = await operator("play_act", {
+          token: ora.token,
+          action: { kind: "say", text: "Hello." },
+        });
+        expect(first.outcome.status).toBe("committed");
+        for (const input of [
+          undefined,
+          { action: { kind: "say" as const, text: say } },
+          { words: say },
+        ]) {
+          executions.length = 0;
+          const result = await operator(input ? "play_act" : "play_look", {
+            token: ora.token,
+            ...input,
+          });
+          if (input) expect(result.outcome.status).toBe("committed");
+          await app(access, result.look.place.id, input);
+        }
         const desk = { kind: "examine", target: "beacon.desk" };
         const examined = await chosen(desk);
         check("save");
@@ -300,7 +375,7 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         expect(signed.token).toBeTypeOf("string");
         for (const args of [
           undefined,
-          { action: { kind: "say", text: say } },
+          { action: { kind: "say" as const, text: say } },
           { words: say },
           { words: gold },
         ]) {
@@ -316,6 +391,23 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
             });
           check(!args ? undefined : args.words === gold ? "ask" : "save", args?.words ? 1 : 0);
           expect(value.look, JSON.stringify(value.error)).toBeDefined();
+          if (args?.words !== gold)
+            await app(
+              { token: signed.token, credential: async () => world.player.credential },
+              value.look.place.id,
+              args,
+            );
+        }
+        if (mode === "one") {
+          const host = (await call("play_start", { time: "play" })).value;
+          const { invitation } = (await call("play_invite", { token: host.token, kind: "watch" }))
+            .value;
+          const watcher = (await call("play_join", { invitation })).value;
+          expect(watcher.as).toBe("watch");
+          await call("play_look", { token: watcher.token });
+          executions.length = 0;
+          const { value } = await call("play_look", { token: watcher.token });
+          await app({ token: watcher.token }, value.look.place.id);
         }
       } finally {
         await close();
@@ -372,7 +464,9 @@ it("counts the judgement of heard words on acceptance and refusal", async ({ onT
       },
     });
     try {
-      const { token } = (await call("play_join")).value;
+      const joined = (await call("play_join")).value;
+      expect(joined.error).toBeUndefined();
+      const { token } = joined;
       await call("play_join", { name: "Ada" });
       await call("play_look", { token });
       const sql = (query: string) => adminSql(source.environment, query);

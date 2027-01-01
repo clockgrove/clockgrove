@@ -1,5 +1,5 @@
 import { nowDate } from "../clock.js";
-import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { PERCEPTIONS } from "../guest-shared.js";
 
 import { FILE_WORDS, list, text } from "./schema.js";
 import { defineSharedTool } from "./shared-play.js";
@@ -23,7 +23,7 @@ defineSharedTool<{ token: string; after: number; waitMs?: number }>({
     const admitted = shared.scopeOf(token);
     // Unlike observe, this read never retries catch-up beyond the app's deadline.
     const read = (scope: Awaited<typeof admitted>) =>
-      shared.required("runtime", GUEST_PERCEPTIONS_ROUTE, token, {
+      shared.required("runtime", PERCEPTIONS, token, {
         version: 1,
         ...scope,
         after,

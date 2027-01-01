@@ -47,7 +47,7 @@ async function visit(town: NativeWorldOwner, scope: NativeWorldOwner["scope"]) {
   await act({ kind: "pour", objectId: flask, into: desk });
   await act({ kind: "pickup", objectId: sack });
   await act({ kind: "pour", objectId: sack });
-  const { elements } = (await post("visitors/look", {}, PERSON)).body as {
+  const { elements } = (await post("visitors/state", {}, PERSON)).body as {
     elements: { id: string; amount?: number; holds?: string }[];
   };
   expect(
@@ -76,7 +76,7 @@ async function visit(town: NativeWorldOwner, scope: NativeWorldOwner["scope"]) {
   await act(hold, "no-effect");
   await command("visitor.sense", { action: { kind: "light", target: lantern } }, PERSON);
   await act(hold);
-  expect((await post("visitors/look", {}, PERSON)).body).toMatchObject({
+  expect((await post("visitors/state", {}, PERSON)).body).toMatchObject({
     elements: expect.arrayContaining([expect.objectContaining({ id: desk, heat: "hot" })]),
   });
   await expectHistoryReplayInert({ ...town, scope });

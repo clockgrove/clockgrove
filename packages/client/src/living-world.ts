@@ -48,7 +48,7 @@ export type LivingResult<T> = { readonly traceId?: string } & (
 type Reporting = TraceOptions & { report?: LivingReport };
 type Options<K extends keyof LivingInputs> = Omit<LivingInputs[K], "token"> & Reporting;
 type Act = Options<"play_act">;
-type ActOptions = Pick<Act, "key" | "ticket" | "turnMedia" | "presents"> &
+export type ActOptions = Pick<Act, "key" | "ticket" | "turnMedia" | "presents"> &
   (
     | { action: NonNullable<Act["action"]>; words?: never; retry?: never }
     | (Pick<Act, "toolId" | "targetId" | "confirm"> & {

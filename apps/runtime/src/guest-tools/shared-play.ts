@@ -22,12 +22,12 @@ import {
   guestCitation,
   type LookNews,
   type PrivateRead,
+  placeReads,
   privateReads,
-  turnReads,
   type WritingSources,
   writingSources,
 } from "../guest-citations.js";
-import { GUEST_JOIN_ROUTE, GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { GUEST_JOIN_ROUTE, GUEST_PATH, PERCEPTIONS } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { admissionChecks, guestLookup, playChecks, playRoute } from "../play-caller.js";
@@ -297,6 +297,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     beforePick?: (type: string, payload: Fields) => Promise<void>,
     speech?: { text?: string },
   ): Promise<Response> {
+    const read =
+      path === PERCEPTIONS || path === "sceneView" || path === "commandContext" ? path : undefined;
     const file = body instanceof ReadableStream;
     const headers = new Headers({
       "content-type": file ? "application/octet-stream" : "application/json",
@@ -304,7 +306,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (guest.member && serve === "runtime")
       headers.set("authorization", `Bearer ${guest.member.credential}`);
     else if (token !== undefined && !guest.member) headers.set("authorization", `Bearer ${token}`);
-    if (path === "/v1/runtime/visitors/look") headers.set("clockgrove-defer-opening", "1");
+
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const operation = serve === "runtime" && guest.operation;
     const handler =
@@ -314,16 +316,19 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           ? (input: Request) => operation(path, input)
           : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
-    const request = new Request(operation ? new URL("/mcp", origin) : `${origin}${path}`, {
-      method: body === undefined ? "GET" : "POST",
-      headers,
-      ...(body !== undefined && {
-        body: file || typeof body === "string" ? body : JSON.stringify(body),
-      }),
-      ...(file && { duplex: "half" }),
-    } as RequestInit);
+    const request = new Request(
+      operation || read ? new URL(operation ? "/mcp" : "/", origin) : `${origin}${path}`,
+      {
+        method: body === undefined ? "GET" : "POST",
+        headers,
+        ...(body !== undefined && {
+          body: file || typeof body === "string" ? body : JSON.stringify(body),
+        }),
+        ...(file && { duplex: "half" }),
+      } as RequestInit,
+    );
     if (internal) privateReads.set(request, internal);
-    if (path === GUEST_PERCEPTIONS_ROUTE) turnReads.add(request);
+    if (read && !operation) placeReads.set(request, read);
     if (history === deletionReceipt) deletionReads.add(request);
     else if (history) historyRequests.set(request, history);
     if (turn) guestTurns.set(request, turn);
@@ -378,7 +383,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           history,
           internal,
         );
-        if (path === "/v1/runtime/visitors/context" && !history)
+        if (path === "commandContext" && !history)
           visitorContexts.set(observe, { token, context: response });
         return response;
       } catch (error) {
@@ -417,7 +422,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       news.entering === !!entry &&
       Object.entries(sharedScope(scope)).every(([key, value]) => news.scope[key] === value)
         ? news.value
-        : await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, entry, undefined, held);
+        : await observe(PERCEPTIONS, token, scope, entry, undefined, held);
     let items = list(read.items);
     if (look)
       for (const family of guestFamilies) items = family.look?.perceptions?.(look, items) ?? items;
@@ -446,7 +451,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (entering !== undefined)
       internal.news = { entering, ...(placeId !== undefined && { placeId }) };
     const looked = await observe(
-      "/v1/runtime/visitors/look",
+      "sceneView",
       token,
       scope,
       {},
@@ -653,12 +658,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         : undefined;
     const context =
       initial ??
-      (await observe(
-        "/v1/runtime/visitors/context",
-        token,
-        scope,
-        revised ? {} : { revision: false },
-      ));
+      (await observe("commandContext", token, scope, revised ? {} : { revision: false }));
     const checks = playChecks();
     const commandId = outran.leaveId ?? checks?.commandId ?? crypto.randomUUID();
     if (checks) delete checks.commandId;
@@ -701,7 +701,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         fields,
       );
       const current = await observe(
-        "/v1/runtime/visitors/context",
+        "commandContext",
         token,
         scope,
         guestCommands.get(picked)?.partitionRevision ? {} : { revision: false },
@@ -835,7 +835,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         const { action } = checks.act;
         const id = typeof current === "string" ? current : crypto.randomUUID();
         const saved = await observe(
-          "/v1/runtime/visitors/context",
+          "commandContext",
           token,
           scope,
           { revision: false },
@@ -992,7 +992,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     };
     try {
       const scope = await authorizedScope(token);
-      const { events } = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, { eventIds });
+      const { events } = await observe(PERCEPTIONS, token, scope, { eventIds });
       const said = new Map(list(events).map(({ eventId, text }) => [eventId, text]));
       return broughtWords(audible(list(events)), (item) =>
         String(
@@ -1028,7 +1028,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     await charge(token);
     const scope = guest.member && (await authorizedScope(token));
     // A destination can outlive membership. Check again even on a cached answer.
-    if (scope) await observe("/v1/runtime/visitors/context", token, scope, { revision: false });
+    if (scope) await observe("commandContext", token, scope, { revision: false });
     const step = (fields: Fields) =>
       guest.member
         ? required("games", "/internal/member-actions", undefined, {
@@ -1349,7 +1349,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     try {
       const scope = await shared.authorizedScope(token);
       const saved = await shared.observe(
-        "/v1/runtime/visitors/context",
+        "commandContext",
         token,
         scope,
         { revision: false },
@@ -1457,7 +1457,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
       ) {
         try {
           const scope = await context.shared.authorizedScope(given.token);
-          await context.shared.observe("/v1/runtime/visitors/context", given.token, scope, {
+          await context.shared.observe("commandContext", given.token, scope, {
             revision: false,
           });
         } catch (error) {
@@ -1657,7 +1657,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
       ) {
         try {
           const scope = await context.shared.scopeOf(token);
-          await context.shared.observe("/v1/runtime/visitors/context", token, scope, {
+          await context.shared.observe("commandContext", token, scope, {
             revision: false,
           });
         } catch (notice) {
@@ -1670,7 +1670,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
       return { content: [{ type: "text" as const, text }], isError: true };
     }
   };
-  if (atPlace(name)) placeTools.set(name, answer);
+  if (atPlace(name)) {
+    placeTools.set(name, { answer, input: fromJsonSchema(object(properties, optional)) });
+  }
   defineGuestTool({
     names: [name],
     register: (context) => {

@@ -54,6 +54,8 @@ import {
   type GiftReceipt,
   type InfluenceReceipt,
   type LivingPose,
+  livingAnswers,
+  livingContent,
   type NotebookPage,
   nonNegativeInteger,
   type ObjectId,
@@ -74,6 +76,7 @@ import {
   type WorldStatus,
 } from "@clockgrove/contracts/client";
 import type { CredentialProvider } from "./credentials.js";
+import type { ActOptions } from "./living-world.js";
 import { sameSceneScope } from "./scene-patch.js";
 import { type ClientTelemetry, record } from "./telemetry.js";
 import {
@@ -175,6 +178,12 @@ export async function tokenFrom(
   } finally {
     if (aborted) signal?.removeEventListener("abort", aborted);
   }
+}
+
+/** The token from play_join. A member also supplies their account credential on each call. */
+export interface PlayAccess {
+  readonly token: string;
+  readonly credential?: CredentialProvider;
 }
 
 /** The credential and scope of one observation, with the hooks its answers report through. */
@@ -366,8 +375,7 @@ type ObservationEndpoint =
   | "/v1/runtime/entity"
   | "/v1/runtime/flashback"
   | "/v1/runtime/flashback/marks"
-  | "/v1/runtime/guests/perceptions"
-  | "/v1/runtime/visitors/look"
+  | "/v1/runtime/visitors/state"
   | "/v1/runtime/visitors/turn"
   | "/v1/runtime/visitors/map"
   | "/v1/runtime/visitors/media-search"
@@ -432,6 +440,11 @@ function tryDecode<T>(decode: (value: unknown) => T, value: unknown): T | undefi
   }
 }
 
+function appAnswer<T>(value: unknown, name: string, decode: (value: unknown, name: string) => T) {
+  const { content, ...answer } = decodeRecord(value, name);
+  return { ...decode(answer, name), content: livingContent(content, name + ".content") };
+}
+
 /** The player-facing HTTP reads and commands of one runtime origin. */
 export class WorldClient {
   constructor(
@@ -453,7 +466,7 @@ export class WorldClient {
   }
 
   private async read<T>(
-    endpoint: ObservationEndpoint | "/v1/runtime/world-directory",
+    endpoint: ObservationEndpoint | "/v1/runtime/world-directory" | "/v1/runtime/play",
     credential: CredentialProvider,
     body: object,
     signal: AbortSignal,
@@ -730,22 +743,88 @@ export class WorldClient {
     );
   }
 
-  /** What the visitor perceives where they are in the shared world. */
+  /** Take one action or submit the player's words. A pending outcome must not be blindly retried. */
+  turn(
+    access: PlayAccess,
+    input: ActOptions,
+    signal: AbortSignal = new AbortController().signal,
+    options?: TraceOptions,
+  ) {
+    return traceCall(options, (trace) =>
+      this.read(
+        "/v1/runtime/play",
+        access.credential ?? (async () => access.token),
+        { ...input, token: access.credential ? access.token : undefined },
+        signal,
+        (value) => appAnswer(value, "turn", livingAnswers.play_act),
+        trace,
+      ),
+    );
+  }
+
+  /** Read the place, unread items and open acts without acting. */
+  look(
+    access: PlayAccess,
+    signal: AbortSignal = new AbortController().signal,
+    options?: TraceOptions & Pick<ActOptions, "turnMedia" | "presents">,
+  ) {
+    return traceCall(options, (trace) =>
+      this.read(
+        "/v1/runtime/play",
+        access.credential ?? (async () => access.token),
+        {
+          token: access.credential ? access.token : undefined,
+          turnMedia: options?.turnMedia,
+          presents: options?.presents,
+        },
+        signal,
+        (value) => appAnswer(value, "look", livingAnswers.play_look),
+        trace,
+      ),
+    );
+  }
+
+  /** One scene read. Advance the unread cursor only when delivering the items. */
+  readVisitorState(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    signal: AbortSignal,
+    options?: TraceOptions & { consume?: true },
+  ) {
+    return traceCall(options, (trace) =>
+      this.sceneState(credential, scope, signal, trace, options?.consume),
+    );
+  }
+
+  private sceneState(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    signal: AbortSignal,
+    trace: CallTrace,
+    consume?: true,
+  ) {
+    return this.read(
+      "/v1/runtime/visitors/state",
+      credential,
+      { version: 1, ...scope, consume },
+      signal,
+      (value) => ({
+        look: decodeWorldLook(value),
+        items: decodeWorldPerceptions(decodeRecord(value, "state").news),
+      }),
+      trace,
+    );
+  }
+
   readVisitorLook(
     credential: CredentialProvider,
     scope: BrowserScope,
     signal: AbortSignal,
     options?: TraceOptions,
   ): Traced<WorldLook> {
-    return traceCall(options, (trace) =>
-      this.read(
-        "/v1/runtime/visitors/look",
-        credential,
-        { version: 1, ...scope },
-        signal,
-        decodeWorldLook,
-        trace,
-      ),
+    return traceCall(
+      options,
+      async (trace) => (await this.sceneState(credential, scope, signal, trace)).look,
     );
   }
 
@@ -813,15 +892,9 @@ export class WorldClient {
     signal: AbortSignal,
     options?: TraceOptions,
   ): Traced<readonly WorldPerception[]> {
-    return traceCall(options, (trace) =>
-      this.read(
-        "/v1/runtime/guests/perceptions",
-        credential,
-        { version: 1, ...scope },
-        signal,
-        decodeWorldPerceptions,
-        trace,
-      ),
+    return traceCall(
+      options,
+      async (trace) => (await this.sceneState(credential, scope, signal, trace, true)).items,
     );
   }
 
@@ -1313,13 +1386,12 @@ export class WorldClient {
     options?: TraceOptions,
   ): Traced<VisitorPreview> {
     return traceCall<VisitorPreview>(options, async (trace) => {
-      const { request, answer } = await this.askVisitor(
-        access,
-        action,
-        "/v1/runtime/visitors/preview",
-        trace,
-        signal,
-      );
+      const ask = () =>
+        this.askVisitor(access, action, "/v1/runtime/visitors/preview", trace, signal);
+      let { request, answer } = await ask();
+      // The world moved on between its state and the question. A preview changes nothing: ask anew.
+      for (let again = 0; again < 2 && answer.refused === "world_command_conflict"; again += 1)
+        ({ request, answer } = await ask());
       const result =
         request && answer.status === 200 ? tryDecode(decodeVisitorPreview, answer.body) : undefined;
       this.measureOutcome(answer.status, result?.status === "accepted");
@@ -1346,10 +1418,11 @@ export class WorldClient {
   ) {
     const context = await this.postInteraction(
       access,
-      "/v1/runtime/visitors/context",
+      "/v1/runtime/visitors/state",
       {
         version: 1,
         ...access.scope,
+        remember: false,
         ...(path === "/v1/runtime/visitors/preview" && { revision: "stored" }),
       },
       trace,
@@ -1357,7 +1430,10 @@ export class WorldClient {
     );
     const request =
       context.status === 200
-        ? tryDecode((body) => visitorRequest(access.scope, body, action), context.body)
+        ? tryDecode(
+            (body) => visitorRequest(access.scope, decodeRecord(body, "state").command, action),
+            context.body,
+          )
         : undefined;
     const answer = request
       ? await this.postInteraction(access, path, request.body, trace, signal, ticket)

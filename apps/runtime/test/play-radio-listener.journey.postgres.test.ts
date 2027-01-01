@@ -74,7 +74,7 @@ it("sounds another player's door and lid with the next hearing", async ({ onTest
     const scope = await guestScope(world.origin, witness);
     const look = decodeWorldLook(
       await (
-        await poster(world.origin)("/v1/runtime/visitors/look", { version: 1, ...scope }, witness)
+        await poster(world.origin)("/v1/runtime/visitors/state", { version: 1, ...scope }, witness)
       ).json(),
     );
     const turn = worldTurnRecord({ look, perceived: decodeWorldPerceptions(heard) });

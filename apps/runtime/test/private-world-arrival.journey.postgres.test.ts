@@ -40,8 +40,13 @@ it("lives through a private world's rest before anything is read there", async (
           `SELECT simulation_time FROM clockgrove.partition_states WHERE world_id = '${scope.worldId}'`,
         ),
       );
-    const reads = ["visitors/look", "visitors/map", "visitors/look", "visitors/context"];
-    for (const [index, path] of reads.entries()) {
+    const reads = [
+      ["visitors/state", {}],
+      ["visitors/map", {}],
+      ["visitors/state", {}],
+      ["visitors/state", { remember: false }],
+    ] as const;
+    for (const [index, [path, fields]] of reads.entries()) {
       // Nobody has been there for an hour, so the alarm that falls due next rests.
       await town.sql(
         `SET session_replication_role = replica;
@@ -55,13 +60,14 @@ it("lives through a private world's rest before anything is read there", async (
       if (index === 0) expect((await town.request("/advance-clock", scope)).status).toBe(200);
       expect(await simulated()).toBe(before);
       // Who they are there, which an act that needs no revision asks first, is no part of that time.
-      const who = await post("visitors/context", { revision: false }, PERSON);
+      const who = await post("visitors/state", { remember: false, revision: false }, PERSON);
       expect(who.status, JSON.stringify(who.body)).toBe(200);
-      expect(who.body).not.toHaveProperty("partitionRevision");
+      expect(who.body).toHaveProperty("command");
+      expect(who.body).not.toHaveProperty("command.partitionRevision");
       expect(await simulated()).toBe(before);
       const pending: unknown[] = [];
       const read = async () => {
-        const { status, body } = await post(path, {}, PERSON);
+        const { status, body } = await post(path, fields, PERSON);
         // With more due than one call may do, it says so rather than answer from the world as it was.
         if (status !== 200) pending.push({ status, body });
         return status;

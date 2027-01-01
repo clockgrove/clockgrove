@@ -1,10 +1,12 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: Guests recover unanswered commands and observations without repeating an act.
+
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { base64url, decodeJwt } from "jose";
 import { expect, it } from "vitest";
 import { installRuntimeClock, offsetClock } from "../src/clock.js";
+import { placeReads } from "../src/guest-citations.js";
 import { type GuestMcp, handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { playerRequest } from "./player-request.js";
 
@@ -38,7 +40,8 @@ function sharedWorld(
       const path = new URL(request.url).pathname;
       if (path === "/v1/runtime/guests/join")
         return Response.json({ personaId: "persona-guest-0123456789abcdef" });
-      if (path === "/v1/runtime/visitors/context")
+      const state = placeReads.get(request);
+      if (state === "commandContext")
         return Response.json({
           personaId: "persona-guest-0123456789abcdef",
           worldMembershipId: "membership-guest-1",
@@ -60,12 +63,12 @@ function sharedWorld(
           }),
         );
       }
-      reads.push(path);
+      reads.push(state ?? path);
       if (path === "/v1/runtime/visitors/world")
         return Response.json({ time: { moves: "own", running: true }, refused: [] });
       const status = observations.shift() ?? 200;
       if (status >= 500) return Response.json({ error: "database_unavailable" }, { status });
-      if (path === "/v1/runtime/visitors/look")
+      if (state === "sceneView")
         return Response.json({
           spaceId: "beacon.hall",
           name: "Lighthouse hall",
@@ -222,10 +225,14 @@ it("gives a guest who goes to another place of the world a token that plays ther
   const { tenantId, worldId, timelineId } = SCOPE;
   // Nothing is looked at with the token of the place they left; `may` is read where they are going.
   for (const [name, args, read] of [
-    ["play_act", { action: { kind: "go", exit: "up" } }, ["world", "look"]],
+    [
+      "play_act",
+      { action: { kind: "go", exit: "up" } },
+      ["/v1/runtime/visitors/world", "sceneView"],
+    ],
   ] as const) {
     expect(await call(name, { token, ...args }), name).toMatchObject({ ...on, outcome });
-    expect(reads.splice(0)).toEqual(read.map((path) => `/v1/runtime/visitors/${path}`));
+    expect(reads.splice(0)).toEqual(read);
     expect(minted.splice(0)).toEqual([
       ["Bearer guest-token", { world: { tenantId, worldId, timelineId, ...crossing } }],
     ]);
@@ -247,7 +254,7 @@ it("gives a guest who goes to another place of the world a token that plays ther
     outcome: { status: "committed", undone, text: "Taken back." },
   });
   expect(back).not.toHaveProperty("unobserved");
-  expect(restored.reads).toEqual(["/v1/runtime/visitors/world", "/v1/runtime/visitors/look"]);
+  expect(restored.reads).toEqual(["/v1/runtime/visitors/world", "sceneView"]);
 });
 
 it("tells a guest how many a use took: named, asked of a character or in their own words", async () => {
@@ -353,7 +360,7 @@ it("preserves unread speech when a resumed guest's look fails", async () => {
   const { call, reads } = sharedWorld([200], [503], ["visitor said: Still here."]);
   const guest = { token: "guest-token" };
   expect((await call("play_join", guest)).refused).toMatchObject({ status: 503, ...guest });
-  expect(reads).toEqual(["/v1/runtime/visitors/look"]);
+  expect(reads).toEqual(["sceneView"]);
   const next = await call("wait", guest);
   expect(next.perceived).toEqual(["visitor said: Still here."]);
   expect(next.look.exits).toEqual([{ id: "south" }]);

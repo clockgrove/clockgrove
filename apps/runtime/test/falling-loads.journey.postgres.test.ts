@@ -62,11 +62,19 @@ it("warns before a spoken strike and ignition and tells witnesses what the fire 
   });
   const scope = await guestScope(world.origin, token);
   const post = poster(world.origin);
-  const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
-  const { body, commandId } = visitorRequest(scope as never, await context.json(), {
-    kind: "referee",
-    action: words,
-  });
+  const context = await post(
+    "/v1/runtime/visitors/state",
+    { remember: false, version: 1, ...scope },
+    token,
+  );
+  const { body, commandId } = visitorRequest(
+    scope as never,
+    ((await context.json()) as { command: unknown }).command,
+    {
+      kind: "referee",
+      action: words,
+    },
+  );
   const response = await post("/v1/runtime/commands", body, token);
   expect(decodeVisitorCommandResult(await response.json(), commandId)).toMatchObject({
     status: "refused",

@@ -198,7 +198,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         status: 401,
         error: "invalid-token",
       });
-      const outside = await fetch(new URL("/v1/runtime/visitors/context", world.origin), {
+      const outside = await fetch(new URL("/v1/runtime/visitors/state", world.origin), {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -208,6 +208,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         body: JSON.stringify({
           version: 1,
           ...world.scope,
+          remember: false,
           principalId: "principal-player",
           grants: ["runtime:world-command"],
         }),

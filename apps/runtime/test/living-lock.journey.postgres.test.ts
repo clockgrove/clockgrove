@@ -26,6 +26,8 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
   const start = await guestWorlds(onTestFinished);
   const { world, call } = await start("lock", true, undefined, {
     time: "play",
+    // A post-commit rain change can invalidate the move between state and submission.
+    steadyWeather: true,
     policy: ({ entities }) => ({
       livingOnly: true,
       entities: entities.map((item) => ({ ...item, ...uses[item.id] })),
@@ -52,8 +54,16 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
   expect(scope.worldId).not.toBe(world.scope.worldId);
   const post = poster(world.origin);
   const send = async (action: VisitorAction) => {
-    const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
-    const { body, commandId } = visitorRequest(scope as never, await context.json(), action);
+    const context = await post(
+      "/v1/runtime/visitors/state",
+      { remember: false, version: 1, ...scope },
+      token,
+    );
+    const { body, commandId } = visitorRequest(
+      scope as never,
+      ((await context.json()) as { command: unknown }).command,
+      action,
+    );
     const answer = await post("/v1/runtime/commands", body, token);
     return decodeVisitorCommandResult(await answer.json(), commandId);
   };

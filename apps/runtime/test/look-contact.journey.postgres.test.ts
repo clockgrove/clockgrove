@@ -34,7 +34,7 @@ it("feels the weight and condition of a rag only after picking it up", async ({
   await runNativeWorldOwnerJourney(directory, async (town) => {
     const { command, post } = await privateWorld(town, town.scope);
     await command("visitor.join", {});
-    const look = async () => decodeWorldLook((await post("visitors/look")).body);
+    const look = async () => decodeWorldLook((await post("visitors/state")).body);
     const before = await look();
     expect(before.load).toBeUndefined();
     expect(before.elements).toBeUndefined();

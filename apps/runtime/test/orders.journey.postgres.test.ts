@@ -44,7 +44,7 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
       }
     };
     const look = async (who?: string) =>
-      (await post("visitors/look", {}, who)).body as {
+      (await post("visitors/state", {}, who)).body as {
         entities: { id: string }[];
         orders?: { characterId: string; word: { says: string } | null }[];
       };

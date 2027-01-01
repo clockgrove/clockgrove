@@ -5,7 +5,7 @@ The application accepts `visitor.join` with `{schemaVersion: 1}` and `visitor.mo
 For any player, `visitor.join` may also carry a [public name](mcp/guest-play.md).
 The first join records it on the visitor body. A conflicting name is refused under
 the entry lock as `name-taken`. Rejoining cannot change it (`name-fixed`).
-Over HTTP a member presents the trusted bearer to `/v1/runtime/guests/join` with the scope to check their existing membership. Submit `visitor.join` through the command route. The first successful `/v1/runtime/visitors/look` gives the authored `opening` first. The player’s recap keeps it. The play tools defer this step until they can deliver the combined look and perceptions.
+Over HTTP a member presents the trusted bearer to `/v1/runtime/guests/join` with the scope to check their existing membership. Submit `visitor.join` through the command route. The first successful `/v1/runtime/visitors/state` gives the authored `opening` first. The player’s recap keeps it. The play tools defer this step until they can deliver the combined look and perceptions.
 Trusted composition supplies the installed visitor policy and its pack content hash.
 The world's live partition remains the journal route, independent of the visitor entry space. The anchor can change without a physical avatar,
 a partition migration or a change to the kernel revision.
@@ -309,7 +309,7 @@ space and epochs in the envelope even after moving. The owner attributes the com
 the authenticated membership's persona. Successful receipts include `value.visitorSpaceId`.
 A denied receipt includes `value.reason`. A refused exit includes `value.refusal.reason`.
 
-Send `POST /v1/runtime/visitors/look` with the same bearer credential and the observation
+Send `POST /v1/runtime/visitors/state` with the same bearer credential and the observation
 request `{version: 1, tenantId, worldId, timelineId, spaceId}`. Like movement this requires
 an active person with `runtime:world-command` and `public_scene`. The response is JSON.
 On success (200) it contains `ok: true`, `spaceId`, `name`, `description`, `exits` with
@@ -323,12 +323,12 @@ to its owners. A lit way in darkness need not reveal where it goes.
 The anchor is read through the sequence covered by the loaded partition state.
 A missing or inaccessible location (409) returns `ok: false`, `code` and `reason`.
 An authorization refusal (403) returns `error` and `reason`.
-In `@clockgrove/client`, `WorldClient.readVisitorLook(credential, scope, signal)` gives a
-`WorldLook`, and `readGuestPerceptions` a shared guest's perceptions since their last read.
+In `@clockgrove/client`, `WorldClient.readVisitorState(credential, scope, signal, { consume: true })`
+returns `look` and unread `items` together and advances the cursor. Omit the option to leave items unread.
 
-Before submitting a visitor command, send `POST /v1/runtime/visitors/context` with
-the same credential, grants and observation request as look. A successful JSON
-response echoes `version: 1` and the four scope IDs and returns the caller's
+Before submitting a visitor command, send `POST /v1/runtime/visitors/state` with `remember: false` and
+the same credential, grants and observation request as look. The response’s `command` object
+echoes `version: 1` and the four scope IDs and returns the caller's
 `worldMembershipId` and `personaId`, plus `routingEpoch`, `authorityEpoch` and
 `partitionRevision` as decimal strings. Both epochs follow the partition's
 routing epoch. Use the revision for `expected.partitionRevision` when moving.
@@ -349,7 +349,7 @@ Requests without this flag retain server-supplied attribution.
 Check `VisitorCommandResult.status`. A `"committed"` result is a `VisitorReceipt`
 with `visitorSpaceId`. A `"refused"` result carries `refusal.code` and
 `refusal.reason`. A `world_mode_refused` reason can be `null`. A `"waiting"` one is a `VisitorWaiting`: the act
-[waits for an earlier one](runtime-world-commands.md#a-players-time-in-a-running-town), and `acts` in `readVisitorLook` says how it turned out. For `"failed"`, inspect `refused` because the client could
+[waits for an earlier one](runtime-world-commands.md#a-players-time-in-a-running-town), and `acts` in the scene look says how it turned out. For `"failed"`, inspect `refused` because the client could
 not decode a decision. `decodeVisitorCommandResult` and `decodeVisitorReceipt`
 accept canonical response bodies. `decodeVisitorRefusal` accepts a
 `{ code, reason }` object.
@@ -381,7 +381,7 @@ An authorization refusal returns 403 as for look.
 
 ## Live object mobility
 
-Over HTTP a member presents the trusted bearer to `/v1/runtime/guests/join` with the scope to check their existing membership. Submit `visitor.join` through the command route. The first successful `/v1/runtime/visitors/look` gives the authored `opening` first. The player’s recap keeps it. The play tools defer this step until they can deliver the combined look and perceptions.
+Over HTTP a member presents the trusted bearer to `/v1/runtime/guests/join` with the scope to check their existing membership. Submit `visitor.join` through the command route. The first successful `/v1/runtime/visitors/state` gives the authored `opening` first. The player’s recap keeps it. The play tools defer this step until they can deliver the combined look and perceptions.
 Trusted composition supplies the matching installed space definitions alongside
 the visitor policy for `visitor.mobility`. Its payload has `schemaVersion: 1` and
 an `action` with `kind` and `objectId`. Use `pickup` or `drop`, add `containerId`
@@ -497,7 +497,7 @@ When a use, a tear included, leaves a new or stronger mark or breaks the object,
 records the public journal event as `damageEventId`. A weaker or equal mark,
 opening or consuming keeps the existing cause. Visitor look returns this ID
 beside the visible target's description. Guests and players in a private world pass it in
-`eventIds` to [`POST /v1/runtime/guests/perceptions`](mcp/http.md#post-v1runtimeguestsperceptions),
+`eventIds` to [`POST /v1/runtime/visitors/state`](mcp/http.md#perceptions),
 which explains only what they perceived. `POST /v1/runtime/why` refuses them. A town's members
 pass it there as `eventId` under the existing observation grant.
 

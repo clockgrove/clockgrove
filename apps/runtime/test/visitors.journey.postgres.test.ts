@@ -56,7 +56,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     const scope = decodeBrowserScope(owner.scope);
     const map = () => client.readVisitorMap(owner.token, scope, new AbortController().signal);
     const look = (timelineId = owner.scope.timelineId) =>
-      owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope, timelineId });
+      owner.request("/v1/runtime/visitors/state", { version: 1, ...owner.scope, timelineId });
     const submit = (key: string, exit?: string) =>
       owner.submit({
         ...advanceCommand(owner.world, key, 0n, null),
@@ -160,6 +160,16 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       (await client.readVisitorLook(owner.token, scope, new AbortController().signal)).moves,
     ).toBe(1);
     expect((await look()).body).toEqual({
+      command: {
+        version: 1,
+        ...owner.scope,
+        personaId: "persona-runtime",
+        worldMembershipId: "membership-runtime",
+        routingEpoch: "1",
+        authorityEpoch: "1",
+        partitionRevision: expect.stringMatching(/^\d+$/u),
+      },
+      news: { version: 1, items: [], speech: [], perceived: [] },
       ok: true,
       abilities: {
         body: "visitor",
@@ -194,6 +204,17 @@ it("visits the lighthouse through authenticated commands and looks after reconne
         },
       ],
     });
+    for (const query of [{ consume: true }, { latest: 1 }]) {
+      expect(
+        (
+          await owner.request("/v1/runtime/visitors/state", {
+            version: 1,
+            ...owner.scope,
+            ...query,
+          })
+        ).status,
+      ).toBe(403);
+    }
     await owner.sql(`UPDATE clockgrove.world_memberships
       SET grants=array_append(grants,'runtime:world-observe'),
           privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'

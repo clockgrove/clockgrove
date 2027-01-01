@@ -76,6 +76,23 @@ it("reads a visitor's picture and sound at their play origin", async () => {
         status: "unavailable",
         message: expect.any(String),
       });
+      expect((await client.look({ token }, signal, { presents: "pictures" })).content).toEqual(
+        kept.content,
+      );
+      const acted = await client.turn(
+        { token },
+        {
+          action: { kind: "say", text: "Hello." },
+          turnMedia: "both",
+          presents: "both",
+        },
+      );
+      expect(acted.content).toMatchObject([
+        { type: "text" },
+        { type: "image", mimeType: "image/png", data: expect.stringMatching(/^iVBORw0KGgo/u) },
+        { type: "text" },
+        { type: "audio", mimeType: "audio/mpeg", data: expect.any(String) },
+      ]);
       damage = true;
       const refused = await client.readTurnMedia(credential, scope, { turnMedia: "sound" }, signal);
       expect(refused.content).toEqual([

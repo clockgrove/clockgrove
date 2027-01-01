@@ -62,18 +62,26 @@ it("checks one supported account for everyone still playing", async ({ onTestFin
     walk: string,
     id = gameId,
   ) => {
-    const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
-    const { body } = visitorRequest(scope as never, await context.json(), {
-      kind: "commons",
-      action: {
-        kind: "game-account",
-        gameId: id,
-        answers: [
-          { answer: person, citation: arrival },
-          { answer: place, citation: walk },
-        ],
+    const context = await post(
+      "/v1/runtime/visitors/state",
+      { remember: false, version: 1, ...scope },
+      token,
+    );
+    const { body } = visitorRequest(
+      scope as never,
+      ((await context.json()) as { command: unknown }).command,
+      {
+        kind: "commons",
+        action: {
+          kind: "game-account",
+          gameId: id,
+          answers: [
+            { answer: person, citation: arrival },
+            { answer: place, citation: walk },
+          ],
+        },
       },
-    });
+    );
     const response = await post("/v1/runtime/commands", body, token);
     const raw = await response.json();
     const result = decodeCanonicalNode(raw) as {

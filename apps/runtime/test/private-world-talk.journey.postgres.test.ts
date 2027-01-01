@@ -38,7 +38,7 @@ it("answers, explains and shows a private world by the town's own routes", async
 
       // The town's owner is not in it, and does nothing there; they have an owner's views.
       await act("visitor.join", {}, undefined, 403);
-      expect((await post("visitors/look")).status).toBe(403);
+      expect((await post("visitors/state")).status).toBe(403);
       const { sessionId } = heard.session;
       const settled = { frameId: "beacon.gallery", frameVersion: 1, coordinates: ["100", "100"] };
       const move = { objectId: "beacon.hammer", pose: settled };
@@ -83,7 +83,7 @@ it("answers, explains and shows a private world by the town's own routes", async
       const { invitation } = body as { invitation: string };
       expect(await enter({ invitation })).toMatchObject({ status: 200, body: { as: "watch" } });
       const lying = async () => {
-        const look = await post("visitors/look");
+        const look = await post("visitors/state");
         expect(look).toMatchObject({ status: 200, body: { watching: true } });
         return (look.body as { entities: { id: string }[] }).entities.map(({ id }) => id);
       };

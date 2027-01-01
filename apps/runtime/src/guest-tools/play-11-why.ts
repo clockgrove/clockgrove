@@ -1,5 +1,5 @@
 import { MEDIA_REFUSAL_SENTENCES } from "@clockgrove/contracts";
-import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { PERCEPTIONS } from "../guest-shared.js";
 import { MADE } from "./made.js";
 import { citations, paperDay } from "./paper.js";
 import { definePlayTool, refuse } from "./play.js";
@@ -34,7 +34,7 @@ definePlayTool({
       if ([eventIds, day, gameId, thing, before, damage].some((v) => v !== undefined))
         throw refuse("Pass refusalId alone.");
       const { refusal } = await shared.observe(
-        "/v1/runtime/visitors/context",
+        "commandContext",
         token,
         await shared.scopeOf(token),
         { revision: false },
@@ -112,7 +112,7 @@ definePlayTool({
     if (asked === undefined) {
       const scope = await shared.scopeOf(token);
       const { items: latest, refusal } = await shared.observe(
-        GUEST_PERCEPTIONS_ROUTE,
+        PERCEPTIONS,
         token,
         scope,
         {

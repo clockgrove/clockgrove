@@ -115,7 +115,7 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     await say(PERSON);
     const beforeOrder = await asked();
     expect(beforeOrder.named).toBe('["array",[]]');
-    const prompt = async () => ((await world.post("visitors/look")).body as any).undo;
+    const prompt = async () => ((await world.post("visitors/state")).body as any).undo;
     expect(await prompt()).toEqual({ undoId: beforeOrder.undoId, needsYou: true });
     await order();
     expect(await asked()).toEqual(beforeOrder);
@@ -155,7 +155,7 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     await say();
     const secret = await asked();
     expect(secret.named).toContain("persona-");
-    const { undo: question } = (await world.post("visitors/look")).body as any;
+    const { undo: question } = (await world.post("visitors/state")).body as any;
     expect(question).toEqual({ undoId: secret.undoId, needsYou: true });
     const back = await undo({ kind: "undo-agree", undoId: secret.undoId });
     const players = [...back.matchAll(/"players",(\["array",.*?\]\])/gu)].map(([, named]) => named);

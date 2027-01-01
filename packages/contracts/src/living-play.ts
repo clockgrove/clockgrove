@@ -454,6 +454,7 @@ const committedFields = {
   roused: maybe(string),
 };
 const look = fields({
+  mode: maybe(choice("read_only", "paused")),
   you: maybe(fields({ id: string, name: string, kind: choice("visitor") })),
   leader: maybe(fields({ id: string, name: string, notice: maybe(string) })),
   watching: maybe(flag),

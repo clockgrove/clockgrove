@@ -491,17 +491,17 @@ it("lets whoever may act in a room that is not its place's first do so there alo
 
     // They may look into the place, told of the room they asked of, but have no body there: a player
     // is let in by the first room, where the body would stand.
-    expect(await ask("visitors/context")).toMatchObject([
+    expect(await ask("visitors/state", { remember: false })).toMatchObject([
       200,
-      { spaceId: room(1), partitionRevision: (await revisionOf(0)).toString() },
+      { command: { spaceId: room(1), partitionRevision: (await revisionOf(0)).toString() } },
     ]);
     const join = (index: number, key: string) => live.submit(room(index), key, "visitor.join", {});
     expect((await join(1, "join")).value).toMatchObject({ refusal: { code: "other-room" } });
     for (const index of [0, 2]) await live.join(room(index), `room-${index}`, grants);
     expect((await join(2, "garden")).value).toMatchObject({ refusal: { code: "other-place" } });
     await done(join(0, "joined"));
-    expect(await ask("visitors/look")).toMatchObject([409, { ok: false }]);
-    expect(await live.ask("visitors/look", room(0), {})).toMatchObject([200, { ok: true }]);
+    expect(await ask("visitors/state")).toMatchObject([409, { ok: false }]);
+    expect(await live.ask("visitors/state", room(0), {})).toMatchObject([200, { ok: true }]);
     expect(await ask("visitors/map")).toMatchObject([200, { spaceId: room(1) }]);
 
     // Another member, who is an owner in the second room alone, may delete what a player brought only
@@ -665,7 +665,7 @@ it("takes a player with all they carry to another place, once, and back", async 
       return value;
     };
     const looks = async (index: number) =>
-      (await live.ask("visitors/look", room(index), {}))[0] === 200;
+      (await live.ask("visitors/state", room(index), {}))[0] === 200;
     const there = { refusal: { code: "other-place" } };
     await live.join(room(0), "house", guest);
     await did(0, "join", {});
@@ -1078,7 +1078,7 @@ it("takes a player out of the world wherever they walked to, and what they gave 
     // Their needs run on the clock meanwhile, which each place keeps by itself.
     await done(played.clock(0, "run", { type: "ResumeWorld" }));
     await deliver();
-    await live.ask("visitors/look", room(0), {});
+    await live.ask("visitors/state", room(0), {});
     await act(0, "move", { exit: "on" });
     // The world has room for no more, wherever they are.
     const full = { refusal: { code: "world-full" } };

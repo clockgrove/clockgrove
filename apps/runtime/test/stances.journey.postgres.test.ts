@@ -166,12 +166,16 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       // What Bettany is told on the green is a memory of the green, which her subject is about.
       const post = poster(world.origin);
       const scope = await guestScope(world.origin, cy.token);
-      const seen = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, cy.token);
+      const seen = await post(
+        "/v1/runtime/visitors/state",
+        { remember: false, version: 1, ...scope },
+        cy.token,
+      );
       const recipient = { kind: "character" as const, characterId: BETTANY };
       const whisper = { kind: "whisper" as const, text: `${NEWS} Hazel Pippin saw it.`, recipient };
       const { body } = visitorRequest(
         scope as never,
-        (await seen.json()) as never,
+        ((await seen.json()) as { command: unknown }).command,
         whisper as never,
       );
       expect((await post("/v1/runtime/commands", body, cy.token)).status).toBe(200);

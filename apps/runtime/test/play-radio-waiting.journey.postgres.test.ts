@@ -109,7 +109,7 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
   const look = async () =>
     decodeWorldLook(
       await (
-        await poster(world.origin)("/v1/runtime/visitors/look", { version: 1, ...scope }, token)
+        await poster(world.origin)("/v1/runtime/visitors/state", { version: 1, ...scope }, token)
       ).json(),
     );
   const before = { look: await look() };

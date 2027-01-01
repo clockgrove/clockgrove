@@ -3,7 +3,7 @@
 A person starts a [world](../world-and-play.md#world) of their own from a town's pack, alone or with
 friends they invite. It is an ordinary world. Its acts, storage, rules, characters, Talk, media,
 `why` and owner's views are the town's code and routes, used with the private world's scope. Its players read why through
-[what they perceived](mcp/http.md#post-v1runtimeguestsperceptions). Only three
+[what they perceived](mcp/http.md#perceptions). Only three
 things differ: who may enter, that its clock may rest, stop or move with play, and that a player may
 [take back their last act](undo.md).
 Each place that tells one kind of world from another gives its reasons in a JSON array under

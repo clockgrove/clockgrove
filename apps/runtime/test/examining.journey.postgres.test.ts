@@ -221,8 +221,14 @@ it.concurrent("is seen by whoever could see the player, characters included, and
   const scope = await guestScope(world.origin, looker.token);
   const context = async () =>
     (
-      await post("/v1/runtime/visitors/context", { version: 1, ...scope }, looker.token)
-    ).json() as Promise<Record<string, unknown>>;
+      await post(
+        "/v1/runtime/visitors/state",
+        { remember: false, version: 1, ...scope },
+        looker.token,
+      )
+    )
+      .json()
+      .then((state) => (state as { command: Record<string, unknown> }).command);
   const named = async (target: string) => {
     const { body } = visitorRequest(scope as never, await context(), { kind: "examine", target });
     return (await post("/v1/runtime/commands", body, looker.token)).json();

@@ -76,7 +76,7 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
       return privateWorld(town, (result.body as { world: typeof town.scope }).world, key);
     };
     const look = async (game: Game) => {
-      const result = await game.post("visitors/look", {}, PERSON);
+      const result = await game.post("visitors/state", {}, PERSON);
       expect(result.status, JSON.stringify(result.body)).toBe(200);
       return (result.body as { description: string }).description;
     };

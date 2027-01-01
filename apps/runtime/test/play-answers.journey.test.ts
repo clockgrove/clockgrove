@@ -5,6 +5,7 @@
 //   plot too.
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
+import { placeReads } from "../src/guest-citations.js";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import type { ActsRead } from "../src/visitor-looks/family.js";
 import { openActs } from "../src/visitor-looks/registered.js";
@@ -20,10 +21,10 @@ const committed = encodeCanonicalNode({
 });
 const refused = () => Response.json({ error: "world_catching_up" }, { status: 503 });
 
-/** One `play_act` in a world whose routes answer as `routes` says, by the last word of their path. */
+/** One `play_act` in a world whose routes answer as `routes` says, by operation name or final path segment. */
 async function act(routes: Record<string, () => Response>) {
   const answers: Record<string, () => Response> = {
-    context: () =>
+    commandContext: () =>
       Response.json({
         worldMembershipId: "m",
         personaId: "ada",
@@ -56,7 +57,8 @@ async function act(routes: Record<string, () => Response>) {
       ownOrigin: "https://world.example",
       retrySecret: "a-retry-secret-of-thirty-two-bytes",
       games: async () => Response.json({ scope }),
-      runtime: async ({ url }) => answers[url.split("/").at(-1)!]!(),
+      runtime: async (request) =>
+        answers[placeReads.get(request) ?? request.url.split("/").at(-1)!]!(),
     },
   );
   await vi.advanceTimersByTimeAsync(60_000);
@@ -70,7 +72,7 @@ async function act(routes: Record<string, () => Response>) {
 it("keeps an act's outcome when the world can't be read after it, and time while it catches up", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const look = vi.fn(refused);
-  const waiting = await act({ commands: refused, look });
+  const waiting = await act({ commands: refused, sceneView: look });
   expect(waiting).toMatchObject({
     outcome: { status: "pending", code: "world_catching_up", retry: expect.any(String) },
     time,
@@ -82,7 +84,10 @@ it("keeps an act's outcome when the world can't be read after it, and time while
   const down = () => {
     throw new Error("the database went away");
   };
-  const done = await act({ look: () => Response.json({ ok: true, spaceId: "hall" }), world: down });
+  const done = await act({
+    sceneView: () => Response.json({ ok: true, spaceId: "hall" }),
+    world: down,
+  });
   expect(done).toMatchObject({
     outcome: { status: "committed" },
     unobserved: { ok: false, error: "observation_failed" },
@@ -103,7 +108,9 @@ it("offers a complete act the look opens that the world never judged, and none i
   const ready = [{ kind: "rest", minutes: 1 }];
   const refused = [{ kind: "drink", objectId: "well" }, { kind: "claim" }];
   const world = () => Response.json({ time, acts, ready, refused });
-  const { may } = (await act({ look, world })) as { may: { act: object[]; inputs: object[] } };
+  const { may } = (await act({ sceneView: look, world })) as {
+    may: { act: object[]; inputs: object[] };
+  };
   expect(may.act).toEqual([{ kind: "wait" }, ...ready, open[0], { kind: "let-go" }]);
   expect(may.inputs).toContainEqual({ kind: "make" });
 });

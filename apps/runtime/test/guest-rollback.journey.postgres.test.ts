@@ -144,7 +144,7 @@ it.each(["rollback", "failed disposable deploy"])(
           if (scenario === "rollback") {
             const look = async (scope: object) =>
               poster((await worker.ready).origin)(
-                "/v1/runtime/visitors/look",
+                "/v1/runtime/visitors/state",
                 { version: 1, ...scope },
                 token,
               );

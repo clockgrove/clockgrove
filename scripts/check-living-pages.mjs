@@ -161,6 +161,7 @@ async function checkLivingPages(root) {
   const tools = guestTools.flatMap(({ names }) => names);
   const { GUEST_PATH } = await import("../apps/runtime/src/guest-shared.ts");
   const { MEDIA_OWNER_ROUTE } = await import("../apps/runtime/src/player-media-owner.ts");
+  const { APP_TURN } = await import("../apps/runtime/src/play-caller.ts");
   const { routes } = await import("../apps/runtime/src/routes/registered.ts");
   const { WORLD_MCP_OPERATION_TOOLS } = await import("../apps/runtime/src/world-mcp-operations.ts");
   const { WORLD_MCP_READ_TOOLS } = await import("../apps/runtime/src/world-mcp-reads.ts");
@@ -236,9 +237,10 @@ async function checkLivingPages(root) {
       /^\/v1\/runtime\/(?:visitors|guests|private-worlds|media|commands)(?:\/|$)/u.test(r.path),
     )
     .map((r) => r.method + " " + r.path);
-  // The guest issuer and pass exchange are dispatched outside the runtime route table.
+  // The guest issuer, app turns, media owner and pass exchange are dispatched outside the runtime route table.
   calls.push(
     "POST " + MEDIA_OWNER_ROUTE,
+    "POST " + APP_TURN,
     "GET " + GUEST_PATH,
     "POST " + GUEST_PATH,
     "POST /v1/guests/passes",

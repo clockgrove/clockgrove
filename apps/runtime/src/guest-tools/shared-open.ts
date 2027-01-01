@@ -1,5 +1,5 @@
 import { citationOf, openedEvents } from "../guest-citations.js";
-import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { PERCEPTIONS } from "../guest-shared.js";
 import { citations, paperDay, readPaper } from "./paper.js";
 import { FILE_WORDS, list, text } from "./schema.js";
 import { defineSharedTool, SharedRefusal } from "./shared-play.js";
@@ -13,12 +13,9 @@ defineSharedTool<{ token: string; eventIds: string[]; day?: number }>({
   optional: ["day"],
   run: async ({ scopeOf, observe }, { token, eventIds, day }, { cited }) => {
     const scope = await scopeOf(token);
-    const { events, unknown, unknownEventIndexes } = await observe(
-      GUEST_PERCEPTIONS_ROUTE,
-      token,
-      scope,
-      { eventIds },
-    );
+    const { events, unknown, unknownEventIndexes } = await observe(PERCEPTIONS, token, scope, {
+      eventIds,
+    });
     if (day === undefined)
       return { events, ...(unknown === true && { unknown, unknownEventIndexes }) };
     // A guest that joined later perceived none of an earlier day: the paper's citations are public.

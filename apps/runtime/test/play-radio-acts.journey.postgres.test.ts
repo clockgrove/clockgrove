@@ -138,8 +138,16 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
     const scope = decodeBrowserScope(await guestScope(world.origin, token));
     const post = poster(world.origin);
     const perform = async (action: VisitorAction) => {
-      const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
-      const { body, commandId } = visitorRequest(scope, await context.json(), action);
+      const context = await post(
+        "/v1/runtime/visitors/state",
+        { remember: false, version: 1, ...scope },
+        token,
+      );
+      const { body, commandId } = visitorRequest(
+        scope,
+        ((await context.json()) as { command: unknown }).command,
+        action,
+      );
       const response = await post("/v1/runtime/commands", body, token);
       const result = decodeVisitorCommandResult(
         await response.json(),
@@ -147,7 +155,7 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
         response.status,
       );
       const look = decodeWorldLook(
-        await (await post("/v1/runtime/visitors/look", { version: 1, ...scope }, token)).json(),
+        await (await post("/v1/runtime/visitors/state", { version: 1, ...scope }, token)).json(),
       );
       return worldTurnRecord({ look, command: { action, result } }).performed;
     };

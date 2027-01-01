@@ -7,6 +7,7 @@
 // records what reaches them.
 import { randomBytes } from "node:crypto";
 import { expect, it } from "vitest";
+import { placeReads } from "../src/guest-citations.js";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { guestFileTools } from "../src/guest-tools/send-file.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
@@ -52,7 +53,8 @@ async function post(body: string, size: number, refuses = false, changed: object
         Response.json({ scope: { tenantId: "t", worldId: "w", timelineId: "l", spaceId: "s" } }),
       runtime: async (request) => {
         const path = new URL(request.url).pathname.split("/").at(-1)!;
-        if (path === "context") return Response.json({ error: "unavailable" }, { status: 503 });
+        if (placeReads.get(request) === "commandContext")
+          return Response.json({ error: "unavailable" }, { status: 503 });
         if (path === "world") return Response.json({ assists: false });
         if (path !== "send") {
           asked.push({ path });

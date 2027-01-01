@@ -178,16 +178,18 @@ it("a personal-details answer carries its tickets, and Say and Talk resend the s
 it("distinguishes proxy pages from a newer preview refusal without a reason", async () => {
   let body = "";
   const server = createServer((request, response) => {
-    if (request.url === "/v1/runtime/visitors/context") {
+    if (request.url === "/v1/runtime/visitors/state") {
       response.end(
         JSON.stringify({
-          version: 1,
-          ...scope,
-          worldMembershipId: "membership-1",
-          personaId: "persona-1",
-          partitionRevision: "3",
-          routingEpoch: "1",
-          authorityEpoch: "1",
+          command: {
+            version: 1,
+            ...scope,
+            worldMembershipId: "membership-1",
+            personaId: "persona-1",
+            partitionRevision: "3",
+            routingEpoch: "1",
+            authorityEpoch: "1",
+          },
         }),
       );
       return;
@@ -221,13 +223,15 @@ it("keeps a newer refusal with its reason on visitor and living answers", async 
   const refusal = { code: "newer-than-client", reason: "Wait until the tide turns." };
   const { client } = world(
     Response.json({
-      version: 1,
-      ...scope,
-      worldMembershipId: "membership-1",
-      personaId: "persona-1",
-      partitionRevision: "3",
-      routingEpoch: "1",
-      authorityEpoch: "1",
+      command: {
+        version: 1,
+        ...scope,
+        worldMembershipId: "membership-1",
+        personaId: "persona-1",
+        partitionRevision: "3",
+        routingEpoch: "1",
+        authorityEpoch: "1",
+      },
     }),
     Response.json({ status: "refused", refusal }),
   );
@@ -250,6 +254,31 @@ it("keeps a newer refusal with its reason on visitor and living answers", async 
   });
 });
 
+it("previews again when the world moved on, and stops after three tries", async () => {
+  const state = () =>
+    Response.json({
+      command: {
+        version: 1,
+        ...scope,
+        worldMembershipId: "membership-1",
+        personaId: "persona-1",
+        partitionRevision: "3",
+        routingEpoch: "1",
+        authorityEpoch: "1",
+      },
+    });
+  const moved = () => Response.json({ error: "world_command_conflict" }, { status: 409 });
+  const ask = (client: WorldClient) =>
+    client.previewVisitor({ scope, credential: observer }, { kind: "move", exit: "north" });
+  const settled = world(state(), moved(), state(), Response.json({ status: "accepted" }));
+  expect(await ask(settled.client)).toEqual({ status: "accepted" });
+  const restless = world(state(), moved(), state(), moved(), state(), moved());
+  expect(await ask(restless.client)).toEqual({
+    status: "failed",
+    refused: "world_command_conflict",
+  });
+});
+
 it("a visitor's speech held for personal details returns its tickets and resends with one", async () => {
   const challenge = {
     outcome: "refused",
@@ -259,13 +288,15 @@ it("a visitor's speech held for personal details returns its tickets and resends
   };
   const context = () =>
     Response.json({
-      version: 1,
-      ...scope,
-      worldMembershipId: "membership-1",
-      personaId: "persona-1",
-      partitionRevision: "3",
-      routingEpoch: "1",
-      authorityEpoch: "1",
+      command: {
+        version: 1,
+        ...scope,
+        worldMembershipId: "membership-1",
+        personaId: "persona-1",
+        partitionRevision: "3",
+        routingEpoch: "1",
+        authorityEpoch: "1",
+      },
     });
   const held = () => Response.json({ error: "personal-details", ...challenge }, { status: 422 });
   const { client, sent } = world(context(), held(), context(), held(), context(), held());

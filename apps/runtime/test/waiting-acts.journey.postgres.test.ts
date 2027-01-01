@@ -65,7 +65,9 @@ it("answers an act that waits at once, and does it once at its turn", async ({
       const contextOf = async () => {
         const read = poster(world.origin);
         const at = { version: 1, ...scope };
-        return (await read("/v1/runtime/visitors/context", at, token)).json() as Promise<any>;
+        return (await read("/v1/runtime/visitors/state", { ...at, remember: false }, token))
+          .json()
+          .then((state) => (state as { command: any }).command);
       };
       const water = { kind: "commons", action: { kind: "plot-water", plotId: STILE, quantity: 1 } };
       // It names the revision it was chosen on, which the town's growth changes before its turn. While
@@ -244,7 +246,7 @@ it("answers an act that waits at once, and does it once at its turn", async ({
       ]);
       // A client of the world's own API reads the same.
       const looked = await poster(world.origin)(
-        "/v1/runtime/visitors/look",
+        "/v1/runtime/visitors/state",
         { version: 1, ...asked.scope },
         token,
       );

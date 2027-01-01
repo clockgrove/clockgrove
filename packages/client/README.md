@@ -106,7 +106,7 @@ if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refu
 - **Commands** (`influence`, `say`, conversation calls) return typed receipts or `{ refused }` carrying server errors or `CLIENT_RESULT_CODES` values. These include `not_signed_in` (no access/token, nothing sent), `runtime_unavailable` (no answer) and `invalid_answer` (undecodable). Only transport failures and 5xx count as `failed` in `interaction_outcome`.
 - [Shared visitor commands](../../docs/protocols/visitor-anchors.md)
 - **`changeViewedSpace`** returns a `FollowDisposition` of `"changed"` on acceptance, `"denied"` for missing tokens or 401/403, otherwise `"failed"` (including transport failures and 401 `issuer-unavailable`). It never calls `unauthorized`.
-- **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`, `readVisitorLook`, `readNotebook`, `readGuestPerceptions`) take an `AbortSignal` and throw `ApiRefusal` with status and `reason` (fallback `error`). Transport/decoding failures and 401 `issuer-unavailable` map to 503, missing tokens to 401, mismatched scopes, entities, zones or entries to 403.
+- **Reads** (`readDirectory`, `readWorldStatus`, `readWorldReadiness`, `readEntity`, `readWhy`, `readFlashback`, `readMarks`, `readViewTrace`, `readVisitorState`, `readNotebook`) take an `AbortSignal` and throw `ApiRefusal` with status and `reason` (fallback `error`). Transport/decoding failures and 401 `issuer-unavailable` map to 503, missing tokens to 401, mismatched scopes, entities, zones or entries to 403.
 - **Talk** (`ConversationTurns`, `src/turns.ts`) streams a turn as NDJSON. Deltas go to `onProvisional` for display only. If the stream ends without a receipt or refusal, the client reads durable turn status and retries up to 3 times with the same message id. A tool or approval wait polls that status each second for up to 180 s. `PendingTurnStore` keeps the pending turn in memory by default. Browser hosts can pass `sessionStorage` so `resumeTurn` settles it after reload.
 
 `tasks <applicationRunId>` reads existing authoring workflow state/deadline/evidence under `runtime:world-author`, without transitions. Quote opaque IDs containing whitespace/escapes with `JSON.stringify(runId)`; refusals allow subsequent commands. SDK exports: `decodeAuthoringWorkflowRequest`, `decodeAuthoringWorkflowView`, `decodeAuthoringWorkflowSnapshot`, `WorldClient.readAuthoringWorkflow`.
@@ -167,7 +167,7 @@ Connect the official MCP client to a [guest world](../../docs/protocols/mcp/gues
 Use each player's own token and show them only their answers.
 
 ```ts
-import { LivingWorldClient } from "@clockgrove/client";
+import { LivingWorldClient, WorldClient } from "@clockgrove/client";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
 const connection = new Client({ name: "reader", version: "1.0.0" });
@@ -180,14 +180,18 @@ else {
   console.log(look.place.name);
   const move = may?.act.find(action => action.kind === "go");
   if (move) {
-    const turn = await play.act(token, { action: move });
-    if (!turn.ok) console.log(turn.reason);
-    else if (turn.value.outcome.status === "refused") console.log(turn.value.outcome.reason);
-    else console.log(turn.value.look);
+    const world = new WorldClient(origin);
+    const turn = await world.turn({ token }, { action: move });
+    if (turn.outcome.status === "refused") console.log(turn.outcome.reason);
+    else console.log(turn.look, turn.items, turn.may);
   }
 }
 await connection.close();
 ```
+
+Show pictures, sound and accompanying text from `turn.content` in order.
+Use `world.turn({ token }, { words })` for free text and `world.look({ token })` to look again.
+Each makes one POST. Pass `{ token, credential }` for a member. HTTP errors throw `ApiRefusal`.
 
 Share the invitation with a friend for `play.join({ invitation })`. Use `recap(token)` to catch up.
 If the page includes `earlier`, read the previous page with `recap(token, { before: earlier })`. Use

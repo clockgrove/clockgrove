@@ -31,7 +31,7 @@ definePlayTool({
     // An older page and a page about one thing are of entries alone, unless acts are asked for.
     if ((about === undefined && before === undefined) || beforeAct !== undefined) {
       const { acts, earlierAct } = await shared.observe(
-        "/v1/runtime/visitors/context",
+        "commandContext",
         token!,
         await shared.scopeOf(token!),
         { revision: false },

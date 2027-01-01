@@ -235,7 +235,7 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       ]);
       const post = (path: string, fields: object) =>
         owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
-      const look = await post("visitors/look", {});
+      const look = await post("visitors/state", {});
       expect(look.status).toBe(200);
       expect(look.body).toMatchObject({ sounds: ["tick"] });
       const created = await post("conversations/create", { actorId: "beacon.pilot" });

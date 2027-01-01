@@ -108,11 +108,19 @@ it("asks again only when a friend changes what the player can do", {
   await go("north");
   const scope = await guestScope(world.origin, token);
   const post = poster(world.origin);
-  const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
-  const { body } = visitorRequest(scope as never, await context.json(), {
-    kind: "referee",
-    action: dither,
-  });
+  const context = await post(
+    "/v1/runtime/visitors/state",
+    { remember: false, version: 1, ...scope },
+    token,
+  );
+  const { body } = visitorRequest(
+    scope as never,
+    ((await context.json()) as { command: unknown }).command,
+    {
+      kind: "referee",
+      action: dither,
+    },
+  );
   for (const _ of ["first", "repeated"]) {
     const answer = (await (await post("/v1/runtime/commands", body, token)).json()) as never;
     expect(JSON.stringify(answer)).toContain("scene-changed");

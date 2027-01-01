@@ -16,7 +16,7 @@ it("tells a player that their private world is gone", async () => {
   const post = poster(world.origin);
   const play = async (args = {}) => (await call("play_start", { entry: "one", ...args })).value;
   const look = async (token: string, scope: object) => {
-    const answer = await post("/v1/runtime/visitors/look", { version: 1, ...scope }, token);
+    const answer = await post("/v1/runtime/visitors/state", { version: 1, ...scope }, token);
     return [answer.status, await answer.json()];
   };
   const gone = {

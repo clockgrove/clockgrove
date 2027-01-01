@@ -121,8 +121,16 @@ it("moves time by each act's length and by nothing else", {
   };
   /** Does what no guest tool names, as a client does. */
   const send = async (attempt: Parameters<typeof visitorRequest>[2]) => {
-    const seen = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
-    const { body } = visitorRequest(scope as never, (await seen.json()) as never, attempt);
+    const seen = await post(
+      "/v1/runtime/visitors/state",
+      { remember: false, version: 1, ...scope },
+      token,
+    );
+    const { body } = visitorRequest(
+      scope as never,
+      ((await seen.json()) as { command: unknown }).command,
+      attempt,
+    );
     return decodeCanonicalNode(await (await post("/v1/runtime/commands", body, token)).json());
   };
   const done = { status: "committed" };

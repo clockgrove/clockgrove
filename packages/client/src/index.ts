@@ -98,6 +98,7 @@ export {
   type MoveObjectWithinSpaceInput,
   type MoveObjectWithinSpaceResult,
   type PersonalDetailsChallenge,
+  type PlayAccess,
   type Refused,
   type RuntimeAnswer,
   type SafetyRefusal,

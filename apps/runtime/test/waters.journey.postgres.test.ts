@@ -36,7 +36,7 @@ it("reports the sensed mark in words and data on a living visitor look", async (
   await runNativeWorldOwnerJourney(directory, async (town) => {
     const { command, post } = await startPrivateWorld(town);
     await command("visitor.join", {}, PERSON);
-    const { body } = await post("visitors/look", {}, PERSON);
+    const { body } = await post("visitors/state", {}, PERSON);
     expect(body).toMatchObject({
       waterLevels: [{ level: 1, description: "Water covers your boots." }],
     });

@@ -328,8 +328,7 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       expect(shown).toMatch(/:event:\d+$/u);
       const page = { name: "visitor.place", cursor: null, maxEvents: 100 };
       await reads(cal.token, {
-        "visitors/look": {},
-        "visitors/context": {},
+        "visitors/state": {},
         "visitors/map": {},
         "visitors/events": { scope: { version: 1, ...scope }, ...page },
         "visitors/games": {},

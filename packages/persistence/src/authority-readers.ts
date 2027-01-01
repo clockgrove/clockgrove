@@ -169,16 +169,16 @@ function stands({ refusal, membership, physical, recorded, conversation }: Row):
 
 // Materialize each effect once, in order, in the runtime role. The caller function installs
 // the mapped principal locally. A refused body still consumes the exchange reservation.
-const budgetStatement = `WITH checked AS MATERIALIZED (
+const budgetStatement = (mcp: boolean) => `WITH checked AS MATERIALIZED (
   SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts
 ), charged AS MATERIALIZED (
   SELECT facts, CASE WHEN facts ? 'principal_id' THEN
-    clockgrove.reserve_world_mcp_request('exchange',1) END AS exchange FROM checked
+    ${mcp ? "clockgrove.reserve_world_mcp_request('exchange',1)" : "true"} END AS exchange FROM checked
 ), budget AS MATERIALIZED (
-  SELECT *, CASE WHEN exchange THEN clockgrove.reserve_world_mcp_request('body',$10) END AS admitted
+  SELECT *, CASE WHEN exchange THEN ${mcp ? "clockgrove.reserve_world_mcp_request('body',$10)" : "$10::integer IS NOT NULL"} END AS admitted
   FROM charged
 )`;
-const preparation = `${budgetStatement}, destination AS MATERIALIZED (
+const preparation = (mcp: boolean) => `${budgetStatement(mcp)}, destination AS MATERIALIZED (
   SELECT *, CASE WHEN admitted AND facts->>'refusal' IS NULL
     AND facts#>>'{membership,player_membership}' IS NOT NULL
     AND facts#>>'{membership,signed_in}' IS DISTINCT FROM 'true'
@@ -216,7 +216,7 @@ function forAdmittedPlayer(sql: string) {
 
 // Preparation uses the account. The visitor's history belongs to the player they
 // control, with exactly the ceiling returned by the scoped membership check.
-const playStatement = `WITH admitted AS MATERIALIZED (${preparation}),
+const playStatement = (mcp: boolean) => `WITH admitted AS MATERIALIZED (${preparation(mcp)}),
   player AS MATERIALIZED (
     SELECT *, set_config('app.principal_id',facts#>>'{membership,player_id}',true),
       set_config('app.privacy_ceiling',facts#>>'{membership,privacy_ceiling}',true)
@@ -255,6 +255,9 @@ const playStatement = `WITH admitted AS MATERIALIZED (${preparation}),
         AND state.partition_id=head.partition_id
   ) words ON true`;
 
+const mcpPlay = playStatement(true);
+const appPlay = playStatement(false);
+
 // Entry has already decided which destination this verified subject may visit.
 // The volatile caller and preparation functions see membership created in this statement.
 export function entryPlaySql(first: number) {
@@ -280,6 +283,7 @@ export interface CallerTarget {
   readonly entry?: "cold" | "warm";
   /** The signed destination subject is retrySubject(principal). Guests carry their own scope. */
   readonly play?: {
+    readonly app?: true;
     readonly work: number;
     readonly act?: boolean;
     readonly subject?: string;
@@ -305,9 +309,11 @@ export async function checkCaller(
   const row = await one(
     client,
     target?.entry
-      ? `${budgetStatement} SELECT budget.*${target.previous ? `,(SELECT (prior#>>'{membership,banned_at}' IS NOT NULL OR prior#>>'{membership,player_banned}'='true') FROM (SELECT clockgrove.check_caller($1,$2,$3,$11,$12,$13,NULL,NULL,'list') AS prior) p) AS removed` : ""}${target.entry === "cold" ? `, CASE WHEN admitted THEN ${townBirthSql("$3", "$4", "$5", "$6")} END AS town_birth` : ""} FROM budget`
+      ? `${budgetStatement(true)} SELECT budget.*${target.previous ? `,(SELECT (prior#>>'{membership,banned_at}' IS NOT NULL OR prior#>>'{membership,player_banned}'='true') FROM (SELECT clockgrove.check_caller($1,$2,$3,$11,$12,$13,NULL,NULL,'list') AS prior) p) AS removed` : ""}${target.entry === "cold" ? `, CASE WHEN admitted THEN ${townBirthSql("$3", "$4", "$5", "$6")} END AS town_birth` : ""} FROM budget`
       : target?.play
-        ? playStatement
+        ? target.play.app
+          ? appPlay
+          : mcpPlay
         : "SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts",
     [
       issuer,

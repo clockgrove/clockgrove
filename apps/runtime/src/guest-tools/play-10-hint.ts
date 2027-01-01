@@ -25,7 +25,7 @@ definePlayTool({
       if ([level, gameId, backTo, preview, history, before].some((field) => field !== undefined))
         throw refuse("Pass assists alone.");
       const saved = await shared.observe(
-        "/v1/runtime/visitors/context",
+        "commandContext",
         token!,
         scope,
         { revision: false },

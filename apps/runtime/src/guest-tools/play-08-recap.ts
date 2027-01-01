@@ -1,4 +1,4 @@
-import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { PERCEPTIONS } from "../guest-shared.js";
 import { ending } from "./game-goals.js";
 import { definePlayTool, refuse } from "./play.js";
 import { FILE_WORDS, list, message, text } from "./schema.js";
@@ -18,7 +18,7 @@ definePlayTool({
     const scope = await shared.scopeOf(token!);
     if (at !== undefined) {
       if (before !== undefined || beforeAct !== undefined || map) throw refuse("Pass at alone.");
-      const { past } = await shared.observe(GUEST_PERCEPTIONS_ROUTE, token!, scope, {
+      const { past } = await shared.observe(PERCEPTIONS, token!, scope, {
         latest: RECAP_ITEMS,
         at,
       });
@@ -34,7 +34,7 @@ definePlayTool({
       earlierAct,
       earlier,
     } = await shared.observe(
-      GUEST_PERCEPTIONS_ROUTE,
+      PERCEPTIONS,
       token!,
       scope,
       {

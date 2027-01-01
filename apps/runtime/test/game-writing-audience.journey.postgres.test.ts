@@ -111,7 +111,7 @@ it("checks ending writing for strangers even after private confirmation", async 
         "second",
       );
       await second.act("visitor.join", {});
-      const look = await second.post("visitors/look");
+      const look = await second.post("visitors/state");
       expect(look.body).toMatchObject({
         description: expect.stringContaining("Written here: “Lamp 🕯️!”"),
       });
