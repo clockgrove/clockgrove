@@ -369,41 +369,45 @@ it("plays the installed local world through the packed client and shuts down cle
         expect(await read("run_receipt", { ...scope, runId })).toMatchObject({
           runs: [{ runId, sessionId, status: "completed" }],
         });
-        expect(await read("model_call_search", { ...scope, traceId })).toMatchObject({
-          calls: [
-            {
-              runId,
-              sessionId,
-              traceId,
-              actorId,
-              alias: "reply.judge",
-              feature: "reply-judge",
-              decision: "completed",
-              label: "no_claim",
-              attempts: [{ inputTokens: 30, outputTokens: 1 }],
-            },
-            {
-              runId,
-              sessionId,
-              traceId,
-              actorId,
-              feature: "talk",
-              decision: "primary",
-              attempts: [{ inputTokens: 100, outputTokens: 50 }],
-            },
-            {
-              runId,
-              sessionId,
-              traceId,
-              actorId,
-              alias,
-              feature: "wake-triage",
-              decision: "completed",
-              label: "full_turn",
-              attempts: [{ provider: "scripted", inputTokens: 11, outputTokens: 2 }],
-            },
-          ],
-        });
+        // The answer and the check on it start together, so either may be recorded first.
+        const made = (await read("model_call_search", { ...scope, traceId })).calls;
+        expect(
+          made.sort((a: { feature: string }, b: { feature: string }) =>
+            a.feature.localeCompare(b.feature),
+          ),
+        ).toMatchObject([
+          {
+            runId,
+            sessionId,
+            traceId,
+            actorId,
+            alias: "reply.judge",
+            feature: "reply-judge",
+            decision: "completed",
+            label: "no_claim",
+            attempts: [{ inputTokens: 30, outputTokens: 1 }],
+          },
+          {
+            runId,
+            sessionId,
+            traceId,
+            actorId,
+            feature: "talk",
+            decision: "primary",
+            attempts: [{ inputTokens: 100, outputTokens: 50 }],
+          },
+          {
+            runId,
+            sessionId,
+            traceId,
+            actorId,
+            alias,
+            feature: "wake-triage",
+            decision: "completed",
+            label: "full_turn",
+            attempts: [{ provider: "scripted", inputTokens: 11, outputTokens: 2 }],
+          },
+        ]);
         const journal = await read("world_journal", { schemaVersion: 1, ...ready.scope });
         const sample = {
           answer,

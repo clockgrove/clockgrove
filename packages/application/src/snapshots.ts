@@ -9,7 +9,7 @@ import {
   worldRegistryIdentity,
 } from "@clockgrove/kernel";
 
-import type { ArtifactScope, ArtifactStore } from "./artifacts.js";
+import type { ArtifactInput, ArtifactScope, ArtifactStore } from "./artifacts.js";
 import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import { type RuntimeMetrics, recordMetric } from "./metrics.js";
 import type {
@@ -368,22 +368,11 @@ export function partitionSnapshotId(scope: WorldPartitionScope, covered: bigint)
   return `snapshot:${encodeURIComponent(scope.timelineId)}:${encodeURIComponent(scope.partitionId)}:${covered}`;
 }
 
-/**
- * Snapshots the committed head of a partition: reads it (or takes the read a caller already verified,
- * so the snapshot covers exactly that head), verifies it, stores it as one public artifact and appends
- * its row. Never inside a journal transaction, and never writes canonical state. A crash between the
- * artifact and the row is repaired by a retry, which reuses both derived IDs.
- */
-export async function createPartitionSnapshot(
-  authorization: RuntimeAuthorizationContext,
+/** Verify and encode before any upload, whether writing one head or an entire fork cut. */
+export function preparePartitionSnapshot(
   scope: WorldPartitionScope,
-  ports: PartitionSnapshotPorts,
-  read?: CommittedPartitionState,
-): Promise<SnapshotRef> {
-  // Workers clocks advance only across I/O: the duration spans the artifact put and the row write.
-  const started = Date.now();
-  const committed = read ?? (await ports.snapshots.readCommitted(authorization, scope));
-  if (committed === undefined) throw new RangeError("the partition has no committed state");
+  committed: CommittedPartitionState,
+) {
   if (committed.continuationOpen) throw new SnapshotNotQuiescentError(scope.partitionId);
   // The artifact is `public_scene`: the physical document only. Private cognition, when the creator
   // can read it, goes to the snapshot's own `private_cognition` record.
@@ -406,14 +395,14 @@ export async function createPartitionSnapshot(
   // head encodes differently, and the old artifact at that head stays (artifacts are append-only).
   // Decision: 16 hex digits (64 bits); only a few compatibility sets ever meet at one head.
   const compatible = sha256Hex(canonicalBytes(compatibility)).slice(0, 16);
-  const artifact = await ports.artifacts.put(authorization, {
+  const artifact: ArtifactInput = {
     ...committed.scope,
     artifactId: `${snapshotId}:artifact:${compatible}` as ArtifactId,
     bytes,
     mediaType: PARTITION_SNAPSHOT_MEDIA_TYPE,
     privacyClass: "public_scene",
     retentionClass: "durable",
-  });
+  };
   const covering: SnapshotRef = {
     snapshotId,
     scope: committed.scope,
@@ -425,12 +414,37 @@ export async function createPartitionSnapshot(
     privacyClass: artifact.privacyClass,
     compatibility,
   };
-  const ref = await ports.snapshots.record(authorization, covering, cognition);
+  return { artifact, covering, cognition };
+}
+
+/**
+ * Snapshots the committed head of a partition: reads it (or takes the read a caller already verified,
+ * so the snapshot covers exactly that head), verifies it, stores it as one public artifact and appends
+ * its row. Never inside a journal transaction, and never writes canonical state. A crash between the
+ * artifact and the row is repaired by a retry, which reuses both derived IDs.
+ */
+export async function createPartitionSnapshot(
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldPartitionScope,
+  ports: PartitionSnapshotPorts,
+  read?: CommittedPartitionState,
+): Promise<SnapshotRef> {
+  // Workers clocks advance only across I/O: the duration spans the artifact put and the row write.
+  const started = Date.now();
+  const committed = read ?? (await ports.snapshots.readCommitted(authorization, scope));
+  if (committed === undefined) throw new RangeError("the partition has no committed state");
+  const { artifact, covering, cognition } = preparePartitionSnapshot(scope, committed);
+  const stored = await ports.artifacts.put(authorization, artifact);
+  const ref = await ports.snapshots.record(
+    authorization,
+    { ...covering, artifactId: stored.artifactId, privacyClass: stored.privacyClass },
+    cognition,
+  );
   const point = { tenantId: scope.tenantId, worldId: scope.worldId, label: "written" } as const;
   recordMetric(ports.metrics, {
     ...point,
     name: "snapshot_bytes",
-    value: bytes.byteLength,
+    value: artifact.bytes.byteLength,
     count: Number(committed.coveredPartitionSequence),
   });
   recordMetric(ports.metrics, {

@@ -172,25 +172,29 @@ export async function readSnapshotCognition(
 }
 
 /**
- * Writes a snapshot's cognition record in the caller's open transaction, which must have inserted the
- * snapshot row itself: the writer policy (migration 0094) admits no other.
+ * The caller's open transaction must have inserted every corresponding snapshot row
+ * under the writer policy (migration 0094).
  */
-export async function insertSnapshotCognition(
+export async function insertSnapshotCognitions(
   client: PostgreSqlClient,
   tenantId: string,
-  snapshotId: string,
-  cognition: EncodedPartitionCognition,
+  sidecars: readonly { snapshotId: string; cognition: EncodedPartitionCognition }[],
 ): Promise<void> {
   await client.query(
     `INSERT INTO clockgrove.snapshot_cognition
-       (tenant_id, snapshot_id, privacy_class, document_version, document, cognition_hash)
-     VALUES ($1, $2, 'private_cognition', $3, $4::jsonb, $5)`,
+       (tenant_id,snapshot_id,privacy_class,document_version,document,cognition_hash)
+     SELECT $1,snapshot_id,'private_cognition',document_version,document,cognition_hash
+       FROM jsonb_populate_recordset(NULL::clockgrove.snapshot_cognition,$2)`,
     [
       tenantId,
-      snapshotId,
-      cognition.documentVersion,
-      JSON.stringify(cognition.document),
-      cognition.cognitionHash,
+      JSON.stringify(
+        sidecars.map(({ snapshotId, cognition }) => ({
+          snapshot_id: snapshotId,
+          document_version: cognition.documentVersion,
+          document: cognition.document,
+          cognition_hash: cognition.cognitionHash,
+        })),
+      ),
     ],
   );
 }
