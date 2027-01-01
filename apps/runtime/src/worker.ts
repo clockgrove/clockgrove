@@ -1145,13 +1145,14 @@ export class RuntimeWorker {
       const answered = await this.guestTalk(talk, note, spaceId, sound, ask);
       if (answered?.ok) {
         const value = { status: "committed", visitorSpaceId: spaceId, ...(ruling && { ruling }) };
-        const talked = { resident, answer: await answered.json() };
+        const { actText, ...answer } = await answered.json<{ actText?: string }>();
+        const talked = { resident, answer };
         return {
           answer: jsonResponse(
             encodeCanonicalNode({
               commandId: attemptId,
               outcome: "committed",
-              value: { ...value, talked },
+              value: { ...value, ...(actText && { actText }), talked },
               events: [],
             }),
             200,
@@ -1827,6 +1828,7 @@ export class RuntimeWorker {
           said: said === undefined ? null : { commandId: said.commandId },
           ...(referral && { referral: { text: referral.text, resource: referral.resource } }),
           ...(said?.value.status === "committed" && {
+            ...(sound && { actText: said.value.actText }),
             changeNumber: said.value.changeNumber,
             revision: said.value.revision,
           }),

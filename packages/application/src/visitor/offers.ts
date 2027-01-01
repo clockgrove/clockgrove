@@ -8,6 +8,7 @@ import {
   identifiableItem,
   isAsh,
   lookAsVisitor,
+  nameReading,
   UNSEEN,
   type VisitorMap,
   type VisitorObserver,
@@ -249,11 +250,11 @@ export function visitorScene(
       : surroundings.people,
     residents: !surroundings.peopleAt
       ? surroundings.residents
-      : look.entities.flatMap(({ id, name }) => {
+      : look.entities.flatMap(({ id, name, ...item }) => {
           const actor = state.entities.find((item) => item.objectId === id);
           return actor?.conversationMode === "interpreted" ||
             actor?.conversationMode === "cognitive"
-            ? [{ id, name }]
+            ? [{ id, name, ...nameReading(item) }]
             : [];
         }),
     act,
