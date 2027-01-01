@@ -1165,6 +1165,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const { live, visitors, headSequence, locked, clockPolicy } = memory;
     const { revision, packContentHash } = locked;
     const at = {
+      heldForAct: this.#queue.at(-1)?.awaited === true,
       headSequence,
       revision,
       packContentHash,

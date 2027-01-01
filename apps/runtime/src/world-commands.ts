@@ -1386,7 +1386,9 @@ export class PostgreSqlCommandOwner {
         flames: true,
       };
     });
-    if (!glance?.fence) return "stale" as const;
+    // A typed act needs its menu before it can follow a held clock step. Read the
+    // saved place instead of waiting for that act or releasing a speculative boundary.
+    if (!glance?.fence || (forWords && glance.heldForAct)) return "stale" as const;
     const { fence, state, headSequence } = glance;
     const samePlace = (at: typeof head) =>
       fence.ownerGeneration === at.ownerGeneration &&
