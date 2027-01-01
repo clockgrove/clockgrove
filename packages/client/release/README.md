@@ -13,17 +13,14 @@ npm install @clockgrove/client @modelcontextprotocol/client
 Save the first turn as `play.mts`. Keep each player's token private and show them only what they perceive.
 
 ```ts
-import type { LivingAction, LivingTurn, LivingWorldClient } from "@clockgrove/client";
+import type { LivingAction, LivingTurn, LivingWorldClient, WorldClient } from "@clockgrove/client";
 
-export async function firstTurn(play: LivingWorldClient) {
+export async function firstTurn(play: LivingWorldClient, world: WorldClient) {
   const start = await play.start();
   if (!start.ok) throw new Error(start.reason);
   const { token } = start.value;
-  const here = await play.look(token);
-  if (!here.ok) throw new Error(here.reason);
-  const turn = await play.act(token, { action: { kind: "say", text: "Hello." } });
-  if (!turn.ok) throw new Error(turn.reason);
-  return { place: here.value.look.place, outcome: turn.value.outcome };
+  const turn = await world.turn({ token }, { action: { kind: "say", text: "Hello." } });
+  return { token, place: turn.look?.place ?? start.value.look.place, outcome: turn.outcome };
 }
 
 export function storytellerTurn(
@@ -45,21 +42,24 @@ export function storytellerTurn(
 Save the connection as `run.mjs` and run `node run.mjs https://your-world.example` with your world's origin.
 
 ```js
-import { LivingWorldClient } from "@clockgrove/client";
+import { LivingWorldClient, WorldClient } from "@clockgrove/client";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { firstTurn } from "./play.mts";
 
 const client = new Client({ name: "reader", version: "1.0.0" });
 await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", process.argv[2])));
 try {
-  const { place, outcome } = await firstTurn(new LivingWorldClient(client));
+  const { place, outcome } = await firstTurn(new LivingWorldClient(client), new WorldClient(process.argv[2]));
   console.log(place.name, outcome.status === "refused" ? outcome.reason : outcome.status);
 } finally {
   await client.close();
 }
 ```
 
-For another turn, keep the token and connection. Choose from `here.value.may?.act` or complete an offer in `may.inputs` with the player's choices. A waiting act runs once. Look for its result in `look.acts` instead of sending it again.
+Keep the token. Each `world.turn({ token }, { words: "Open the door" })` or
+`world.look({ token })` sends one HTTP request. Show new `items` in order.
+For a signed-in player pass `{ token, credential }` with their credential provider.
+Choose from `turn.may?.act` or complete an offer in `may.inputs` with the player's choices. A waiting act runs once. Look for its result in `look.acts` instead of sending it again.
 
 ## Test a client in any language
 

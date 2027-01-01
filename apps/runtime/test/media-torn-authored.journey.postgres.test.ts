@@ -48,7 +48,11 @@ it("tears up a hidden picture of the author's by the pack's own rules, and tells
   const post = poster(world.world.origin);
   /** The guest's own command over HTTP, its id and its whole answer. */
   const send = async (kind: string, payload: Body) => {
-    const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
+    const context = await post(
+      "/v1/runtime/visitors/state",
+      { command: true, version: 1, ...scope },
+      token,
+    );
     const act = { kind, ...payload } as never;
     const { body } = visitorRequest(scope as never, (await context.json()) as never, act);
     const response = await post("/v1/runtime/commands", body, token);

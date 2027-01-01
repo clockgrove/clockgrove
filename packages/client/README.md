@@ -167,7 +167,7 @@ Connect the official MCP client to a [guest world](../../docs/protocols/mcp/gues
 Use each player's own token and show them only their answers.
 
 ```ts
-import { LivingWorldClient } from "@clockgrove/client";
+import { LivingWorldClient, WorldClient } from "@clockgrove/client";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
 const connection = new Client({ name: "reader", version: "1.0.0" });
@@ -180,14 +180,17 @@ else {
   console.log(look.place.name);
   const move = may?.act.find(action => action.kind === "go");
   if (move) {
-    const turn = await play.act(token, { action: move });
-    if (!turn.ok) console.log(turn.reason);
-    else if (turn.value.outcome.status === "refused") console.log(turn.value.outcome.reason);
-    else console.log(turn.value.look);
+    const world = new WorldClient(origin);
+    const turn = await world.turn({ token }, { action: move });
+    if (turn.outcome.status === "refused") console.log(turn.outcome.reason);
+    else console.log(turn.look, turn.items, turn.may);
   }
 }
 await connection.close();
 ```
+
+Use `world.turn({ token }, { words })` for free text and `world.look({ token })` to look again.
+Each makes one POST. Pass `{ token, credential }` for a member. HTTP errors throw `ApiRefusal`.
 
 Share the invitation with a friend for `play.join({ invitation })`. Use `recap(token)` to catch up.
 If the page includes `earlier`, read the previous page with `recap(token, { before: earlier })`. Use

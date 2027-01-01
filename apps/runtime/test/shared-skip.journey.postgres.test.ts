@@ -70,7 +70,7 @@ it("skips only with every player's word", { timeout: 120_000 }, async ({ onTestF
       WHERE world_id='${scope.worldId}' AND principal_id='${world.owner.principalId}'`,
   );
   const act = async (action: Parameters<typeof visitorRequest>[2]) => {
-    const context = await post("visitors/context", { version: 1, ...scope });
+    const context = await post("visitors/state", { command: true, version: 1, ...scope });
     const { body } = visitorRequest(scope, context, action);
     const response = await post("commands", body);
     const result = decodeCanonicalNode(response);

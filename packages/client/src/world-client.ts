@@ -54,6 +54,7 @@ import {
   type GiftReceipt,
   type InfluenceReceipt,
   type LivingPose,
+  livingAnswers,
   type NotebookPage,
   nonNegativeInteger,
   type ObjectId,
@@ -74,6 +75,7 @@ import {
   type WorldStatus,
 } from "@clockgrove/contracts/client";
 import type { CredentialProvider } from "./credentials.js";
+import type { ActOptions } from "./living-world.js";
 import { sameSceneScope } from "./scene-patch.js";
 import { type ClientTelemetry, record } from "./telemetry.js";
 import {
@@ -175,6 +177,12 @@ export async function tokenFrom(
   } finally {
     if (aborted) signal?.removeEventListener("abort", aborted);
   }
+}
+
+/** The token from play_join. A member also supplies their account credential on each call. */
+export interface PlayAccess {
+  readonly token: string;
+  readonly credential?: CredentialProvider;
 }
 
 /** The credential and scope of one observation, with the hooks its answers report through. */
@@ -366,8 +374,7 @@ type ObservationEndpoint =
   | "/v1/runtime/entity"
   | "/v1/runtime/flashback"
   | "/v1/runtime/flashback/marks"
-  | "/v1/runtime/guests/perceptions"
-  | "/v1/runtime/visitors/look"
+  | "/v1/runtime/visitors/state"
   | "/v1/runtime/visitors/turn"
   | "/v1/runtime/visitors/map"
   | "/v1/runtime/visitors/media-search"
@@ -453,7 +460,7 @@ export class WorldClient {
   }
 
   private async read<T>(
-    endpoint: ObservationEndpoint | "/v1/runtime/world-directory",
+    endpoint: ObservationEndpoint | "/v1/runtime/world-directory" | "/v1/runtime/play",
     credential: CredentialProvider,
     body: object,
     signal: AbortSignal,
@@ -730,6 +737,43 @@ export class WorldClient {
     );
   }
 
+  /** Take one action or submit the player's words. A pending outcome must not be blindly retried. */
+  turn(
+    access: PlayAccess,
+    input: ActOptions,
+    signal: AbortSignal = new AbortController().signal,
+    options?: TraceOptions,
+  ) {
+    return traceCall(options, (trace) =>
+      this.read(
+        "/v1/runtime/play",
+        access.credential ?? (async () => access.token),
+        { ...input, token: access.credential ? access.token : undefined },
+        signal,
+        (value) => livingAnswers.play_act(value, "turn"),
+        trace,
+      ),
+    );
+  }
+
+  /** Read the place, unread items and open acts without acting. */
+  look(
+    access: PlayAccess,
+    signal: AbortSignal = new AbortController().signal,
+    options?: TraceOptions,
+  ) {
+    return traceCall(options, (trace) =>
+      this.read(
+        "/v1/runtime/play",
+        access.credential ?? (async () => access.token),
+        access.credential ? { token: access.token } : {},
+        signal,
+        (value) => livingAnswers.play_look(value, "look"),
+        trace,
+      ),
+    );
+  }
+
   /** What the visitor perceives where they are in the shared world. */
   readVisitorLook(
     credential: CredentialProvider,
@@ -739,7 +783,7 @@ export class WorldClient {
   ): Traced<WorldLook> {
     return traceCall(options, (trace) =>
       this.read(
-        "/v1/runtime/visitors/look",
+        "/v1/runtime/visitors/state",
         credential,
         { version: 1, ...scope },
         signal,
@@ -815,9 +859,9 @@ export class WorldClient {
   ): Traced<readonly WorldPerception[]> {
     return traceCall(options, (trace) =>
       this.read(
-        "/v1/runtime/guests/perceptions",
+        "/v1/runtime/visitors/state",
         credential,
-        { version: 1, ...scope },
+        { version: 1, ...scope, news: true },
         signal,
         decodeWorldPerceptions,
         trace,
@@ -1346,10 +1390,11 @@ export class WorldClient {
   ) {
     const context = await this.postInteraction(
       access,
-      "/v1/runtime/visitors/context",
+      "/v1/runtime/visitors/state",
       {
         version: 1,
         ...access.scope,
+        command: true,
         ...(path === "/v1/runtime/visitors/preview" && { revision: "stored" }),
       },
       trace,

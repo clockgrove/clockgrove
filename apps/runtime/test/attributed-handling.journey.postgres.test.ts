@@ -89,8 +89,8 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
   const scope = await guestScope(world.origin, actor.token);
   const smash = async (confirmCommandId?: string) => {
     const context = await post(
-      "/v1/runtime/visitors/context",
-      { version: 1, ...scope },
+      "/v1/runtime/visitors/state",
+      { command: true, version: 1, ...scope },
       actor.token,
     );
     const { body, commandId } = visitorRequest(scope as never, await context.json(), {

@@ -128,8 +128,8 @@ FROM clockgrove.partition_states s WHERE world_id='${scope.worldId}') row`,
   expect(await client.previewVisitor(access, { ...attempt, action: { exit: "gate" } })).toEqual(no);
   const post = poster(world.origin);
   const context = await post(
-    "/v1/runtime/visitors/context",
-    { version: 1, ...scope, revision: "stored" },
+    "/v1/runtime/visitors/state",
+    { command: true, version: 1, ...scope, revision: "stored" },
     token,
   );
   const seen = await context.json();

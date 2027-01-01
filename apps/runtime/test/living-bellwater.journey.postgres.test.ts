@@ -48,8 +48,8 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
         const walk = async (...exits: string[]) => {
           for (const exit of exits) {
             const response = await poster(world.origin)(
-              "/v1/runtime/visitors/context",
-              { version: 1, ...scope },
+              "/v1/runtime/visitors/state",
+              { command: true, version: 1, ...scope },
               token,
             );
             const { partitionRevision } = (await response.json()) as { partitionRevision: string };

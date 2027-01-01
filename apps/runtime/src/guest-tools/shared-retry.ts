@@ -50,7 +50,7 @@ export async function sharedRetry(
   } catch {
     throw new SharedRefusal(INVALID_RETRY);
   }
-  const context = await shared.observe("/v1/runtime/visitors/context", token, scope, {
+  const context = await shared.observe("commandContext", token, scope, {
     revision: false,
   });
   const attribution = message(sent?.attribution);

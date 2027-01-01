@@ -192,7 +192,7 @@ const look = lenient(
 );
 export type WorldLook = ReturnType<typeof look>;
 
-/** `POST /v1/runtime/visitors/look`: what the visitor perceives where they are. */
+/** `POST /v1/runtime/visitors/state`: what the visitor perceives where they are. */
 export function decodeWorldLook(value: unknown): WorldLook {
   if (record(value, "look").ok !== true) throw new ContractDecodeError("look", "expected a look");
   return look(value, "look");
@@ -210,7 +210,7 @@ const perception = lenient(
 /** One thing the visitor perceived: speech with who spoke, or the words that tell it. */
 export type WorldPerception = ReturnType<typeof perception>;
 
-/** `POST /v1/runtime/guests/perceptions`: its `items`, oldest first. */
+/** `POST /v1/runtime/visitors/state`: its `items`, oldest first. */
 export function decodeWorldPerceptions(value: unknown): readonly WorldPerception[] {
   return list(perception)(record(value, "perceptions").items, "perceptions.items");
 }

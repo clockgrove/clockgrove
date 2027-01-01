@@ -141,10 +141,10 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
 
   const contextOf = async (credential: string, place: object) =>
     (
-      await send("/v1/runtime/visitors/context", {
+      await send("/v1/runtime/visitors/state", {
         method: "POST",
         headers: bearer(credential),
-        body: JSON.stringify({ version: 1, ...place }),
+        body: JSON.stringify({ command: true, version: 1, ...place }),
       })
     ).body as Record<string, string>;
 

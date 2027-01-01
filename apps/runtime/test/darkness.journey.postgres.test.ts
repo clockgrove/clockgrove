@@ -70,7 +70,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
           roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`);
     const look = async (credential?: string) => {
       const result = await owner.request(
-        "/v1/runtime/visitors/look",
+        "/v1/runtime/visitors/state",
         { version: 1, ...owner.scope },
         credential,
       );

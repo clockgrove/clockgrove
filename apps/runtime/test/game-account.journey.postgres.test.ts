@@ -62,7 +62,11 @@ it("checks one supported account for everyone still playing", async ({ onTestFin
     walk: string,
     id = gameId,
   ) => {
-    const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
+    const context = await post(
+      "/v1/runtime/visitors/state",
+      { command: true, version: 1, ...scope },
+      token,
+    );
     const { body } = visitorRequest(scope as never, await context.json(), {
       kind: "commons",
       action: {

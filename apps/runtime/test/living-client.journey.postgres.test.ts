@@ -17,6 +17,7 @@ import {
   livingActionChecker,
   livingRefusalCodes,
   runLivingTurn,
+  WorldClient,
 } from "../../../packages/client/src/index.js";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
@@ -57,7 +58,7 @@ it("wins the singing stone together through the living client", async ({ onTestF
       const example = guide.split("```ts\n")[1]!.split("```")[0]!;
       const source = stripTypeScriptTypes(example);
       const { firstTurn } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
-      expect(await firstTurn(await app("reader"))).toMatchObject({
+      expect(await firstTurn(await app("reader"), new WorldClient(world.origin))).toMatchObject({
         place: { id: "cave.hut" },
         outcome: { status: "committed" },
       });

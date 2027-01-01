@@ -93,7 +93,7 @@ it("paces a hundred simultaneous harvests at the resident turn without holding l
       expect(await pick(first.commandId)).toEqual(first);
       expect(BigInt(first.nextFreeAt!) - BigInt(first.simulationTime)).toBe(20n);
       expect(
-        (await owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope })).status,
+        (await owner.request("/v1/runtime/visitors/state", { version: 1, ...owner.scope })).status,
       ).toBe(200);
       expect(await send("words", "visitor.say", { text: "Lovely day." })).toMatchObject({
         simulationTime: first.simulationTime,

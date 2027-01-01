@@ -29,7 +29,7 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
 
   const scope = await guestScope(world.origin, a.token);
   const context = (await (
-    await post("/v1/runtime/visitors/context", { version: 1, ...scope }, a.token)
+    await post("/v1/runtime/visitors/state", { command: true, version: 1, ...scope }, a.token)
   ).json()) as Record<string, string>;
   const mover = a;
   const speaker = b;
@@ -37,8 +37,8 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
   const sendVisitorAction = guestBackground(open.fixture!, world.origin, scope);
   const move = await sendVisitorAction(mover.token, context);
   const speakerContext = await post(
-    "/v1/runtime/visitors/context",
-    { version: 1, ...scope },
+    "/v1/runtime/visitors/state",
+    { command: true, version: 1, ...scope },
     speaker.token,
   );
   const say = await sendVisitorAction(

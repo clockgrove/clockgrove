@@ -56,9 +56,46 @@ the guest to admit or the member to check. Returns `{principalId,personaId}`.
 A scope mismatch gives 400, closed admission or no visitor 403, a full world 409.
 Submit `visitor.join` through commands to enter play.
 
-## POST /v1/runtime/visitors/context
+## POST /v1/runtime/play
 
-Send scope. Returns it with `worldMembershipId, personaId, routingEpoch, authorityEpoch,
+Guests send their play token as bearer. Members send their account bearer and include
+their play destination as `token` in the body. Send an empty object (plus any member
+token) for `play_look`, or include `action`, `words` or `retry` for `play_act`.
+The answer is the tool's structured result including the look, new items, open
+acts in `may` and, when acting, the outcome. Check that outcome before acting again.
+A pending act may have committed.
+
+## POST /v1/runtime/visitors/state
+
+For raw scenes and command envelopes, select any of `view: true`, `news: true` and
+`command: true` alongside scope. One projection returns its fields directly.
+Several return an object keyed by the selected names. Command data requires the
+command grant even when combined with a watcher view.
+
+### View (default)
+
+Send scope. **Watchers** can read it. Returns `ok, spaceId, name, description, exits,
+entities` and any visible details, `leader` and first `opening`. Show that opening
+first. An inaccessible location gives 409. Use exit names as shown.
+
+### Perceptions
+
+Add `news: true` to scope to read and advance through unread perceptions. **Watchers** start at their
+first look. Add `entering: true` alone on entry. For a separate read add just one selector.
+
+- `eventIds` is a nonempty list of citations to open. Check `unknownEventIndexes`.
+- `changedThings` is a nonempty list of thing IDs. Check `change`.
+- `after` is a nonnegative integer position. Continue from `next`.
+- `latest` is 1–100. Optionally give `before` from `earlier` (positive decimal string),
+  `at` (recap event ID or `"last"`, players only), or `attempts: true`. Never combine these.
+
+Returns `version, perceived, speech, items`, possibly `opening, earlier, past, attempts`
+and selector results. Keep `items[].eventIds` for citations and `private` items with
+that player. Invalid combinations give 400. [Perception reads](../../../apps/runtime/src/guest-perceptions.ts)
+
+### Command identity
+
+Send scope with `command: true`. Returns it with `worldMembershipId, personaId, routingEpoch, authorityEpoch,
 partitionRevision`. Epochs and revision are decimal strings. Add `revision: "stored"`
 for preview without catch-up or `revision: false` to omit the revision. Refresh before
 acting after a conflict.
@@ -93,12 +130,6 @@ Send the same visitor command. Returns `status` of `accepted`, `confirm` or `ref
 with `refusal: {code,reason}` for the latter two. Preview reserves nothing and never
 confirms. Submission checks again.
 
-## POST /v1/runtime/visitors/look
-
-Send scope. **Watchers** can read it. Returns `ok, spaceId, name, description, exits,
-entities` and any visible details, `leader` and first `opening`. Show that opening
-first. An inaccessible location gives 409. Use exit names as shown.
-
 ## POST /v1/runtime/visitors/world
 
 Send scope. **Watchers** can read it. Returns scope, `time, undo, acts, ready` and
@@ -117,21 +148,6 @@ Send scope on return. Read `away`, either null when there is nothing to tell or
 `{since,lines}` about the player's things, plots and people. `since` is their last
 action time in world milliseconds as a string. The [account](../../../apps/runtime/src/visitor-away.ts)
 keeps the latest 64 lines.
-
-## POST /v1/runtime/guests/perceptions
-
-Send scope to read and advance through unread perceptions. **Watchers** start at their
-first look. Add `entering: true` alone on entry. For a separate read add just one selector.
-
-- `eventIds` is a nonempty list of citations to open. Check `unknownEventIndexes`.
-- `changedThings` is a nonempty list of thing IDs. Check `change`.
-- `after` is a nonnegative integer position. Continue from `next`.
-- `latest` is 1–100. Optionally give `before` from `earlier` (positive decimal string),
-  `at` (recap event ID or `"last"`, players only), or `attempts: true`. Never combine these.
-
-Returns `version, perceived, speech, items`, possibly `opening, earlier, past, attempts`
-and selector results. Keep `items[].eventIds` for citations and `private` items with
-that player. Invalid combinations give 400. [Perception reads](../../../apps/runtime/src/guest-perceptions.ts)
 
 ## POST /v1/runtime/visitors/events
 

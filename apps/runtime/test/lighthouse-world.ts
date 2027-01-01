@@ -320,7 +320,7 @@ async function opened(live: LocalWorldReady) {
   const send = async (token: string, action: Body, scope: Body = live.scope) => {
     const context = { version: 1, ...scope };
     const known = (await (
-      await post("/v1/runtime/visitors/context", context, token)
+      await post("/v1/runtime/visitors/state", { ...context, command: true }, token)
     ).json()) as Body;
     const { body } = visitorRequest(scope as never, known as never, action as never);
     const command = decodeCanonicalNode(body.command) as Body;

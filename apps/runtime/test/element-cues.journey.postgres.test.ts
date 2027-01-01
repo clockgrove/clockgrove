@@ -32,7 +32,7 @@ it("shows only the cues the joined visitor can sense in a flooded hall", async (
     const { command, post } = await startPrivateWorld(town);
     await command("visitor.join", {}, PERSON);
     for (const pass of ["initial", "kept"]) {
-      const { body } = await post("visitors/look", {}, PERSON);
+      const { body } = await post("visitors/state", {}, PERSON);
       expect((body as { elementCues: string[] }).elementCues, pass).toEqual([
         "firelight",
         "crackling",

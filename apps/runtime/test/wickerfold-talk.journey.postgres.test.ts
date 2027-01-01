@@ -88,7 +88,11 @@ it("answers a guest who asks a grower about the well from what that grower has h
       // One guest whispers to Bettany what no one else in the village hears.
       const visit = async (credential: string, action: object) => {
         const seen = { version: 1, ...scope };
-        const context = await post("/v1/runtime/visitors/context", seen, credential);
+        const context = await post(
+          "/v1/runtime/visitors/state",
+          { ...seen, command: true },
+          credential,
+        );
         const identity = await context.json();
         const { body } = visitorRequest(scope as never, identity, action as VisitorAction);
         return post("/v1/runtime/commands", body, credential);

@@ -29,7 +29,7 @@ async function visit(town: NativeWorldOwner, world: Awaited<ReturnType<typeof pr
   const advance = (targetTime: bigint) =>
     command("world.advance", { targetTime, maxInputs: 256, maxEvents: 4096 });
   const look = async () =>
-    (await post("visitors/look", {}, PERSON)).body as {
+    (await post("visitors/state", {}, PERSON)).body as {
       entities: { id: string }[];
       inventory: string[];
     };

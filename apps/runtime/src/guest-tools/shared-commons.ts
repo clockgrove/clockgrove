@@ -101,7 +101,7 @@ defineSharedTool<Args>({
     const scope = await scopeOf(token);
     if (action.kind === "game-hint") {
       const { assists } = await observe(
-        "/v1/runtime/visitors/context",
+        "commandContext",
         token,
         scope,
         { revision: false },

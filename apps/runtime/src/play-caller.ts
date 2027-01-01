@@ -32,9 +32,12 @@ function once<T>(keep: (value: T) => boolean = (value) => value !== undefined) {
   });
 }
 
+export const APP_TURN = "/v1/runtime/play";
+
 // Admission precedes SDK dispatch. Hold only reader results, never an authorized
 // context: each inner route must still check its own grant and construct its own metadata.
 class PlayChecks {
+  app?: { token: string; act: boolean; member: boolean };
   request?: Request;
   prefix?: Uint8Array;
   visiting?: "act" | "read";
@@ -148,7 +151,7 @@ export function withPlayCalls<
     return (request: Request, env: T): Promise<Response> => {
       if (
         request.method !== "POST" ||
-        new URL(request.url).pathname !== "/mcp" ||
+        !["/mcp", APP_TURN].includes(new URL(request.url).pathname) ||
         exchange.getStore()
       )
         return serve(request, env);

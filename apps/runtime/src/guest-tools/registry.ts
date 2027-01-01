@@ -1,4 +1,4 @@
-import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import type { CallToolResult, fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
 import type { GuestEdition, PublishedCitations } from "../gazette.js";
 import { admissionChecks } from "../play-caller.js";
 import type { Fields } from "./schema.js";
@@ -80,14 +80,17 @@ export type PlayAnswer = (
   args: Fields,
   meta?: Fields,
 ) => Promise<CallToolResult>;
-export const placeTools = new Map<PlaceTool, PlayAnswer>();
+export const placeTools = new Map<
+  PlaceTool,
+  { answer: PlayAnswer; input: ReturnType<typeof fromJsonSchema> }
+>();
 export function answerPlay(
   name: PlaceTool,
   context: GuestToolContext,
   args: Fields,
   meta?: Fields,
 ) {
-  const answer = placeTools.get(name);
+  const answer = placeTools.get(name)?.answer;
   if (!answer) throw new Error("Missing play tool");
   return answer(context, args, meta);
 }

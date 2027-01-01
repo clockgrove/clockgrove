@@ -54,6 +54,49 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
   right: GrantRight,
   { name, scopeApart, split, texts, ask }: VisitorRead<Name, Query>,
 ): Promise<Response> {
+  return scopedRead(server, request, note, right, {
+    scopeApart,
+    split,
+    texts,
+    ask: (scope, context, query, conversationReader) => {
+      const read = requiredRead(server, name);
+      return ask(read, scope, context, query, conversationReader);
+    },
+  });
+}
+
+export function requiredRead<Name extends keyof VisitorReads>(server: RouteServer, name: Name) {
+  const read = server.bindings.worldCommands?.[name];
+  if (!read) throw new WorldOwnerUnavailableError();
+  return read;
+}
+
+export async function scopedRead<Query>(
+  server: RouteServer,
+  request: Request,
+  note: RequestNote,
+  right: GrantRight,
+  {
+    scopeApart,
+    split,
+    texts,
+    ask,
+    commandOnly,
+    remember,
+  }: {
+    scopeApart?: true | undefined;
+    split?: ((body: unknown) => { scope: unknown; query: Query }) | undefined;
+    texts?: ((query: Query) => readonly string[]) | undefined;
+    commandOnly?: (query: Query) => boolean;
+    remember?: (query: Query) => boolean;
+    ask: (
+      scope: RuntimeScope,
+      context: TrustedContext,
+      query: Query,
+      conversationReader: () => Promise<TrustedContext>,
+    ) => Promise<{ answer: unknown; ok: boolean }>;
+  },
+): Promise<Response> {
   try {
     let input!: { readonly scope: unknown };
     const identified = await server.authenticator.identifyWith(request, async () => {
@@ -67,7 +110,12 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
     const { version: _version, ...scope } = decodeObservationRequest(body);
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...scope, ...metadata };
-    const authorized = await authorizeVisitor(server, identified, metadata, right);
+    const authorized = await authorizeVisitor(
+      server,
+      identified,
+      metadata,
+      commandOnly?.(query) ? { grant: right.grant, access: right.access } : right,
+    );
     const context = deletionReads.has(request)
       ? { ...authorized, [deletionReceipt]: true }
       : authorized;
@@ -76,9 +124,7 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
       const refused = await server.sensitiveText(texts(query), scope, context, note);
       if (refused) return refused;
     }
-    const read = server.bindings.worldCommands?.[name];
-    if (!read) throw new WorldOwnerUnavailableError();
-    const { answer, ok } = await ask(read, scope, context, query, () =>
+    const { answer, ok } = await ask(scope, context, query, () =>
       server.authenticator.authorize(
         identified,
         metadata,
@@ -87,7 +133,7 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
       ),
     );
     // Identity checks precede even media deletion. Only a request for the current revision is a look.
-    if (ok && !(deletionReceipt in context) && (name !== "visitorContext" || query === true))
+    if (ok && !(deletionReceipt in context) && (remember?.(query) ?? true))
       await server.bindings.privateWorlds?.read?.(context);
     note.outcome = ok ? "read" : "refused";
     return jsonResponse(answer, ok ? 200 : 409);

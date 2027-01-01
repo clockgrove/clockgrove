@@ -56,7 +56,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     const scope = decodeBrowserScope(owner.scope);
     const map = () => client.readVisitorMap(owner.token, scope, new AbortController().signal);
     const look = (timelineId = owner.scope.timelineId) =>
-      owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope, timelineId });
+      owner.request("/v1/runtime/visitors/state", { version: 1, ...owner.scope, timelineId });
     const submit = (key: string, exit?: string) =>
       owner.submit({
         ...advanceCommand(owner.world, key, 0n, null),

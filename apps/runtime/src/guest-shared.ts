@@ -31,7 +31,7 @@ import {
 
 export const GUEST_JOIN_ROUTE = "/v1/runtime/guests/join";
 export const GUEST_PATH = "/v1/guests/guest";
-export const GUEST_PERCEPTIONS_ROUTE = "/v1/runtime/guests/perceptions";
+export const PERCEPTIONS = "perceptions";
 export const GUEST_TALK_ROUTE = "/v1/runtime/guests/talk";
 
 /** Only for the credential before world authorization. A player with this id can now be signed in. */

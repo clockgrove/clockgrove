@@ -52,7 +52,11 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
   expect(scope.worldId).not.toBe(world.scope.worldId);
   const post = poster(world.origin);
   const send = async (action: VisitorAction) => {
-    const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
+    const context = await post(
+      "/v1/runtime/visitors/state",
+      { command: true, version: 1, ...scope },
+      token,
+    );
     const { body, commandId } = visitorRequest(scope as never, await context.json(), action);
     const answer = await post("/v1/runtime/commands", body, token);
     return decodeVisitorCommandResult(await answer.json(), commandId);

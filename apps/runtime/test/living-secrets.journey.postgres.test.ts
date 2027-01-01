@@ -101,7 +101,9 @@ it("keeps a private world's secrets from its players' apps", async ({ onTestFini
       body: { commandId: said.commandId },
     });
   }
-  expect((await ask("guests/perceptions", { eventIds: [said.eventId] })).body).toMatchObject({
+  expect(
+    (await ask("visitors/state", { news: true, eventIds: [said.eventId] })).body,
+  ).toMatchObject({
     events: [],
     unknownEventIndexes: [0],
   });
@@ -124,7 +126,7 @@ it("keeps a private world's secrets from its players' apps", async ({ onTestFini
   });
 
   // d) The same route answers a player's assists, past acts and refusals to their app.
-  const own = (body: object, as = token) => ask("visitors/context", body, as);
+  const own = (body: object, as = token) => ask("visitors/state", { ...body, command: true }, as);
   const { refusalId } = await act({ kind: "go", exit: "nowhere" });
   const refusal = {
     kind: "go",

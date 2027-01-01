@@ -62,7 +62,11 @@ it("warns before a spoken strike and ignition and tells witnesses what the fire 
   });
   const scope = await guestScope(world.origin, token);
   const post = poster(world.origin);
-  const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
+  const context = await post(
+    "/v1/runtime/visitors/state",
+    { command: true, version: 1, ...scope },
+    token,
+  );
   const { body, commandId } = visitorRequest(scope as never, await context.json(), {
     kind: "referee",
     action: words,

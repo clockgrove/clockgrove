@@ -158,7 +158,7 @@ revision invalidates the cursor.
 ## Recorded Why
 
 Guests and a private world's players are refused here and at `/v1/runtime/flashback` (403) unless they may
-inspect. They read why through [their own perceptions](mcp/http.md#post-v1runtimeguestsperceptions).
+inspect. They read why through [their own perceptions](mcp/http.md#perceptions).
 
 `POST /v1/runtime/why` takes `RecordedWhyRequest`: version 1, the four scope IDs and one entry:
 

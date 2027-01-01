@@ -36,8 +36,13 @@ it("explains a refusal after looking and after the last light goes out", async (
   expect(await look()).toContain(who + " takes Hammer.");
   expect(await play(friend.token, take, "refused")).toContain(who + " takes Hammer.");
   const response = await poster(world.origin)(
-    "/v1/runtime/guests/perceptions",
-    { version: 1, ...(await guestScope(world.origin, friend.token)), changedThings: [hammer] },
+    "/v1/runtime/visitors/state",
+    {
+      news: true,
+      version: 1,
+      ...(await guestScope(world.origin, friend.token)),
+      changedThings: [hammer],
+    },
     friend.token,
   );
   expect(await response.json()).toMatchObject({ change: who + " takes Hammer." });

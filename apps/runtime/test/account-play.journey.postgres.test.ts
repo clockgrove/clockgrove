@@ -63,7 +63,7 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
   expect(JSON.stringify(b)).not.toContain(world.player.principalId);
   expect(JSON.stringify(b)).not.toContain("local-player");
   const direct = await post(
-    "/v1/runtime/visitors/look",
+    "/v1/runtime/visitors/state",
     { version: 1, ...world.scope },
     world.player.credential,
   );
@@ -86,8 +86,8 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
   ]);
   await guest("play_act", { action: { kind: "say", text: "Hello Ada." } });
   const response = await post(
-    "/v1/runtime/guests/perceptions",
-    { version: 1, ...world.scope },
+    "/v1/runtime/visitors/state",
+    { news: true, version: 1, ...world.scope },
     world.player.credential,
   );
   const heard = (await response.json()) as Body;
@@ -101,14 +101,14 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
   const asOwner = (path: string, body: object) =>
     post("/v1/runtime/" + path, body, world.owner.credential);
   const scope = { version: 1, ...world.scope };
-  const context = await (await asOwner("visitors/context", scope)).json();
+  const context = await (await asOwner("visitors/state", { ...scope, command: true })).json();
   const { version: _version, ...place } = decodeObservationRequest(scope);
   const { body } = visitorRequest(place, context, {
     kind: "join",
     name: "Ora",
   });
   expect((await asOwner("commands", body)).status).toBe(200);
-  const first = (await (await asOwner("visitors/look", scope)).json()) as Body;
+  const first = (await (await asOwner("visitors/state", scope)).json()) as Body;
   expect(Object.keys(first)[0]).toBe("opening");
   expect(first.opening).toBe(opening);
   const observer = await owner("play_join", { name: "Ora" });

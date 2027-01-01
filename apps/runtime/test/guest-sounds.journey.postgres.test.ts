@@ -64,7 +64,7 @@ it("makes a guest's sound heard as far as it carries, and nothing more", {
   const post = poster(world.origin);
   const context = async () =>
     (
-      await post("/v1/runtime/visitors/context", { version: 1, ...scope }, maker.token)
+      await post("/v1/runtime/visitors/state", { command: true, version: 1, ...scope }, maker.token)
     ).json() as Promise<Record<string, unknown>>;
   const { partitionRevision } = await context();
 

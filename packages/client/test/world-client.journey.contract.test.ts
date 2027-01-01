@@ -178,7 +178,7 @@ it("a personal-details answer carries its tickets, and Say and Talk resend the s
 it("distinguishes proxy pages from a newer preview refusal without a reason", async () => {
   let body = "";
   const server = createServer((request, response) => {
-    if (request.url === "/v1/runtime/visitors/context") {
+    if (request.url === "/v1/runtime/visitors/state") {
       response.end(
         JSON.stringify({
           version: 1,

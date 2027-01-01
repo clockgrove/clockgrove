@@ -29,7 +29,7 @@ it("returns an absent player with their own clock report and peer notice", {
     return response.json();
   };
   const app = async (action: Parameters<typeof visitorRequest>[2]) => {
-    const context = await post("visitors/context", { version: 1, ...mine.world });
+    const context = await post("visitors/state", { command: true, version: 1, ...mine.world });
     const { body } = visitorRequest(mine.world, context, action);
     return decodeVisitorReceipt(await post("commands", body));
   };

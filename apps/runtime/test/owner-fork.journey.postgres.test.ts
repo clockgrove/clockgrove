@@ -70,9 +70,9 @@ it("checks the town owner or the actual private starter on open and retry", asyn
               `SELECT played_at FROM clockgrove_birth.kept_worlds WHERE world_id='${branch.worldId}'`,
             );
           const before = await original();
-          for (const path of ["visitors/look", "visitors/map"]) {
+          for (const path of ["visitors/state", "visitors/map"]) {
             await age();
-            if (path === "visitors/look") {
+            if (path === "visitors/state") {
               const stale = await version();
               expect((await world.post(path, branch, other)).status).toBe(409);
               expect(await version()).toBe(stale);

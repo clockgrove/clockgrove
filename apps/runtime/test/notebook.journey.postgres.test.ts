@@ -135,7 +135,11 @@ it("keeps what a player perceived and was told, and by whom", {
       const post = poster(world.origin);
       const scope = await guestScope(world.origin, token);
       const here = { version: 1, ...scope };
-      const context = await post("/v1/runtime/visitors/context", here, friend.token);
+      const context = await post(
+        "/v1/runtime/visitors/state",
+        { ...here, command: true },
+        friend.token,
+      );
       const recipient = { kind: "character", characterId: bettany.id };
       const whisper: object = { kind: "whisper", text: NEWS, recipient };
       const { body } = visitorRequest(

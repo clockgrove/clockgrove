@@ -38,7 +38,11 @@ function sharedWorld(
       const path = new URL(request.url).pathname;
       if (path === "/v1/runtime/guests/join")
         return Response.json({ personaId: "persona-guest-0123456789abcdef" });
-      if (path === "/v1/runtime/visitors/context")
+      const state =
+        path === "/v1/runtime/visitors/state"
+          ? ((await request.json()) as { command?: true; news?: true })
+          : undefined;
+      if (state?.command)
         return Response.json({
           personaId: "persona-guest-0123456789abcdef",
           worldMembershipId: "membership-guest-1",
@@ -65,7 +69,7 @@ function sharedWorld(
         return Response.json({ time: { moves: "own", running: true }, refused: [] });
       const status = observations.shift() ?? 200;
       if (status >= 500) return Response.json({ error: "database_unavailable" }, { status });
-      if (path === "/v1/runtime/visitors/look")
+      if (state && !state.news)
         return Response.json({
           spaceId: "beacon.hall",
           name: "Lighthouse hall",
@@ -222,7 +226,7 @@ it("gives a guest who goes to another place of the world a token that plays ther
   const { tenantId, worldId, timelineId } = SCOPE;
   // Nothing is looked at with the token of the place they left; `may` is read where they are going.
   for (const [name, args, read] of [
-    ["play_act", { action: { kind: "go", exit: "up" } }, ["world", "look"]],
+    ["play_act", { action: { kind: "go", exit: "up" } }, ["world", "state"]],
   ] as const) {
     expect(await call(name, { token, ...args }), name).toMatchObject({ ...on, outcome });
     expect(reads.splice(0)).toEqual(read.map((path) => `/v1/runtime/visitors/${path}`));
@@ -247,7 +251,7 @@ it("gives a guest who goes to another place of the world a token that plays ther
     outcome: { status: "committed", undone, text: "Taken back." },
   });
   expect(back).not.toHaveProperty("unobserved");
-  expect(restored.reads).toEqual(["/v1/runtime/visitors/world", "/v1/runtime/visitors/look"]);
+  expect(restored.reads).toEqual(["/v1/runtime/visitors/world", "/v1/runtime/visitors/state"]);
 });
 
 it("tells a guest how many a use took: named, asked of a character or in their own words", async () => {
@@ -353,7 +357,7 @@ it("preserves unread speech when a resumed guest's look fails", async () => {
   const { call, reads } = sharedWorld([200], [503], ["visitor said: Still here."]);
   const guest = { token: "guest-token" };
   expect((await call("play_join", guest)).refused).toMatchObject({ status: 503, ...guest });
-  expect(reads).toEqual(["/v1/runtime/visitors/look"]);
+  expect(reads).toEqual(["/v1/runtime/visitors/state"]);
   const next = await call("wait", guest);
   expect(next.perceived).toEqual(["visitor said: Still here."]);
   expect(next.look.exits).toEqual([{ id: "south" }]);

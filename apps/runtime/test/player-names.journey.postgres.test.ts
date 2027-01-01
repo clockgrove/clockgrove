@@ -328,8 +328,8 @@ it("marks player names as quoted words for guest and author models", async ({ on
   );
   const submit = async (action: Parameters<typeof visitorRequest>[2]) => {
     const context = await poster(world.origin)(
-      "/v1/runtime/visitors/context",
-      { version: 1, ...scope },
+      "/v1/runtime/visitors/state",
+      { command: true, version: 1, ...scope },
       credential,
     );
     const {

@@ -207,7 +207,11 @@ function guestPlay(
           const answer = commands();
           return Response.json(answer.body, { status: answer.status });
         }
-        if (path === "/v1/runtime/visitors/context")
+        const state =
+          path === "/v1/runtime/visitors/state"
+            ? ((await request.json()) as { command?: true; news?: true })
+            : undefined;
+        if (state?.command)
           return Response.json({
             personaId: "persona-1",
             worldMembershipId: "membership-1",
@@ -215,7 +219,7 @@ function guestPlay(
             authorityEpoch: "1",
             partitionRevision: "1",
           });
-        if (path === "/v1/runtime/visitors/look")
+        if (state && !state.news)
           return Response.json({ spaceId: "space-runtime", name: "The Hall", exits: [] });
         return Response.json({ perceived: [], speech: [] });
       },

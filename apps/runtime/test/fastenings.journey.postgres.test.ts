@@ -62,7 +62,11 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
   const player = async ({ token }: { token: string }) => {
     const scope = await guestScope(world.origin, token);
     return async (action: VisitorAction) => {
-      const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
+      const context = await post(
+        "/v1/runtime/visitors/state",
+        { command: true, version: 1, ...scope },
+        token,
+      );
       const { body, commandId } = visitorRequest(scope as never, await context.json(), action);
       const response = await post("/v1/runtime/commands", body, token);
       const result = await response.json();

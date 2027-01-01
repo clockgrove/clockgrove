@@ -177,7 +177,7 @@ it("lets guests in a shared world say, whisper and emote to each other within th
     const speech = (await signed.feed.list()).events.find(({ name }) => name === "visitor.speech");
     expect(speech?.delivery.toSorted()).toEqual(["poll", "push", "webhook"]);
     const member = (await (
-      await post("/v1/runtime/visitors/context", { version: 1, ...scope }, credential)
+      await post("/v1/runtime/visitors/state", { command: true, version: 1, ...scope }, credential)
     ).json()) as Record<string, string>;
     const joinId = crypto.randomUUID();
     const joined = await post(

@@ -549,7 +549,7 @@ An Influence or gift `403` or `409` that decodes as a rejected receipt is a rece
 ### Preview a visitor action
 
 `WorldClient.previewVisitor(access, action)` requests the stored revision from
-`POST /v1/runtime/visitors/context`, then [checks the action](runtime-world-commands.md#preview-a-visitor-act)
+`POST /v1/runtime/visitors/state` with `command: true`, then [checks the action](runtime-world-commands.md#preview-a-visitor-act)
 at `POST /v1/runtime/visitors/preview` without advancing time. For a skill test,
 `accepted` means the player can attempt the act even if the attempt misses.
 
@@ -651,7 +651,7 @@ Bodies: `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Validate sc
 Why/flashback accept journal identifiers without a shorter byte limit.
 
 `WorldClient.readVisitorMap` (`POST /v1/runtime/visitors/map`) lists [entered places and perceived exits](visitor-anchors.md#visitor-map).
-[Visitor commands](visitor-anchors.md) bind identity from `POST /v1/runtime/visitors/context`.
+[Visitor commands](visitor-anchors.md) bind identity from `POST /v1/runtime/visitors/state` with `command: true`.
 
 Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and `utility`. [Validated policy proposals](learning.md) cite private evaluation evidence without a model attempt.
 

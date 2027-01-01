@@ -32,7 +32,11 @@ it("reports which made-up sensitive and ordinary lines a private world's say cat
   expect(scope.worldId).not.toBe(world.scope.worldId);
   const post = poster(world.origin);
   const say = async (text: string) => {
-    const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
+    const context = await post(
+      "/v1/runtime/visitors/state",
+      { command: true, version: 1, ...scope },
+      token,
+    );
     const command = visitorRequest(scope as never, await context.json(), { kind: "say", text });
     const response = await post("/v1/runtime/commands", command.body, token);
     const body = (await response.json()) as { error?: string; category?: string };

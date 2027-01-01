@@ -41,7 +41,7 @@ export function refusePlainHttp(
 }
 
 /** A request's bearer credential, if it carries one. */
-const bearerOf = (request: Request) =>
+export const bearerOf = (request: Request) =>
   /^Bearer\s+(\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
 
 /** A scene upgrade's connection ticket, carried in `Sec-WebSocket-Protocol` alone. */

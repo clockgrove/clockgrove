@@ -157,10 +157,10 @@ import {
   rankedEntities,
   type SceneReferrer,
 } from "./actor-model.js";
+import { appTurn } from "./app-turn.js";
 import { readAuthoringWorkflow } from "./authoring-observation.js";
 import { startAuthoringWorkflow } from "./authoring-workflow-admission.js";
 import { type BeliefCheckRoute, recordBeliefChecks } from "./belief-check-shadow.js";
-
 import {
   type CanonicalRuntimeStateSource,
   PostgreSqlCanonicalRuntimeStateSource,
@@ -297,6 +297,7 @@ import type { PersonalDetailsPort } from "./personal-details.js";
 import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
 import {
+  APP_TURN,
   admissionChecks,
   withPlayCalls as bindPlayCalls,
   deferPlayHint,
@@ -2979,27 +2980,37 @@ async function doorRequest(
     delete checks.guestBytes;
     return { bytes, act: checks.visiting === "act" };
   }
-  const request = checks.request;
-  delete checks.request;
-  if (!request?.body || !env.RUNTIME_SIGNING_SECRET) return;
+  if (!env.RUNTIME_SIGNING_SECRET) return;
   try {
-    checks.prefix = await readMcpPrefix(request.body, WORLD_MCP_MAX_REQUEST_BYTES);
-    const bytes = checks.prefix.byteLength;
-    const call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(checks.prefix));
-    const { token = "world" } = call?.params?.arguments ?? {};
-    if (
-      call?.method === "tools/call" &&
-      ((call.params?.name === "play_start" && call.params.arguments?.operation === undefined) ||
-        (call.params?.name === "play_join" && call.params.arguments?.invitation))
-    )
-      checks.entering = call.params.name === "play_start" ? "start" : "join";
-    if (
-      call?.method !== "tools/call" ||
-      (!checks.entering && !atPlace(call.params?.name)) ||
-      typeof token !== "string"
-    )
-      return;
-    const act = call.params.name === "play_act";
+    let token: string;
+    let act: boolean;
+    let bytes: number;
+    if (checks.app) {
+      token = checks.app.member ? checks.app.token : "world";
+      act = checks.app.act;
+      bytes = 0;
+    } else {
+      const request = checks.request;
+      delete checks.request;
+      if (!request?.body) return;
+      checks.prefix = await readMcpPrefix(request.body, WORLD_MCP_MAX_REQUEST_BYTES);
+      bytes = checks.prefix.byteLength;
+      const call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(checks.prefix));
+      ({ token = "world" } = call?.params?.arguments ?? {});
+      if (
+        call?.method === "tools/call" &&
+        ((call.params?.name === "play_start" && call.params.arguments?.operation === undefined) ||
+          (call.params?.name === "play_join" && call.params.arguments?.invitation))
+      )
+        checks.entering = call.params.name === "play_start" ? "start" : "join";
+      if (
+        call?.method !== "tools/call" ||
+        (!checks.entering && !atPlace(call.params?.name)) ||
+        typeof token !== "string"
+      )
+        return;
+      act = call.params.name === "play_act";
+    }
     if (token === "world") return { bytes, act };
     const { scope, subject } = await playDestinationToken(
       token,
@@ -3813,6 +3824,7 @@ function defaultRuntimeComposition(
                   : "warm",
             }),
             play: {
+              ...(checks.app && { app: true as const }),
               work: worldMcpBodyWork(play.bytes),
               act: play.act,
               commandId: crypto.randomUUID(),
@@ -5432,6 +5444,18 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     });
   }
   const worker = runtimeWorker(env, dependencies);
+  if (pathname === APP_TURN && request.method === "POST") {
+    return appTurn(
+      request,
+      (member) => {
+        const games = internalGuests(env, member);
+        const retrySecret = env.RUNTIME_SIGNING_SECRET;
+        if (games && retrySecret) return { games, retrySecret, visit: visitPlace(env, worker) };
+        return undefined;
+      },
+      worker.authenticator,
+    );
+  }
   if (isWorldMcpRoute(new URL(request.url).pathname)) {
     const resourceURL = dependencies.worldMcpResourceURL;
     if (resourceURL === undefined)
