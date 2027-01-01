@@ -43,7 +43,20 @@ factory's `node_modules`.
 
 ## Picture lettering
 
-The regular TrueType faces and SIL Open Font License 1.1 texts in `fonts/`
-come unmodified from the npm packages `@expo-google-fonts/literata` 0.4.3,
-`@expo-google-fonts/noto-sans-jp` 0.4.4 and `@expo-google-fonts/noto-sans-arabic`
-0.4.3 (each package's `400Regular` face and `LICENSE_FONT`).
+The TrueType faces in `fonts/` ship under the SIL Open Font License 1.1.
+Each has an adjacent copyright and licence file. The Expo Google Fonts
+packages supply their 400Regular face and LICENSE_FONT. GNU Unifont
+uses the OFL option in its embedded licence and the same OFL text.
+
+- `@expo-google-fonts/literata@0.4.3`
+- `@expo-google-fonts/noto-emoji@0.4.8`
+- `@expo-google-fonts/noto-sans-arabic@0.4.3`
+- `@expo-google-fonts/noto-sans-armenian@0.4.2`
+- `@expo-google-fonts/noto-sans-devanagari@0.4.2`
+- `@expo-google-fonts/noto-sans-georgian@0.4.4`
+- `@expo-google-fonts/noto-sans-hebrew@0.4.1`
+- `@expo-google-fonts/noto-sans-jp@0.4.4`
+- `@expo-google-fonts/noto-sans-kr@0.4.4`
+- `@expo-google-fonts/noto-sans-sc@0.4.4`
+- `@expo-google-fonts/noto-sans-thai@0.4.2`
+- `@fontpkg/unifont@15.0.1`

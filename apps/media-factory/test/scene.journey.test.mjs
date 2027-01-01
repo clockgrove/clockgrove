@@ -972,7 +972,8 @@ test("footer geometry uses the card width below the name for one and forty state
       ).toBe(facts.map((f) => "Plant: Wet" + f + ".").join(" "));
       for (const [i, m] of labels.slice(1).entries()) {
         const size = Number(m[0].match(/data-size="(\d+)"/)[1]);
-        expect(svg).not.toContain("<text");
+        expect(svg).toContain('opacity="0" style="user-select:text">' + m[3] + "</text>");
+        expect(svg).not.toMatch(/<text (?![^>]*opacity="0")/u);
         expect((size * 390) / width).toBeGreaterThanOrEqual(11);
         expect(Number(m[2]) - Number(labels[i][2])).toBeGreaterThanOrEqual(size + 4);
         expect(Number(m[2]) + Math.ceil(size / 4)).toBeLessThan(height);

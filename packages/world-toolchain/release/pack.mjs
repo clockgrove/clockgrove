@@ -58,10 +58,10 @@ try {
     });
   const built = await buildNode("src/clockgrove.mjs", "bin/clockgrove.mjs");
   // fontkit's Unicode tables are read relative to the bundled module.
-  await copyFile(
-    createRequire(import.meta.resolve("fontkit")).resolve("unicode-properties/data.trie"),
-    path.join(stage, "bin/data.trie"),
+  const trie = createRequire(import.meta.resolve("fontkit")).resolve(
+    "unicode-properties/data.trie",
   );
+  for (const dir of ["bin", "bin/local"]) await copyFile(trie, path.join(stage, dir, "data.trie"));
   const play = await buildNode("src/play.ts", "bin/play.mjs");
   await copyFile(path.join(directory, "src/play-api.d.ts"), path.join(stage, "bin/play.d.ts"));
   const web = await build({

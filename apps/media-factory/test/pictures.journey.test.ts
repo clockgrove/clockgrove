@@ -93,7 +93,13 @@ describe("pictures of what a visitor perceives", () => {
       );
       const picture = createPictures(look).picture(ada1);
       if (typeof picture === "string") throw Error(picture);
-      expect(picture.svg).not.toMatch(/<text|textLength|lengthAdjust/);
+      expect(picture.svg).not.toMatch(/textLength|lengthAdjust/);
+      expect(
+        [...picture.svg.matchAll(/<text ([^>]*)>(.*?)<\/text>/gu)].map(([, attrs, text]) => {
+          expect(attrs).toContain('opacity="0"');
+          return text;
+        }),
+      ).toEqual([...picture.svg.matchAll(/<title>(.*?)<\/title>/gu)].map((m) => m[1]));
       return picture.svg;
     };
     const capitals = "W".repeat(24);
@@ -122,6 +128,15 @@ describe("pictures of what a visitor perceives", () => {
       ["Ελένη", "NotoSansArabic", "Literata"],
       ["花子", "Literata", "NotoSansJP"],
       ["ليلى", "Literata", "NotoSansArabic"],
+      ["אבשלום", "Literata", "NotoSansHebrew"],
+      ["Անի", "Literata", "NotoSansArmenian"],
+      ["შოთა", "Literata", "NotoSansGeorgian"],
+      ["张伟", "Literata", "NotoSansSC"],
+      ["한", "Literata", "NotoSansKR"],
+      ["กาน", "Literata", "NotoSansThai"],
+      ["अमित", "Literata", "NotoSansDevanagari"],
+      ["😀", "Literata", "NotoEmoji"],
+      ["ប", "Literata", "Unifont"],
     ] as const) {
       const svg = await card(name, chosen);
       const font = create(await face(expected));
@@ -130,6 +145,18 @@ describe("pictures of what a visitor perceives", () => {
       expect(glyphs.every((g) => g.id !== 0 && g.path.commands.length > 0)).toBe(true);
       expect([...svg.matchAll(/<path transform="[^"]+" d="([^"]+)"/gu)].map((m) => m[1])).toEqual(
         glyphs.map((g) => g.path.toSVG()),
+      );
+    }
+    const arabic = create(await face("NotoSansArabic"));
+    const latin = create(await face("Literata"));
+    if ("fonts" in arabic || "fonts" in latin) throw Error("Expected single faces");
+    for (const [name, left, right] of [
+      ["ليلى الأحمد", arabic.layout("الأحمد"), arabic.layout("ليلى")],
+      ["غرفة 12", latin.layout("12"), arabic.layout("غرفة")],
+    ] as const) {
+      const svg = await card(name);
+      expect([...svg.matchAll(/<path transform="[^"]+" d="([^"]+)"/gu)].map((m) => m[1])).toEqual(
+        [...left.glyphs, ...right.glyphs].map((g) => g.path.toSVG()),
       );
     }
   });
@@ -429,7 +456,7 @@ describe("pictures of what a visitor perceives", () => {
   });
 });
 
-const INK_HALL_SHA256 = "150c7d4fc9e1467e7e98a6885e3a8fdc03cf723185f0b7e6f0d2e53440b03c13";
+const INK_HALL_SHA256 = "1e21d07787b856e77ed578fdc05c3e95eaf74a4539e7c36e249daf1881831456";
 
 /** Ada in the hall after Bo took the hammer: the two neighbours, the hall, Bo, Ada, 7 things. */
 const ADA_IN_THE_HALL: Seen[] = [

@@ -111,7 +111,10 @@ test("installed factory draws and mixes with licensed dependencies", () => {
       const end = output.indexOf(10);
       return [JSON.parse(output.subarray(0, end)), output.subarray(end + 1)];
     }
-    for (const name of ["Literata", "NotoSansArabic", "NotoSansJP"]) {
+    const fonts = globSync("*.ttf", { cwd: join(import.meta.dirname, "../src/picture/fonts") });
+    assert.ok(fonts.includes("Literata.ttf"));
+    for (const filename of fonts) {
+      const name = filename.slice(0, -4);
       for (const suffix of [".ttf", "-OFL.txt"]) {
         const file = "fonts/" + name + suffix;
         assert.deepEqual(

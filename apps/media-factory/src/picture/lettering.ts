@@ -1,31 +1,57 @@
 // Shape in the factory. SVG viewers and the PNG rasterizer get the same outlines.
 import { readFileSync } from "node:fs";
+import bidi from "bidi-js";
 import { create, type Font } from "fontkit";
 
 const bundled = (name: string) =>
   create(readFileSync(new URL(`./fonts/${name}.ttf`, import.meta.url))) as Font;
 const reading = bundled("Literata");
-const japanese = bundled("NotoSansJP");
-const arabic = bundled("NotoSansArabic");
+const fallback = [
+  "NotoSansJP",
+  "NotoSansArabic",
+  "NotoSansSC",
+  "NotoSansKR",
+  "NotoSansHebrew",
+  "NotoSansArmenian",
+  "NotoSansGeorgian",
+  "NotoSansThai",
+  "NotoSansDevanagari",
+  "NotoEmoji",
+  "Unifont",
+].map(bundled);
 const clusters = new Intl.Segmenter("en", { granularity: "grapheme" });
+const order = bidi();
 
 function runs(words: string, preferred: Font) {
-  const parts: { font: Font; text: string; rtl: boolean }[] = [];
-  const faces = [preferred, reading, japanese, arabic];
-  for (const { segment } of clusters.segment(words.normalize("NFC"))) {
-    const letters = Array.from(segment.replace(/[\uFE0E\uFE0F]/gu, ""));
-    const face = faces.find((f) => letters.every((c) => f.hasGlyphForCodePoint(c.codePointAt(0)!)));
-    // Outside all shipped repertoires, identify the character instead of drawing .notdef.
-    const text = face
-      ? letters.join("")
-      : letters.map((c) => `U+${c.codePointAt(0)!.toString(16).toUpperCase()}`).join("");
-    const font = face ?? reading;
-    const rtl = /\p{Script=Arabic}/u.test(text);
+  const line = words.normalize("NFC");
+  const embedding = order.getEmbeddingLevels(line);
+  const visual = order.getReorderedIndices(line, embedding);
+  const positions = new Uint32Array(line.length);
+  visual.forEach((logical, rank) => {
+    positions[logical] = rank;
+  });
+  const parts: { font: Font | undefined; text: string; level: number; position: number }[] = [];
+  const faces = [preferred, reading, ...fallback];
+  // Keep graphemes and joining sequences logical for fontkit. Only move whole runs.
+  for (const { segment, index } of clusters.segment(line)) {
+    const level = embedding.levels[index]!;
+    const letters = Array.from(segment.replace(/[\uFE0E\uFE0F\p{Bidi_Control}]/gu, ""), (c) =>
+      level % 2 ? (order.getMirroredCharacter(c) ?? c) : c,
+    );
+    if (!letters.length) continue;
+    const font = faces.find((f) =>
+      letters.every((c) => c === "\u200d" || f.hasGlyphForCodePoint(c.codePointAt(0)!)),
+    );
+    const text = letters.join("");
     const last = parts.at(-1);
-    if (last && last.font === font && last.rtl === rtl) last.text += text;
-    else parts.push({ font, text, rtl });
+    if (last && last.font === font && last.level === level) last.text += text;
+    else parts.push({ font, text, level, position: positions[index]! });
   }
-  return parts;
+  return parts.sort((a, b) => a.position - b.position);
+}
+
+function escapeText(words: string) {
+  return words.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
 export function shape(words: string, size: number, font = reading) {
@@ -34,10 +60,18 @@ export function shape(words: string, size: number, font = reading) {
   let right = 0;
   let above = 0;
   let below = 0;
-  const shaped = runs(words, font).map(({ font, text }) => {
-    const run = font.layout(text);
-    const scale = size / font.unitsPerEm;
+  const shaped = runs(words, font).map(({ font, text, level }) => {
     const origin = advance;
+    // Preserve the actual characters for SVG readers with additional script support.
+    if (!font) {
+      advance += size * Array.from(clusters.segment(text)).length;
+      right = Math.max(right, advance);
+      above = Math.max(above, size);
+      below = Math.max(below, size / 4);
+      return { text, origin };
+    }
+    const run = font.layout(text, [], null, null, level % 2 ? "rtl" : "ltr");
+    const scale = size / font.unitsPerEm;
     const box = run.bbox;
     left = Math.min(left, origin + box.minX * scale);
     above = Math.max(above, box.maxY * scale);
@@ -49,8 +83,10 @@ export function shape(words: string, size: number, font = reading) {
   const width = right - left;
   function draw(x: number, y: number, anchor: string, ink: string) {
     const start = x - left - (anchor === "middle" ? width / 2 : 0);
-    const title = words.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-    const paths = shaped.map(({ run, scale, origin }) => {
+    const title = escapeText(words);
+    const paths = shaped.map(({ run, scale, origin, text }) => {
+      if (!run)
+        return `<text x="${start + origin}" y="${y}" font-size="${size}">${escapeText(text)}</text>`;
       let cursor = 0;
       const glyphs = run.glyphs.map((glyph, i) => {
         const pos = run.positions[i]!;
@@ -61,7 +97,7 @@ export function shape(words: string, size: number, font = reading) {
       });
       return `<g transform="translate(${start + origin} ${y}) scale(${scale} ${-scale})">${glyphs.join("")}</g>`;
     });
-    return `<g data-x="${x}" data-y="${y}" data-width="${width}" data-size="${size}" fill="${ink}"><title>${title}</title>${paths.join("")}</g>`;
+    return `<g data-x="${x}" data-y="${y}" data-width="${width}" data-size="${size}" fill="${ink}"><title>${title}</title>${paths.join("")}<text x="${start}" y="${y}" font-size="${size}" opacity="0" style="user-select:text">${title}</text></g>`;
   }
   return { width, above, below, draw };
 }

@@ -32,7 +32,9 @@ Allow a narrow format exception in `apps/media-factory/src/picture/draw.ts` and 
 SVG document from fixed templates: one `rect` background, lines and boxes for the plain map, and an `image` per piece with the piece file embedded as a base64 data URI
 (`image/png` or `image/svg+xml`). For player lettering (#3595), fontkit shapes the pack or bundled
 font and writes the glyph paths. Their fractional positions preserve kerning and advances.
-Each line keeps its XML-escaped words in a group title. Painter references keep the original
+bidi-js orders runs across the whole line. Each line keeps its XML-escaped words in a
+group title and transparent selectable text. For characters outside all bundled and pack
+faces, SVG viewers can still draw the original text with a local font. Painter references keep the original
 `text` elements and line breaks so their recipe stays stable. A client that needs a raster image renders the SVG
 itself. For MCP turn images (#2437), the factory renders that same SVG on the world's behalf
 with sharp. The byte stability guarantee applies to the source SVG.

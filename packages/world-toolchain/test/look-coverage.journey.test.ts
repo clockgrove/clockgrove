@@ -52,6 +52,9 @@ it("checks backdrop lettering and both lid states even though the chest starts o
     }),
   );
   const cli = createRequire(join(cwd, "test.js")).resolve("clockgrove/clockgrove");
+  expect(
+    execFileSync(process.execPath, [cli, "world", "dev", "--help"], { cwd, encoding: "utf8" }),
+  ).toContain("Usage: clockgrove world dev");
   const stdout = execFileSync(
     process.execPath,
     [cli, "pack", "visible", "--pack", "pack", "--look", "look.json"],
