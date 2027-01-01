@@ -737,8 +737,16 @@ function worldFactory(env: RuntimeEnvironment): import("./world-media.js").World
   if (!slots) return;
   return {
     ...common,
-    ...containerFactory(() =>
-      durableObject(env, slots, String(Math.floor(Math.random() * settings.maxInstances))),
+    ...containerFactory((key) =>
+      durableObject(
+        env,
+        slots,
+        String(
+          key
+            ? Number.parseInt(key.slice(0, 8), 16) % settings.maxInstances
+            : Math.floor(Math.random() * settings.maxInstances),
+        ),
+      ),
     ),
   };
 }

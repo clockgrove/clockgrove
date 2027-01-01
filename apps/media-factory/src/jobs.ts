@@ -4,8 +4,8 @@ import { type MakingJobs, makingJobs } from "./making.js";
 import type { DrawnFrame } from "./picture/draw.js";
 import { BED_SOUNDS, type Look, parseLook } from "./picture/look.js";
 import type { Shown } from "./picture/painting.js";
-import { CLIP_SECONDS, createSounds } from "./picture/sounds.js";
-import type { MadeMedia, Maker, PaintingShelf } from "./ports.js";
+import { CLIP_SECONDS, createSounds, type MixCache, type Sounds } from "./picture/sounds.js";
+import type { MadeMedia, Maker, Mixer, PaintingShelf } from "./ports.js";
 import { ConfigError, readMaking, required } from "./settings.js";
 
 export type Header = Record<string, unknown>;
@@ -190,25 +190,33 @@ async function sound(
   account: ReturnType<typeof budget>,
   read: (name: string) => Promise<Uint8Array>,
   ready?: () => void,
+  installed?: Installation,
 ): Promise<Answer> {
   const signal = new AbortController().signal;
   const { localMixer } = await import("./adapters/assetgrove.js");
-  const mixer = localMixer();
+  const mixer = installed
+    ? (installed.mixer ??= (await import("./adapters/clip-mixer.js")).clipMixer(localMixer()))
+    : localMixer();
   ready?.();
   if (body.kind === "clip") {
-    let source: Pick<Look, "sounds"> | undefined = look;
-    if (!look?.sounds.size && body.preview === true) {
-      const { previewWind } = await import("./radio/set.js");
-      const bytes = previewWind(CLIP_SECONDS);
-      source = { sounds: new Map(BED_SOUNDS.map((key) => [key, { key, path: "wind", bytes }])) };
+    const kind = body.door === true ? "door" : "ordinary";
+    let sounds = installed?.[kind];
+    if (!sounds) {
+      let source = look?.sounds;
+      if (!source?.size && body.preview === true) {
+        const { previewWind } = await import("./radio/set.js");
+        const bytes = previewWind(CLIP_SECONDS);
+        source = new Map(BED_SOUNDS.map((key) => [key, { key, path: "wind", bytes }]));
+      }
+      if (!source?.size) return { error: "no-sounds" };
+      if (kind === "door") {
+        const { doorSound } = await import("./radio/set.js");
+        const bytes = doorSound();
+        source = new Map(source).set("door", { key: "door", path: "", bytes });
+      }
+      sounds = await createSounds({ sounds: source }, mixer, installed);
+      if (installed && sounds) installed[kind] = sounds;
     }
-    if (source?.sounds.size && body.door === true) {
-      const { doorSound } = await import("./radio/set.js");
-      const sounds = new Map(source.sounds);
-      sounds.set("door", { key: "door", path: "", bytes: doorSound() });
-      source = { sounds };
-    }
-    const sounds = await createSounds(source, mixer);
     if (!sounds) return { error: "no-sounds" };
     const clip = await sounds.clip(body.answer, body.before, body.seen);
     if (typeof clip === "string") return { error: clip };
@@ -286,12 +294,21 @@ async function sound(
   };
 }
 
+/** A free renderer keeps only the current installation. Paid commands never supply this cache. */
+export type Installation = MixCache & {
+  look?: Look;
+  mixer?: Mixer;
+  door?: Sounds;
+  ordinary?: Sounds;
+};
+
 export async function run(
   job: string,
   body: Header,
   file: Uint8Array,
   ready?: () => void,
   report?: Report,
+  installed?: Installation,
 ): Promise<Answer> {
   if (
     (job === "draw" || job === "paint") &&
@@ -313,14 +330,16 @@ export async function run(
     const result = await check(body, file, account.paid, account.failure);
     return { ...result, ...account.bill, spentMicrousd: account.spent() };
   }
-  const look = body.look === undefined ? undefined : await parseLook(body.look, read);
+  const look =
+    installed?.look ?? (body.look === undefined ? undefined : await parseLook(body.look, read));
+  if (installed && look) installed.look = look;
   if (job === "draw") return picture(body, look, undefined, ready);
   if (job === "paint" && body.making === undefined) throw new ConfigError("making");
   const answer =
     job === "paint"
       ? await picture(body, look, await makers(body, account))
       : job === "sound"
-        ? await sound(body, look, account, read, ready)
+        ? await sound(body, look, account, read, ready, installed)
         : undefined;
   if (!answer) throw new ConfigError("job");
   return { ...answer, ...account.bill, spentMicrousd: account.spent() };

@@ -1,5 +1,5 @@
 import { diagnostic, type Report } from "./diagnostics.js";
-import { run } from "./jobs.js";
+import { type Header, type Installation, run } from "./jobs.js";
 import { MAX_BYTES } from "./ports.js";
 import { ConfigError } from "./settings.js";
 
@@ -56,10 +56,50 @@ export async function command(
     },
     report,
   );
+  return frame(answer, bytes);
+}
+
+function frame(answer: Header, bytes?: Uint8Array) {
   const line = Buffer.from(JSON.stringify(answer) + "\n");
   return bytes ? Buffer.concat([line, bytes]) : line;
 }
+// Only the private container forks with an IPC channel. Never accept a provider job here.
+function serveFree() {
+  let art: { digest: string; cache: Installation; assets: Header } | undefined;
+  process.on(
+    "message",
+    async ({ job, body, assets }: { job: string; body: Header; assets?: Header }) => {
+      try {
+        if (
+          (job !== "draw" && !(job === "sound" && body.kind === "clip")) ||
+          body.making !== undefined
+        )
+          throw new ConfigError("job");
+        if (typeof body.digest === "string") {
+          if (assets) art = { digest: body.digest, cache: {}, assets };
+          if (!art || art.digest !== body.digest) throw new ConfigError("digest");
+          body = { ...body, ...art.assets };
+        }
+        const { bytes, ...answer } = await run(
+          job,
+          body,
+          Buffer.alloc(0),
+          undefined,
+          undefined,
+          body.digest ? art?.cache : undefined,
+        );
+        const output = frame(answer, bytes);
+        process.send?.(output.length <= 32 * 1024 * 1024 ? output : false);
+      } catch {
+        process.send?.(false);
+      }
+    },
+  );
+  process.on("disconnect", () => process.exit());
+}
+
 export async function main() {
+  if (process.send && process.argv[2] === "free") return serveFree();
   const job = process.argv[2];
   try {
     if (process.argv.length !== 3 || !job) throw new ConfigError("job");

@@ -425,7 +425,7 @@ test("only selected sightings choose variants and captions in three worlds", asy
       expect(svg).toContain(
         `<image x="561" y="166" width="28" height="28" href="data:image/svg+xml;base64,${files[family + ".svg"]}`,
       );
-    expect(now.svg).toContain(item + "1: Worn " + place + ": Gusts");
+    expect(now.svg).toContain(item + "1: Worn. " + place + ": Gusts.");
     expect(now.svg).not.toMatch(/Charged|Vacuum|Still|Ripe|Autumn|Pleated|Finale|Hidden|Unseen/);
     for (const text of [layout, now.alt, prompt]) {
       for (const word of [value, weather, "Still", "Worn", "Gusts"]) expect(text).toContain(word);
@@ -752,13 +752,14 @@ test("too many piece references or a reading too large for its form keeps the co
   expect([...prompts, ...report.prompts]).toEqual([]);
 });
 
-async function authored(place, facts, extra, width = 640, captions) {
+async function authored(place, facts, extra, width = 640, captions, captionColours) {
   const keys = [...Object.keys(ink.pieces), ...extra];
   const raw = {
     ...ink,
     kind: "card",
     size: [width, 110],
     ...(captions !== undefined && { captions }),
+    ...(captionColours && { captionColours }),
     places: { [place]: { short: place, sign: "sign.hall" } },
     facts,
     families: { first: "props" },
@@ -836,7 +837,7 @@ test("combined artwork covers only the facts actually drawn", async () => {
         expect(pic.svg).toContain(samplePiece(key).toString("base64"));
       expect([...pic.svg.matchAll(/<text [^>]*>(.*?)<\/text>/g)].map((m) => m[1])).toEqual([
         place,
-        item + ": Old" + (backdrop === both ? "" : " " + place + ": " + sky),
+        item + ": Old." + (backdrop === both ? "" : " " + place + ": " + sky + "."),
       ]);
       for (const word of [x, y, "Old", sky, light, "Blue", "Still"])
         expect(pic.alt).toContain(word);
@@ -855,6 +856,97 @@ test("single variants keep named bare pieces ahead of family art", async () => {
   expect(pictures.picture(current).svg).toContain(samplePiece("thing:first").toString("base64"));
 });
 
+const lettering = (svg) => [...svg.matchAll(/<text [^>]*>(.*?)<\/text>/g)].map((m) => m[1]);
+
+test("the caption and description separate light, conditions and movement", async () => {
+  const { pictures } = await authored("Cave", ["flame", "wax", "heat"], [], 1024);
+  const current = {
+    ...moment("Cave", "lantern", [
+      fact("first", "flame", "It is burning."),
+      fact("first", "wax", "Low"),
+      fact("first", "heat", "Hot!!"),
+    ]),
+    lightWords: "by lantern light",
+  };
+  const before = { ...current, look: { ...current.look, name: "The Gullet", spaceId: "gullet" } };
+  const { svg, alt } = pictures.picture(current, before);
+  const facts =
+    "By lantern light. Lantern: It is burning. Lantern: Low. Lantern: Hot! Since your last look: you came from The Gullet.";
+  expect(lettering(svg).join(" ")).toBe("Cave " + facts);
+  expect(alt).toBe(
+    "You are in Cave. By lantern light. Ways out: none you can see. Here: lantern. You carry: nothing. With you: no one. Lantern: It is burning. Lantern: Low. Lantern: Hot! Since your last look: you came from The Gullet.",
+  );
+});
+
+test("the look supplies contrasting ink and ground to the whole strip", async () => {
+  const make = (ground, ink) => authored("Garden", ["soil"], [], 1024, true, { ground, ink });
+  await expect(make("#ffffff", "#777777")).rejects.toThrow(/#ffffff.*#777777/);
+  const current = moment("Garden", "Plant", [fact("first", "soil", "Wet")]);
+  for (const [look, ground, ink] of [
+    [await authored("Garden", ["soil"], [], 1024), "#ffffff", "#000000"],
+    [await make("#fff4da", "#242020"), "#fff4da", "#242020"],
+    [await make("#767676", "#ffffff"), "#767676", "#ffffff"],
+  ]) {
+    const { svg } = look.pictures.picture(current);
+    expect(svg).toContain(`<rect y="110" width="1024" height="94" fill="${ground}"/>`);
+    expect([...svg.matchAll(/<text [^>]*fill="(.*?)"/g)].map((m) => m[1])).toEqual([ink, ink]);
+  }
+
+  const { pictures } = await make("#242020", "#fff4da");
+  const board = createPictures({
+    ...pictures.look,
+    kind: "board",
+    tile: [256, 110],
+    places: new Map([
+      ...pictures.look.places,
+      ["Gate", { short: "Gate", sign: "sign.hall", at: [160, 55] }],
+    ]),
+  });
+  const exits = [{ name: "west", to: "gate", destination: "Gate" }];
+  const { svg } = board.picture({ ...current, look: { ...current.look, exits } });
+  expect(svg).toContain('fill="#fff4da">Gate</text>');
+  const pixel = await sharp(Buffer.from(svg))
+    .extract({ left: 0, top: 110, width: 1, height: 1 })
+    .removeAlpha()
+    .raw()
+    .toBuffer();
+  expect([...pixel]).toEqual([36, 32, 32]);
+});
+
+test("ordinary lines use the card and long and wide words stay inside it", async () => {
+  const { pictures } = await authored("Garden", ["soil"], [], 1024);
+  for (const words of [
+    "The soil is still damp from the rain and the beans will be ready to pick in a few days",
+    "WIDE WORDS WITH MANY W AND M LETTERS ".repeat(3).trim(),
+    "田".repeat(80),
+    "Ａｚ".repeat(27),
+    "W".repeat(120),
+  ]) {
+    const { svg } = pictures.picture(moment("Garden", "Plant", [fact("first", "soil", words)]));
+    const [heading, ...lines] = lettering(svg);
+    expect(heading).toBe("Garden");
+    if (words.startsWith("Ａ")) {
+      expect(lines).toEqual(["Plant:", words.slice(0, 27), words.slice(27), "."]);
+    }
+    expect(lines.join("").replaceAll(" ", "")).toBe("Plant:" + words.replaceAll(" ", "") + ".");
+    expect([...svg.matchAll(/font-size="(\d+)"/g)].map((m) => Number(m[1]))).toEqual(
+      Array(lines.length + 1).fill(29),
+    );
+    const { data, info } = await sharp(Buffer.from(svg))
+      .greyscale()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    let right = 0;
+    for (let y = 110; y < info.height; y++) {
+      const row = data.subarray(y * 1024, (y + 1) * 1024);
+      const last = row.findLastIndex((pixel) => pixel < 255);
+      if (y >= 149 && y < 188) right = Math.max(right, last);
+      expect(last).toBeLessThan(1023);
+    }
+    if (words.startsWith("The soil")) expect(right - 16).toBeGreaterThanOrEqual(0.75 * 992);
+  }
+});
+
 test("footer geometry uses the card width below the name for one and forty states", async () => {
   for (const count of [1, 40]) {
     const facts = Array.from({ length: count }, (_, i) => "f" + i);
@@ -864,7 +956,7 @@ test("footer geometry uses the card width below the name for one and forty state
       facts.map((f) => fact("first", f, "Wet" + f)),
     );
     const rows = [];
-    for (const width of [320, 640, 960, 1536, 2048]) {
+    for (const width of [320, 640, 960, 1024, 1536, 2048]) {
       const { pictures } = await authored("Garden", facts, [], width);
       const { svg } = pictures.picture(current);
       const height = Number(svg.match(/<svg .*?height="(\d+)"/)[1]);
@@ -875,18 +967,20 @@ test("footer geometry uses the card width below the name for one and forty state
           .slice(1)
           .map((m) => m[3])
           .join(" "),
-      ).toBe(facts.map((f) => "Plant: Wet" + f).join(" "));
+      ).toBe(facts.map((f) => "Plant: Wet" + f + ".").join(" "));
       for (const [i, m] of labels.slice(1).entries()) {
         const size = Number(m[0].match(/font-size="(\d+)"/)[1]);
-        expect(m[0]).toContain('font-family="sans-serif"');
+        expect(m[0]).toContain('font-family="monospace"');
         expect((size * 390) / width).toBeGreaterThanOrEqual(11);
         expect(Number(m[2]) - Number(labels[i][2])).toBeGreaterThanOrEqual(size + 4);
         expect(Number(m[2]) + Math.ceil(size / 4)).toBeLessThan(height);
-        expect(Number(m[1]) + m[3].length * size).toBeLessThanOrEqual(width - 16);
+        expect(Number(m[1]) + Number(m[0].match(/textLength="([.\d]+)"/)[1])).toBeLessThanOrEqual(
+          width - 16,
+        );
       }
       rows.push(labels.length - 1);
     }
-    expect(rows).toEqual(count === 40 ? [27, 19, 19, 16, 16] : [1, 1, 1, 1, 1]);
+    expect(rows).toEqual(count === 40 ? [20, 13, 12, 12, 12, 12] : [1, 1, 1, 1, 1, 1]);
   }
 });
 
@@ -899,8 +993,8 @@ test("hidden captions leave the card at its authored height and the description 
   const { pictures } = await authored("Garden", ["soil"], [], 640, false);
   const { svg, alt } = pictures.picture(current, before);
   expect(svg).toContain('width="640" height="110" viewBox="0 0 640 110"');
-  expect([...svg.matchAll(/<text [^>]*>(.*?)<\/text>/g)].map((m) => m[1])).toEqual(["Garden"]);
-  expect(alt).toContain("under a pale sky");
+  expect([...svg.matchAll(/<text [^>]*>(.*?)<\/text>/g)].map((m) => m[1])).toEqual([]);
+  expect(alt).toContain("Under a pale sky.");
   expect(alt).toContain("Plant: Wet");
   expect(alt).toContain("Since your last look:");
   const standard = await authored("Garden", ["soil"], []);
@@ -919,10 +1013,7 @@ test("hidden captions leave the card at its authored height and the description 
       Number(y),
       words,
     ]),
-  ).toEqual([
-    [94, "Garden"],
-    [94, "+1"],
-  ]);
+  ).toEqual([[94, "+1"]]);
 });
 
 test("painter captions survive hiding the player strip", async () => {

@@ -75,6 +75,23 @@ export const closeUp = z.object({
   spots: z.record(z.string(), point),
 });
 const backdrop = z.string().regex(/^place(?:[:@].+|\.(?:daylight|illuminated|dark))$/);
+// WCAG relative luminance of opaque sRGB colours.
+function luminance(hex: string) {
+  const channel = (offset: number) => {
+    const c = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+}
+
+const colour = z.string().regex(/^#[0-9a-f]{6}$/i);
+const captionColours = z.strictObject({ ground: colour, ink: colour }).superRefine(({ground, ink}, ctx) => {
+  const a = luminance(ground);
+  const b = luminance(ink);
+  if ((Math.max(a,b) + 0.05) / (Math.min(a,b) + 0.05) < 4.5)
+    ctx.addIssue({code:"custom", message: `caption ground ${ground} and ink ${ink} need at least 4.5:1 contrast`});
+});
+
 export const pictureRules = z.object({
   backdropLettering: z.record(
     backdrop,
@@ -83,6 +100,7 @@ export const pictureRules = z.object({
   ).optional(),
   /** The colour of the light a backdrop throws on the people and things in it. */
   backdropLight: z.record(backdrop, z.string().regex(/^#[0-9a-f]{6}$/)).optional(),
+  captionColours: captionColours.optional(),
   captions: z.boolean().optional(),
   facts: z.array(name).default([]),
   families: z.record(name, name.regex(/^[^@]+$/)).optional(),

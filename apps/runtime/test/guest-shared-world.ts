@@ -412,11 +412,17 @@ export function journalOf({ world, fixture }: Pick<World, "world" | "fixture">) 
       ),
     head: async () => (await journal({})).journalHead,
     replays: async (spaceId = world.scope.spaceId) => {
-      const { replay } = await journal({
-        spaceId,
-        replayTo: (await journal({ spaceId })).journalHead,
-      });
-      expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
+      let replay: Record<string, any>;
+      // A resident may act between the two reads. Only a replay that ends at the live head says
+      // whether they match.
+      await expect
+        .poll(async () => {
+          const replayTo = (await journal({ spaceId })).journalHead;
+          ({ replay } = await journal({ spaceId, replayTo }));
+          return replay.status !== "replayed" || replay.matchesLive !== undefined;
+        })
+        .toBe(true);
+      expect(replay!).toMatchObject({ status: "replayed", matchesLive: true });
     },
   };
 }

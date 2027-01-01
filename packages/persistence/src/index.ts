@@ -75,6 +75,7 @@ export {
 } from "./postgres-place-glance.js";
 export * from "./postgres-place-journal.js";
 export * from "./postgres-place-messages.js";
+export * from "./postgres-player-journal-keys.js";
 export * from "./postgres-player-mutes.js";
 export * from "./postgres-policy-bindings.js";
 export * from "./postgres-policy-retirements.js";

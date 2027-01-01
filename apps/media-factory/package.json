@@ -17,6 +17,9 @@
   "dependencies": {
     "@ai-sdk/gateway": "4.0.176",
     "@anthropic-ai/sdk": "1.23.0",
+    "@audio/encode-mp3": "2.0.2",
+    "@audio/loudness-lufs": "1.2.0",
+    "@audio/loudness-truepeak": "1.1.7",
     "@aws-sdk/client-rekognition": "3.1195.0",
     "@clockgrove/application": "workspace:*",
     "@clockgrove/assetgrove-make": "1.8.4",
@@ -27,6 +30,7 @@
     "fast-xml-parser": "5.12.1",
     "heic-decode": "2.1.0",
     "mediabunny": "1.66.8",
+    "mpg123-decoder": "1.0.3",
     "sharp": "0.35.6",
     "wavefile": "11.0.0"
   },
