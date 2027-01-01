@@ -40,3 +40,10 @@ approval covers `@audio/encode-mp3`, `libheif-js` and `mpg123-decoder` only, not
 The radio play writes its ready-made sounds as WAV with
 [`wavefile`](https://github.com/rochars/wavefile) 11.0.0 (MIT), its own unmodified package in the
 factory's `node_modules`.
+
+## Picture lettering
+
+The regular TrueType faces and SIL Open Font License 1.1 texts in `fonts/`
+come unmodified from the npm packages `@expo-google-fonts/literata` 0.4.3,
+`@expo-google-fonts/noto-sans-jp` 0.4.4 and `@expo-google-fonts/noto-sans-arabic`
+0.4.3 (each package's `400Regular` face and `LICENSE_FONT`).

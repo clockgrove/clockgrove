@@ -2,7 +2,9 @@
 
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, normalize, sep } from "node:path";
+import type { Font } from "fontkit";
 import { pictureRules } from "../../../../infra/media-factory.js";
+import { pictureFont, readPictureAsset } from "../../../../infra/picture-font.js";
 import {
   isVoiceStyle,
   MAX_DELIVERY_CHARS,
@@ -80,6 +82,7 @@ export interface Look {
   readonly spots?: Readonly<Record<string, Point>>;
   readonly kind: LookKind;
   readonly style: string;
+  readonly font?: Font;
   readonly size: Size;
   /** A board's cell in pixels. */
   readonly cell?: number;
@@ -225,7 +228,7 @@ export async function readLook(directory: string): Promise<Look | undefined> {
   } catch {
     return fail("", "is not JSON");
   }
-  return parseLook(parsed, (path) => readFile(join(directory, path)));
+  return parseLook(parsed, (path) => readPictureAsset(directory, path));
 }
 
 export async function parseLook(
@@ -236,6 +239,7 @@ export async function parseLook(
   exact(root, "", [
     "kind",
     "style",
+    "font",
     "size",
     "cell",
     "tile",
@@ -271,6 +275,9 @@ export async function parseLook(
     fail("kind", "must be board, map or card");
   const lookKind = kind as LookKind;
   const style = text(root.style, "style", 2000);
+  const face = await pictureFont(root.font, read).catch((error: Error) => {
+    throw new LookError(error.message, "look.json font: invalid font file");
+  });
   const size = pair(root.size, "size", 64, MAX_SIDE);
   const cell = lookKind === "board" ? whole(root.cell, "cell", 8, MAX_SIDE) : undefined;
   if (lookKind !== "board" && root.cell !== undefined) fail("cell", "is only for a board");
@@ -350,6 +357,7 @@ export async function parseLook(
     ...(backdropLight && { backdropLight }),
     kind: lookKind,
     style,
+    ...(face && { font: face.font }),
     size,
     ...(cell === undefined ? {} : { cell }),
     tile,

@@ -2,8 +2,8 @@
 // test-seconds: 15
 // test-claim: The installed pack visible command reports combined and partial art and validates backdrop lettering.
 // test-reason: Uses the installed CLI and a source pack.
-import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -76,6 +76,28 @@ it("checks backdrop lettering and both lid states even though the chest starts o
         { cwd, stdio: "pipe" },
       ),
     ).toThrow();
+  }
+  const face = await readFile(
+    new URL("../../../apps/media-factory/src/picture/fonts/Literata.ttf", import.meta.url),
+  );
+  await writeFile(join(cwd, "face.ttf"), face);
+  await writeFile(join(cwd, "broken.ttf"), face.subarray(0, face.length / 2));
+  for (const font of ["face.ttf", "missing.ttf", "broken.ttf", "pack"]) {
+    await writeFile(
+      join(cwd, "look.json"),
+      JSON.stringify({ pieces: { thing: "token.svg" }, font }),
+    );
+    const result = spawnSync(
+      process.execPath,
+      [cli, "pack", "visible", "--pack", "pack", "--look", "look.json"],
+      { cwd, encoding: "utf8" },
+    );
+    if (font === "face.ttf") expect(result.status).toBe(0);
+    else {
+      expect(result.status).not.toBe(0);
+      expect(result.stdout + result.stderr).toContain("look.json font");
+      expect(result.stdout + result.stderr).toContain(font);
+    }
   }
   const { coverage } = JSON.parse(stdout).result;
   expect(coverage.filter((row: { fact?: string }) => row.fact === "lid")).toEqual([

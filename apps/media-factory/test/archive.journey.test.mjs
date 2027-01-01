@@ -5,7 +5,15 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, globSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  globSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -103,7 +111,24 @@ test("installed factory draws and mixes with licensed dependencies", () => {
       const end = output.indexOf(10);
       return [JSON.parse(output.subarray(0, end)), output.subarray(end + 1)];
     }
+    for (const name of ["Literata", "NotoSansArabic", "NotoSansJP"]) {
+      for (const suffix of [".ttf", "-OFL.txt"]) {
+        const file = "fonts/" + name + suffix;
+        assert.deepEqual(
+          readFileSync(join(dir, file)),
+          readFileSync(join(import.meta.dirname, "../src/picture", file)),
+        );
+      }
+    }
     const [picture, png] = invoke("draw", { answer });
+    const config = join(cwd, "empty.conf");
+    writeFileSync(config, "<fontconfig></fontconfig>");
+    const empty = execFileSync(join(cwd, "node_modules/.bin/clockgrove-media"), ["draw"], {
+      cwd,
+      input: JSON.stringify({ answer }) + "\n",
+      env: { ...process.env, NODE_PATH: "", FONTCONFIG_FILE: config },
+    });
+    assert.deepEqual(empty.subarray(empty.indexOf(10) + 1), png);
     assert.equal(
       picture.alt,
       "You are in Long cave, in the light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",

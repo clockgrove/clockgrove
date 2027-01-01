@@ -835,7 +835,7 @@ test("combined artwork covers only the facts actually drawn", async () => {
       ]);
       for (const key of [backdrop, winner, portrait])
         expect(pic.svg).toContain(samplePiece(key).toString("base64"));
-      expect([...pic.svg.matchAll(/<text [^>]*>(.*?)<\/text>/g)].map((m) => m[1])).toEqual([
+      expect([...pic.svg.matchAll(/<title>(.*?)<\/title>/g)].map((m) => m[1])).toEqual([
         place,
         item + ": Old." + (backdrop === both ? "" : " " + place + ": " + sky + "."),
       ]);
@@ -856,7 +856,7 @@ test("single variants keep named bare pieces ahead of family art", async () => {
   expect(pictures.picture(current).svg).toContain(samplePiece("thing:first").toString("base64"));
 });
 
-const lettering = (svg) => [...svg.matchAll(/<text [^>]*>(.*?)<\/text>/g)].map((m) => m[1]);
+const lettering = (svg) => [...svg.matchAll(/<title>(.*?)<\/title>/g)].map((m) => m[1]);
 
 test("the caption and description separate light, conditions and movement", async () => {
   const { pictures } = await authored("Cave", ["flame", "wax", "heat"], [], 1024);
@@ -889,7 +889,7 @@ test("the look supplies contrasting ink and ground to the whole strip", async ()
   ]) {
     const { svg } = look.pictures.picture(current);
     expect(svg).toContain(`<rect y="110" width="1024" height="94" fill="${ground}"/>`);
-    expect([...svg.matchAll(/<text [^>]*fill="(.*?)"/g)].map((m) => m[1])).toEqual([ink, ink]);
+    expect([...svg.matchAll(/<g data-x=[^>]*fill="(.*?)"/g)].map((m) => m[1])).toEqual([ink, ink]);
   }
 
   const { pictures } = await make("#242020", "#fff4da");
@@ -904,7 +904,7 @@ test("the look supplies contrasting ink and ground to the whole strip", async ()
   });
   const exits = [{ name: "west", to: "gate", destination: "Gate" }];
   const { svg } = board.picture({ ...current, look: { ...current.look, exits } });
-  expect(svg).toContain('fill="#fff4da">Gate</text>');
+  expect(svg).toContain('fill="#fff4da"><title>Gate</title>');
   const pixel = await sharp(Buffer.from(svg))
     .extract({ left: 0, top: 110, width: 1, height: 1 })
     .removeAlpha()
@@ -926,10 +926,10 @@ test("ordinary lines use the card and long and wide words stay inside it", async
     const [heading, ...lines] = lettering(svg);
     expect(heading).toBe("Garden");
     if (words.startsWith("Ａ")) {
-      expect(lines).toEqual(["Plant:", words.slice(0, 27), words.slice(27), "."]);
+      expect(lines).toEqual(["Plant:", words.slice(0, 34), words.slice(34) + "."]);
     }
     expect(lines.join("").replaceAll(" ", "")).toBe("Plant:" + words.replaceAll(" ", "") + ".");
-    expect([...svg.matchAll(/font-size="(\d+)"/g)].map((m) => Number(m[1]))).toEqual(
+    expect([...svg.matchAll(/data-size="(\d+)"/g)].map((m) => Number(m[1]))).toEqual(
       Array(lines.length + 1).fill(29),
     );
     const { data, info } = await sharp(Buffer.from(svg))
@@ -960,7 +960,9 @@ test("footer geometry uses the card width below the name for one and forty state
       const { pictures } = await authored("Garden", facts, [], width);
       const { svg } = pictures.picture(current);
       const height = Number(svg.match(/<svg .*?height="(\d+)"/)[1]);
-      const labels = [...svg.matchAll(/<text x="(\d+)" y="(\d+)" [^>]*>(.*?)<\/text>/g)];
+      const labels = [
+        ...svg.matchAll(/<g data-x="(\d+)" data-y="(\d+)" [^>]*><title>(.*?)<\/title>/g),
+      ];
       expect(labels[0][3]).toBe("Garden");
       expect(
         labels
@@ -969,18 +971,18 @@ test("footer geometry uses the card width below the name for one and forty state
           .join(" "),
       ).toBe(facts.map((f) => "Plant: Wet" + f + ".").join(" "));
       for (const [i, m] of labels.slice(1).entries()) {
-        const size = Number(m[0].match(/font-size="(\d+)"/)[1]);
-        expect(m[0]).toContain('font-family="monospace"');
+        const size = Number(m[0].match(/data-size="(\d+)"/)[1]);
+        expect(svg).not.toContain("<text");
         expect((size * 390) / width).toBeGreaterThanOrEqual(11);
         expect(Number(m[2]) - Number(labels[i][2])).toBeGreaterThanOrEqual(size + 4);
         expect(Number(m[2]) + Math.ceil(size / 4)).toBeLessThan(height);
-        expect(Number(m[1]) + Number(m[0].match(/textLength="([.\d]+)"/)[1])).toBeLessThanOrEqual(
+        expect(Number(m[1]) + Number(m[0].match(/data-width="([.\d]+)"/)[1])).toBeLessThanOrEqual(
           width - 16,
         );
       }
       rows.push(labels.length - 1);
     }
-    expect(rows).toEqual(count === 40 ? [20, 13, 12, 12, 12, 12] : [1, 1, 1, 1, 1, 1]);
+    expect(rows).toEqual(count === 40 ? [14, 9, 9, 9, 9, 8] : [1, 1, 1, 1, 1, 1]);
   }
 });
 
@@ -993,7 +995,7 @@ test("hidden captions leave the card at its authored height and the description 
   const { pictures } = await authored("Garden", ["soil"], [], 640, false);
   const { svg, alt } = pictures.picture(current, before);
   expect(svg).toContain('width="640" height="110" viewBox="0 0 640 110"');
-  expect([...svg.matchAll(/<text [^>]*>(.*?)<\/text>/g)].map((m) => m[1])).toEqual([]);
+  expect([...svg.matchAll(/<title>(.*?)<\/title>/g)].map((m) => m[1])).toEqual([]);
   expect(alt).toContain("Under a pale sky.");
   expect(alt).toContain("Plant: Wet");
   expect(alt).toContain("Since your last look:");
@@ -1009,10 +1011,9 @@ test("hidden captions leave the card at its authored height and the description 
   const crowded = fullBleed.picture({ ...current, look: { ...current.look, entities } });
   expect(crowded.svg).toContain('viewBox="0 0 640 110"');
   expect(
-    [...crowded.svg.matchAll(/<text [^>]*y="(\d+)" [^>]*>(.*?)<\/text>/g)].map(([, y, words]) => [
-      Number(y),
-      words,
-    ]),
+    [...crowded.svg.matchAll(/<g [^>]*data-y="(\d+)" [^>]*><title>(.*?)<\/title>/g)].map(
+      ([, y, words]) => [Number(y), words],
+    ),
   ).toEqual([[94, "+1"]]);
 });
 

@@ -12,6 +12,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
@@ -56,6 +57,11 @@ try {
       },
     });
   const built = await buildNode("src/clockgrove.mjs", "bin/clockgrove.mjs");
+  // fontkit's Unicode tables are read relative to the bundled module.
+  await copyFile(
+    createRequire(import.meta.resolve("fontkit")).resolve("unicode-properties/data.trie"),
+    path.join(stage, "bin/data.trie"),
+  );
   const play = await buildNode("src/play.ts", "bin/play.mjs");
   await copyFile(path.join(directory, "src/play-api.d.ts"), path.join(stage, "bin/play.d.ts"));
   const web = await build({
@@ -232,6 +238,17 @@ async function notices(inputs) {
     const files = (await readdir(directory)).filter((name) =>
       /^(?:licen[sc]e|copying|notice)(?:[.-]|$)/iu.test(name),
     );
+    // These fontkit dependencies give the MIT licence and author only in package.json.
+    const key = manifest.name + "@" + manifest.version;
+    if (
+      !files.length &&
+      ["brotli@2.2.0", "dfa@2.0.0"].includes(key) &&
+      manifest.license === "MIT"
+    ) {
+      const mit = await readFile(path.join(root, "LICENSES/MIT.txt"), "utf8");
+      sections.push(key + " (MIT)\n" + mit.replace("2026 Kirk Marple", manifest.author));
+      continue;
+    }
     if (!files.length && manifest.name === "snowball-stemmers" && manifest.version === "0.6.0") {
       sections.push(
         `${manifest.name}@${manifest.version} (upstream BSD-3-Clause; npm metadata declares ISC)\n${await readFile(path.join(directoryOfPackage, "release/notices/snowball-stemmers-0.6.0.LICENSE"), "utf8")}`,

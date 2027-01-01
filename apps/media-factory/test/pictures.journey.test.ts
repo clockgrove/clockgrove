@@ -16,6 +16,8 @@ import {
 } from "@clockgrove/media-factory/picture/index.js";
 import { paintRequest } from "@clockgrove/media-factory/picture/paint.js";
 import { XMLParser } from "fast-xml-parser";
+import { create } from "fontkit";
+import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { RADIO } from "./radio-fixtures.js";
 
@@ -60,8 +62,10 @@ async function readBack(svg: string, style?: string): Promise<Seen[]> {
       const h = Number(at.height) / 2;
       out.push([byHash.get(hash) ?? "unknown", Number(at.x) + w, Number(at.y) + h]);
     }
-    if ("text" in node)
-      out.push(["text", String((node.text as { "#text": unknown }[])[0]?.["#text"])]);
+    if ("g" in node && "data-size" in at) {
+      const group = node.g as { title?: { "#text": unknown }[] }[];
+      out.push(["text", String(group[0]?.title?.[0]?.["#text"])]);
+    }
   }
   return out;
 }
@@ -69,6 +73,67 @@ async function readBack(svg: string, style?: string): Promise<Seen[]> {
 const hallThings = ["Keeper", "Larder", "Cistern", "Desk", "Chair", "Chest", "Glass"];
 
 describe("pictures of what a visitor perceives", () => {
+  it("sets player lettering with the pack face and bundled fallback outlines", async () => {
+    const dir = styleDir("ink");
+    const original = JSON.parse(await readFile(dir + "/look.json", "utf8"));
+    const face = (name: string) => readFile(here("../src/picture/fonts/" + name + ".ttf"));
+    const card = async (short: string, font?: string) => {
+      const look = await parseLook(
+        {
+          ...original,
+          kind: "card",
+          size: [320, 420],
+          ...(font && { font: font + ".ttf" }),
+          places: { "Lighthouse hall": { short, sign: "sign.hall" } },
+        },
+        (path) =>
+          path.endsWith(".ttf")
+            ? readFile(here("../src/picture/fonts/" + path))
+            : readFile(dir + "/" + path),
+      );
+      const picture = createPictures(look).picture(ada1);
+      if (typeof picture === "string") throw Error(picture);
+      expect(picture.svg).not.toMatch(/<text|textLength|lengthAdjust/);
+      return picture.svg;
+    };
+    const capitals = "W".repeat(24);
+    for (const [font, count] of [
+      ["Literata", 18],
+      ["NotoSansJP", 23],
+    ] as const) {
+      const svg = await card(capitals, font);
+      expect((await readBack(svg)).filter(([key]) => key === "text").slice(0, 2)).toEqual([
+        ["text", capitals.slice(0, count)],
+        ["text", capitals.slice(count)],
+      ]);
+      const pixels = await sharp(Buffer.from(svg))
+        .extract({ left: 0, top: 420, width: 320, height: 36 })
+        .greyscale()
+        .raw()
+        .toBuffer();
+      for (let y = 0; y < 36; y++) {
+        const row = pixels.subarray(y * 320, (y + 1) * 320);
+        expect(row.findLastIndex((c) => c < 255)).toBeLessThan(304);
+      }
+      expect(pixels.some((c) => c < 255)).toBe(true);
+    }
+    for (const [name, chosen, expected] of [
+      ["Hall", undefined, "Literata"],
+      ["Ελένη", "NotoSansArabic", "Literata"],
+      ["花子", "Literata", "NotoSansJP"],
+      ["ليلى", "Literata", "NotoSansArabic"],
+    ] as const) {
+      const svg = await card(name, chosen);
+      const font = create(await face(expected));
+      if ("fonts" in font) throw Error(expected);
+      const glyphs = font.layout(name).glyphs;
+      expect(glyphs.every((g) => g.id !== 0 && g.path.commands.length > 0)).toBe(true);
+      expect([...svg.matchAll(/<path transform="[^"]+" d="([^"]+)"/gu)].map((m) => m[1])).toEqual(
+        glyphs.map((g) => g.path.toSVG()),
+      );
+    }
+  });
+
   it("reads a world's look file at the factory alone: kind, places, signs, short names, pieces, style", async () => {
     const look = await readLook(styleDir("ink"));
     expect(look?.kind).toBe("map");
@@ -325,12 +390,9 @@ describe("pictures of what a visitor perceives", () => {
     const made = createPictures(undefined).picture(bo3, bo2);
     if (typeof made === "string") throw new Error(made);
     expect(await readBack(made.svg)).toEqual([
-      ["text", "north to Chart"],
-      ["text", "gallery"],
-      ["text", "east to Oil"],
-      ["text", "store"],
-      ["text", "Lighthouse"],
-      ["text", "hall"],
+      ["text", "north to Chart gallery"],
+      ["text", "east to Oil store"],
+      ["text", "Lighthouse hall"],
       ["text", "in daylight"],
       ["text", "Keeper"],
       ["text", "Larder"],
@@ -342,7 +404,7 @@ describe("pictures of what a visitor perceives", () => {
       ["text", "Since your last look: Hammer is now lit"],
     ]);
     expect(made.svg).toContain(`x2="320" y2="38"`);
-    expect(made.svg).toContain(`x2="530" y2="172"`);
+    expect(made.svg).toContain(`x2="530" y2="162"`);
   });
 
   it("swaps the style by the look file's style text and pieces alone", async () => {
@@ -367,7 +429,7 @@ describe("pictures of what a visitor perceives", () => {
   });
 });
 
-const INK_HALL_SHA256 = "40a1e9aab8cb136a867afeff96eb9f7bba7aa7fdb3a77b007884730b1cfde348";
+const INK_HALL_SHA256 = "150c7d4fc9e1467e7e98a6885e3a8fdc03cf723185f0b7e6f0d2e53440b03c13";
 
 /** Ada in the hall after Bo took the hammer: the two neighbours, the hall, Bo, Ada, 7 things. */
 const ADA_IN_THE_HALL: Seen[] = [
