@@ -69,7 +69,8 @@ export async function choices(
     | "sight"
     | "resources"
     | "person"
-  >,
+  > &
+    Pick<Look, "requests">,
   acts: readonly OpenAct[],
   restore: readonly string[],
 ) {

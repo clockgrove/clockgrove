@@ -193,7 +193,12 @@ import {
   unseenDoorTarget,
 } from "./scene-friends.js";
 import { helpChanges } from "./scene-help.js";
-import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
+import {
+  type LookReplay,
+  type ReplayBudget,
+  sceneHistory,
+  turnOpening,
+} from "./scene-perception-history.js";
 import { scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
@@ -911,6 +916,8 @@ export async function readScenePerceptions(
     readonly guestEvidence?: {
       /** The player look has already loaded the policies for this cut. */
       readonly lookResources?: InstalledWorldResources;
+      readonly replay?: LookReplay;
+      readonly muted?: ReadonlySet<string>;
       /** A kept look supplies a committed cut, but only a subset of its world. */
       readonly glance?: {
         readonly partitionId: PartitionId;
@@ -1000,7 +1007,8 @@ export async function readScenePerceptions(
   const head = stored.coveredHeadSequence;
   const scope = { ...audience, partitionId: stored.partitionId };
   const watching = isWorldWatcher(context);
-  let muted: ReadonlySet<string> | undefined;
+  const lookReplay = recognising ? request.guestEvidence?.replay : undefined;
+  let muted = lookReplay ? request.guestEvidence?.muted : undefined;
   const mutedAuthors = async () => (muted ??= await mutedPlayers(client, context));
   const visitorScope = { ...scope, worldMembershipId, personaId, watching };
   const identity = { principalId, worldMembershipId, personaId };
@@ -1016,9 +1024,11 @@ export async function readScenePerceptions(
       throw error;
     });
   const readFacts = () =>
-    request.notebook
-      ? Promise.resolve(request.notebook.facts)
-      : reader.installedFacts(authorization, audience, installed);
+    lookReplay
+      ? Promise.resolve(lookReplay.facts)
+      : request.notebook
+        ? Promise.resolve(request.notebook.facts)
+        : reader.installedFacts(authorization, audience, installed);
   let facts: ReturnType<typeof readFacts> | undefined;
   const factsOf = () => (facts ??= readFacts());
   let bodySenses: Promise<ReturnType<typeof visitorBodySenses>> | undefined;
@@ -1035,11 +1045,12 @@ export async function readScenePerceptions(
   const sensing = visitors && usesVisitorSenses(visitors) ? visitors : undefined;
   const mayVisit = async () =>
     visitors !== undefined &&
-    (await unlessRefused(
-      (request.absent ? requireAbsentVisitor : requireVisitor)(client, caller, visitorScope).then(
-        () => true,
-      ),
-    )) === true;
+    (lookReplay !== undefined ||
+      (await unlessRefused(
+        (request.absent ? requireAbsentVisitor : requireVisitor)(client, caller, visitorScope).then(
+          () => true,
+        ),
+      )) === true);
   const observerIn = (state: WorldState, admitted: boolean): SceneVisitor | undefined =>
     sensing && {
       policy: sensing,
@@ -1059,7 +1070,7 @@ export async function readScenePerceptions(
     const { held: all, isBrought } = visitorsOf(state);
     const held = all();
     if (!visitors || !held.some(({ objectId }) => isBrought(objectId))) return held;
-    const gone = await withdrawnThings(client, authorization, scope);
+    const gone = lookReplay?.withdrawn ?? (await withdrawnThings(client, authorization, scope));
     return held.filter(({ objectId }) => !gone.has(objectId));
   };
   const state = stored.document.state;
@@ -1211,7 +1222,7 @@ export async function readScenePerceptions(
       ? candidate
       : undefined;
   const positions =
-    state.games &&
+    (!lookReplay ? state.games : undefined) &&
     (await scenePositions(
       client,
       authorization,
@@ -1352,7 +1363,7 @@ export async function readScenePerceptions(
     }
   };
   let torn: ReadonlySet<string> | undefined;
-  let broughtHere: Awaited<ReturnType<typeof visitorBrought>> | undefined;
+  let broughtHere: Awaited<ReturnType<typeof visitorBrought>> | undefined = lookReplay?.brought;
   async function shownThing(
     at: WorldState,
     visitor: VisitorObserver | undefined,
@@ -1390,6 +1401,7 @@ export async function readScenePerceptions(
     last,
     {
       ...request,
+      ...(lookReplay && { lookReplay }),
       bodyChanges: !!(
         state.elements?.fire ||
         visitors?.playerNeeds?.harmSteps ||
@@ -1853,7 +1865,7 @@ export async function readScenePerceptions(
             isBroughtArchetype(findEntity(entry.before.entities, use.targetId)?.archetypeId ?? "")
           ? { objectId: use.targetId, by: "tear" as const }
           : undefined;
-    if (erased && !watching && placeIn(at) && !media) {
+    if (erased && !lookReplay && !watching && placeIn(at) && !media) {
       const { objectId, by } = erased;
       const holder = findEntity(entry.before.entities, objectId)?.heldBy;
       const sender = await unlessRefused(
@@ -3030,6 +3042,8 @@ export async function readScenePerceptions(
       continue;
     }
     if (event.type === VISITOR_MEDIA) {
+      // The media caption carries no speech or participants for recognition.
+      if (lookReplay) continue;
       // The player perceives it too, a shared guest included: the receipt carries only the kind.
       const played = decodeVisitorMedia(event);
       const { objectId, kind, assetId, mediaId, spaceId: playedAt } = played;

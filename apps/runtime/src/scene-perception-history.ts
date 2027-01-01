@@ -62,12 +62,17 @@ import {
   type PostgreSqlClient,
   PostgreSqlJournalRangeSource,
   PostgreSqlSnapshotStore,
+  type PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
   visitorEvidenceEvents,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { SceneFeedRequest } from "./scene-feed.js";
 import { claimedThing, contactOf, friendFact } from "./scene-friends.js";
+
+export type LookReplay = NonNullable<
+  NonNullable<Awaited<ReturnType<PostgreSqlWorldOwnerReader["lookSnapshot"]>>>["requests"]["replay"]
+>;
 
 const physical = new Set<string>(WORLD_KERNEL_EVENT_TYPES);
 
@@ -94,6 +99,7 @@ export async function* sceneHistory(
   startAfter: bigint | "origin",
   head: bigint,
   request: SceneFeedRequest & {
+    readonly lookReplay?: LookReplay;
     readonly firstEventIsVisitor?: boolean;
     /** Include indirect changes of room, such as a group carrying a lift. */
     readonly bodyChanges?: boolean;
@@ -106,11 +112,13 @@ export async function* sceneHistory(
   const after = startAfter === "origin" ? 0n : startAfter;
   const source = new PostgreSqlJournalRangeSource(client, authorization);
   const cached = request.start;
+  let lookReplay: LookReplay | undefined;
   let state: WorldState;
   let through: bigint;
   /** The last event `state` holds already, which may be the first one read. */
   let covered = 0n;
   if (cached && cached.sequence === after && cached.cursor === request.cursor) {
+    lookReplay = request.lookReplay;
     through = after;
     state = cached.state;
   } else {
@@ -183,9 +191,19 @@ export async function* sceneHistory(
   if (through >= head) return onComplete?.(state);
   const decode = (bytes: Uint8Array): StoredEvent =>
     decodeEventBytes(bytes, actorDecodeOptions(bytes));
+  const supplied = lookReplay?.events(through + 1n);
+  let next = supplied?.next();
+  function readThrough(to: bigint) {
+    const eventBytes: Uint8Array[] = [];
+    while (next && !next.done && next.value.sequence <= to) {
+      eventBytes.push(next.value.bytes);
+      next = supplied?.next();
+    }
+    return { eventBytes, takenBack: undefined };
+  }
   for (let from = through + 1n; from <= head; from += ROWS) {
     const range = { from, to: from + ROWS > head ? head : from + ROWS - 1n };
-    const rows = await source.readPartitionRows(scope, range);
+    const rows = supplied ? readThrough(range.to) : await source.readPartitionRows(scope, range);
     // An undo took back what the reader was shown last: what follows is no change of what they hold, so
     // they start again from the world as it is.
     if (
@@ -201,7 +219,9 @@ export async function* sceneHistory(
     // What visitors found, lit and hold unseen is private evidence, but the state every reader is shown
     // a part of holds it: it is folded here. Only changes of light and pieces are yielded, to a reader who
     // tells each visitor no more than their part of it.
-    const evidence = (await visitorEvidenceEvents(client, authorization, scope, range)).map(decode);
+    const evidence = supplied
+      ? []
+      : (await visitorEvidenceEvents(client, authorization, scope, range)).map(decode);
     const events = [...rows.eventBytes.map(decode), ...evidence].sort((a, b) =>
       a.partitionSequence < b.partitionSequence ? -1 : 1,
     );

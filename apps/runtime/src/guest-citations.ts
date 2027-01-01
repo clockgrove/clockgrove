@@ -39,6 +39,7 @@ export interface WritingSources {
   made?: Record<string, string>;
 }
 export interface PrivateRead {
+  onWorld?: (world: Record<string, unknown>) => void;
   writers?: WritingSources;
   muted?: ReadonlySet<string>;
 }

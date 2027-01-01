@@ -1,9 +1,9 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 7
-// test-claim: Joined looks and typed surroundings send one statement plus one for a cold pack or stale head in one place, several places and sealed rounds. Mutes, suspensions, watcher inscriptions, passed media, confirmations, wait reports, waiting acts and undo and restart requests refresh without moving the head.
+// test-claim: Warm joined looks replay only new dark-room remarks. Joined looks, assisted choices and typed surroundings send one statement plus one for a cold pack or stale head in one place, several places and sealed rounds. Pauses, assists, dark introductions, mutes, suspensions, watcher inscriptions, passed media, confirmations, wait reports, waiting acts and undo and restart requests refresh without moving the head.
 import { visitorKey } from "@clockgrove/application";
-import { decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
+import { decodeCanonicalNode, decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it, vi } from "vitest";
@@ -16,7 +16,7 @@ import { withClient } from "./world-fixture.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
-it.each(["two-players", "places", "places-rounds", "falling-light"] as const)(
+it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as const)(
   "counts the statements of a joined look in %s",
   async (variant) => {
     await withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
@@ -26,7 +26,7 @@ it.each(["two-players", "places", "places-rounds", "falling-light"] as const)(
         undefined,
         false,
         async (source) => {
-          if (variant.startsWith("places")) return;
+          if (variant.startsWith("places") || variant === "dark") return;
           const path = "policies/visitors.json";
           const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
           if (variant === "falling-light")
@@ -107,12 +107,38 @@ it.each(["two-players", "places", "places-rounds", "falling-light"] as const)(
             async (raw) => {
               // Provisioning uses the same process and loads the pack. Start a fresh owner module graph.
               vi.resetModules();
-              const { PostgreSqlCommandOwner } = await import("../src/world-commands.js");
+              const { PostgreSqlCommandOwner, worldAuthorization } = await import(
+                "../src/world-commands.js"
+              );
               const { KeptLooks } = await import("../src/kept-looks.js");
+              const replaySizes: number[] = [];
+              if (variant === "dark") {
+                const query = raw.query.bind(raw);
+                vi.spyOn(raw, "query").mockImplementation(async (text, values) => {
+                  const result = await query(text, values);
+                  for (const row of result.rows as { replay?: { events: unknown[] } }[]) {
+                    if (row.replay) replaySizes.push(row.replay.events.length);
+                  }
+                  return result;
+                });
+              }
               const owner = new PostgreSqlCommandOwner(raw);
               const first = await owner.look(scope, context, new KeptLooks(() => undefined));
+              // Finish the cold reconstruction's deferred read transaction inside its wire count.
+              await raw.releaseRead();
+              if (variant === "dark") {
+                expect(replaySizes).toEqual([]);
+                expect(
+                  executions.some(({ statement }) =>
+                    statement.includes("FROM clockgrove.snapshots"),
+                  ),
+                ).toBe(true);
+                expect(
+                  executions.filter(({ statement }) => statement.includes("read_partition_rows")),
+                ).toHaveLength(1);
+              }
               expect(
-                executions.map(({ statement }) => [
+                (variant === "dark" ? executions.slice(0, 2) : executions).map(({ statement }) => [
                   statement.includes("read_partition_rows"),
                   statement.includes("pack_artifact_resources"),
                   statement.includes("authoring_declarations"),
@@ -147,8 +173,104 @@ it.each(["two-players", "places", "places-rounds", "falling-light"] as const)(
               const look = (...loads: boolean[]) => lookAs(context, ...loads);
               const cold = await look(true);
               expect(cold).toEqual(first);
+              if (variant === "dark") {
+                expect(cold).not.toHaveProperty("people");
+                expect(
+                  (await submit("introduce", { text: "Hello" }, null, other, "visitor.say"))
+                    .outcome,
+                ).toBe("committed");
+                const heard = await look(false, true);
+                expect(heard).toMatchObject({ people: [{ id: other.personaId }] });
+                expect(await look(false)).toEqual(heard);
+                expect(heard).toEqual(await owner.look(scope, context));
+                await raw.releaseRead();
+                const remark = async (id: string) => {
+                  expect((await submit(id, { text: id }, null, other, "visitor.say")).outcome).toBe(
+                    "committed",
+                  );
+                };
+                for (let i = 0; i < 50; i++) await remark(`remark-${i}`);
+                expect(await owner.look(scope, context, kept)).toMatchObject({
+                  people: [{ id: other.personaId }],
+                });
+                replaySizes.length = 0;
+                await look(false);
+                expect(replaySizes).toEqual([0]);
+                await remark("another");
+                await look(false, true);
+                // Both the stale check and the fresh load start at the same folded head.
+                expect(replaySizes).toEqual([0, 1, 1]);
+                return;
+              }
               expect(cold).toMatchObject({ people: [{ id: other.personaId }] });
               expect(await look(false)).toEqual(cold);
+              if (variant === "two-players") {
+                const snapshot = await owner.reader.lookSnapshot(
+                  worldAuthorization(context),
+                  scope,
+                  identity,
+                  false,
+                  false,
+                  () => {},
+                  false,
+                  true,
+                );
+                expect(snapshot?.requests.world?.roles).toEqual(
+                  new Map([
+                    ["join:event:0", ["member"]],
+                    ["other:event:0", ["member"]],
+                  ]),
+                );
+              }
+              const combined = async () => {
+                const expected = await owner.visitorWorld(scope, context);
+                executions.length = 0;
+                let world: typeof expected | undefined;
+                await owner.look(
+                  scope,
+                  context,
+                  kept,
+                  true,
+                  undefined,
+                  undefined,
+                  undefined,
+                  (seen) => {
+                    world = seen;
+                  },
+                );
+                expect(executions).toHaveLength(1);
+                expect(executions[0]?.statement).not.toContain("read_partition_rows");
+                expect(world).toEqual(expected);
+                return world;
+              };
+              for (let attempt = 0; attempt < 3; attempt++) await combined();
+              if (variant === "places") {
+                const births = "clockgrove_birth.world_birth_states";
+                const clock = decodeCanonicalNode(
+                  JSON.parse(await sql(`SELECT clock_policy FROM ${births}`)),
+                );
+                const played = JSON.stringify(
+                  encodeCanonicalNode({ ...(clock as object), time: "play" }),
+                );
+                await sql(
+                  `SET session_replication_role = replica; UPDATE ${births} SET clock_policy = '${played}'`,
+                );
+                expect((await combined())?.ready).toContainEqual(
+                  expect.objectContaining({ kind: "sleep" }),
+                );
+              }
+              if (variant === "two-players") {
+                await sql(`INSERT INTO clockgrove.member_feed_cursors
+                 (tenant_id,world_id,timeline_id,principal_id,journal_position,guest_assists)
+                 VALUES ('${tenantId}','${worldId}','${timelineId}','reader',0,false)
+                 ON CONFLICT (tenant_id,world_id,timeline_id,principal_id) DO UPDATE SET guest_assists=false`);
+                expect(await combined()).toMatchObject({ assists: false, ready: [] });
+                await sql(`INSERT INTO clockgrove.world_modes(tenant_id,world_id,timeline_id,space_id,mode,principal_id)
+                  VALUES ('${tenantId}','${worldId}','${timelineId}','${scope.spaceId}','paused','alice')`);
+                expect(await look(false)).toMatchObject({ mode: "paused" });
+                await sql("UPDATE clockgrove.world_modes SET mode='active'");
+                expect(await look(false)).not.toHaveProperty("mode");
+              }
               if (variant === "falling-light") {
                 const agree = { action: { kind: "harm-agreement", choice: "present" } };
                 for (const actor of [identity, other])

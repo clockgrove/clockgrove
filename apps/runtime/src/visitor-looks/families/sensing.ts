@@ -37,6 +37,7 @@ declare module "../family.js" {
     visitorTurn(painting?: boolean): ReturnType<typeof readVisitorTurn>;
   }
   interface LookFields {
+    readonly mode: "read_only" | "paused";
     readonly you: PublicVisitor;
     readonly playerActs: readonly OpenAct[];
     readonly entities: LivingScene["view"]["entities"];
@@ -191,10 +192,14 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
     { order: 40, show: ({ watching }) => (watching ? { watching } : {}) },
     {
       order: 45,
-      show({ clockPolicy }) {
+      show({ clockPolicy, requests }) {
+        const mode = requests?.mode;
         const speedPercent = clockPolicy === undefined ? 100 : placeSpeedPercent(clockPolicy);
         const says = placeSpeedWords(speedPercent);
-        return says === undefined ? {} : { pace: { speedPercent, says } };
+        return {
+          ...((mode === "paused" || mode === "read_only") && { mode }),
+          ...(says !== undefined && { pace: { speedPercent, says } }),
+        };
       },
     },
     {

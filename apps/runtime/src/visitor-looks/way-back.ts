@@ -18,7 +18,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { nowDate } from "../clock.js";
 import { installedSpaces, visitorPlaces } from "../visitors.js";
 import { worldCommandBytes } from "../world-command-bytes.js";
-import type { SightedRead } from "./family.js";
+import type { Look, SightedRead } from "./family.js";
 import { shopTrust } from "./shop-trust.js";
 
 interface Step {
@@ -121,7 +121,9 @@ export async function wayBack(read: SightedRead, backTo: string) {
 type SnapshotRead = Pick<
   SightedRead,
   "client" | "authorization" | "visitor" | "context" | "scope" | "state" | "head" | "installed"
->;
+> &
+  Pick<Look, "requests"> &
+  Partial<Pick<SightedRead, "stored" | "resources">>;
 
 export async function withVisitorSnapshot<T>(
   read: SnapshotRead,
@@ -143,15 +145,19 @@ async function visitorCommands({
   state,
   head,
   installed: map,
+  requests,
+  stored,
+  resources: held,
 }: SnapshotRead) {
   if (!context.grants.some((grant) => grant === "runtime:world-command")) return;
   const reader = new PostgreSqlWorldOwnerReader(client);
-  const { partitionId, streamId, routingEpoch } = await reader.route(authorization, scope);
-  const resources = await reader.installedResources(authorization, scope, [
-    "policies",
-    "archetypes",
-    "spaces",
-  ]);
+  const snapshot = requests?.world && stored && held ? stored : undefined;
+  const { partitionId, streamId, routingEpoch } =
+    snapshot ?? (await reader.route(authorization, scope));
+  const resources =
+    snapshot && held
+      ? held
+      : await reader.installedResources(authorization, scope, ["policies", "archetypes", "spaces"]);
   if (resources.contentHash !== map.contentHash) return;
   const installed = { ...map, spaceDefinitions: installedSpaces(resources) };
   const pack = installedWorldBehaviorPack(
@@ -218,6 +224,16 @@ async function visitorCommands({
       stableResult: null,
       projectionDelta: null,
     };
+    if (snapshot && previewReplies === "own") {
+      const behavior =
+        trust && snapshot.deals
+          ? {
+              ...pack,
+              policy: withDealEvidence(pack.policy, { ...snapshot.deals, ...trust.rules }),
+            }
+          : pack;
+      return inspect(request, snapshot, installed, behavior);
+    }
     // Only a command can judge the other bearers' membership and the party's passage to
     // another place. Abort before append, including when the journal declines admission.
     const rollback = new Error("directions");
