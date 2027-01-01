@@ -38,6 +38,10 @@ it("names the sense or the teller, and says so when it did not see who it was", 
   expect(wordsOf(moved, perception("sound", {}, "reduced"))).toBe(
     "I heard it and did not see who it was",
   );
+  // A tool's use is recorded as a sound, with its handling for whoever saw it.
+  const handling = { act: "struck", name: "Ada", thing: "Desk", tool: "Hammer" };
+  expect(wordsOf("visitor.use", perception("sound", { handling }))).toBe("I saw it");
+  expect(wordsOf("visitor.use", perception("sound"))).toBe("I heard it and did not see who it was");
   expect(wordsOf(moved, perception("sight", {}, "reduced"))).toBe(
     "I saw it and could not tell who it was",
   );

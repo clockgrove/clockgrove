@@ -51,7 +51,9 @@ export function perceivedHow({
   speakerId,
   caughtWords,
 }: PerceivedGround): Sensed | Told | undefined {
-  const way = MODALITY_WAYS[modality];
+  // A tool's use is recorded as a sound. Only someone who saw it is given its handling.
+  const sawUse = sourceEventType === "visitor.use" && perceived?.handling !== undefined;
+  const way = sawUse ? "saw" : MODALITY_WAYS[modality];
   if (perceived === undefined || way === undefined) return undefined;
   const who = speakerId ?? perceived.actorId;
   // Words said to someone else were only overheard.
