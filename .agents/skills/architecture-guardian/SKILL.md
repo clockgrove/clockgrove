@@ -9,7 +9,7 @@ Architecture keeps semantics intact under failure, scale and provider replacemen
 
 ## Read the owning authority first
 
-Resolve authority in the order of `docs/clockgrove-documentation-index.md`, "Authority order": accepted ADRs in `docs/adr/`, protocol and package contracts, runbooks, then the active wave plan in `docs/waves/`. Read the package contract from the Documentation map in `AGENTS.md`. Those documents win over this skill. If they conflict with each other, surface the conflict.
+Resolve authority in the order of `docs/clockgrove-documentation-index.md`, "Authority order": accepted ADRs in `docs/adr/`, protocol and package contracts, runbooks, then the release bar in `docs/release-bar.md`. Read the package contract from the Documentation map in `AGENTS.md`. Those documents win over this skill. If they conflict with each other, surface the conflict.
 
 ## Start with authority, not technology
 
@@ -66,7 +66,7 @@ State whether each operation is idempotent, deduplicated, fenced, reconciled, de
 
 ## Scaling
 
-Work scales with activity, not population: dormant logical actors, sparse schedules, aggregation, rebuildable indexes, and partitioning only at a measured threshold. One million logical actors per world is a qualification target. No global ordering or lock for a locally scoped fact.
+Work scales with activity, not population: dormant logical actors, sparse schedules, aggregation, rebuildable indexes, and partitioning only at a measured threshold. No global ordering or lock for a locally scoped fact.
 
 ## Design checklist and ADRs
 
