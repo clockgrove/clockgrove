@@ -17,6 +17,7 @@ Clockgrove is an open-source engine for persistent worlds: places that keep time
 - [create-clockgrove](https://www.npmjs.com/package/create-clockgrove) starts a new world from a brief and gives you a playable browser game.
 - [clockgrove](https://www.npmjs.com/package/clockgrove) is the command-line tool for making, testing and running worlds locally.
 - [@clockgrove/client](https://www.npmjs.com/package/@clockgrove/client) connects apps and games to a running world.
+- [@clockgrove/media-factory](https://www.npmjs.com/package/@clockgrove/media-factory) makes a world's pictures, narration and sound, and checks them.
 
 ## How it works
 
@@ -26,6 +27,7 @@ Clockgrove is an open-source engine for persistent worlds: places that keep time
 - The PostgreSQL **journal** of events is the one durable truth. Everything else is rebuilt from it, and replay verifies it.
 - Language models reason and propose through the model gateway. They never decide what is physically true.
 - The runtime runs a world on Cloudflare Workers, or in workerd locally. Clients connect through the scene protocol with a client SDK.
+- Every world is also a [remote MCP server](docs/protocols/mcp/guest-play.md). Connect an assistant such as Claude, alone or with friends, and say what you do in your own words.
 
 ## Quick start
 
