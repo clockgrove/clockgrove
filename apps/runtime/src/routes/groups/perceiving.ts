@@ -11,6 +11,7 @@ import { GUEST_PERCEPTIONS_ROUTE } from "../../guest-shared.js";
 import { historyRequests } from "../../player-history.js";
 import type { RuntimeScope } from "../../types.js";
 import { type RouteGroup, route } from "../group.js";
+import { playOperation } from "../play.js";
 import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
@@ -54,7 +55,7 @@ export const perceivingRoutes: RouteGroup<"perceiving"> = {
           }),
         }),
     }),
-    route({
+    playOperation({
       path: GUEST_PERCEPTIONS_ROUTE,
       logs: "scene_observation_answered",
       right: { grant: "runtime:world-command", access: "command", watchers: true },

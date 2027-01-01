@@ -1,4 +1,5 @@
 import { type RouteGroup, route } from "../group.js";
+import { playOperation } from "../play.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -16,7 +17,7 @@ export const commandsRoutes: RouteGroup<"commands"> = {
       right: { checks: "command" },
       handle: (server, request, note) => server.worldCommand(request, note, undefined, true),
     }),
-    route({
+    playOperation({
       path: "/v1/runtime/commands",
       logs: "world_command_answered",
       right: { checks: "command" },

@@ -3,6 +3,9 @@ import { now } from "./clock.js";
 
 function counters() {
   return {
+    placeVisits: 0,
+    runtimeRequests: 0,
+    looks: 0,
     connections: 0,
     statements: 0,
     roundTrips: 0,
@@ -48,6 +51,10 @@ export function identifyPlayTool(tool: string): void {
   if (call) call.tool = tool;
 }
 
+export function countPlay(kind: "placeVisits" | "runtimeRequests" | "looks") {
+  const counters = current.getStore();
+  if (counters) counters[kind]++;
+}
 export function placeLoaded(): void {
   const call = current.getStore();
   if (call) call.placeLoaded = true;
@@ -109,6 +116,9 @@ export async function measuredOwner<T extends object>(
 export function includeOwnerMetrics({ playMetrics }: OwnerMetrics): void {
   const call = current.getStore();
   if (!call || !playMetrics) return;
+  call.placeVisits += playMetrics.placeVisits;
+  call.runtimeRequests += playMetrics.runtimeRequests;
+  call.looks += playMetrics.looks;
   call.connections += playMetrics.connections;
   call.statements += playMetrics.statements;
   call.roundTrips += playMetrics.roundTrips;

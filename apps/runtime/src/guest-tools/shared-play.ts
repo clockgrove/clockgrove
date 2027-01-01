@@ -24,7 +24,6 @@ import { GUEST_JOIN_ROUTE, GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { guestLookup, playRoute } from "../play-caller.js";
-import { playWait } from "../play-metrics.js";
 import {
   deletionReads,
   deletionReceipt,
@@ -35,6 +34,7 @@ import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { type GuestTurn, guestTurns } from "../turn-radio.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, ClaimCheckFailed, parsed, requestRefused, SharedRefusal } from "./accepted.js";
+import { continueCatchUp } from "./catch-up.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
 import type { GuestCommand, GuestLook } from "./family.js";
 import {
@@ -62,7 +62,14 @@ import {
 import { withPassage } from "./passage.js";
 import { definePlayedAct, keepRun, type Run, sequenceSteps } from "./played-acts.js";
 import { namedPersona } from "./recipient.js";
-import { defineGuestTool, type GuestToolContext } from "./registry.js";
+import {
+  atPlace,
+  defineGuestTool,
+  type GuestToolContext,
+  type PlayAnswer,
+  type PlayVisit,
+  placeTools,
+} from "./registry.js";
 import {
   appOnly,
   FILE_WORDS,
@@ -187,6 +194,7 @@ function commandRefusal(body: unknown): Fields | undefined {
 const COMMAND_ATTEMPTS = 3;
 /** How long an act waits for a world that is catching up before it answers `pending`. Decision: well inside a client's usual minute. */
 const CATCH_UP_WAIT_MS = 20_000;
+
 export const RETRY_TYPE = "clockgrove-guest-retry+jwt";
 // Five minutes for the client to recover a timed-out answer, without an indefinite replay window.
 const RETRY_SECONDS = GUEST_RETRY_MS / 1000;
@@ -241,6 +249,8 @@ const RUNNING = {
 
 /** The parts of a world's guest MCP that shared play uses. */
 export interface SharedGuest {
+  readonly visit?: (call: PlayVisit) => ReturnType<PlayAnswer>;
+  readonly operation?: (path: string, input: Request) => Promise<Response>;
   readonly member?: {
     credential: string;
     subject: string;
@@ -280,13 +290,19 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       "content-type": file ? "application/octet-stream" : "application/json",
     });
     if (guest.member && serve === "runtime")
-      headers.set("authorization", "Bearer " + guest.member.credential);
+      headers.set("authorization", `Bearer ${guest.member.credential}`);
     else if (token !== undefined && !guest.member) headers.set("authorization", `Bearer ${token}`);
     if (path === "/v1/runtime/visitors/look") headers.set("clockgrove-defer-opening", "1");
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
-    const handler = serve === "games" ? guest.games : guest.runtime;
+    const operation = serve === "runtime" && guest.operation;
+    const handler =
+      serve === "games"
+        ? guest.games
+        : operation
+          ? (input: Request) => operation(path, input)
+          : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
-    const request = new Request(`${origin}${path}`, {
+    const request = new Request(operation ? new URL("/mcp", origin) : `${origin}${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers,
       ...(body !== undefined && {
@@ -351,10 +367,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         if (
           !(error instanceof SharedRefusal) ||
           error.body.error !== "world_catching_up" ||
-          nowDate().getTime() >= deadline
+          !(await continueCatchUp(deadline))
         )
           throw error;
-        await playWait("retryMs", () => new Promise<void>((resolve) => setTimeout(resolve, 1000)));
       }
     }
   }
@@ -455,8 +470,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       if (status < 500 || message(body)?.error === "place_overloaded") break;
       // The world is living through the time since anyone was last there, or the time this act took.
       if (message(body)?.error === "world_catching_up") {
-        if (nowDate().getTime() >= deadline) break;
-        await playWait("retryMs", () => new Promise<void>((resolve) => setTimeout(resolve, 1000)));
+        if (!(await continueCatchUp(deadline))) break;
         attempt = -1;
       }
     }
@@ -903,8 +917,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
               writers: writingSources.get(message(result.look) ?? {}),
               commandId: receiptId(message(result.outcome) ?? {}),
               result: broughtWords(result, (item) => String(withheldWords(item))),
-              ...(refresh &&
-                refresh.needed(message(result.outcome) ?? {}) && { refresh: refresh.bytes }),
+              ...(refresh?.needed(message(result.outcome) ?? {}) && { refresh: refresh.bytes }),
             },
       );
       const state = await step({ step: "answer", answer: kept });
@@ -1243,6 +1256,246 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     }
     return;
   }
+  const answer: PlayAnswer = async (context, args, meta) => {
+    try {
+      // The argument limit a signed-in visitor's command tools hold their input to.
+      if (
+        new TextEncoder().encode(JSON.stringify(args)).byteLength >
+        WORLD_MCP_READ_MAX_ARGUMENT_BYTES
+      )
+        throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
+      // What the app shows decides no action, so a repeat may say it differently.
+      const { presents, turnMedia, ...given } = args as Record<string, unknown>;
+      // A supplied program must authenticate even when the caller keeps a token
+      // or asks to play anonymously. Named guests are verified at issuance.
+      if (context.program && given.guest === undefined)
+        await accepted(await context.program.guest());
+      if (context.member && given.token === undefined) given.token = "world";
+      if (context.visit && atPlace(name) && typeof given.token === "string") {
+        const result = await context.visit(name, { ...given, presents, turnMedia }, meta);
+        if (result.isError)
+          context.fail(result.content[0]?.type === "text" ? result.content[0].text : "Play failed");
+        return result;
+      }
+      // A fresh invitation can restore membership. Other tools can answer
+      // locally or replay a saved answer without otherwise checking it.
+      if (
+        typeof given.token === "string" &&
+        // This tool always authorizes its read and must not spend its wait in a catch-up retry.
+        name !== "play_view_perceptions" &&
+        !(name === "play_join" && given.invitation !== undefined)
+      ) {
+        try {
+          const scope = await context.shared.authorizedScope(given.token);
+          await context.shared.observe("/v1/runtime/visitors/context", given.token, scope, {
+            revision: false,
+          });
+        } catch (error) {
+          if (error instanceof SharedRefusal && error.body.error === "guest-signed-in") throw error;
+          if (error instanceof SharedRefusal && error.body.error === "player-removed") {
+            if (name !== "play_worlds") throw error;
+            // The directory checks current memberships independently of the revoked world.
+            let directory: Fields;
+            try {
+              directory = (await invoke(context, given)).answered;
+            } catch (listingError) {
+              if (listingError instanceof SharedRefusal) throw error;
+              throw listingError;
+            }
+            throw new SharedRefusal({ ...directory, ...error.body });
+          }
+        }
+      }
+      // Metadata belongs to this request, never to a keyed action or its saved answer.
+      const report = meta?.[LIVING_REPORT_META];
+      const batch = meta?.[LIVING_APPEND_META];
+      if (
+        name === "play_act" &&
+        Object.keys(given).length === 1 &&
+        (report !== undefined || batch !== undefined)
+      ) {
+        const token = String(given.token);
+        const scope = await context.shared.scopeOf(token);
+        const receipt = await context.shared.required("runtime", REPORT_ROUTE, token, {
+          scope,
+          operation: batch === undefined ? "not-understood" : "append",
+          report: batch === undefined ? report : batch,
+        });
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(receipt) }],
+          structuredContent: receipt,
+        };
+      }
+
+      let leaveId: string | undefined;
+      const attach = async (token: unknown, answer?: Fields) => {
+        if (report === undefined || typeof token !== "string" || !name.startsWith("play_")) return;
+        try {
+          const scope = await context.shared.authorizedScope(token);
+          const outcome = message(answer?.outcome);
+          // These refusals can precede town membership. Ask for the same private
+          // admission as an invitation, without joining the shared game.
+          if (
+            !context.member &&
+            ((name === "play_start" && outcome?.code === "token-needed") ||
+              (name === "play_join" && outcome?.code === "guests-not-shared"))
+          )
+            await context.shared.required("runtime", GUEST_JOIN_ROUTE, token, {
+              ...scope,
+              privateEntry: true,
+            });
+          await context.shared.charge(token);
+          const commandId =
+            leaveId ?? (outcome && (receiptId(outcome) ?? answer?.refusalId ?? outcome.id));
+          const receipt = await context.shared.required("runtime", REPORT_ROUTE, token, {
+            scope,
+            operation: name,
+            ...(outcome && {
+              act:
+                message(given.action)?.kind ??
+                (name === "play_act"
+                  ? given.retry
+                    ? "retry"
+                    : "attempt"
+                  : name.replace(/^play_/u, "")),
+              commandId,
+              status: outcome.status,
+              code: outcome.code,
+            }),
+            report,
+          });
+          if (typeof receipt.leaveId === "string") leaveId = receipt.leaveId;
+        } catch {
+          // An optional receipt cannot refuse play or reveal a policy decision.
+        }
+      };
+      const entering = name === "play_join" || name === "play_start";
+      const namedGuest =
+        report !== undefined &&
+        !entering &&
+        given.token === undefined &&
+        typeof given.guest === "string";
+      const clip = name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
+      // A permanent departure or an ended watch can revoke access during invoke.
+      const beforeLeave = async (token: string) => {
+        await attach(token, { outcome: { status: "departing" } });
+        return leaveId;
+      };
+      const { answered, fresh } = await invoke(
+        report !== undefined && name === "play_leave"
+          ? { ...context, beforeLeave }
+          : namedGuest
+            ? { ...context, reportFor: attach }
+            : makes
+              ? { ...context, presents }
+              : context,
+        given,
+      ).catch(async (error: unknown) => {
+        if (!namedGuest && report !== undefined)
+          await attach(
+            entering && error instanceof SharedRefusal
+              ? (error.reportToken ?? error.body.token ?? given.token)
+              : given.token,
+            error instanceof SharedRefusal
+              ? { outcome: { status: "refused", code: error.body.error } }
+              : undefined,
+          );
+        throw error;
+      });
+      if (
+        !namedGuest &&
+        report !== undefined &&
+        !(leaveId && message(answered.outcome)?.status === "committed")
+      )
+        await attach(entering ? (answered.token ?? given.token) : given.token, answered);
+      const passed = await withPassage(context, String(given.token), answered);
+      // Whoever goes to another place played nothing.
+      const { result: opened, shown } =
+        opens && passed === answered
+          ? await withOpened(context.shared, String(given.token), answered, presents)
+          : { result: passed, shown: undefined };
+      const result =
+        !clip && spec.tell
+          ? await spec.tell(context.shared, String(opened.token ?? given.token), opened, fresh)
+          : opened;
+      // Joining already gives a first look, without asking for media.
+      if (name === "play_join" && result.look && typeof result.token === "string")
+        await visitorTurn(context.shared, result.token, result, {
+          fresh,
+          turnMedia: "available",
+          clip: undefined,
+        });
+      const turn = await visitorTurn(context.shared, String(given.token), result, {
+        fresh,
+        turnMedia: clip ? "radio" : (turnMedia ?? (turns ? "preferred" : undefined)),
+        clip,
+        presents,
+      });
+      const { [MADE]: made, ...said } = result as Fields & { [MADE]?: ShownFile[] };
+      const citeAnswer = (fields: Fields) => {
+        for (const key of ["items", "latest"]) {
+          if (Array.isArray(fields[key])) fields[key] = citeItems(fields[key]);
+        }
+        return fields;
+      };
+      citeAnswer(said);
+      if (name === "play_sequence" && Array.isArray(said.results)) {
+        said.results = said.results.map((step) => citeAnswer({ ...step }));
+      }
+      const answer = {
+        ...said,
+        ...(turn.clip && { clip: turn.clip }),
+        ...(turn.available && { available: turn.available }),
+      };
+      if (!clip && Object.hasOwn(livingAnswers, name)) {
+        livingAnswers[name as keyof LivingInputs](answer, name);
+      }
+      return {
+        content: [
+          { type: "text" as const, text: JSON.stringify(answer) },
+          ...(spec.words?.(result) ?? []).map((text) => ({ type: "text" as const, text })),
+          ...(shown ? [shown] : []),
+          ...(made ?? []),
+          ...turn.content,
+        ],
+        structuredContent: answer,
+      };
+    } catch (error) {
+      if (!(error instanceof SharedRefusal)) throw error;
+      // Entry conceals why an invitation or a return failed. A player
+      // presenting their own old token may still read their removal notice.
+      const token = message(args)?.token;
+      let refusal = error.body;
+      if (name === "play_look" && refusal.error === "owner_unavailable")
+        refusal = { ...refusal, reason: "The place cannot be reached. Try again." };
+      if (
+        typeof token === "string" &&
+        name === "play_join" &&
+        // A valid invitation can reach visitor.join and fail there. Restoring
+        // an earlier removal must not mask the reason this join failed.
+        refusal.error !== "sensitive-text" &&
+        refusal.error !== "world-full" &&
+        refusal.error !== "name-taken" &&
+        refusal.error !== "personal-details" &&
+        refusal.error !== "personal-details-unavailable" &&
+        refusal.error !== "player-removed"
+      ) {
+        try {
+          const scope = await context.shared.scopeOf(token);
+          await context.shared.observe("/v1/runtime/visitors/context", token, scope, {
+            revision: false,
+          });
+        } catch (notice) {
+          if (notice instanceof SharedRefusal && notice.body.error === "player-removed")
+            refusal = notice.body;
+        }
+      }
+      const text = JSON.stringify(refusal);
+      context.fail(text);
+      return { content: [{ type: "text" as const, text }], isError: true };
+    }
+  };
+  if (atPlace(name)) placeTools.set(name, answer);
   defineGuestTool({
     names: [name],
     register: (context) => {
@@ -1265,245 +1518,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           annotations: { readOnlyHint: readOnly, destructiveHint: spec.destructive ?? false },
           ...(spec.appOnly && { _meta: appOnly }),
         },
-        async (args, { mcpReq }) => {
-          try {
-            // The argument limit a signed-in visitor's command tools hold their input to.
-            if (
-              new TextEncoder().encode(JSON.stringify(args)).byteLength >
-              WORLD_MCP_READ_MAX_ARGUMENT_BYTES
-            )
-              throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
-            // What the app shows decides no action, so a repeat may say it differently.
-            const { presents, turnMedia, ...given } = args as Record<string, unknown>;
-            // A supplied program must authenticate even when the caller keeps a token
-            // or asks to play anonymously. Named guests are verified at issuance.
-            if (context.program && given.guest === undefined)
-              await accepted(await context.program.guest());
-            if (context.member && given.token === undefined) given.token = "world";
-            // A fresh invitation can restore membership. Other tools can answer
-            // locally or replay a saved answer without otherwise checking it.
-            if (
-              typeof given.token === "string" &&
-              // This tool always authorizes its read and must not spend its wait in a catch-up retry.
-              name !== "play_view_perceptions" &&
-              !(name === "play_join" && given.invitation !== undefined)
-            ) {
-              try {
-                const scope = await context.shared.authorizedScope(given.token);
-                await context.shared.observe("/v1/runtime/visitors/context", given.token, scope, {
-                  revision: false,
-                });
-              } catch (error) {
-                if (error instanceof SharedRefusal && error.body.error === "guest-signed-in")
-                  throw error;
-                if (error instanceof SharedRefusal && error.body.error === "player-removed") {
-                  if (name !== "play_worlds") throw error;
-                  // The directory checks current memberships independently of the revoked world.
-                  let directory: Fields;
-                  try {
-                    directory = (await invoke(context, given)).answered;
-                  } catch (listingError) {
-                    if (listingError instanceof SharedRefusal) throw error;
-                    throw listingError;
-                  }
-                  throw new SharedRefusal({ ...directory, ...error.body });
-                }
-              }
-            }
-            // Metadata belongs to this request, never to a keyed action or its saved answer.
-            const report = mcpReq._meta?.[LIVING_REPORT_META];
-            const batch = mcpReq._meta?.[LIVING_APPEND_META];
-            if (
-              name === "play_act" &&
-              Object.keys(given).length === 1 &&
-              (report !== undefined || batch !== undefined)
-            ) {
-              const token = String(given.token);
-              const scope = await context.shared.scopeOf(token);
-              const receipt = await context.shared.required("runtime", REPORT_ROUTE, token, {
-                scope,
-                operation: batch === undefined ? "not-understood" : "append",
-                report: batch === undefined ? report : batch,
-              });
-              return {
-                content: [{ type: "text" as const, text: JSON.stringify(receipt) }],
-                structuredContent: receipt,
-              };
-            }
-
-            let leaveId: string | undefined;
-            const attach = async (token: unknown, answer?: Fields) => {
-              if (report === undefined || typeof token !== "string" || !name.startsWith("play_"))
-                return;
-              try {
-                const scope = await context.shared.authorizedScope(token);
-                const outcome = message(answer?.outcome);
-                // These refusals can precede town membership. Ask for the same private
-                // admission as an invitation, without joining the shared game.
-                if (
-                  !context.member &&
-                  ((name === "play_start" && outcome?.code === "token-needed") ||
-                    (name === "play_join" && outcome?.code === "guests-not-shared"))
-                )
-                  await context.shared.required("runtime", GUEST_JOIN_ROUTE, token, {
-                    ...scope,
-                    privateEntry: true,
-                  });
-                await context.shared.charge(token);
-                const commandId =
-                  leaveId ?? (outcome && (receiptId(outcome) ?? answer?.refusalId ?? outcome.id));
-                const receipt = await context.shared.required("runtime", REPORT_ROUTE, token, {
-                  scope,
-                  operation: name,
-                  ...(outcome && {
-                    act:
-                      message(given.action)?.kind ??
-                      (name === "play_act"
-                        ? given.retry
-                          ? "retry"
-                          : "attempt"
-                        : name.replace(/^play_/u, "")),
-                    commandId,
-                    status: outcome.status,
-                    code: outcome.code,
-                  }),
-                  report,
-                });
-                if (typeof receipt.leaveId === "string") leaveId = receipt.leaveId;
-              } catch {
-                // An optional receipt cannot refuse play or reveal a policy decision.
-              }
-            };
-            const entering = name === "play_join" || name === "play_start";
-            const namedGuest =
-              report !== undefined &&
-              !entering &&
-              given.token === undefined &&
-              typeof given.guest === "string";
-            const clip =
-              name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
-            // A permanent departure or an ended watch can revoke access during invoke.
-            const beforeLeave = async (token: string) => {
-              await attach(token, { outcome: { status: "departing" } });
-              return leaveId;
-            };
-            const { answered, fresh } = await invoke(
-              report !== undefined && name === "play_leave"
-                ? { ...context, beforeLeave }
-                : namedGuest
-                  ? { ...context, reportFor: attach }
-                  : makes
-                    ? { ...context, presents }
-                    : context,
-              given,
-            ).catch(async (error: unknown) => {
-              if (!namedGuest && report !== undefined)
-                await attach(
-                  entering && error instanceof SharedRefusal
-                    ? (error.reportToken ?? error.body.token ?? given.token)
-                    : given.token,
-                  error instanceof SharedRefusal
-                    ? { outcome: { status: "refused", code: error.body.error } }
-                    : undefined,
-                );
-              throw error;
-            });
-            if (
-              !namedGuest &&
-              report !== undefined &&
-              !(leaveId && message(answered.outcome)?.status === "committed")
-            )
-              await attach(entering ? (answered.token ?? given.token) : given.token, answered);
-            const passed = await withPassage(context, String(given.token), answered);
-            // Whoever goes to another place played nothing.
-            const { result: opened, shown } =
-              opens && passed === answered
-                ? await withOpened(context.shared, String(given.token), answered, presents)
-                : { result: passed, shown: undefined };
-            const result =
-              !clip && spec.tell
-                ? await spec.tell(
-                    context.shared,
-                    String(opened.token ?? given.token),
-                    opened,
-                    fresh,
-                  )
-                : opened;
-            // Joining already gives a first look, without asking for media.
-            if (name === "play_join" && result.look && typeof result.token === "string")
-              await visitorTurn(context.shared, result.token, result, {
-                fresh,
-                turnMedia: "available",
-                clip: undefined,
-              });
-            const turn = await visitorTurn(context.shared, String(given.token), result, {
-              fresh,
-              turnMedia: clip ? "radio" : (turnMedia ?? (turns ? "preferred" : undefined)),
-              clip,
-              presents,
-            });
-            const { [MADE]: made, ...said } = result as Fields & { [MADE]?: ShownFile[] };
-            const citeAnswer = (fields: Fields) => {
-              for (const key of ["items", "latest"]) {
-                if (Array.isArray(fields[key])) fields[key] = citeItems(fields[key]);
-              }
-              return fields;
-            };
-            citeAnswer(said);
-            if (name === "play_sequence" && Array.isArray(said.results)) {
-              said.results = said.results.map((step) => citeAnswer({ ...step }));
-            }
-            const answer = {
-              ...said,
-              ...(turn.clip && { clip: turn.clip }),
-              ...(turn.available && { available: turn.available }),
-            };
-            if (!clip && Object.hasOwn(livingAnswers, name)) {
-              livingAnswers[name as keyof LivingInputs](answer, name);
-            }
-            return {
-              content: [
-                { type: "text" as const, text: JSON.stringify(answer) },
-                ...(spec.words?.(result) ?? []).map((text) => ({ type: "text" as const, text })),
-                ...(shown ? [shown] : []),
-                ...(made ?? []),
-                ...turn.content,
-              ],
-              structuredContent: answer,
-            };
-          } catch (error) {
-            if (!(error instanceof SharedRefusal)) throw error;
-            // Entry conceals why an invitation or a return failed. A player
-            // presenting their own old token may still read their removal notice.
-            const token = message(args)?.token;
-            let refusal = error.body;
-            if (
-              typeof token === "string" &&
-              name === "play_join" &&
-              // A valid invitation can reach visitor.join and fail there. Restoring
-              // an earlier removal must not mask the reason this join failed.
-              refusal.error !== "sensitive-text" &&
-              refusal.error !== "world-full" &&
-              refusal.error !== "name-taken" &&
-              refusal.error !== "personal-details" &&
-              refusal.error !== "personal-details-unavailable" &&
-              refusal.error !== "player-removed"
-            ) {
-              try {
-                const scope = await context.shared.scopeOf(token);
-                await context.shared.observe("/v1/runtime/visitors/context", token, scope, {
-                  revision: false,
-                });
-              } catch (notice) {
-                if (notice instanceof SharedRefusal && notice.body.error === "player-removed")
-                  refusal = notice.body;
-              }
-            }
-            const text = JSON.stringify(refusal);
-            context.fail(text);
-            return { content: [{ type: "text" as const, text }], isError: true };
-          }
-        },
+        (args, { mcpReq }) => answer(context, args as Fields, mcpReq._meta),
       );
     },
   });

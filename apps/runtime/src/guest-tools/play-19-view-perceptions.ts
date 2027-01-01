@@ -1,6 +1,6 @@
 import { nowDate } from "../clock.js";
 import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
-import { playWait } from "../play-metrics.js";
+
 import { FILE_WORDS, list, text } from "./schema.js";
 import { defineSharedTool } from "./shared-play.js";
 
@@ -18,7 +18,7 @@ defineSharedTool<{ token: string; after: number; waitMs?: number }>({
     waitMs: { type: "integer", minimum: 0, maximum: 30_000 },
   },
   optional: ["waitMs"],
-  async run(shared, { token, after, waitMs = 0 }) {
+  async run(shared, { token, after, waitMs = 0 }, { changes }) {
     const deadline = nowDate().getTime() + waitMs;
     const admitted = shared.scopeOf(token);
     // Unlike observe, this read never retries catch-up beyond the app's deadline.
@@ -39,19 +39,18 @@ defineSharedTool<{ token: string; after: number; waitMs?: number }>({
       // A slow admission may use the whole wait. Never read with an unverified scope.
       const scope = await Promise.race([admitted, timeout]);
       if (scope === empty) return empty;
-      let last = false;
       while (remaining()) {
-        const result = await Promise.race([read(scope), timeout]);
-        if (result === empty || list(result.items).length) return result;
-        if (last) break;
-        // Match the event cadence. In the final second reserve half the time
-        // for one last read so a short wait also observes new arrivals.
-        const left = remaining();
-        last = left <= 1000;
-        await playWait(
-          "retryMs",
-          () => new Promise<void>((resolve) => setTimeout(resolve, last ? left / 2 : 1000)),
-        );
+        // Subscribe first: a commit during the read must not be lost. A wake only
+        // prompts another authorized read, never discloses what changed or for whom.
+        const change = Promise.withResolvers<void>();
+        const cancel = changes?.(change.resolve);
+        try {
+          const result = await Promise.race([read(scope), timeout]);
+          if (result === empty || list(result.items).length) return result;
+          if (!cancel || (await Promise.race([change.promise, timeout])) === empty) break;
+        } finally {
+          cancel?.();
+        }
       }
       return await timeout;
     } finally {

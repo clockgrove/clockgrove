@@ -312,14 +312,14 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         ...env,
         HYPERDRIVE: { connectionString: outage("clockgrove_runtime") },
       });
-      expect(
-        (
-          await new RuntimeWorker(
-            new TrustedRuntimeRequestAuthenticator(unavailable.authentication),
-            new LocalRuntimeOwnerBindings(unavailable.canonical, unavailable.journal),
-          ).fetch(request())
-        ).status,
-      ).toBe(401);
+      // The scoped caller lookup now uses the runtime pool. An outage is a command failure,
+      // distinct from the authentication refusals for invalid credentials below.
+      const outageResponse = await new RuntimeWorker(
+        new TrustedRuntimeRequestAuthenticator(unavailable.authentication),
+        new LocalRuntimeOwnerBindings(unavailable.canonical, unavailable.journal),
+      ).fetch(request());
+      expect(outageResponse.status).toBe(500);
+      expect(await outageResponse.json()).toEqual({ error: "noop_command_failed" });
       await psql(
         tools,
         environment,

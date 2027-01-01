@@ -4,6 +4,7 @@ import { decodeHistoryRequest, historyRequests } from "../../player-history.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
 import { type RouteGroup, route } from "../group.js";
+import { playOperation } from "../play.js";
 import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
@@ -44,7 +45,7 @@ const COMMAND = { grant: "runtime:world-command", access: "command" } as const;
 export const lookingRoutes: RouteGroup<"looking"> = {
   id: "looking",
   routes: [
-    route({
+    playOperation({
       path: "/v1/runtime/visitors/look",
       logs: "scene_observation_answered",
       right: { ...COMMAND, watchers: true },
@@ -78,7 +79,7 @@ export const lookingRoutes: RouteGroup<"looking"> = {
           },
         }),
     }),
-    route({
+    playOperation({
       path: "/v1/runtime/visitors/context",
       logs: "scene_observation_answered",
       right: COMMAND,
@@ -114,7 +115,7 @@ export const lookingRoutes: RouteGroup<"looking"> = {
           ask: async (read, scope, context) => ({ answer: await read(scope, context), ok: true }),
         }),
     }),
-    route({
+    playOperation({
       path: "/v1/runtime/visitors/world",
       logs: "scene_observation_answered",
       right: { ...COMMAND, watchers: true },

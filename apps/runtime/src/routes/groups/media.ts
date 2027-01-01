@@ -26,7 +26,8 @@ import {
   WorldOwnerUnavailableError,
   worldAuthorization,
 } from "../../world-commands.js";
-import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
+import { type GrantRight, type RouteGroup, type RouteServer } from "../group.js";
+import { playOperation } from "../play.js";
 import {
   assertContextScope,
   jsonResponse,
@@ -59,7 +60,7 @@ const memberRoutes: Readonly<Record<string, MemberMediaPath>> = {
 export const mediaRoutes: RouteGroup<"media"> = {
   id: "media",
   routes: Object.entries(memberRoutes).map(([path, kind]) =>
-    route({
+    playOperation({
       path,
       logs: "scene_observation_answered",
       right: kind === "erase" ? { grant: OBSERVE_GRANT, access: "read" } : { grant: OBSERVE_GRANT },

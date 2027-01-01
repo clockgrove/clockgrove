@@ -6,6 +6,7 @@ import { OBSERVE_GRANT } from "../../inspector.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
 import { type RouteGroup, route } from "../group.js";
+import { playOperation } from "../play.js";
 import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
@@ -66,7 +67,7 @@ export const gamesRoutes: RouteGroup<"games"> = {
           }),
         }),
     }),
-    route({
+    playOperation({
       path: "/v1/runtime/visitors/games",
       logs: "scene_observation_answered",
       right: { grant: "runtime:world-command", access: "command" },
