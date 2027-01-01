@@ -302,7 +302,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        share: ["runtime", "runtime-2", "runtime-3"]
+        share: ["runtime-1", "runtime-2", "runtime-3", "runtime-4", "runtime-5", "runtime-6"]
     env:
       TURBO_FORCE: "true"
       CLOCKGROVE_TEST_TIMINGS_LANE: ${{ matrix.share }}
