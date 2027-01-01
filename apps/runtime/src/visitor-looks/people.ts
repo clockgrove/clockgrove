@@ -107,8 +107,14 @@ export function wordIntroductions(...player: Parameters<typeof playerKey>) {
 export async function recognisedLook<T extends Look>(
   look: T,
   history?: Pick<SightedRead, "reader" | "context"> & Partial<Pick<SightedRead, "stored">>,
+  listed?: {
+    visit: NonNullable<Look["requests"]>["visit"];
+    muted: ReadonlySet<string>;
+    replay: NonNullable<NonNullable<Look["requests"]>["replay"]>;
+    birth: import("@clockgrove/application").StoredBirth;
+  },
 ): Promise<T & Look> {
-  look = await visibleLook(look, history?.context);
+  look = await visibleLook(look, history?.context, listed?.muted);
   if (!withoutSight(look)) return look;
   const { client, visitor, authorization, head, sight } = look;
   const introductions = new Set<string>([visitor.personaId]);
@@ -118,13 +124,15 @@ export async function recognisedLook<T extends Look>(
       history.stored.document.state.visitors?.some((body) => body.personaId !== visitor.personaId))
   ) {
     const { reader, context, stored } = history;
-    const visit = look.requests
-      ? look.requests.visit
-      : await recognitionVisit(client, authorization, visitor, head);
+    const visit = listed
+      ? listed.visit
+      : look.requests
+        ? look.requests.visit
+        : await recognitionVisit(client, authorization, visitor, head);
     if (visit && visit.after <= head) {
       const { tenantId, worldId, timelineId, spaceId, partitionId } = visitor;
       const key = playerKey(visitor, visitor, authorization.principalId);
-      const previous = remembered.get(key);
+      const previous = listed ? undefined : remembered.get(key);
       const pack = look.resources.contentHash;
       const cached =
         previous &&
@@ -166,6 +174,7 @@ export async function recognisedLook<T extends Look>(
             cues: [],
             guestEvidence: {
               lookResources: look.resources,
+              ...(listed && { replay: listed.replay, muted: listed.muted, birth: listed.birth }),
               ...(cached &&
                 look.requests?.replay?.from === cached.start.sequence && {
                   replay: look.requests.replay,

@@ -29,6 +29,7 @@ export async function playerWorlds(
   token: string,
   home?: Fields,
   priorOnly = false,
+  detail?: "company",
 ) {
   const { shared } = context;
   // An unlisted ID may belong to a first-time program guest. Charge after choosing
@@ -48,6 +49,7 @@ export async function playerWorlds(
         const answer = await shared.required("runtime", "/v1/runtime/private-worlds/list", token, {
           version: 1,
           ...home,
+          ...(detail === "company" && { company: true }),
         });
         return list(answer.worlds).map(
           (world): Fields => ({ ...world, tenantId: home.tenantId, home }),
@@ -67,17 +69,4 @@ export async function playerWorlds(
   const worlds = groups.flat();
   if (priorOnly && worlds.length) await shared.charge(token);
   return worlds.sort((a, b) => String(b.lastVisit).localeCompare(String(a.lastVisit)));
-}
-
-/** Use the ordinary look so that cover, light and the player's senses still apply. */
-export async function visibleCompany(context: Player, token: string, world: Fields) {
-  const { shared } = context;
-  const bound = await inWorld(context, token, { world });
-  try {
-    const look = await shared.lookAt(bound, await shared.authorizedScope(bound));
-    return [...look.people, ...(look.residents ?? [])].map(({ name }) => name);
-  } catch (error) {
-    if (!(error instanceof SharedRefusal)) throw error;
-    return null;
-  }
 }

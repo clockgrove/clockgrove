@@ -143,6 +143,7 @@ import {
   WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
   withTrace,
+  withVisitorSnapshot,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { ActivationOwners } from "./activation-routes.js";
@@ -5066,8 +5067,10 @@ function runtimeWorker(
         visitorAway: async (asked, caller) => {
           const { scope, context } = await atHome(env, asked, caller);
           await livedThrough(scope, context);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorAway(scope, context),
+          return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            withVisitorSnapshot(client, worldAuthorization(context), (snapshot) =>
+              new PostgreSqlCommandOwner(snapshot).visitorAway(scope, context),
+            ),
           );
         },
         visitorPlot: async (asked, caller, query) => {

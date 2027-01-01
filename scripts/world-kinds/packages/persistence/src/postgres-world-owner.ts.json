@@ -1,3 +1,4 @@
 [
-  "A branch is bounded: how many a world has, how many events each may append, whether its operator has stopped it, and when it is archived and deleted."
+  "A branch is bounded: how many a world has, how many events each may append, whether its operator has stopped it, and when it is archived and deleted.",
+  "A world list checks a watcher's observation grant separately from a player's command grant before reading company."
 ]

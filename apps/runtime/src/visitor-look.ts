@@ -21,13 +21,14 @@ export function visibleCommons(commons: CommonsState, muted: ReadonlySet<string>
 export async function visibleLook<T extends Look>(
   look: T,
   context?: TrustedExecutionContext,
+  muted?: ReadonlySet<string>,
 ): Promise<T> {
   const { state, sight, view } = look;
   const commons = state.commons;
   if (!context || !commons || (!commons.rooms.length && !commons.objects.length)) return look;
   const visible = visibleCommons(
     commons,
-    look.requests?.muted ?? (await mutedPlayers(look.client, context)),
+    muted ?? look.requests?.muted ?? (await mutedPlayers(look.client, context)),
   );
   if (visible === commons) return look;
   const room = visible.rooms.find((item) => item.spaceId === view.spaceId);

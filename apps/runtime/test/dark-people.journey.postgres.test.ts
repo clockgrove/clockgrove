@@ -45,12 +45,15 @@ it("names only introduced players in a dark look", async ({ onTestFinished }) =>
   await act(bo.token, { kind: "touch" });
   const look = async () => (await play("play_look", { token: bo.token })).look;
   const before = await look();
+  const listed = async () => (await play("play_worlds", { token: bo.token })).worlds[0].people;
+  expect(await listed()).toEqual([]);
   expect(before.people ?? []).toEqual([]);
   expect(before.leader).toBeUndefined();
   expect(before.owners).toMatchObject([{ id: handle, whose: "Someone" }]);
   expect(JSON.stringify(before)).not.toContain("Ada");
   await act(ada.token, { kind: "say", text: "Over here." });
   const leader = { id: ada.personaId, name: "Ada" };
+  expect(await listed()).toEqual(["Ada"]);
   for (const view of [await look(), await look()]) {
     expect(view.people).toEqual([{ ...leader, kind: "visitor" }]);
     expect(view.owners).toMatchObject([{ id: handle, whose: "Ada" }]);

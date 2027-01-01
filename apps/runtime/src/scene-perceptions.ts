@@ -926,6 +926,7 @@ export async function readScenePerceptions(
       readonly claimed?: import("./guest-perceptions.js").ClaimedLook;
       readonly lookResources?: InstalledWorldResources;
       readonly replay?: LookReplay;
+      readonly birth?: import("@clockgrove/application").StoredBirth;
       readonly muted?: ReadonlySet<string>;
       /** A kept look supplies a committed cut, but only a subset of its world. */
       readonly glance?: {
@@ -1438,7 +1439,10 @@ export async function readScenePerceptions(
     last,
     {
       ...request,
-      ...(lookReplay && { lookReplay }),
+      ...(lookReplay && {
+        lookReplay,
+        ...(request.guestEvidence?.birth && { birth: request.guestEvidence.birth }),
+      }),
       ...(claimed && { claimed }),
       bodyChanges: !!(
         state.elements?.fire ||

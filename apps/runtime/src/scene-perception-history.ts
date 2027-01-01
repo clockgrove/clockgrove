@@ -108,6 +108,7 @@ export async function* sceneHistory(
   request: SceneFeedRequest & {
     readonly claimed?: import("./guest-perceptions.js").ClaimedLook;
     readonly lookReplay?: LookReplay;
+    readonly birth?: import("@clockgrove/application").StoredBirth;
     readonly firstEventIsVisitor?: boolean;
     /** Include indirect changes of room, such as a group carrying a lift. */
     readonly bodyChanges?: boolean;
@@ -131,6 +132,17 @@ export async function* sceneHistory(
     const start = request.claimed.starts.get(through);
     if (!start) throw new Error("Missing claimed start");
     state = start.state;
+  } else if (request.birth && request.lookReplay?.from === 0n) {
+    const birth = request.birth;
+    state = (
+      await replayBirth(authorization, scope, {
+        birth: { readBirth: async () => birth },
+        decodeResource,
+        events: new JournalRangeReader(source, JOURNAL_EVENT_REGISTRY),
+      })
+    ).state;
+    through = 0n;
+    lookReplay = request.lookReplay;
   } else if (cached && cached.sequence === after && cached.cursor === request.cursor) {
     lookReplay = request.lookReplay;
     through = after;
