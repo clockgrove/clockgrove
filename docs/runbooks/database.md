@@ -69,9 +69,8 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | `clockgrove_migrator` | Owns the schema and applies the baseline and upgrades; has RLS bypass, never granted to runtime |
 | `clockgrove_runtime` | Application traffic; not a superuser, no RLS bypass, cannot inherit the migrator |
 | `clockgrove_support`, `clockgrove_backup` | Read-only deployment duties |
-| `clockgrove_management_reader` | Reads scoped Management identities, principals and workspaces. Only `clockgrove_management.link_identity` (`SECURITY DEFINER`) writes, linking identities to live principals with attribution and timestamp |
+| `clockgrove_management_reader` | Only executes `clockgrove_management.link_identity` (`SECURITY DEFINER`) linking identities to live principals with attribution and timestamp |
 | `clockgrove_guest_admission` | Only executes `clockgrove_management.admit_world_guest`, for guest towns or private worlds under the installed policy; no table privileges |
-| `clockgrove_world_reader` | Reads committed World participation through forced RLS: live memberships, and revoked ones only when banned |
 | `clockgrove_mcp_secrets` | See [MCP secret provider prerequisite](#mcp-secret-provider-prerequisite) |
 | `clockgrove_research_executor` | Fixture staging [grants](../../scripts/database/research-grants.sql) cover turn/policy lookup, encrypted conversation artifacts, admissions, effect attempts and external-effect dispatches. The partition clock view excludes event payloads. Runtime retains journal commands, dispatch leases and retry conversations. No self-approval, provider credentials or role inheritance. |
 
@@ -104,9 +103,10 @@ Every new connection inherits the database default, including local admin sessio
 
 The Hyperdrive adapter uses `pg` 8.23.1 with one connection per operation, closed in `finally`; cleanup rolls back unfinished transactions. A connection error seen during cleanup fails the operation.
 
-Closing a connection can hide a server termination the operation has not read: `pg-cloudflare` 1.4.1 drops undelivered data on Workers, and `pg` ignores the Terminate write's EPIPE on a Unix socket. So authority reads (`authenticationRead`, `apps/runtime/src/cloudflare-entry.ts`) confirm their session with `SELECT 1` on the same connection after reading. A termination fails that query on every transport and refuses the read (SQLSTATE 08006 when no server error arrives). Canonical state and journal reads skip it: a later termination only causes a retry.
-
-A repeated world act opens no authority connection: the Worker remembers who is asking, and the act's one statement, `clockgrove.prepare_world_act` (`SECURITY INVOKER`), confirms it with `clockgrove.caller_membership_stamp` (`SECURITY DEFINER`, runtime role only, the caller's own tenant and principal), a SHA-256 over the membership, identity link, principal and workspace rows (each with its `xmin`), timeline and world readiness that the readers' answer depends on ([who is asking, remembered](../protocols/runtime-world-commands.md#who-is-asking-remembered)).
+Linking and first admission use dedicated logins and confirm the connection after their transaction.
+[Caller checks](../protocols/runtime-world-commands.md#checking-the-caller) use one statement on the runtime binding, with no separate confirmation query.
+The runtime calls `clockgrove.check_caller` for an exact verified pair and at most one world. Its local settings expire with the transaction.
+Background work with an attributed principal reads only the installed scope via `clockgrove.scoped_play_membership`. Neither function grants table access.
 
 In `socket` mode the test URL's `host` carries the NUL-prefixed abstract socket address, reached through pg's `stream` option.
 

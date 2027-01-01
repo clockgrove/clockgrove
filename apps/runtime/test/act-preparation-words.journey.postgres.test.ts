@@ -2,7 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 12
 // test-claim: What a visitor says to a judge of personal details, and an act on a branch already
-//   written, make the same one round trip before their place writes them, and a refused one leaves
+//   written, check the caller and prepare once each before their place writes them, and a refused one leaves
 //   no judge's call admitted
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
@@ -26,7 +26,7 @@ it.skipIf(isNativeWorldOwnerChild())(
 );
 
 it.skipIf(!isNativeWorldOwnerChild())(
-  "judged words and a branch's act ask PostgreSQL once before their place writes them",
+  "judged words and a branch's act check the caller and prepare once each before their place writes them",
   async () => {
     const trips: RoundTrip[] = [];
     process.env.MODERATION_SHADOW_CONFIG = JSON.stringify({ modelAlias: "judge", model: "j/j" });

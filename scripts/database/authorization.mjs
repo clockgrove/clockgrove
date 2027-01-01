@@ -1,4 +1,3 @@
-import assertStrict from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { applyMigrations, applySqlFile, psql, psqlQuery } from "./lib.mjs";
 
@@ -14,23 +13,12 @@ export async function seedAttackFixtures(tools, environment) {
 
 /** Throws unless every attack is refused and every table with row security is attacked. */
 export async function runAttackSuite(tools, environment) {
-  const [runtimeAttacks, readerAttacks] = (await readFile(attackSuitePath, "utf8")).split(
-    "\n-- Ecology authenticator reader (separate login).\n",
-  );
-  assertStrict.ok(readerAttacks, "ecology reader authorization checks are missing");
-  const runtime = await psqlQuery(
+  const result = await psqlQuery(
     tools,
     { ...environment, PGUSER: "clockgrove_runtime" },
-    runtimeAttacks,
+    await readFile(attackSuitePath, "utf8"),
     { viaStdin: true },
   );
-  const reader = await psqlQuery(
-    tools,
-    { ...environment, PGUSER: "clockgrove_world_reader" },
-    readerAttacks,
-    { viaStdin: true },
-  );
-  const result = runtime + reader;
   if (!result.includes("database_authorization_ok"))
     throw new Error(`database authorization checks did not complete: ${result.trim()}`);
 }

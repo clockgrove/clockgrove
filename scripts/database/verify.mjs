@@ -93,14 +93,14 @@ async function verifySchema(tools, environment, { worldsEmpty }) {
     to_regclass('clockgrove_management.identity_links') IS NOT NULL,
     (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'clockgrove.world_memberships'::regclass),
     NOT has_table_privilege('clockgrove_management_reader', 'clockgrove.world_memberships', 'SELECT,INSERT,UPDATE,DELETE'),
-    NOT has_table_privilege('clockgrove_world_reader', 'clockgrove_management.identity_links', 'SELECT,INSERT,UPDATE,DELETE'),
+    NOT has_table_privilege('clockgrove_management_reader', 'clockgrove_management.identity_links', 'SELECT,INSERT,UPDATE,DELETE'),
     (SELECT bool_and(has_function_privilege(role, 'clockgrove_management.link_identity(text,text,text,text,text,text)', 'EXECUTE')
                      = (role = 'clockgrove_management_reader'))
-       FROM unnest(ARRAY['clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_runtime',
+       FROM unnest(ARRAY['clockgrove_management_reader', 'clockgrove_runtime',
                          'clockgrove_support', 'clockgrove_backup', 'clockgrove_guest_admission']) AS role),
     (SELECT bool_and(has_function_privilege(role, 'clockgrove_management.admit_world_guest(text,text,text,text,text)', 'EXECUTE')
                      = (role = 'clockgrove_guest_admission'))
-       FROM unnest(ARRAY['clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_runtime',
+       FROM unnest(ARRAY['clockgrove_management_reader', 'clockgrove_runtime',
                          'clockgrove_support', 'clockgrove_backup', 'clockgrove_guest_admission']) AS role)`,
   );
   if (authority.trim() !== "t|t|t|t|t|t") throw new Error("authority schema isolation failed");
@@ -432,7 +432,7 @@ async function verifyBirthSchema(tools, environment, worldsEmpty) {
        NOT has_table_privilege('clockgrove_runtime', 'clockgrove_birth.pack_artifacts', 'UPDATE,DELETE'),
        NOT has_table_privilege('clockgrove_runtime', 'clockgrove_birth.pack_installations', 'UPDATE,DELETE'),
        NOT has_table_privilege('clockgrove_runtime', 'clockgrove_birth.provisioning_cases', 'DELETE'),
-       NOT has_table_privilege('clockgrove_world_reader', 'clockgrove_birth.world_birth_states', 'SELECT')`,
+       NOT has_table_privilege('clockgrove_management_reader', 'clockgrove_birth.world_birth_states', 'SELECT')`,
   );
   if (structure.trim() !== "t|t|t|t|t|t") {
     throw new Error(`world birth schema verification failed: ${structure.trim()}`);

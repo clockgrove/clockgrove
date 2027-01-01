@@ -140,8 +140,24 @@ function sqlAt(tree, blobs, include = () => true) {
     });
 }
 
+// Historical schemas grant to this retired role. Keep a non-login placeholder on the
+// replay server, common to the fresh and upgraded databases for role comparison.
+async function historicalRoles(tools, environment) {
+  await psql(
+    tools,
+    environment,
+    `DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clockgrove_world_reader') THEN
+        CREATE ROLE clockgrove_world_reader NOLOGIN;
+      END IF;
+    END $$`,
+  );
+}
+
 /** Installs the schema as `commit` of `main` deployed it to a new database. */
 export async function installSchemaAt(tools, environment, commit, blobs = new Map()) {
+  if (!blobs.size) await historicalRoles(tools, environment);
   const files = sqlAt(`${commit}:db/schema`, blobs);
   const upgrades = sqlAt(`${commit}:${migrations}`, blobs, (name) => namedUpgrade.test(name));
   const stamp = schemaStamp(files);
@@ -386,6 +402,7 @@ async function verifyFrom(server, commit, later, fresh) {
 const replaysAtOnce = 4;
 
 export async function verifyReleases(tools, environment) {
+  await historicalRoles(tools, environment);
   const fresh = await definition(tools, environment);
   const starts = upgradeStarts();
   // Main's upgrades were replayed when they merged: a change to neither the database nor its scripts

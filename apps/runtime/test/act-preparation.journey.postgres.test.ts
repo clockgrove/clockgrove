@@ -1,8 +1,8 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 8
-// test-claim: A repeated act from a signed-in caller opens one database connection and makes one
-//   round trip on it before its place writes it, a refund with its grant too, and is refused
+// test-claim: A repeated act from a signed-in caller checks the caller and prepares the act once each
+//   before its place writes it, a refund with its grant too, and is refused
 //   without the function that asks
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
@@ -25,7 +25,7 @@ it.skipIf(isNativeWorldOwnerChild())(
 );
 
 it.skipIf(!isNativeWorldOwnerChild())(
-  "a repeated act asks PostgreSQL once before its place writes it",
+  "a repeated act checks the caller and prepares once each before its place writes it",
   async () => {
     const trips: RoundTrip[] = [];
     await withNativeWorldOwner(
@@ -48,7 +48,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           return before(trips, act, "commit_place_batch");
         };
 
-        // The first act signs the caller in and loads the place; the next ones repeat it.
+        // The first act loads the place; the next ones repeat it.
         await act();
         const repeated = await asked(act);
         // Written past the run's console filter: the counts are the change's evidence.

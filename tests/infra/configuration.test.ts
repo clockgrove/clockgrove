@@ -110,7 +110,6 @@ async function bindings(world: string, target: string, gatewayKey?: string) {
       GUEST_ADMISSION_DATABASE_URL: url("guest"),
       MCP_SECRETS_DATABASE_URL: url("mcp"),
       RESEARCH_EXECUTOR_DATABASE_URL: url("research"),
-      WORLD_AUTHORIZATION_DATABASE_URL: url("world"),
     },
     undefined,
     undefined,
@@ -1118,7 +1117,7 @@ describe("restricted database roles", () => {
     expect(input.split("\n").slice(0, Object.keys(passwords).length)).toEqual(
       Object.keys(passwords).map((key) => `\\set password_${key} '${passwords[key]}'`),
     );
-    expect(input).toContain("\\bind 'clockgrove_world_reader' :password_worldAuthorization \\g");
+    expect(input).not.toContain("password_worldAuthorization");
     expect(input).toContain("\\bind 'clockgrove_guest_admission' :password_guestAdmission \\g");
     for (const unsafe of [`${generated()}'`, `${generated()}\n\\! id`, generated().slice(0, 20)])
       await expect(deploymentRolesInput({ ...passwords, backup: unsafe })).rejects.toThrow(
@@ -1387,7 +1386,6 @@ describe("trusted issuer keys", () => {
       "s".repeat(32),
       {
         MANAGEMENT_DATABASE_URL: url("management"),
-        WORLD_AUTHORIZATION_DATABASE_URL: url("authorization"),
         GUEST_ADMISSION_DATABASE_URL: url("guest"),
       },
       trustedIssuerKeys(issuers, keys),
@@ -1452,7 +1450,6 @@ describe("artifact keyring", () => {
     const url = (host: string) => `postgres://${host}.example.test/db`;
     const connections = {
       MANAGEMENT_DATABASE_URL: url("management"),
-      WORLD_AUTHORIZATION_DATABASE_URL: url("world"),
       GUEST_ADMISSION_DATABASE_URL: url("guest"),
     };
     expect(workerSecrets(signing, connections, undefined, artifactKeyring(valid))).toEqual({

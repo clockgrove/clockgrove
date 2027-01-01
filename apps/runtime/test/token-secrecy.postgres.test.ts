@@ -92,7 +92,6 @@ describe("token secrecy", () => {
       const env = {
         HYPERDRIVE: { connectionString: connection("clockgrove_runtime") },
         MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
-        WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
         TRUSTED_ISSUERS: JSON.stringify([
           issuer.setting,
           { ...service.setting, callerKind: "service" },

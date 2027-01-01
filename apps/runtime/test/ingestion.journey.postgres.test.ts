@@ -207,7 +207,7 @@ beforeAll(async () => {
         environment,
         (client) => new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope),
         environment.PGDATABASE,
-        "clockgrove_world_reader",
+        "clockgrove_runtime",
       ),
   });
   starter = realRun;
@@ -1972,7 +1972,7 @@ it("records captured weather with its pinned time mapping, retries its command r
           (client) =>
             new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, target),
           cluster.fixture.environment.PGDATABASE,
-          "clockgrove_world_reader",
+          "clockgrove_runtime",
         ),
     },
     submit: async (input, context) => {

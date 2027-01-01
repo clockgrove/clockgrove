@@ -443,8 +443,6 @@ export interface PrepareBuiltOptions {
    * replays it rather than reusing its command ID (purchases).
    */
   readonly priorPrincipal?: true;
-  /** The caller's external identity: with it, `standing` carries the caller's stamp (issue 1970). */
-  readonly externalIdentityId?: string;
   readonly screening?: ActScreening;
   /**
    * A command this one needs committed (a refund's grant), matched to its receipt as a prior attempt
@@ -503,8 +501,6 @@ export interface PreparedBuiltCommand {
   readonly storedPersonaId?: WorldPersonaId;
   /** The space's mode, read for a command not yet decided (0085). */
   readonly mode?: WorldModeState;
-  /** The caller's membership stamp, read with its tenant membership (issue 1970). */
-  readonly standing?: string;
   /** The act's own question found its live place, so its owner need not ask for it (issue 2051). */
   readonly placed?: true;
   /** On a branch whose rows for this place are there, who the caller is (`mayWriteBranch`). */
@@ -587,13 +583,12 @@ function undecidedAct(
   asked: Extract<WorldActAnswer<unknown>, { tenantMember: true }>,
   { judgeCall, sensitive }: ActScreening = {},
 ) {
-  const { ready, mode, standing, place, timelineKind, branchMember, admission, resources } = asked;
+  const { ready, mode, place, timelineKind, branchMember, admission, resources } = asked;
   const branch = scope.timelineId.startsWith("branch:");
   return {
     tenantMember: true,
     ready,
     mode,
-    ...(standing === undefined ? {} : { standing }),
     ...(place === undefined || branch ? {} : { placed: true as const }),
     ...(place === undefined || !branch || branchMember === undefined ? {} : { branchMember }),
     // Absent from a database not yet upgraded, whose judge and screening ask for themselves.
@@ -1485,14 +1480,13 @@ export class PostgreSqlCommandOwner {
   }
   /**
    * What an act from outside asks before it is authorized (issue 2051), in one round trip: whether
-   * the caller is a tenant member and its stamp, the act's stored answer, or whether the world is
+   * the caller is a tenant member, the act's stored answer, or whether the world is
    * ready, its mode and whether its place is known. An owner's read of the hands is not asked for a
    * stored answer: who may read them is decided before one is looked up (issue 2184).
    */
   async prepare(
     input: WorldCommandInput,
     principalId: import("@clockgrove/contracts").PrincipalId,
-    externalIdentityId?: string,
     screening?: ActScreening,
   ): Promise<Omit<PreparedBuiltCommand, "input" | "storedPersonaId">> {
     const { commandId, context } = input.command;
@@ -1500,18 +1494,16 @@ export class PostgreSqlCommandOwner {
       scope: input.scope,
       principalId,
       correlationId: context.correlationId,
-      ...(externalIdentityId === undefined ? {} : { externalIdentityId }),
       ...(input.command.type === READ_HOLDINGS
         ? {}
         : { commandId, commandBytes: worldCommandBytes(input, principalId) }),
       ...screeningQuestion(screening),
     });
     if (!asked.tenantMember) return { tenantMember: false, ready: false };
-    const standing = asked.standing === undefined ? {} : { standing: asked.standing };
     const outcome = asked.receipt?.outcome;
     if (outcome !== undefined) {
       const { result: stored } = replayedCommand(commandId, outcome);
-      return { tenantMember: true, ready: true, stored, ...standing };
+      return { tenantMember: true, ready: true, stored };
     }
     return undecidedAct(
       input.scope,
@@ -1557,12 +1549,11 @@ export class PostgreSqlCommandOwner {
     buildCommand: (fields: PreparedCommandFields) => WorldCommandInput,
     options: PrepareBuiltOptions = {},
   ): Promise<PreparedBuiltCommand> {
-    const { correlationId, externalIdentityId, needs, screening } = options;
+    const { correlationId, needs, screening } = options;
     const asked = await askForWorldAct<WorldCommandValue>(this.client, {
       scope,
       principalId,
       ...(correlationId === undefined ? {} : { correlationId }),
-      ...(externalIdentityId === undefined ? {} : { externalIdentityId }),
       commandId,
       ...(needs === undefined ? {} : { neededCommandId: needs.commandId }),
       ...screeningQuestion(screening),
@@ -1601,7 +1592,6 @@ export class PostgreSqlCommandOwner {
           ready: true,
           input,
           stored: result,
-          ...(asked.standing === undefined ? {} : { standing: asked.standing }),
           ...(personaId === undefined ? {} : { storedPersonaId: personaId }),
           ...needed,
         };

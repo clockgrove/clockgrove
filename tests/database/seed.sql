@@ -681,6 +681,8 @@ UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:worl
 
 -- An ingest membership not yet committed (committed_at an hour ahead): it admits no request (0102).
 INSERT INTO clockgrove_management.principals (principal_id) VALUES ('principal-later');
+INSERT INTO clockgrove_management.identity_links (issuer, subject, external_identity_id, principal_id)
+VALUES ('test', 'subject-later', 'identity-later', 'principal-later');
 INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('tenant-a', 'principal-later');
 INSERT INTO clockgrove.world_memberships (
   tenant_id, world_id, timeline_id, space_id, principal_id, membership_id, persona_id,

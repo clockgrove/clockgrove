@@ -420,6 +420,10 @@ it("deploys only Clockgrove's own engine and qualification evidence, whoever cal
     // A job laid out for a calling world checks Clockgrove out into clockgrove/, beside it.
     const besideWorld = steps.some((step) => step.with?.path === "clockgrove");
     for (const step of steps) {
+      for (const [, repository] of String(step.run ?? "").matchAll(
+        /\brepos\/([^/\s"]+\/[^/\s"]+)/gu,
+      ))
+        expect(repository, step.name).toBe(CLOCKGROVE_REPOSITORY);
       const fetches = /^actions\/(checkout|download-artifact)@/u.exec(step.uses ?? "");
       if (!fetches) continue;
       const clockgrove =

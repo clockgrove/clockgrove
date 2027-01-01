@@ -1,32 +1,21 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { IdentityLinkPort, VerifiedToken } from "@clockgrove/application";
-import type { ExternalIdentityId, PrincipalId } from "@clockgrove/contracts";
-import type { RememberedAuthority } from "./caller-authority.js";
+import type { VerifiedToken } from "@clockgrove/application";
+import type { CheckedCaller } from "@clockgrove/persistence";
 import { withGuestCitations } from "./guest-citations.js";
 import { withPlayMetrics } from "./play-metrics.js";
 
-type Activity = Awaited<ReturnType<NonNullable<IdentityLinkPort["admitGuest"]>>>;
-
-function once<T>({
-  keepMissing,
-  seedAdmission,
-}: {
-  keepMissing?: boolean;
-  seedAdmission?: boolean;
-} = {}) {
+function once<T>() {
   const answers = new Map<string, Promise<T>>();
   const lookup = (key: readonly unknown[], read: () => Promise<T>) => {
     const id = JSON.stringify(key);
     const pending = answers.get(id);
-    // Admission seeds the exchange before the tool is known. Other MCP tools
-    // continue to resolve their own callers independently.
-    if (pending && (!seedAdmission || playChecks())) return pending;
+    if (pending) return pending;
     const answer = read();
     answers.set(id, answer);
     // A join can establish a missing identity or membership during this very exchange.
     void answer.then(
       (value) => {
-        if (!keepMissing && value === undefined) answers.delete(id);
+        if (value === undefined) answers.delete(id);
       },
       () => answers.delete(id),
     );
@@ -46,11 +35,7 @@ function once<T>({
 class PlayChecks {
   readonly token = once<VerifiedToken>();
   readonly guest = once<Response>();
-  readonly identity = once<ExternalIdentityId | undefined>({ seedAdmission: true });
-  readonly principal = once<PrincipalId | undefined>({ seedAdmission: true });
-  readonly workspace = once<RememberedAuthority["workspace"]>({ keepMissing: true });
-  readonly membership = once<RememberedAuthority["world"]>();
-  readonly activity = once<Activity>();
+  readonly caller = once<CheckedCaller | undefined>();
   readonly played = once<boolean>();
 }
 
@@ -101,11 +86,7 @@ export async function playAdmission() {
   if (!checks) throw new Error("Missing play exchange");
   return {
     token: await checks.token.snapshot(),
-    identity: await checks.identity.snapshot(),
-    principal: await checks.principal.snapshot(),
-    workspace: await checks.workspace.snapshot(),
-    membership: await checks.membership.snapshot(),
-    activity: await checks.activity.snapshot(),
+    caller: await checks.caller.snapshot(),
   };
 }
 
@@ -115,11 +96,7 @@ export async function withPlayAdmission<T>(
 ) {
   const checks = new PlayChecks();
   checks.token.seed(values.token);
-  checks.identity.seed(values.identity);
-  checks.principal.seed(values.principal);
-  checks.workspace.seed(values.workspace);
-  checks.membership.seed(values.membership);
-  checks.activity.seed(values.activity);
+  checks.caller.seed(values.caller);
   const call: { checks?: PlayChecks } = { checks };
   try {
     return await exchange.run(call, () => playRoute(work));

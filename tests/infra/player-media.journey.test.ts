@@ -86,7 +86,6 @@ it("publishes the same variables and asks for the same secrets for a world witho
     "BACKUP_DATABASE_URL",
     "RUNTIME_SIGNING_SECRET",
     "MANAGEMENT_DATABASE_URL",
-    "WORLD_AUTHORIZATION_DATABASE_URL",
     "MODEL_PROVIDER_API_KEY",
     "TURNSTILE_SECRET_KEY",
     "CF_ACCESS_CLIENT_SECRET",

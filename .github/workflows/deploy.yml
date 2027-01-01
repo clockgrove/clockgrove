@@ -185,15 +185,21 @@ jobs:
           scripts/ci/toolchain.sh postgresql opentofu
       - name: Install candidate dependencies without scripts
         run: pnpm install --frozen-lockfile --ignore-scripts
+      # By ID through the API: download-artifact looks an ID up among the highest-numbered artifact of
+      # each name, so after a re-run it can miss the evidence of the attempt that passed.
       - name: Download candidate-bound qualified artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.admit.outputs.artifact_id }}
-          run-id: ${{ inputs.quality_run_id }}
-          repository: clockgrove/clockgrove
-          github-token: ${{ github.repository == 'clockgrove/clockgrove' && github.token || secrets.CLOCKGROVE_EVIDENCE_TOKEN }}
-          path: ${{ env.CI_EVIDENCE_DIR }}
-          merge-multiple: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.repository == 'clockgrove/clockgrove' && github.token || secrets.CLOCKGROVE_EVIDENCE_TOKEN }}
+          ARTIFACT_ID: ${{ needs.admit.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          artifact="repos/clockgrove/clockgrove/actions/artifacts/$ARTIFACT_ID"
+          digest=$(gh api "$artifact" --jq '.digest // ""')
+          gh api "$artifact/zip" > "$RUNNER_TEMP/evidence.zip"
+          echo "${digest#sha256:}  $RUNNER_TEMP/evidence.zip" | sha256sum --check --strict
+          unzip -q "$RUNNER_TEMP/evidence.zip" -d "$CI_EVIDENCE_DIR"
+          rm "$RUNNER_TEMP/evidence.zip"
       # Session/Management/World reader URLs are generated from owned Neon roles in memory.
       # They use the existing protected Wrangler secret handoff after isolation/migration checks.
       - name: Provision, verify roles, migrate and publish before activating routing
