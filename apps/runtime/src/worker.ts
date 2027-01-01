@@ -1145,7 +1145,7 @@ export class RuntimeWorker {
       const answered = await this.guestTalk(talk, note, spaceId, sound, ask);
       if (answered?.ok) {
         const value = { status: "committed", visitorSpaceId: spaceId, ...(ruling && { ruling }) };
-        const { actText, ...answer } = await answered.json<{ actText?: string }>();
+        const { actText, ...answer } = (await answered.json()) as { actText?: string };
         const talked = { resident, answer };
         return {
           answer: jsonResponse(
