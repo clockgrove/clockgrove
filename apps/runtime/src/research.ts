@@ -1150,8 +1150,6 @@ export function composeResearch(configuration: ResearchConfiguration) {
           text: `Operator retry of uncertain effect ${effectId}`,
         });
         let fiber = (await store.claimTurn(participant, accepted.fiber!, "effect-retry", 0))!;
-        fiber = (await store.assembleTurn(participant, fiber))!;
-        fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
         fiber = (await store.answerTurn(participant, fiber, {
           text: "Operator requested a fresh approval for the exact uncertain write.",
           command: { capability: original.capabilityId, input },

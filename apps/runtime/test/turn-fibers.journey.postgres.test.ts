@@ -24,8 +24,7 @@ const KEEPER = "fixture.keeper";
 // The streaming fault label is retained; text now starts only after governed commit.
 const BOUNDARIES = [
   "accepted",
-  "context_pending",
-  "context_ready",
+  "model_running",
   "model_running:streaming",
   "proposal_validating",
   "committing",
@@ -169,7 +168,7 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
       // Abandoned attempts are recorded; a crash after the commit only finalizes.
       expect(
         await rows(
-          `SELECT string_agg(f.message_id || '=' || f.phase || '/' || f.attempt || ':' ||
+          `SELECT string_agg(f.message_id || '@' || f.input_revision || '=' || f.phase || '/' || f.attempt || ':' ||
                     (SELECT string_agg(r.status || coalesce('/' || r.outcome_code, ''), '+'
                                        ORDER BY r.started_at)
                        FROM clockgrove.agent_runs r
@@ -179,13 +178,12 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
         ),
       ).toBe(
         [
-          "m1=completed/1:completed",
-          "m2=completed/2:abandoned/owner_lost+completed",
-          "m3=completed/2:abandoned/owner_lost+completed",
-          "m4=completed/2:completed",
-          "m5=completed/2:abandoned/owner_lost+completed",
-          "m6=completed/2:abandoned/owner_lost+completed",
-          "m7=completed/2:completed",
+          "m1@0=completed/1:completed",
+          "m2@2=completed/2:abandoned/owner_lost+completed",
+          "m3@4=completed/2:completed",
+          "m4@6=completed/2:abandoned/owner_lost+completed",
+          "m5@8=completed/2:abandoned/owner_lost+completed",
+          "m6@10=completed/2:completed",
         ].join(","),
       );
 
@@ -204,9 +202,9 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
       );
 
       const ordered = await open();
-      await agent({ op: "fault", phase: "hold:context_ready" });
+      await agent({ op: "fault", phase: "hold:model_running" });
       const holding = talk(ordered, "o1");
-      await expect.poll(() => status(ordered, "o1")).toMatchObject({ phase: "context_ready" });
+      await expect.poll(() => status(ordered, "o1")).toMatchObject({ phase: "model_running" });
       await agent({ op: "fault", phase: null });
       expect(await talk(ordered, "o2")).toEqual(refused("conversation_busy"));
       const [left, right] = await Promise.all([talk(await open(), "c1"), talk(await open(), "c1")]);
@@ -225,7 +223,7 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
       );
       expect(await status(ordered, "o3")).toMatchObject({ phase: "completed", attempt: 2 });
 
-      await agent({ op: "fault", phase: "poison:context_ready" });
+      await agent({ op: "fault", phase: "poison:model_running" });
       expect((await talk(ordered, "poison1")).status).toBe(503);
       expect((await talk(ordered, "after-poison")).status).toBe(200);
       await agent({ op: "fault", phase: null });
@@ -270,7 +268,7 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
       );
 
       const lost = await open();
-      await agent({ op: "fault", phase: "context_ready" });
+      await agent({ op: "fault", phase: "model_running" });
       expect((await talk(lost, "l1")).status).toBe(503);
       await owner.replace(true);
       await expect.poll(() => status(lost, "l1")).toMatchObject({ phase: "completed", attempt: 2 });
@@ -421,14 +419,14 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
         ).toBe(200);
         return BigInt(await owner.sql("SELECT max(revision) FROM clockgrove.partition_states"));
       };
-      await agent({ op: "fault", phase: "hold:context_ready" });
+      await agent({ op: "fault", phase: "hold:model_running" });
       const fields = {
         sessionId: session.sessionId,
         messageId: "grounded",
         text: "fixture:breaker grounded",
       };
       const pending = post("/v1/runtime/talk", fields);
-      await expect.poll(phase).toBe("context_ready");
+      await expect.poll(phase).toBe("model_running");
       const prepared = await grounding();
       const perceivedRevision = await advance("grounding-perception");
       expect(perceivedRevision).not.toBe(BigInt(prepared.groundedRevision));

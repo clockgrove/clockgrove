@@ -994,10 +994,13 @@ export async function deployDatabase({
         "--no-psqlrc",
         "--set=ON_ERROR_STOP=1",
         "--single-transaction",
-        "--file",
-        path.join(root, "scripts/database/research-grants.sql"),
+        "--command",
+        await readFile(path.join(root, "scripts/database/research-grants.sql"), "utf8"),
       ],
-      { env: migrationEnv, explain: (_stdout, stderr) => roleCheckFailures(stderr) },
+      {
+        env: migrationEnv,
+        explain: (_stdout, stderr) => `clockgrove_research_executor: ${roleCheckFailures(stderr)}`,
+      },
     );
   await verifyDatabaseIsolation(connections.MIGRATION_DATABASE_URL, Boolean(fixture));
   const runtime = new Client({ connectionString: connections.DATABASE_URL });
@@ -1370,14 +1373,8 @@ export async function runDeployment() {
           // as node-postgres already does for the deploy's other database checks.
           PGSSLROOTCERT: "system",
         };
-        if (switchDatabase) {
-          if (change === "upgrade") await lock.freeze(source);
-          await prepareDatabase({ source, destination, change, phase, work, migrationEnv });
-        }
         if (previous) {
-          // SQL login roles are project-wide. A deliberate reader password rotation
-          // must also be reversible if the grants commit and a later step fails.
-          const prior = restrictedRolePasswords(priorCredentials, config);
+          // Verify the serving credentials before players have to wait.
           const readers = databaseConnections(roleConnections(priorCredentials, config), source);
           await Promise.all(
             Object.entries(readers)
@@ -1396,6 +1393,21 @@ export async function runDeployment() {
                 }
               }),
           );
+        }
+        if (switchDatabase) {
+          await prepareDatabase({
+            source,
+            destination,
+            change,
+            phase,
+            work,
+            migrationEnv,
+            freeze: lock.freeze,
+          });
+        }
+        if (previous) {
+          // SQL logins are project-wide. Arm recovery just before rotating them.
+          const prior = restrictedRolePasswords(priorCredentials, config);
           if (Object.keys(prior).some((key) => prior[key] !== rolePasswords[key])) {
             undoRotation = async () => {
               const restored = await stoppable(
@@ -1559,6 +1571,7 @@ export async function runDeployment() {
           }
         },
         output.error,
+        output.log,
       );
     });
   } catch (error) {

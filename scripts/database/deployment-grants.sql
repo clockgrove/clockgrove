@@ -39,14 +39,17 @@ BEGIN
       RAISE EXCEPTION 'clockgrove role check: % is not administered by %', restricted, current_user;
     END IF;
   END LOOP;
+  -- Create missing roles on the server, so creating them does not
+  -- require a request per role. Check all existing roles first.
+  FOREACH restricted IN ARRAY ARRAY['clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_mcp_secrets', 'clockgrove_research_executor'] LOOP
+    CONTINUE WHEN NOT fixture AND restricted = 'clockgrove_research_executor';
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = restricted) THEN
+      EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS', restricted);
+    END IF;
+  END LOOP;
 END;
-$preconditions$;
-SELECT pg_temp.check_existing_roles(:{?password_researchExecutor});
-
-SELECT format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS', restricted)
-  FROM unnest(ARRAY['clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup', 'clockgrove_management_reader', 'clockgrove_mcp_secrets']) AS restricted
- WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = restricted)
-\gexec
+$preconditions$\;
+SELECT pg_temp.check_existing_roles(:{?password_researchExecutor})\;
 
 -- Sets one role's login, password and attributes. The password arrives as a bound parameter and
 -- the ALTER runs inside this function, so neither the statement text that pg_stat_statements
@@ -102,9 +105,6 @@ BEGIN
   END IF;
 END $$;
 \if :{?password_researchExecutor}
-SELECT 'CREATE ROLE clockgrove_research_executor NOLOGIN NOINHERIT'
- WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='clockgrove_research_executor')
-\gexec
 SELECT pg_temp.set_password($1, $2) \bind 'clockgrove_research_executor' :password_researchExecutor \g
 \endif
 \if :{?password_mcpSecrets}
@@ -139,12 +139,12 @@ BEGIN
     END IF;
   END LOOP;
 END;
-$postconditions$;
-SELECT pg_temp.check_roles(:{?password_mcpSecrets});
+$postconditions$\;
+SELECT pg_temp.check_roles(:{?password_mcpSecrets})\;
 
-REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 DO $database$
 BEGIN
+  REVOKE CREATE ON SCHEMA public FROM PUBLIC;
   EXECUTE format('REVOKE CREATE ON DATABASE %I FROM PUBLIC', current_database());
 END;
 $database$;

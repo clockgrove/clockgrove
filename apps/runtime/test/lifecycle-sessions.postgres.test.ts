@@ -149,8 +149,6 @@ it("a committed death locks its sessions atomically with consumption and duplica
       const store = conversations(client);
       const first = await store.acceptTurn(participant, originalTurn);
       let fiber = (await store.claimTurn(participant, first.fiber!, "owner-before-death", 1))!;
-      fiber = (await store.assembleTurn(participant, fiber))!;
-      fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
       fiber = (await store.answerTurn(participant, fiber, { text: "A preserved reply" }))!;
       fiber = (await store.advanceTurn(participant, fiber, "committing"))!;
       fiber = (await store.commitTurn(participant, fiber))!;
@@ -173,14 +171,12 @@ it("a committed death locks its sessions atomically with consumption and duplica
         messageId: "interrupted",
         text: "An unfinished question",
       });
-      let interrupted = (await store.claimTurn(
+      const interrupted = (await store.claimTurn(
         participant,
         accepted.fiber!,
         "interrupted-owner",
         1,
       ))!;
-      interrupted = (await store.assembleTurn(participant, interrupted))!;
-      interrupted = (await store.advanceTurn(participant, interrupted, "model_running"))!;
       return (await store.answerTurn(participant, interrupted, {
         text: "An unfinished guide proposal",
         command: {
