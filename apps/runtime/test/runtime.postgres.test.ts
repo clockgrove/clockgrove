@@ -678,7 +678,7 @@ class PersistentPsqlClient implements PostgreSqlClient {
     if (this.child === undefined) throw new Error("psql client was not started");
     const marker = `clockgrove_query_${this.sequence++}`;
     const sql = interpolate(text, values);
-    const control = /^(?:BEGIN|COMMIT|ROLLBACK)$/u.test(sql.trim());
+    const control = /^(?:BEGIN(?: READ ONLY)?|COMMIT|ROLLBACK)$/u.test(sql.trim());
     const statement = control
       ? `${sql};\n\\echo ${marker}\n`
       : `COPY (SELECT encode(convert_to(row_to_json(clockgrove_row)::text, 'UTF8'), 'hex') FROM (${sql}) AS clockgrove_row) TO STDOUT;\n\\echo ${marker}\n`;
