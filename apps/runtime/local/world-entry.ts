@@ -148,9 +148,10 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
         const ruled = ruling(action, true);
         if (!ruled || "code" in ruled) return ruled;
         // A recorded act names its kind and operands; a strike or find is written as it is proposed.
-        const { during, previous, absent, ...written } = ruled.proposal as {
+        const { during, previous, absent, absentAct, ...written } = ruled.proposal as {
           previous?: object;
           absent?: string;
+          absentAct?: object;
           during?: string;
           kind?: unknown;
           act?: unknown;
@@ -199,6 +200,14 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
               };
             }
             const labels = question.type === "choice" ? Object.keys(question.options) : [];
+            if (
+              absentAct &&
+              labels.some((label) => {
+                const offered = proposal(label);
+                return offered?.kind === "act" && isDeepStrictEqual(offered.act, absentAct);
+              })
+            )
+              throw new Error("Unexpected remaining act");
             const label = labels.find((label) => {
               const offered = proposal(label);
               const listed = offered?.kind === "act" ? offered.act : offered;

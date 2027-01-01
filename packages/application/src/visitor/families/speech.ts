@@ -224,7 +224,7 @@ export const speechFamily: VisitorFamily<"speech"> = {
             ...listed,
             act: { ...listed.act, speech: "excerpt" },
             says: `speak only the quoted or introduced line ${audience}`,
-            asks: { text: { kind: "words", says: "the exact line to speak" } },
+            asks: { text: { kind: "words", symbols: true, says: "the exact line to speak" } },
           },
         );
       }

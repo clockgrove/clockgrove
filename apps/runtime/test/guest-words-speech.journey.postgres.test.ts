@@ -20,12 +20,28 @@ const to = "wick.bettany";
 const day = "Hello, my day was lovely!";
 const gate = "Thanks for the warning!";
 const morning = "Good morning!";
+const excerpts = [
+  ["ask Bettany: the gate is open?", "4", "8", "the gate is open?"],
+  ["tell Bettany: 50%", "4", "5", "50%"],
+  ['say "Help!"', "3", "4", "Help!"],
+  ["tell Bettany: 👍", "4", "4", "👍"],
+] as const;
 const script = {
+  ...Object.fromEntries(
+    excerpts.map(([words, first, last]) => [
+      words,
+      {
+        kind: "act",
+        act: { kind: "say", speech: "excerpt" },
+        answers: { first, a0_last: last },
+      },
+    ]),
+  ),
   [indirect]: { kind: "act", act: { kind: "talk", to, speech: "report" } },
   [introduced]: {
     kind: "act",
     act: { kind: "talk", to, speech: "excerpt" },
-    answers: { first: "3", a0_last: "6" },
+    answers: { first: "4", a0_last: "7" },
   },
   [greeting]: { kind: "act", act: { kind: "talk", to } },
 };
@@ -96,6 +112,20 @@ it("reports a question, extracts a line and keeps a greeting through play_act", 
           speaker: { id: to, name: "Bettany Crake", proper: true, kind: "inhabitant" },
           text: reply,
         },
+      ]);
+    }
+  });
+});
+
+it("preserves punctuation and symbols at excerpt boundaries", async (context) => {
+  await visit(context, async (call) => {
+    const { token, personaId } = (await call("play_join")).value;
+    const other = (await call("play_join")).value;
+    for (const [words, , , heard] of excerpts) {
+      const { outcome } = (await call("play_act", { token, words })).value;
+      expect(outcome.status).toBe("committed");
+      expect((await call("wait", { token: other.token })).value.speech).toEqual([
+        line(personaId, heard),
       ]);
     }
   });
