@@ -72,7 +72,9 @@ export async function recognisedLook<T extends Look>(
       history.stored.document.state.visitors?.some((body) => body.personaId !== visitor.personaId))
   ) {
     const { reader, context, stored } = history;
-    const visit = await recognitionVisit(client, authorization, visitor, head);
+    const visit = look.requests
+      ? look.requests.visit
+      : await recognitionVisit(client, authorization, visitor, head);
     if (visit && visit.after <= head) {
       const { tenantId, worldId, timelineId, spaceId, partitionId, worldMembershipId, personaId } =
         visitor;
@@ -189,16 +191,14 @@ export async function peopleHere(
     return [];
   const previous = rosters.get(look);
   if (previous) return previous;
-  const people = presentVisitors(
-    client,
-    authorization,
-    visitor,
-    sight.beside.filter(
-      (body) =>
-        (!dark || introductions?.has(body.personaId)) &&
-        !screenedByCover(state, view.spaceId, body.coverId),
-    ),
+  const beside = sight.beside.filter(
+    (body) =>
+      (!dark || introductions?.has(body.personaId)) &&
+      !screenedByCover(state, view.spaceId, body.coverId),
   );
+  const people = look.requests
+    ? Promise.resolve(look.requests.present(beside))
+    : presentVisitors(client, authorization, visitor, beside);
   rosters.set(look, people);
   return people;
 }

@@ -163,50 +163,62 @@ export function guestScenePosition(
   readonly opening: string | null;
 }> {
   return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
-    const { rows } = await client.query(
-      `SELECT c.guest_opening AS opening,
-       CASE WHEN c.look_partition_id=$3 THEN c.look_sequence::text END AS looked,
-       (c.guest_partition_id IS DISTINCT FROM $3 OR c.guest_partition_sequence IS NULL) AS initial,
-       CASE WHEN c.guest_partition_id=$3 THEN c.guest_watched_from::text END AS watched,
+    const { rows } = await client.query(scenePositionSql("$1", "$2", "$3", "$4", "$5", "$6"), [
+      scope.worldId,
+      scope.timelineId,
+      scope.partitionId,
+      scope.spaceId,
+      scope.personaId,
+      scope.worldMembershipId,
+    ]);
+    return decodeScenePosition(rows[0]);
+  });
+}
+
+export function scenePositionSql(
+  world: string,
+  timeline: string,
+  partition: string,
+  space: string,
+  persona: string,
+  membership: string,
+) {
+  return `SELECT c.guest_opening AS opening,
+       CASE WHEN c.look_partition_id=${partition} THEN c.look_sequence::text END AS looked,
+       (c.guest_partition_id IS DISTINCT FROM ${partition} OR c.guest_partition_sequence IS NULL) AS initial,
+       CASE WHEN c.guest_partition_id=${partition} THEN c.guest_watched_from::text END AS watched,
        coalesce(
-        CASE WHEN c.guest_partition_id=$3 THEN c.guest_partition_sequence END,
+        CASE WHEN c.guest_partition_id=${partition} THEN c.guest_partition_sequence END,
         (SELECT partition_sequence FROM clockgrove.events
-         WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
-           AND partition_id=$3 AND space_id=$4 AND principal_id=clockgrove.runtime_principal_id()
-           AND attribution->>'personaId'=$5 AND attribution->>'worldMembershipId'=$6
+         WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=${world} AND timeline_id=${timeline}
+           AND partition_id=${partition} AND space_id=${space} AND principal_id=clockgrove.runtime_principal_id()
+           AND attribution->>'personaId'=${persona} AND attribution->>'worldMembershipId'=${membership}
            AND event_type='VisitorTransition'
            AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
          ORDER BY partition_sequence LIMIT 1)
       )::text AS sequence
        FROM (VALUES (clockgrove.runtime_principal_id())) AS caller(id)
        LEFT JOIN clockgrove.member_feed_cursors c
-         ON c.tenant_id=clockgrove.runtime_tenant_id() AND c.world_id=$1 AND c.timeline_id=$2
-           AND c.principal_id=caller.id`,
-      [
-        scope.worldId,
-        scope.timelineId,
-        scope.partitionId,
-        scope.spaceId,
-        scope.personaId,
-        scope.worldMembershipId,
-      ],
-    );
-    const row = rows[0] as {
-      initial: boolean;
-      looked: string | null;
-      sequence: string | null;
-      watched: string | null;
-      opening: string | null;
-    };
-    const position = (text: string | null) => (text === null ? null : BigInt(text));
-    return {
-      looked: position(row.looked),
-      atJoin: row.initial && row.sequence !== null,
-      consumed: position(row.sequence),
-      watchedFrom: position(row.watched),
-      opening: row.opening,
-    };
-  });
+         ON c.tenant_id=clockgrove.runtime_tenant_id() AND c.world_id=${world} AND c.timeline_id=${timeline}
+           AND c.principal_id=caller.id`;
+}
+
+export function decodeScenePosition(value: unknown) {
+  const row = value as {
+    initial: boolean;
+    looked: string | null;
+    sequence: string | null;
+    watched: string | null;
+    opening: string | null;
+  };
+  const position = (text: string | null) => (text === null ? null : BigInt(text));
+  return {
+    looked: position(row.looked),
+    atJoin: row.initial && row.sequence !== null,
+    consumed: position(row.sequence),
+    watchedFrom: position(row.watched),
+    opening: row.opening,
+  };
 }
 
 /** Exactly one concurrent entry gets to present the author's words. Never move the scene cursor. */

@@ -27,6 +27,8 @@ import {
   type StreamId,
 } from "@clockgrove/contracts";
 import type { GamesState } from "@clockgrove/domain";
+import { decodeScenePosition, scenePositionSql } from "./postgres-feed-cursors.js";
+import { decodeRecognitionVisit } from "./postgres-notebook.js";
 import {
   contentFor,
   heldContent,
@@ -59,6 +61,8 @@ import {
   assertReader,
   authorizeReader,
   decodeBrought,
+  decodeHeard,
+  presentPersonas,
   visitorBrought,
   withdrawnThings,
 } from "./postgres-visitors.js";
@@ -503,6 +507,32 @@ export class PostgreSqlWorldOwnerReader {
           ${waitedActsSql("head.tenant_id", "$6", "encode(command_bytes,'base64') AS encoded_bytes")}
         ) waited)`
         } AS waited,
+        clockgrove.look_hearing($1,$2,$3,head.partition_id,$4,$5,$6,state.covered_head_sequence,$7) AS heard,
+        (SELECT to_jsonb(position) FROM (
+          ${scenePositionSql("$2", "$3", "head.partition_id", "$4", "$6", "$5")}
+        ) position) AS position,
+        (SELECT jsonb_build_object('event_id',event_id,'sequence',partition_sequence::text,
+            'undone',(SELECT max(through_sequence)::text FROM clockgrove.taken_back
+              WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=head.partition_id))
+          FROM clockgrove.journal_events events
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
+            AND space_id=$4 AND event_type='VisitorTransition' AND partition_sequence<=state.covered_head_sequence
+            AND principal_id=clockgrove.runtime_principal_id()
+            AND attribution->>'worldMembershipId'=$5 AND attribution->>'personaId'=$6
+            AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
+            AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
+              WHERE gone.tenant_id=$1 AND gone.timeline_id=$3 AND gone.partition_id=head.partition_id
+                AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
+          ORDER BY partition_sequence DESC LIMIT 1) AS visit,
+        (SELECT coalesce(jsonb_agg(field#>>'{1,1}'),'[]')
+          FROM clockgrove.partition_state_rows body
+          CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
+          WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
+            AND body.partition_id=head.partition_id AND body.collection='visitor' AND field->>0='placedBy'
+            AND clockgrove.visitor_authorized($1,$2,$3,head.partition_id,$4,$5,$6,NULL,field#>>'{1,1}',$7)
+        ) AS admitted,
+        clockgrove.world_unattended(head.tenant_id,head.world_id) AS unattended,
+        ${SEALED_DEADLINE_SQL}
         ${physical}
         state.continuation, state.continuation_hash, state.continuation_command_id,
         ${CLOCK_POLICY_COLUMNS},
@@ -573,10 +603,28 @@ export class PostgreSqlWorldOwnerReader {
     }
     if (!Array.isArray(row.muted) || !row.muted.every((id) => typeof id === "string"))
       throw new TypeError("Missing listener mutes");
+    if (!Array.isArray(row.heard)) throw new TypeError("Missing listener changes");
+    if (!Array.isArray(row.admitted) || !row.admitted.every((id) => typeof id === "string"))
+      throw new TypeError("Missing visitor rights");
+    const admitted = new Set<string>(row.admitted);
+    if (row.unattended !== null && typeof row.unattended !== "boolean")
+      throw new TypeError("Missing world attendance");
     if (!Array.isArray(row.waited)) throw new TypeError("Missing waited acts");
     if (!Array.isArray(row.brought)) throw new TypeError("Missing brought things");
     return {
+      readiness: {
+        unattended: row.unattended,
+        sealedDeadline:
+          clockPolicy.running && typeof row.sealed_deadline === "string"
+            ? BigInt(row.sealed_deadline)
+            : undefined,
+      },
       requests: {
+        present: (beside: Parameters<typeof presentPersonas>[0]) =>
+          presentPersonas(beside.filter((body) => admitted.has(body.placedBy))),
+        visit: decodeRecognitionVisit(row.visit),
+        heard: decodeHeard(row.heard, { ...member, principalId: authorization.principalId }),
+        position: decodeScenePosition(row.position),
         muted: new Set<string>(row.muted),
         questions: decodeQuestions(row.undo, row.restart),
         waited: decodeWaitedActs(row.waited),
@@ -1101,8 +1149,8 @@ const deadlineSql = (filter: string) => `CASE WHEN timeline.kind <> 'branch' THE
       ? (@[0] == "deadline" || @[0] == "remindAt")[1][1]'
   ) deadlines(deadline)
 ) END`;
-const GAME_DEADLINE_SQL = `${deadlineSql("")} AS game_deadline,
-  ${deadlineSql(' && exists (@[1][1][*] ? (@[0] == "waits"))')} AS sealed_deadline,`;
+const SEALED_DEADLINE_SQL = `${deadlineSql(' && exists (@[1][1][*] ? (@[0] == "waits"))')} AS sealed_deadline,`;
+const GAME_DEADLINE_SQL = `${deadlineSql("")} AS game_deadline, ${SEALED_DEADLINE_SQL}`;
 
 type WaitScope = Omit<RuntimeAuthorizationScope, "spaceId">;
 

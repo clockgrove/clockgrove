@@ -20,6 +20,7 @@ import { runtimeRouteName, stableRuntimeRouteName } from "../src/routing.js";
 import { RuntimeRouteKeyMismatchError } from "../src/types.js";
 import {
   type PostgreSqlCommandOwner,
+  type VisitorLook,
   WorldCatchingUpError,
   type WorldCommandInput,
 } from "../src/world-commands.js";
@@ -35,7 +36,8 @@ const clock = vi.hoisted(() => ({
   unattended: vi.fn<PostgreSqlCommandOwner["unattended"]>(async () => null),
   catchUp: vi.fn<PostgreSqlCommandOwner["catchUpToEarned"]>(),
   live: vi.fn<PostgreSqlCommandOwner["livePlayed"]>(),
-  look: vi.fn<PostgreSqlCommandOwner["look"]>(),
+  look: vi.fn<(...args: Parameters<PostgreSqlCommandOwner["look"]>) => Promise<VisitorLook>>(),
+  snapshotAttendance: vi.fn<() => boolean | null>(() => null),
   pace: vi.fn<PostgreSqlCommandOwner["setPlaceSpeed"]>(),
   reader: { clockOwner: vi.fn<PostgreSqlCommandOwner["reader"]["clockOwner"]>() },
 }));
@@ -52,7 +54,7 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       unattended: typeof clock.unattended;
       catchUpToEarned: typeof clock.catchUp;
       livePlayed: typeof clock.live;
-      look: typeof clock.look;
+      look: PostgreSqlCommandOwner["look"];
       setPlaceSpeed: typeof clock.pace;
       reader: typeof clock.reader;
       waitingActs(): Promise<{ read(): Promise<{ waiting: []; refused: [] }> }>;
@@ -68,7 +70,13 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       unattended: clock.unattended,
       catchUpToEarned: clock.catchUp,
       livePlayed: clock.live,
-      look: clock.look,
+      look: async (scope, context, kept, play, onSeen, defer) => {
+        const pending = defer?.({
+          unattended: clock.snapshotAttendance(),
+          sealedDeadline: undefined,
+        });
+        return pending === undefined ? clock.look(scope, context, kept, play, onSeen) : pending;
+      },
       setPlaceSpeed: clock.pace,
       reader: clock.reader,
       waitingActs: async () => ({ read: async () => ({ waiting: [], refused: [] }) }),
@@ -273,6 +281,7 @@ it("says a look may show a rested world's old state until its due time is lived 
     return reply.value.rested;
   };
   clock.unattended.mockResolvedValue(false);
+  clock.snapshotAttendance.mockReturnValue(false);
   expect(await rested()).toBe(true);
   // Too much is due for one call: the visitor is told to ask again, and the alarm works on.
   clock.catchUp.mockRejectedValueOnce(new WorldCatchingUpError());
@@ -288,10 +297,12 @@ it("says a look may show a rested world's old state until its due time is lived 
   // It rests again once nobody has been in it for an hour, however soon after.
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
   clock.unattended.mockResolvedValue(true);
+  clock.snapshotAttendance.mockReturnValue(true);
   await owner.alarm();
   expect(await rested()).toBe(true);
   // A town never rests: once known for one, its looks ask nothing more.
   clock.unattended.mockResolvedValue(null);
+  clock.snapshotAttendance.mockReturnValue(null);
   expect(await rested()).toBe(false);
   clock.unattended.mockClear();
   expect(await rested()).toBe(false);

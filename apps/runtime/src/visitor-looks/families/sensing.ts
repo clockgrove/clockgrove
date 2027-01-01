@@ -199,11 +199,12 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
     },
     {
       order: 80,
-      async show({ client, authorization, visitor, head, view, state, sight }) {
+      async show({ requests, client, authorization, visitor, head, view, state, sight }) {
         const { policy, observer } = sight;
         if (!visitorBodySenses(policy).includes("hearing")) return { withoutHearing: true };
         if (!usesVisitorSenses(policy)) return {};
-        const changes = await visitorHeard(client, authorization, visitor, head);
+        const changes =
+          requests?.heard ?? (await visitorHeard(client, authorization, visitor, head));
         return heardIn(policy, view.spaceId, state, observer.senses, changes);
       },
     },
