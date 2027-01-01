@@ -1,0 +1,128 @@
+// For disposable worlds only. Report locations, never matching rows, file names or markers.
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { psqlQuery } from "./lib.mjs";
+
+export function playerStores(manifest) {
+  const stores = [];
+  for (const [kind, bindings] of Object.entries(manifest)) {
+    if (["variables", "crons", "secrets", "rateLimits"].includes(kind)) continue;
+    for (const name of Array.isArray(bindings) ? bindings : Object.keys(bindings))
+      stores.push(`${kind}.${name}`);
+  }
+  return stores.sort();
+}
+
+async function scanTables({ tools, environment }, markers) {
+  // Let PostgreSQL quote relation names and marker literals. A single snapshot sees
+  // even tables without a tenant or timeline, under every application schema.
+  const patterns = new Set();
+  for (const marker of markers) {
+    const bytes = Buffer.from(marker);
+    patterns.add(bytes.toString("hex"));
+    patterns.add(bytes.toString("base64"));
+    if (typeof marker === "string") patterns.add(JSON.stringify(marker).slice(1, -1));
+  }
+  const encoded = Buffer.from(JSON.stringify([...patterns])).toString("base64");
+  const output = await psqlQuery(
+    tools,
+    environment,
+    `
+    \\set QUIET on
+    BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+    SET LOCAL row_security = off;
+    SET LOCAL bytea_output = 'hex';
+    SELECT format(
+      'SELECT json_build_object(''table'', %L, ''found'', EXISTS (
+         SELECT FROM ONLY %I.%I AS r
+         WHERE EXISTS (SELECT FROM json_array_elements_text(%L::json) AS p(value)
+                       WHERE strpos(to_jsonb(r)::text, p.value) > 0)
+       ))',
+       n.nspname || '.' || c.relname, n.nspname, c.relname,
+       convert_from(decode('${encoded}', 'base64'), 'UTF8'))
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind IN ('r','p','m','f')
+      AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+    ORDER BY n.nspname, c.relname
+    \\gexec
+    COMMIT;
+  `,
+    { viaStdin: true },
+  );
+  return output
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+// SQLite can split a value across overflow pages. Check logical values too.
+function sqliteMatches(file, needles, tables) {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    let found = false;
+    for (const { name } of db
+      .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'")
+      .all()) {
+      tables.add(name);
+      const rows = db.prepare(`SELECT * FROM "${name.replaceAll('"', '""')}"`);
+      rows.setReadBigInts(true);
+      for (const row of rows.iterate()) {
+        for (const value of Object.values(row)) {
+          if (value === null) continue;
+          const bytes = Buffer.from(value instanceof Uint8Array ? value : String(value));
+          if (needles.some((needle) => bytes.includes(needle))) found = true;
+        }
+      }
+    }
+    return found;
+  } finally {
+    db.close();
+  }
+}
+
+async function fileMatches(root, needles, tables) {
+  let matches = 0;
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    const file = path.join(root, entry.name);
+    assert(entry.isFile() || entry.isDirectory(), "unsupported store entry");
+    const name = Buffer.from(entry.name);
+    const content = entry.isFile() ? await readFile(file) : undefined;
+    const sqlite = content?.subarray(0, 16).toString() === "SQLite format 3\0";
+    if (
+      (sqlite && sqliteMatches(file, needles, tables)) ||
+      needles.some((needle) => name.includes(needle) || content?.includes(needle))
+    )
+      matches++;
+    if (entry.isDirectory()) matches += await fileMatches(file, needles, tables);
+  }
+  return matches;
+}
+
+export async function scanPlayerData(database, roots, markers) {
+  assert(
+    markers.length && markers.every((marker) => marker.length),
+    "supply nonempty fixture markers",
+  );
+  const needles = markers.flatMap((marker) => {
+    const bytes = Buffer.from(marker);
+    return [bytes, Buffer.from(bytes.toString("hex")), Buffer.from(bytes.toString("base64"))];
+  });
+  const tables = await scanTables(database, markers);
+  assert(tables.length, "empty database inventory");
+  const files = {};
+  const sqlite = new Set();
+  for (const [store, root] of Object.entries(roots))
+    files[store] = await fileMatches(root, needles, sqlite);
+  return {
+    sqlite: [...sqlite].sort(),
+    tables: tables.map((row) => row.table).sort(),
+    matchingTables: tables
+      .filter((row) => row.found)
+      .map((row) => row.table)
+      .sort(),
+    files,
+  };
+}
