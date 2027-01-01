@@ -15,6 +15,7 @@ import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { deliveryResult } from "../goods-results.js";
 import { handsMap } from "../mobility.js";
 import { carriedFinds, offer, offersFrom } from "../offers.js";
 import { holdsOnly, joined } from "../reading.js";
@@ -98,22 +99,24 @@ export const deliveriesFamily: VisitorFamily<"deliveries"> = {
         reason: "That delivery cannot be agreed or changed now.",
       });
     const { state, spaceId, personaId } = act;
+    const decision = proposeOrAnswerDelivery(
+      {
+        state,
+        policy: act.behavior.policy,
+        perception: act.perception?.policy,
+        spaceId,
+        by: { kind: "persona", personaId },
+        map: handsMap(act.installed),
+        roles: act.request.authorityDecision.inputs.roles,
+        recipientKey: visitorKey(act),
+      },
+      action,
+      act.commandId,
+    );
     return recordFact(
       act,
-      proposeOrAnswerDelivery(
-        {
-          state,
-          policy: act.behavior.policy,
-          perception: act.perception?.policy,
-          spaceId,
-          by: { kind: "persona", personaId },
-          map: handsMap(act.installed),
-          roles: act.request.authorityDecision.inputs.roles,
-          recipientKey: visitorKey(act),
-        },
-        action,
-        act.commandId,
-      ),
+      decision,
+      decision.ok ? { receipt: { actText: deliveryResult(act, decision.fact) } } : {},
     );
   },
   replay: {

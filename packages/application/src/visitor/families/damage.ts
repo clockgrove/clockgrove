@@ -26,7 +26,7 @@ import {
 import { VISITOR_USE } from "../events.js";
 import type { PerceiveRecorded, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { witnessedWork, work } from "../handling.js";
+import { actThing, witnessedWork, work } from "../handling.js";
 import { damageContact, handsMap, settlingGone } from "../mobility.js";
 import { offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
@@ -247,6 +247,9 @@ export const damageFamily: VisitorFamily<"damage"> = {
     };
     const append = worked(act, person).append(VISITOR_USE, payload, {
       ...settlingGone(act, next),
+      receipt: {
+        actText: `You ${action.kind === "mend" ? "mended" : "struck"} ${actThing(act, targetId)}.`,
+      },
       notices,
       settlement: { ...settling(act), action: { kind: "use", after: next } },
     });

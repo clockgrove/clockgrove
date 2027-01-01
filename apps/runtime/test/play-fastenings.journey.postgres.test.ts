@@ -93,7 +93,9 @@ it("lists and performs plain fastening and damage acts without a model", async (
     targetId: desk,
     materialId: "beacon.axe-01",
   });
+  await play({ kind: "carry", act: "pickup", thingId: "beacon.chair" });
   const barred = await play({ kind: "bar", objectId: "beacon.chair", targetId: chest });
+  expect(barred.outcome.text).toBe("You barred Chest with Chair.");
   expect(barred.outcome.fastening).toBe("barred");
   expect(barred.may.act).not.toContainEqual({
     kind: "bar",
@@ -101,6 +103,7 @@ it("lists and performs plain fastening and damage acts without a model", async (
     targetId: chest,
   });
   const braced = await play({ kind: "brace", objectId: hammer, exit: "north" });
+  expect(braced.outcome.text).toBe("You braced the way north with Hammer.");
   expect(braced.may.act).not.toContainEqual({ kind: "brace", objectId: hammer, exit: "north" });
 });
 

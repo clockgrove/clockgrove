@@ -161,7 +161,7 @@ import {
   withTrace,
 } from "@clockgrove/persistence";
 import type { ActivationOwners } from "./activation-routes.js";
-import { freshAttempts } from "./attempt-envelope.js";
+import { attemptSpeech, freshAttempts } from "./attempt-envelope.js";
 import type { CanonicalRuntimeStateSource } from "./canonical-state.js";
 import { nowDate } from "./clock.js";
 import { consoleRuntimeLogger } from "./cloudflare-logs.js";
@@ -973,6 +973,7 @@ export class RuntimeWorker {
     return this.settleAttempt(replay, note, ruled, answer, {
       scope,
       beforePick: freshAttempts.get(request),
+      speech: attemptSpeech.get(request),
       context: trusted,
       payload,
       ...(said !== undefined && { said }),
@@ -1007,6 +1008,15 @@ export class RuntimeWorker {
           spaceId: value.visitorSpaceId,
         });
         ({ answer } = played);
+        const { type, payload } = value.chosen;
+        if (
+          attempt.speech &&
+          !played.refused &&
+          answer.ok &&
+          typeof payload.text === "string" &&
+          ["visitor.say", "visitor.whisper", "visitor.emote"].includes(type)
+        )
+          attempt.speech.text = payload.text;
         // Others may have acted since the choice was made: asked again, if that changed the options.
         unless = value.refereeOptions;
         if (!played.refused || unless === undefined) return answer;
@@ -2429,6 +2439,7 @@ type Ruled = Pick<WorldCommandResult, "commandId" | "value"> & { readonly ask?: 
 
 /** A player's attempt in their own words, as each ask of the referee sends it. */
 interface Attempt {
+  readonly speech: { text?: string } | undefined;
   readonly beforePick?:
     | ((type: string, payload: Record<string, unknown>) => Promise<void>)
     | undefined;

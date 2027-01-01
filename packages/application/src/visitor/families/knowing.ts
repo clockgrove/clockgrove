@@ -16,6 +16,8 @@ import { recordTold } from "../bearing.js";
 import { VISITOR_COMMONS } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findPerson, othersIn } from "../finding.js";
+import { actThing } from "../handling.js";
+import { lessonResults } from "../lesson-results.js";
 import { offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
@@ -100,7 +102,10 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
       const read = decideReading(policy, state, self, found.objectId);
       if (!read.ok) return refused(read);
       return recordTold(act, read.events, {
-        receipt: { learned: read.learned.map(({ id }) => id) },
+        receipt: {
+          actText: lessonResults.read(actThing(act, found.objectId), read.learned),
+          learned: read.learned.map(({ id }) => id),
+        },
       });
     }
     const learner = findPerson(act, knowing.to);
@@ -114,6 +119,10 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
       learner,
       who,
     );
-    return taught.ok ? recordTold(act, taught.events) : refused(taught);
+    return taught.ok
+      ? recordTold(act, taught.events, {
+          receipt: { actText: lessonResults.teach(taught.name, who) },
+        })
+      : refused(taught);
   },
 };

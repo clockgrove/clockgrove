@@ -217,11 +217,20 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       const [first, second] = hands[0]!.pieces as [Piece, Piece];
       const names = [first.name, second.name] as const;
       const [show, pass, play] = playtest.acts([first.id, second.id], bo.personaId);
-      expect(await act(ada, show)).toMatchObject(done);
+      expect(await act(ada, show)).toMatchObject({
+        ...done,
+        text: `You showed the ${first.name} to ${nameOf(bo)}.`,
+      });
       expect((await holding(ada)).pieces).toEqual([first, second]);
-      expect(await act(ada, pass)).toMatchObject(done);
+      expect(await act(ada, pass)).toMatchObject({
+        ...done,
+        text: `You passed the ${second.name} to ${nameOf(bo)}.`,
+      });
       expect((await holding(ada)).pieces).toEqual([first]);
-      expect(await act(ada, play)).toMatchObject(done);
+      expect(await act(ada, play)).toMatchObject({
+        ...done,
+        text: `You played the ${first.name}.`,
+      });
       expect((await holding(ada)).pieces).toEqual([]);
       const news = playtest.told(names, nameOf(ada), nameOf(bo));
       const heard = { bo: await told(bo), cal: await told(cal) };

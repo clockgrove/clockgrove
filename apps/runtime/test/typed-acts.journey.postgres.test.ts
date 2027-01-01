@@ -3,6 +3,7 @@
 // test-claim: Guest and member MCP looks and acts use one door check, one place read and only the act save,
 //   model reservations and settlements, and cold loads they need. Compare every wire execution and startup.
 //   Exact phrases and unmatched words add only the model statements and any standalone ask save.
+//   Typed acts report speech, arrival, listening and pickup.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -30,6 +31,8 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
     const write = "clockgrove.commit_place_batch(";
     let resume: (() => void) | undefined;
     const go = "Walk through the north door.";
+    const pick = "Bring the hammer along.";
+    const listen = "What can I hear?";
     const say = "Good evening everyone!";
     const examine = "What is that desk made of?";
     await database.withDisposableDatabase(async (source: LocalDatabaseFixture) => {
@@ -62,6 +65,8 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         },
         refereeScript: {
           [go]: act("move", { exit: "north" }),
+          [pick]: act("pickup", { objectId: "beacon.hammer" }),
+          [listen]: act("listen"),
           [say]: act("say"),
           [examine]: act("examine", {}, { first: "5" }),
         },
@@ -79,6 +84,17 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         steadyWeather: true,
         policy: ({ spaces }) => ({
           ...(mode === "dark" && { spaces: spaces.map((room) => ({ ...room, dark: true })) }),
+          carrying: true,
+          standingSounds: [
+            {
+              id: "wind",
+              spaceId: "beacon.hall",
+              radius: 0,
+              description: "The shutters rattle",
+              stopped: "The shutters stop.",
+              returned: "The shutters rattle again.",
+            },
+          ],
           actLengths: { move: 0, care: 0 },
           playerNeeds: {},
           ...(mode === "turns" && {
@@ -222,25 +238,35 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         const none = await measure({ words: gold }, { status: "refused", code: "no-effect" });
         check("ask", 1);
         compare(gold, none, [...look, ...model, "SELECT clockgrove.save_ask($1::jsonb)"]);
-        const chosen = async (action: object) => measure({ action });
-        const typed = async (words: string, act: object) =>
-          measure({ words }, { status: "committed", ruling: { act } });
-        const spoken = await chosen({ kind: "say", text: say });
+        const chosen = async (action: object, text?: string) =>
+          measure({ action }, { status: "committed", ...(text && { text }) });
+        const typed = async (words: string, act: object, text?: string) =>
+          measure({ words }, { status: "committed", ruling: { act }, ...(text && { text }) });
+        const said = "You said: Good evening everyone!";
+        const spoken = await chosen({ kind: "say", text: say }, said);
         check("save");
-        compare(say, await typed(say, { kind: "say" }), [...spoken, ...model]);
+        compare(say, await typed(say, { kind: "say" }, said), [...spoken, ...model]);
         check("save", 1);
         const desk = { kind: "examine", target: "beacon.desk" };
         const examined = await chosen(desk);
         check("save");
         compare(examine, await typed(examine, desk), [...examined, ...model, ...model]);
         check("save", 2);
-        const moved = await chosen({ kind: "go", exit: "north" });
+        const arrived = "You arrive in Chart gallery.";
+        const moved = await chosen({ kind: "go", exit: "north" }, arrived);
         check("save");
         await chosen({ kind: "go", exit: "south" });
-        compare(go, await typed(go, { kind: "move", exit: "north" }), [...moved, ...model]);
+        compare(go, await typed(go, { kind: "move", exit: "north" }, arrived), [
+          ...moved,
+          ...model,
+        ]);
         check("save", 1);
         if (mode === "one") {
           await chosen({ kind: "go", exit: "south" });
+          const heard = "You listen. The shutters rattle.";
+          await chosen({ kind: "listen" }, heard);
+          await typed(listen, { kind: "listen" }, heard);
+          await typed(pick, { kind: "pickup", objectId: "beacon.hammer" }, "You pick up Hammer.");
           for (const args of [undefined, { action: { kind: "say", text: say } }]) {
             await close();
             ({ world, call, close } = await startWorld(

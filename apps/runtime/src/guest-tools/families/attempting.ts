@@ -19,6 +19,19 @@ export const attemptingGuestFamily: GuestFamily<"attempting"> = {
         const act = message(message(receipt.ruling)?.act);
         if (!act) return;
         switch (act.kind) {
+          case "talk": {
+            const talked = message(receipt.talked);
+            if (receipt.spoken === undefined || message(talked?.answer)?.said === null) return;
+            return {
+              type: "visitor.say",
+              payload: { text: receipt.spoken, resident: message(talked?.resident)?.name },
+            };
+          }
+          case "say":
+          case "emote":
+          case "whisper":
+            if (receipt.spoken === undefined) return;
+            return { type: `visitor.${act.kind}`, payload: { text: receipt.spoken, to: act.to } };
           case "move":
             return { type: "visitor.move", payload: act };
           case "fasten":
@@ -52,7 +65,7 @@ export const attemptingGuestFamily: GuestFamily<"attempting"> = {
   answered({ value, events, plain }) {
     // The player's words became an act of the world's list, told beside what that act did.
     const act = message(value.ruling);
-    if (act) return { ruling: act, text: `You ${act.reason}.` };
+    if (act) return { ruling: act };
     const event = events.find(({ type }) => type === "visitor.referee");
     const ruling = message(message(event?.payload)?.outcome);
     if (!ruling) return undefined;

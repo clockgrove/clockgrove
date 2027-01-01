@@ -18,6 +18,7 @@ import {
 import { answeredNo, refused, type VisitorAct } from "../act.js";
 import { advanceLift } from "../advance-lift.js";
 import { recordTold } from "../bearing.js";
+import { commonsResults, knownThing } from "../commons-results.js";
 import { withoutConfirmation } from "../confirming.js";
 import { VISITOR_COMMONS } from "../events.js";
 import type { VisitorFamily } from "../family.js";
@@ -25,6 +26,7 @@ import { findOperands, findPerson, othersIn } from "../finding.js";
 import { staleReply, suggestHelper } from "../help-requests.js";
 import {
   askHold,
+  releasedText,
   releaseHolds,
   replayHold as replayResidentHold,
   holdOffers as residentHoldOffers,
@@ -195,7 +197,10 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
       const free = decideLetGo(state, lifter);
       const released = releaseHolds(act, free.ok ? free.events : undefined);
       if (released) return released;
-      return free.ok ? recordTold(act, free.events) : (releaseWay(act) ?? refused(free));
+      if (!free.ok) return releaseWay(act) ?? refused(free);
+      return recordTold(act, free.events, {
+        receipt: { actText: releasedText(act, [], free.events) },
+      });
     }
     if ("holdId" in lifting || lifting.kind === "ask-hold") return holdingFor(act, lifting);
     if ("exit" in lifting) return helpAtWay(act, lifting);
@@ -287,6 +292,13 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
       if (joint) return joint;
     }
     const examined = decided.events.some((event) => event.type === "lift.raised") && felt();
-    return recordTold(act, decided.events, examined ? { receipt: { examined } } : {});
+    const name = anonymous ? "the load" : knownThing(act, found.first);
+    const answered = decided.events.find((event) => event.type === "lift.answered");
+    const raised = decided.events.some((event) => event.type === "lift.raised");
+    const actText =
+      asked?.type === "lift.asked" || raised
+        ? commonsResults.lift(name, raised)
+        : commonsResults[answered?.payload.agreed ? "accept" : "decline"](`lift ${name}`);
+    return recordTold(act, decided.events, { receipt: { actText, ...(examined && { examined }) } });
   },
 };

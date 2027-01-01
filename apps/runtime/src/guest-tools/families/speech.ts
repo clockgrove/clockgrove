@@ -71,7 +71,7 @@ const say: GuestTalk["say"] = async (
       answered(talkId, resident, answer),
       // Words that were not said are not told back as said.
       answer.said === null ? undefined : "visitor.say",
-      { text },
+      { text, resident: resident.name },
     );
   if (unanswered)
     return play.observed(token, scope, {
@@ -121,12 +121,24 @@ export const speechGuestFamily: GuestFamily<"speech"> = {
     ],
   },
   commands: {
-    "visitor.say": { refuse, seen: ({ payload }) => `You said: ${payload?.text}` },
+    "visitor.say": {
+      refuse,
+      seen: ({ payload }) =>
+        payload?.resident
+          ? `You said to ${payload.resident}: ${payload.text}`
+          : `You said: ${payload?.text}`,
+    },
     "visitor.emote": { refuse, seen: ({ payload }) => `You emoted: ${payload?.text}` },
     "visitor.whisper": {
       refuse,
       unlisted: "That is not someone the current look lists. Look again and use one of its ids.",
       told: ({ payload, listener }) => `You whispered to ${listener}: ${payload?.text}`,
+      seen({ payload }, _outcome, look) {
+        const listener = [...look.people, ...(look.residents ?? [])].find(
+          ({ id }) => id === payload?.to,
+        );
+        return `You whispered to ${listener?.name ?? "someone"}: ${payload?.text}`;
+      },
     },
   },
   answered({ value }) {

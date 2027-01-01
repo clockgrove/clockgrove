@@ -110,7 +110,10 @@ it("rotates a town table and preserves a private turn across idle expiry and res
       expect(next.player).toMatchObject({ id: a.personaId, you: true });
       expect(BigInt(next.deadline)).toBeGreaterThan(BigInt(turn.deadline));
       expect(await notices(a.token)).toHaveLength(1);
-      expect(await pass(call, a.token)).toMatchObject({ status: "committed" });
+      expect(await pass(call, a.token)).toMatchObject({
+        status: "committed",
+        text: "You passed your turn in Table.",
+      });
       expect((await game(call, b.token)).turn.id).toBe("quick");
       await expect
         .poll(async () => (await game(call, b.token)).turn.id, { interval: 200 })

@@ -43,24 +43,26 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   };
   const commons = async (token: string, args: Record<string, unknown>) =>
     (await call("action", { token, ...args })).value;
-  const done = (placeId: string) => ({
+  const done = (placeId: string, text: string) => ({
     status: "committed",
     changeNumber: expect.any(String),
     revision: expect.any(String),
     placeId,
-    text: "Done.",
+    text,
   });
 
   await go(a.token, "yard");
   await go(a.token, "east plot");
-  expect((await commons(a.token, { kind: "claim" })).outcome).toEqual(done("tallowmere.east-plot"));
+  expect((await commons(a.token, { kind: "claim" })).outcome).toEqual(
+    done("tallowmere.east-plot", "You claimed the east plot."),
+  );
   const built = await commons(a.token, {
     kind: "build",
     exit: "workshop door",
     returnExit: "out",
     ...workshop,
   });
-  expect(built.outcome).toEqual(done("tallowmere.east-plot"));
+  expect(built.outcome).toEqual(done("tallowmere.east-plot", "You built Potter's Workshop."));
   expect(built.look.exits).toContainEqual({
     id: "workshop door",
     name: workshop.name,
@@ -75,7 +77,9 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
 
   await go(b.token, "yard");
   await go(b.token, "west plot");
-  expect((await commons(b.token, { kind: "claim" })).outcome).toEqual(done("tallowmere.west-plot"));
+  expect((await commons(b.token, { kind: "claim" })).outcome).toEqual(
+    done("tallowmere.west-plot", "You claimed the west plot."),
+  );
   const willow = await commons(b.token, {
     kind: "build",
     exit: "willow gate",
@@ -96,7 +100,12 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   expect(
     (await commons(a.token, { kind: "share", spaceId: "tallowmere.lot-1", personaId: b.personaId }))
       .outcome,
-  ).toEqual(done("tallowmere.east-plot"));
+  ).toEqual(
+    done(
+      "tallowmere.east-plot",
+      `You shared ownership of Potter's Workshop with ${visitor(b.personaId).name}.`,
+    ),
+  );
   const inside = await go(b.token, "workshop door");
   expect(inside.look.place).toEqual({ id: "tallowmere.lot-1", ...workshop });
   expect(inside.look.exits).toContainEqual({
@@ -116,7 +125,7 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
     returnExit: "down",
     ...loft,
   });
-  expect(lofted.outcome).toEqual(done("tallowmere.lot-1"));
+  expect(lofted.outcome).toEqual(done("tallowmere.lot-1", "You built Drying Loft."));
   await go(b.token, "loft ladder");
   const watched = (await call("scene", { token: a.token })).value.perceived;
   expect(watched).toContain(`${visitor(b.personaId).name} builds ${loft.name}.`);
@@ -131,9 +140,12 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
 
   // A makes a lamp from the market's stores and names it.
   expect((await commons(a.token, { kind: "make", recipeId: "lamp" })).outcome).toEqual(
-    done("tallowmere.lot-3"),
+    done("tallowmere.lot-3", "You made one clay lamp using 2 clay, 1 tallow."),
   );
-  await commons(a.token, { kind: "name", objectId: "made-1", ...lamp });
+  const named = await commons(a.token, { kind: "name", objectId: "made-1", ...lamp });
+  expect(named.outcome).toEqual(
+    done("tallowmere.lot-3", "You gave clay lamp the name Nightwatch Lamp."),
+  );
   const seen = (await call("scene", { token: b.token })).value;
   expect(seen.perceived).toEqual([
     `${visitor(a.personaId).name} makes clay lamp.`,
@@ -147,6 +159,9 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
     settingId: "tallowmere.market-hours",
     optionId: "evening",
   });
+  expect(proposed.outcome).toEqual(
+    done("tallowmere.lot-3", "You proposed afternoon and evening for market hours."),
+  );
   const open = {
     settingId: "tallowmere.market-hours",
     optionId: "evening",
@@ -188,7 +203,12 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   ]);
   const voted = await commons(b.token, { kind: "vote", proposalId: proposal.id, choice: "yes" });
   expect(voted.look.proposals).toBeUndefined();
-  expect(voted.outcome).toEqual(done("tallowmere.lot-3"));
+  expect(voted.outcome).toEqual(
+    done(
+      "tallowmere.lot-3",
+      "You voted yes on afternoon and evening for market hours, and the proposal passed.",
+    ),
+  );
 
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query(

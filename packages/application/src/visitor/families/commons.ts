@@ -15,6 +15,7 @@ import {
   visitorRoomSight,
   visitorsOf,
 } from "@clockgrove/kernel";
+import { commonsText } from "../commons-results.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { namedPlayers } from "../exclusion.js";
 import { recordFact, replayFact } from "../facts.js";
@@ -431,6 +432,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
               code: "cannot-tell-vote",
               reason: "Choose a voter here and an option on an open proposal.",
             },
+        fact ? { receipt: { actText: commonsText(act, fact) } } : undefined,
       );
     }
     const roles = act.request.authorityDecision.inputs.roles.map(String);
@@ -489,7 +491,11 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     }
     if (fact.action === "build" || fact.action === "describe" || fact.action === "name")
       fact = { ...fact, descriptionBy: act.principalId };
-    const step = recordFact(act, { ok: true, state: applyWorldCommonsFact(state, fact), fact });
+    const step = recordFact(
+      act,
+      { ok: true, state: applyWorldCommonsFact(state, fact), fact },
+      { receipt: { actText: commonsText(act, fact) } },
+    );
     return commons.kind === "exclude" ? act.putOutside(act, step, targets, commons.spaceId) : step;
   },
   replay: {

@@ -201,6 +201,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
       }),
       receipt: {
         examined: looked.examined,
+        ...(examine.sense === "listen" && { listening: true }),
         ...(looked.learned?.length && {
           learned: looked.learned.map((event) => event.payload.knowHow),
         }),
