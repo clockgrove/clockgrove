@@ -10,6 +10,7 @@ import {
   type EpisodeRecordedPayload,
   episodeWords,
   guessGround,
+  guestLabel,
   howKnownAnswer,
   type KnownFrom,
   knownWords,
@@ -69,7 +70,7 @@ export class RecordedSources {
     return episodeWords(
       sourceEventType,
       { participants, spaceId: place.spaceId },
-      (id) => this.names.get(id) ?? id,
+      (id) => this.names.get(id) ?? guestLabel(id) ?? id,
     );
   }
 
@@ -96,7 +97,7 @@ export class RecordedSources {
   #beliefHow(id: string, revision: number, disclosure?: ActorDisclosure): KnownFrom | undefined {
     const belief = this.#evidence(id, revision);
     if (belief === undefined) return undefined;
-    const nameOf = (id: string) => this.names.get(id) ?? id;
+    const nameOf = (id: string) => this.names.get(id) ?? guestLabel(id) ?? id;
     const from = (belief.guess?.from ?? []).flatMap((named) => {
       const ground = this.#evidence(named.beliefId, named.revision);
       return ground === undefined ||

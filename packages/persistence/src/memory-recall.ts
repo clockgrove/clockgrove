@@ -3,6 +3,7 @@ import {
   describePerception,
   type EpisodeFacts,
   episodeWords,
+  guestLabel,
   PERCEPTION_MODALITIES,
   type PerceptionDescriptionPolicy,
   type PerceptionModality,
@@ -26,8 +27,6 @@ export interface RecallRow {
   readonly source: unknown;
   readonly policy: unknown;
 }
-
-import { guestLabel } from "@clockgrove/contracts";
 
 type Json = Record<string, unknown>;
 type Thing = { id: string; name: string; description?: string };
@@ -99,7 +98,15 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
   const experience = object(perception?.perceived);
   const handling = object(experience?.handling);
   // Oversized authored captions can fall back to a diagnostic event label.
-  const describe = (event: Parameters<typeof describePerception>[1], actors: Thing[] = []) => {
+  const describe = (event: Parameters<typeof describePerception>[1]) => {
+    const actors = [...(event.actorIds ?? []), event.actorId].flatMap((id) =>
+      id &&
+      !policy.entities.some((thing) => thing.id === id) &&
+      (visitors.has(id) || guestLabel(id) || event.actorIds?.includes(id))
+        ? [{ id, name: named(id) }]
+        : [],
+    );
+
     const line = describePerception(
       actors.length ? { ...policy, entities: [...policy.entities, ...actors] } : policy,
       event,
@@ -236,25 +243,15 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
       const actorIds = Array.isArray(experience.actorIds)
         ? experience.actorIds.filter((id): id is string => !!text(id))
         : [];
-      const actors = [...actorIds, text(experience.actorId)].flatMap((id) =>
-        id &&
-        !policy.entities.some((thing) => thing.id === id) &&
-        (visitors.has(id) || guestLabel(id))
-          ? [{ id, name: named(id) }]
-          : [],
-      );
-      return describe(
-        {
-          ...(actorIds.length && { actorIds }),
-          type: String(type),
-          modality: perception.modality as PerceptionModality,
-          detailLevel: "full",
-          spaceId: String(experience.spaceId),
-          actorId: text(experience.actorId) ?? null,
-          targetId: text(experience.targetId) ?? null,
-        },
-        actors,
-      );
+      return describe({
+        ...(actorIds.length && { actorIds }),
+        type: String(type),
+        modality: perception.modality as PerceptionModality,
+        detailLevel: "full",
+        spaceId: String(experience.spaceId),
+        actorId: text(experience.actorId) ?? null,
+        targetId: text(experience.targetId) ?? null,
+      });
     }
     return facts ? episodeWords(String(type), facts, named) : unclear;
   }

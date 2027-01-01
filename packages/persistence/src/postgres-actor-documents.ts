@@ -1627,7 +1627,7 @@ export class PostgreSqlActorDocuments {
            AND clockgrove.runtime_conversation_participant($1,$2)
            AND (item.target_world OR session.space_id=ANY(item.target_space_ids))
            AND clockgrove.ingestion_source_search_readable($1,session.world_id,session.timeline_id,item.source_id,item.privacy_class,session.space_id))
-         SELECT matched.*, f.facts FROM matched
+         SELECT matched.*, f.facts, f.recall FROM matched
          LEFT JOIN clockgrove.actor_memory_facts($1,$2,ARRAY(SELECT event_id FROM matched WHERE source_kind <> 'source'),$7) f USING(event_id)`,
       [
         tenantId,
@@ -1640,21 +1640,8 @@ export class PostgreSqlActorDocuments {
         cited.map((memory) => memory.sourceHash),
       ],
     );
-    const rows = found.rows as Row[];
-    const episodeIds = [
-      ...new Set(
-        rows.filter((row) => row.source_kind === "episode").map((row) => String(row.source_id)),
-      ),
-    ];
-    const recalled = new Map<string, RecallRow>();
-    if (episodeIds.length) {
-      const recall = await this.client.query(
-        "SELECT * FROM clockgrove.actor_memory_recall($1,$2,$3::text[],$4)",
-        [tenantId, sessionId, episodeIds, historical],
-      );
-      for (const row of recall.rows as RecallRow[]) recalled.set(String(row.source_id), row);
-    }
-    const policy = recalled.values().next().value?.policy;
+    const rows = found.rows as (Row & { recall: RecallRow | null })[];
+    const policy = rows.find((row) => row.recall)?.recall?.policy;
     const names =
       policy === undefined && rows.some((row) => row.source_kind !== "source")
         ? await this.recallLabels(tenantId, sessionId)
@@ -1676,7 +1663,7 @@ export class PostgreSqlActorDocuments {
           result.set(key, [recalledBeliefText(belief, names, labels)]);
         }
       } else {
-        const recall = recalled.get(String(row.source_id));
+        const { recall } = row;
         const facts = row.facts as (EpisodeFacts & { type: string }) | null;
         // An archival read can still see the recorded facts of a faded episode, never its words.
         if (!recall) {

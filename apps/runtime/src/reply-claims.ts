@@ -229,9 +229,14 @@ async function judgeSentences(
           ),
           asked: input,
           records: Object.fromEntries(
-            cited.map(({ key, text, words, memory }) => [
+            cited.map(({ key, text, words, memory, doerId }) => [
               key,
-              { text, knownBy: words, effect: memory?.effect },
+              {
+                text,
+                knownBy: words,
+                effect: memory?.effect,
+                ...(doerId === personaId && { doer: "listener" }),
+              },
             ]),
           ),
           sentences: sentences.map(({ text, source }) => ({ text, record: source ?? null })),
