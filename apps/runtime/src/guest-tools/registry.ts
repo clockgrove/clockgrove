@@ -71,7 +71,7 @@ export function defineGuestTool(tool: GuestTool): GuestTool {
 
 export const guestTools: readonly GuestTool[] = tools;
 
-export type PlaceTool = "play_look" | "play_act" | "play_view_perceptions";
+export type PlaceTool = "private_join" | "play_look" | "play_act" | "play_view_perceptions";
 export function atPlace(name: string): name is PlaceTool {
   return name === "play_look" || name === "play_act" || name === "play_view_perceptions";
 }

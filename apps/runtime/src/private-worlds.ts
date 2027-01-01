@@ -125,7 +125,10 @@ export interface PrivateWorldsPort {
     /** How its time runs, where the pack leaves that to the starter; absent, as the pack says. */
     time?: WorldTime,
     change?: ChangeWorld,
-  ): Promise<EnteredWorld | ChangeAnswer>;
+  ): Promise<
+    | (EnteredWorld & { issued?: { invitation: string; validUntil: string } | undefined })
+    | ChangeAnswer
+  >;
   remove(scope: RuntimeScope, context: TrustedExecutionContext, personId: string): Promise<boolean>;
   /** Ends the caller's own watch. False: they aren't watching. */
   stopWatching(
@@ -163,22 +166,42 @@ export interface PrivateWorldsPort {
 }
 
 /** The town whose birth this isolate last read, seeded once: a deployment serves one town. */
-let prepared: { readonly town: string; readonly pack: Promise<PackBirth> } | undefined;
+type Prepared = { pack: PackBirth; needsPack: boolean };
+let prepared: { readonly town: string; readonly pack: Promise<Prepared> } | undefined;
 
-function townPack(client: PostgreSqlClient, town: RuntimeScope): Promise<PackBirth> {
+export function hasTownPack({ tenantId, worldId, timelineId }: RuntimeScope) {
+  return prepared?.town === JSON.stringify([tenantId, worldId, timelineId]);
+}
+
+function entryPlay() {
+  const checks = playChecks();
+  return checks?.entry && { ...checks.entry, install: checks.install.bind(checks) };
+}
+
+function townPack(client: PostgreSqlClient, town: RuntimeScope): Promise<Prepared> {
   const { tenantId, worldId, timelineId } = town;
   const name = JSON.stringify([tenantId, worldId, timelineId]);
   if (prepared?.town !== name) {
     const pack = (async () => {
-      const authorization = await new PostgreSqlWorldOwnerReader(client).autonomousAuthorization(
-        town,
-      );
-      if (authorization === undefined) throw new Error("the world is not ready");
-      const stored = await new PostgreSqlKeptWorldStore(client).readTown(authorization, {
-        worldId,
-        timelineId,
-      });
-      return storedPackBirth(stored, decodeResource);
+      const kept = new PostgreSqlKeptWorldStore(client);
+      const entry = playChecks()?.entry;
+      const scope = entry?.target.scope;
+      const read = async () => {
+        if (
+          entry?.townBirth &&
+          scope?.tenantId === tenantId &&
+          scope.worldId === worldId &&
+          scope.timelineId === timelineId
+        )
+          return kept.townInputs(entry.townBirth, { tenantId, worldId, timelineId });
+        const authorization = await new PostgreSqlWorldOwnerReader(client).autonomousAuthorization(
+          town,
+        );
+        if (!authorization) throw new Error("the world is not ready");
+        return kept.readTown(authorization, { worldId, timelineId });
+      };
+      const stored = await read();
+      return { pack: storedPackBirth(stored, decodeResource), needsPack: !stored.shared };
     })();
     const reading = { town: name, pack };
     prepared = reading;
@@ -201,7 +224,14 @@ export function privateWorldsPort(
     withClient((client) => operation(new PostgreSqlKeptWorldStore(client)));
   // Whoever is let in is in, whatever becomes of the alarm: their first act sets it as well.
   const attended = async (tenantId: string, entered: EnteredWorld | undefined) => {
-    if (entered !== undefined)
+    if (
+      entered !== undefined &&
+      !(
+        entered.as === "play" &&
+        playChecks()?.door?.scope?.worldId === entered.worldId &&
+        playChecks()?.door?.play?.home
+      )
+    )
       await attend({ tenantId, ...scopeOf(entered) } as RuntimeScope).catch((error: unknown) =>
         console.error("private world alarm not set", error instanceof Error ? error.name : ""),
       );
@@ -341,7 +371,8 @@ export function privateWorldsPort(
         const authorization = worldAuthorization(context);
         const { principalId } = context;
         const kept = new PostgreSqlKeptWorldStore(client, metrics);
-        const pack = await townPack(client, town);
+        const source = await townPack(client, town);
+        const { pack } = source;
         const birth = (
           caseId: string,
           entry: WorldEntry,
@@ -362,27 +393,57 @@ export function privateWorldsPort(
             },
             store,
           );
-        const born = change
-          ? await kept.change(
-              authorization,
-              town.worldId,
-              change,
-              (caseId, originalEntry, originalTime, hash, store) => {
-                if (hash !== pack.genesis.artifact.contentHash)
-                  throw new ProvisioningCaseConflictError(town.tenantId, change.privateWorldId);
-                return birth(caseId, originalEntry, originalTime, store);
+        if (!change) {
+          const invitation = newInvitation();
+          const capacity = visitorPolicyOf(
+            pack.genesis.resources
+              .filter(({ kind }) => kind === "policies")
+              .map(({ bytes, path }) => decodeResource(bytes, path)),
+          )?.maximumPlayers;
+          let result: Awaited<ReturnType<typeof kept.startAndEnter>> | undefined;
+          await birth(
+            `world-start:${sha256Hex(canonicalBytes([town.worldId, principalId, key]))}`,
+            entry,
+            time,
+            {
+              start: async (input) => {
+                result = await kept.startAndEnter(
+                  input,
+                  town,
+                  invitation,
+                  capacity,
+                  source.needsPack,
+                  entryPlay(),
+                );
+                return result.world;
               },
-            )
-          : await birth(
-              `world-start:${sha256Hex(canonicalBytes([town.worldId, principalId, key]))}`,
-              entry,
-              time,
-              kept,
+            },
+          );
+          if (!result) throw new Error("missing world start");
+          source.needsPack = false;
+          const checks = playChecks();
+          if (checks) checks.created = result.created;
+          if (result.follow && result.policy && checks?.door?.play?.home)
+            checks.townClock = result.policy;
+          else if (result.follow)
+            await new PostgreSqlCommandOwner(client).followClock(
+              { ...town, ...scopeOf(result.entered) } as RuntimeScope,
+              town,
             );
+          return { ...result.entered, issued: result.invitation };
+        }
+        const born = await kept.change(
+          authorization,
+          town.worldId,
+          change,
+          (caseId, originalEntry, originalTime, hash, store) => {
+            if (hash !== pack.genesis.artifact.contentHash)
+              throw new ProvisioningCaseConflictError(town.tenantId, change.privateWorldId);
+            return birth(caseId, originalEntry, originalTime, store);
+          },
+        );
         if ("status" in born) return born;
         const entered = await kept.enter(authorization, { worldId: born.worldId });
-        // Only a repeat of the start can meet a world its keeper gave up or was removed from.
-        if (entered === undefined && !change) throw new WorldStartRefusedError("WORLD_LEFT");
         if (entered === undefined || entered.as === "oversee")
           throw new Error("a started world did not let its keeper in");
         await new PostgreSqlCommandOwner(client).followClock(
@@ -405,7 +466,9 @@ export function privateWorldsPort(
         }),
       ),
     enter: async (context, way) => {
-      const entered = await store((kept) => kept.entryDecision(worldAuthorization(context), way));
+      const entered = await store((kept) =>
+        kept.entryDecision(worldAuthorization(context), way, entryPlay()),
+      );
       if (typeof entered === "string") return entered;
       // An owner's views of a world are no place in it: they come in as anyone does.
       return attended(context.tenantId, entered?.as === "oversee" ? undefined : entered);
@@ -611,6 +674,7 @@ export async function privateWorldAnswer(
           });
         return answer(200, entered);
       }
+      if ("issued" in entered) return answer(200, { ...inside(entered), ...entered.issued });
       if (entered.entry === "one") return answer(200, inside(entered));
       const invitation = newInvitation();
       const issued = await port.invite(context, entered.worldId, "play", invitation, scope, {

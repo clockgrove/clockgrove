@@ -31,6 +31,7 @@ import { withGameWritings, writingOffers } from "../../game-carryover.js";
 import { withGameKnowledge } from "../../game-knowledge.js";
 import { hintKnowledge } from "../../hint-knowledge.js";
 import { recordedHint } from "../../living-hints.js";
+import { playChecks } from "../../play-caller.js";
 import { assistsOff, playerAssists } from "../../player-assists.js";
 import { readScenePerceptions } from "../../scene-perceptions.js";
 import type { WordsModel } from "../../visitor-referee.js";
@@ -240,7 +241,17 @@ export const gamesLookFamily: LookFamily<"games"> = {
     },
     {
       order: 90,
-      show: ({ state }) => (state.games?.over === undefined ? {} : { over: state.games.over }),
+      show({ state, visitor, authorization, sight, person }) {
+        const checks = playChecks();
+        if (checks?.joined)
+          checks.joinGames = gamesView(
+            sight.policy.games,
+            state.games,
+            { ...visitor, principalId: authorization.principalId },
+            (id) => person(id).name,
+          );
+        return state.games?.over === undefined ? {} : { over: state.games.over };
+      },
     },
   ],
   reads: {

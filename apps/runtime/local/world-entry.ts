@@ -1,4 +1,3 @@
-import { withPlayCalls } from "../src/play-caller.js";
 // The Worker entry of the local world behind `pnpm dev:world` (issue 670): the production entry with
 // the remote MCP installation operator composed, as the trusted local composition of
 // docs/protocols/mcp/installations.md describes, and governed research over it (issue 674), so an actor's turn
@@ -45,6 +44,7 @@ import worker, {
   syncWithdrawals,
   verifyCaller,
   visitPlace,
+  withPlayCalls,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
 import { handleGuestMcpRequest, PROGRAM_HEADER } from "../src/guest-mcp.js";

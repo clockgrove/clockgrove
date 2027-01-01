@@ -33,6 +33,15 @@ export async function contentFor(
   const held = packs.get(hash);
   if (held) return held;
   const content = await loadContent(client, tenantId, pack, authorization);
+  return holdContent(hash, content);
+}
+
+/** Keep each pack omitted from a place load available through the round trip, even on eviction. */
+export function heldPacks(): ReadonlyMap<string, PackContent> {
+  return new Map(packs);
+}
+
+export function holdContent(hash: string, content: PackContent) {
   // Another request may have filled the slot while this one read from its own connection.
   const existing = packs.get(hash);
   if (existing) return existing;
@@ -66,9 +75,18 @@ async function loadContent(
       )
     : await client.query(resourcesSql, key);
   if (authorization && !result.rows.length) throw new Error("Missing installed pack resources");
-  const resources = result.rows.map((value) => {
+  const declarations = authorization
+    ? result
+    : await client.query(factsSql, [...key, pack.contentHash]);
+  const facts = (declarations.rows[0] as { facts?: unknown } | undefined)?.facts;
+  return decodePackContent(result.rows, facts);
+}
+
+export function decodePackContent(rows: readonly unknown[], facts: unknown): PackContent {
+  const resources = rows.map((value) => {
     const stored = record(value, "installed resource");
-    const content = stored.content;
+    const content =
+      typeof stored.content === "string" ? Buffer.from(stored.content, "base64") : stored.content;
     const version = stored.resource_version;
     if (!(content instanceof Uint8Array) || typeof version !== "number")
       throw new TypeError("PostgreSQL returned a malformed installed resource");
@@ -81,10 +99,6 @@ async function loadContent(
       content: new Uint8Array(content),
     };
   });
-  const declarations = authorization
-    ? result
-    : await client.query(factsSql, [...key, pack.contentHash]);
-  const facts = (declarations.rows[0] as { facts?: unknown } | undefined)?.facts;
   return {
     resources,
     facts: !Array.isArray(facts)
