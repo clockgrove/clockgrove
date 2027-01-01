@@ -12,7 +12,7 @@ CREATE TABLE clockgrove.player_journal_keys (
 ALTER TABLE clockgrove.player_journal_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.player_journal_keys FORCE ROW LEVEL SECURITY;
 CREATE FUNCTION clockgrove.owns_player_journal_key(t text, w text, p text) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrove' AS $$
   SELECT p = clockgrove.runtime_principal_id() AND EXISTS (
       SELECT 1 FROM clockgrove.world_memberships m
       JOIN clockgrove.timelines l USING (tenant_id, world_id, timeline_id)
@@ -23,6 +23,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'clockgrov
               AND m.privacy_ceiling->'allowedCategories' ? 'public_scene')
           OR (clockgrove.runtime_can_access(t, 'conversation')
               AND m.privacy_ceiling->'allowedCategories' ? 'conversation'))
+      FOR SHARE OF m
     )
 $$;
 REVOKE ALL ON FUNCTION clockgrove.owns_player_journal_key(text,text,text) FROM PUBLIC;
