@@ -1373,6 +1373,9 @@ Members admitting `operator_evidence` read cases with `PostgreSqlModerationCases
 artifacts, keyring)`, adding `conversation`; the keyring wraps each case's evidence key.
 Failures log `moderation-case-failed` with a code; the turn continues.
 
+A talk can return `conversation_muted` while its input is being stored. The accepting transaction
+checks for a mute again after locking the session. An already accepted turn can resume after unmuting.
+
 The owner applies and lifts [sanctions](../protocols/conversation-fibers.md#sanctions) with
 `PostgreSqlModerationSanctions` under its own authorization: probing steps `rate_limited`,
 `warned`, `suspended`; reviewed threats, stated minors (`stated_minor` cases), illegal content and child sexual exploitation only suspend,

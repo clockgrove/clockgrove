@@ -52,6 +52,7 @@ import {
 import {
   type ActorMuteRequest,
   type AuthoringWorkflowRequest,
+  type BringingView,
   type BrowserScope,
   type ContextInspectRequest,
   type ConversationSessionParticipant,
@@ -85,6 +86,7 @@ import {
   claimGuestOpening,
   controlPreviewRun,
   conversationMessageLimit,
+  currentMediaPolicies,
   currentTrace,
   deletableMedia,
   deleteExpiredObjects,
@@ -188,7 +190,7 @@ import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { installEngineTelemetry, observeAdapter } from "./engine-telemetry.js";
-import { sweepPlayerMedia } from "./expired-media.js";
+import { deleteObjects, sweepPlayerMedia } from "./expired-media.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
@@ -230,6 +232,7 @@ import {
   inPlaceSession,
   outsidePlaySession,
   PostgreSqlStatementRefused,
+  releaseMediaAdmission,
   withHyperdrivePostgreSqlClient,
   withPlaceSession,
   withPlayConnection,
@@ -763,12 +766,14 @@ function playerCheckSlot(env: RuntimeEnvironment) {
 function playerMediaPort(
   env: RuntimeEnvironment,
   connection: string,
-  bringing: PlayerMediaPort["bringing"],
+  policies: (scope: RuntimeScope, context: TrustedContext) => Promise<readonly unknown[]>,
+  view: (policies: readonly unknown[]) => BringingView | undefined,
 ): PlayerMediaPort | "invalid" | undefined {
   const access = playerMediaAccess(env, runtimeConnection(env), playerCheckSlot(env));
   if (!access) return;
   return {
     ...access,
+    intake: { ...access.intake, releaseAdmission: releaseMediaAdmission },
     expiresWithWorld: (scope, context) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
         withClientTransaction(
@@ -784,11 +789,21 @@ function playerMediaPort(
         ),
       ),
     searchable: async (scope, context) => !!(await searchIndexFor(env, scope, context)),
-    bringing,
-    mode: (scope, context) =>
-      withCommandOwner(connection, (owner) =>
-        owner.mediaIntakeMode(worldAuthorization(context), scope),
-      ),
+    bringing: async (scope, context) => view(await policies(scope, context)),
+    mode: async (scope, context) =>
+      visitorPolicyOf(await policies(scope, context))?.sharedGuests ? "open" : "invited",
+    prepareSend(scope, facts) {
+      const index = mediaSearchIndex(env);
+      const installed = facts.policies ?? [];
+      return {
+        view: view(installed),
+        agreed: facts.notice,
+        searchable:
+          index?.tenant === scope.tenantId &&
+          (index.world === scope.worldId || index.world === facts.town),
+        mode: visitorPolicyOf(installed)?.sharedGuests ? "open" : "invited",
+      };
+    },
     items: (operation) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaItems(client)),
@@ -895,17 +910,7 @@ async function deleteErasedObjects(
   authorization?: RuntimeAuthorizationContext,
 ): Promise<number> {
   const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
-  const deleted: string[] = [];
-  if (bucket) {
-    for (const key of keys) {
-      try {
-        await bucket.delete(key);
-        deleted.push(key);
-      } catch {
-        // Keep this key on the erased row for the next sweep.
-      }
-    }
-  }
+  const deleted = await deleteObjects(bucket, keys);
   reportObjectFailures("forgotten-media", keys.length - deleted.length);
   if (deleted.length)
     await withClientTransaction(client, authorization ? { authorization } : {}, () =>
@@ -4268,12 +4273,20 @@ function runtimeWorker(
     }
     return read;
   };
-  const playerMedia = playerMediaPort(env, connection, async (scope, context) => {
-    const bringing = bringingOf(await installedPolicies(scope, context));
-    // An unreadable cap lowers the level to off, as the Settings read reports it.
-    const cap = bringCap === "invalid" ? { level: "off" as const } : bringCap;
-    return bringing && capBringing(bringing, cap);
-  });
+  const playerMedia = playerMediaPort(
+    env,
+    connection,
+    (scope, context) =>
+      withHyperdrivePostgreSqlClient(connection, (client) =>
+        currentMediaPolicies(client, worldAuthorization(context), scope.worldId),
+      ),
+    (policies) => {
+      const bringing = bringingOf(policies);
+      // An unreadable cap lowers the level to off, as the Settings read reports it.
+      const cap = bringCap === "invalid" ? { level: "off" as const } : bringCap;
+      return bringing && capBringing(bringing, cap);
+    },
+  );
   const conversations = composeConversations(env);
 
   const runs = composeRunInspector(env);

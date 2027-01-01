@@ -5071,11 +5071,6 @@ export class PostgreSqlCommandOwner {
     const installed = await this.reader.installedResources(authorization, scope);
     return authoredValues(installed.resources);
   }
-  /** Media intake uses the pack's guest policy independently of player entry. */
-  async mediaIntakeMode(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
-    const installed = await this.reader.installedResources(authorization, scope, "policies");
-    return screeningPolicy(installed.resources)?.sharedGuests === true ? "open" : "invited";
-  }
   /** The pack supplies the story names. The world's entry determines who can hear them. */
   async personalDetailsWorld(
     authorization: RuntimeAuthorizationContext,

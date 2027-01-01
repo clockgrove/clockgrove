@@ -53,5 +53,8 @@ export function notebookBoard(
     ),
   ];
   if (revealed) alt.push("What really happened", revealed);
-  return { ...drawing((used) => drawBoard(title, threads, revealed, used)), alt: alt.join("\n") };
+  return {
+    ...drawing((used) => drawBoard(title, threads, revealed, used, look?.font)),
+    alt: alt.join("\n"),
+  };
 }

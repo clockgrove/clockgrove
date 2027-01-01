@@ -1,6 +1,7 @@
 import { buildView, decodeAnswer, decodeSeen, describeBand } from "@clockgrove/client";
 import { pictureSelector, pictureStates } from "@clockgrove/contracts";
-import { base64, embedded, label, svg, wrap } from "./draw.js";
+import { base64, embedded, svg } from "./draw.js";
+import { label, wrap } from "./lettering.js";
 import type { Look, Piece } from "./look.js";
 
 /** One labelled token per carried thing, light reading and change summary. */
@@ -46,9 +47,9 @@ export function drawBand(answer: unknown, before: unknown, seen: unknown, look?:
         `<image x="12" y="${top + 4}" width="36" height="36" href="data:${piece.type};base64,${base64(piece.bytes)}"/>`,
       );
     }
-    const lines = wrap(words, width - x - 16, 18);
+    const lines = wrap(words, width - x - 16, 18, look?.font);
     for (const [index, line] of lines.entries()) {
-      body.push(label(x, top + 28 + 24 * index, line, "start", 18));
+      body.push(label(x, top + 28 + 24 * index, line, "start", 18, undefined, look?.font));
     }
     top += 44 + 24 * (lines.length - 1);
   }

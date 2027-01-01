@@ -131,6 +131,7 @@
         "$TURBO_ROOT$/examples/world-packs/weather-rain-shelter.json",
         "$TURBO_ROOT$/infra/mcp-apps-schema.ts",
         "$TURBO_ROOT$/infra/media-factory.ts",
+        "$TURBO_ROOT$/infra/picture-font.ts",
         "$TURBO_ROOT$/schemas/wave8-entry.schema.json",
         "$TURBO_ROOT$/scripts/ci/food-public-command-reference.json",
         "$TURBO_ROOT$/scripts/feature-lists.mjs",
@@ -344,6 +345,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/infra/media-factory.ts",
+        "$TURBO_ROOT$/infra/picture-font.ts",
         "$TURBO_ROOT$/scripts/database/lib.mjs",
         "$TURBO_ROOT$/scripts/database/native-transport.mjs",
         "$TURBO_ROOT$/scripts/database/test-context.mjs",
@@ -495,6 +497,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/infra/media-factory.ts",
+        "$TURBO_ROOT$/infra/picture-font.ts",
         "$TURBO_ROOT$/scripts/feature-lists.mjs",
         "$TURBO_ROOT$/scripts/source-lists.d.mts",
         "$TURBO_ROOT$/scripts/test-tiers.d.mts",
@@ -522,6 +525,7 @@
         "$TURBO_ROOT$/provenance.json",
         "$TURBO_ROOT$/docs/protocols/settings.md",
         "$TURBO_ROOT$/infra/media-factory.ts",
+        "$TURBO_ROOT$/infra/picture-font.ts",
         "$TURBO_ROOT$/packages/world-toolchain/src/**",
         "$TURBO_ROOT$/vitest.config.ts",
         "$TURBO_ROOT$/vitest.workspace.ts",

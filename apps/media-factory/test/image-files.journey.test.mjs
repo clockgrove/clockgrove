@@ -24,6 +24,8 @@ it("draws and makes sound with only the files the image is built from", async ()
       "NOTICE.md",
       "THIRD_PARTY_NOTICES.txt",
       "clockgrove-media",
+      "data.trie",
+      "fonts",
       "licenses",
       "node_modules",
       "package.json",
@@ -31,6 +33,13 @@ it("draws and makes sound with only the files the image is built from", async ()
     expect(await readdir(runtime)).toEqual(
       expect.arrayContaining(["container.mjs", "runner.mjs", "command.mjs"]),
     );
+    for (const file of ["Literata.ttf", "Literata-OFL.txt"]) {
+      expect(
+        (await readFile(path.join(runtime, "fonts", file))).equals(
+          await readFile(path.join(import.meta.dirname, "../src/picture/fonts", file)),
+        ),
+      ).toBe(true);
+    }
     const before = await imageDigest(image);
     await writeFile(path.join(runtime, "runner.mjs"), "// changed", { flag: "a" });
     expect(await imageDigest(image)).not.toBe(before);

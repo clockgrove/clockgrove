@@ -145,7 +145,7 @@ export function withPlayCalls<
   withPlayConnection: (
     connection: string,
     serve: () => Promise<Response>,
-    active: () => boolean,
+    active: (() => boolean) | "media",
   ) => Promise<Response>,
 ) {
   return function wrapPlayRequest<T extends E>(
@@ -153,6 +153,12 @@ export function withPlayCalls<
   ) {
     const serve = withGuestCitations(fetch);
     return (request: Request, env: T): Promise<Response> => {
+      if (request.method === "POST" && new URL(request.url).pathname === "/v1/runtime/media/send")
+        return withPlayConnection(
+          env.HYPERDRIVE?.connectionString ?? "",
+          () => serve(request, env),
+          "media",
+        );
       if (
         request.method !== "POST" ||
         !["/mcp", APP_TURN].includes(new URL(request.url).pathname) ||

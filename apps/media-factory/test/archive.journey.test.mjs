@@ -5,7 +5,15 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, globSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  globSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -103,7 +111,35 @@ test("installed factory draws and mixes with licensed dependencies", () => {
       const end = output.indexOf(10);
       return [JSON.parse(output.subarray(0, end)), output.subarray(end + 1)];
     }
+    const fonts = globSync("*.ttf", { cwd: join(import.meta.dirname, "../src/picture/fonts") });
+    assert.ok(fonts.includes("Literata.ttf"));
+    for (const filename of fonts) {
+      const name = filename.slice(0, -4);
+      for (const suffix of [".ttf", "-OFL.txt"]) {
+        const file = "fonts/" + name + suffix;
+        assert.deepEqual(
+          readFileSync(join(dir, file)),
+          readFileSync(join(import.meta.dirname, "../src/picture", file)),
+        );
+      }
+    }
     const [picture, png] = invoke("draw", { answer });
+    const config = join(cwd, "empty.conf");
+    writeFileSync(config, "<fontconfig></fontconfig>");
+    const styled = { ...answer, look: { ...answer.look, name: "𝕬𝖉𝖆 𐌰𐌽𐌰 𞤀𞤣𞤢 \u{F0000}" } };
+    const [, styledPng] = invoke("draw", { answer: styled });
+    assert.notDeepEqual(styledPng, png);
+    for (const [input, expected] of [
+      [answer, png],
+      [styled, styledPng],
+    ]) {
+      const empty = execFileSync(join(cwd, "node_modules/.bin/clockgrove-media"), ["draw"], {
+        cwd,
+        input: JSON.stringify({ answer: input }) + "\n",
+        env: { ...process.env, NODE_PATH: "", FONTCONFIG_FILE: config },
+      });
+      assert.deepEqual(empty.subarray(empty.indexOf(10) + 1), expected);
+    }
     assert.equal(
       picture.alt,
       "You are in Long cave, in the light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",
