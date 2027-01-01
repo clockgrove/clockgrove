@@ -199,7 +199,12 @@ export async function tell(
     };
     const choices = message(world.turnChoices);
     if (fresh && typeof choices?.pictures === "boolean" && typeof choices.sound === "boolean")
-      answerChoices.set(answer, { pictures: choices.pictures, sound: choices.sound });
+      answerChoices.set(answer, {
+        pictures: choices.pictures,
+        sound: choices.sound,
+        previous: choices.previous as import("../turn-choices.js").SavedLook | null,
+        turn: world.turn as import("../visitor-turn.js").JoinedTurn | undefined,
+      });
     return answer;
   } catch (error) {
     // A kept answer no longer belongs to a player who lost access.

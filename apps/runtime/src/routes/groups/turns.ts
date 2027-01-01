@@ -7,8 +7,14 @@ import {
   record,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { placeRead } from "../../play-metrics.js";
 import { comicPlayers, story } from "../../turn-art.js";
-import type { rememberLook, TurnAudio, TurnLook } from "../../turn-choices.js";
+import {
+  comparison,
+  type rememberLook,
+  type TurnAudio,
+  type TurnLook,
+} from "../../turn-choices.js";
 import type { TurnChoices } from "../../turn-radio.js";
 import { guestTurns } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
@@ -133,10 +139,15 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             const clip = body.clip;
             if (clip !== undefined && (typeof clip !== "string" || !/^[0-9a-f]{64}$/u.test(clip)))
               throw new ContractDecodeError("clip", "expected a radio id");
-            const grant = () => server.mediaGrant(scope, context);
-            const turn = await read(scope, context, asked === "painting");
-            if (!turn.ok) return { answer: turn, ok: false };
             const saved = guestTurns.get(request);
+            const joined =
+              !saved?.replay && asked !== "painting" ? saved?.choices?.turn : undefined;
+            if (joined) placeRead("visitorTurn", false);
+            const grant = () => server.mediaGrant(scope, context, joined);
+            const turn = joined
+              ? { ...joined, radio: saved!.radio, focus: undefined }
+              : await read(scope, context, asked === "painting");
+            if (!turn.ok) return { answer: turn, ok: false };
             // A saved act can predate a change in who or what is visible. Keep the
             // painting and its privacy classification on the same world read.
             const answer =
@@ -162,12 +173,38 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               doorSequence: turn.doorSequence,
               ids: idsShown(answer as unknown as TurnAnswer),
             };
-            const prior =
-              !clip &&
-              !saved?.replay &&
-              (asked !== "available" || saved) &&
+            // A joined picture already knows its comparison. Record it once the
+            // render outcome is known, before consuming any cue for a following clip.
+            const drawing =
+              joined &&
+              !painting &&
+              !textOnly &&
+              (asked === "pictures" || asked === "both") &&
               factory &&
-              server.bindings.rememberLook
+              server.bindings.rememberLook;
+            let pictured = false;
+            let recorded = false;
+            const finish = async () => {
+              if (!drawing || recorded) return;
+              recorded = true;
+              return drawing(
+                scope,
+                context,
+                { ...look, picture: pictured ? "shown" : true },
+                audio,
+              );
+            };
+            const prior = drawing
+              ? {
+                  ...comparison(saved?.choices?.previous, answer.guestId),
+                  door: false,
+                  radioDoor: false,
+                }
+              : !clip &&
+                  !saved?.replay &&
+                  (asked !== "available" || saved) &&
+                  factory &&
+                  server.bindings.rememberLook
                 ? await server.bindings.rememberLook(
                     scope,
                     context,
@@ -192,7 +229,6 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 ok: true,
               };
             if (textOnly) return { answer: { content: [] }, ok: true };
-            let pictured = false;
             const media = factory
               ? await worldTurn(
                   factory,
@@ -209,6 +245,10 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     pictured: () => {
                       pictured = true;
                     },
+                    ...(drawing &&
+                      audio && {
+                        beforeClip: async () => !!(await finish())?.door && turn.hearing,
+                      }),
                     ...(turn.hearing &&
                       (asked === "radio" ? prior?.radioDoor : prior?.door) && { door: true }),
                     radio: saved?.radio ?? turn.radio,
@@ -225,7 +265,8 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     { type: "text", text: "Pictures and sound unavailable. Media is off." },
                   ],
                 };
-            if (pictured && prior?.before)
+            if (drawing) await finish();
+            else if (pictured && prior?.before)
               await server.bindings.rememberLook!(
                 scope,
                 context,

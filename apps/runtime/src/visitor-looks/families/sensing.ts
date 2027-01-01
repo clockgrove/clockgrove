@@ -23,11 +23,14 @@ import { describePast, type PastLook } from "../../historical-look.js";
 import { describeHearing } from "../../visitor-hearing.js";
 import { type LivingScene, livingLook } from "../../visitor-look.js";
 import { behaviorPolicy } from "../../visitor-plot.js";
-import { readVisitorTurn } from "../../visitor-turn.js";
+import { type JoinedTurn, joinedTurn, readVisitorTurn } from "../../visitor-turn.js";
 import { actsOf, type Look, type LookFamily, type OpenAct } from "../family.js";
 import { peopleHere, visiblePeople } from "../people.js";
 
 declare module "../family.js" {
+  interface Look {
+    readonly present?: (turn: JoinedTurn) => void;
+  }
   interface LookFamilies {
     sensing: true;
   }
@@ -162,7 +165,8 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
   looks: [
     {
       order: 5,
-      show(look) {
+      async show(look) {
+        if (look.present) look.present(await joinedTurn(look));
         const { view, lighting } = livingLook(look);
         return { entities: view.entities, ...lighting };
       },

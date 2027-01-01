@@ -206,7 +206,13 @@ import {
 } from "./place-pace.js";
 import { placeWords } from "./place-words.js";
 import { playChecks, playDestination } from "./play-caller.js";
-import { includeOwnerMetrics, type OwnerMetrics, placeLoaded, playWait } from "./play-metrics.js";
+import {
+  includeOwnerMetrics,
+  type OwnerMetrics,
+  placeLoaded,
+  placeRead,
+  playWait,
+} from "./play-metrics.js";
 import { playerAssists } from "./player-assists.js";
 import { type HistoryRequest, playerHistory, saveRefusal } from "./player-history.js";
 import { OPEN_WITHIN_S } from "./player-media.js";
@@ -997,6 +1003,7 @@ interface LookDelivery {
   ready: "all" | "town" | "none";
   news?: import("./guest-citations.js").NewsRequest & {
     worldMedia?: string;
+    present?: Parameters<typeof lookFields>[0]["present"];
     receive(value: Awaited<ReturnType<typeof readGuestPerceptions>>): void;
   };
 }
@@ -1036,6 +1043,7 @@ export class PostgreSqlCommandOwner {
   private async visitorRead(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
+    name: string,
     purpose?: "look" | "hint",
     stored?: HydratedWorldOwner,
     keepRows = false,
@@ -1046,7 +1054,7 @@ export class PostgreSqlCommandOwner {
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
-    if (!stored) placeLoaded();
+    placeRead(name, !stored);
     const state = stored ?? (await this.reader.hydrate(authorization, scope, keepRows));
     const { installed: resources, facts } = await this.reader.visitorContent(
       authorization,
@@ -1110,6 +1118,7 @@ export class PostgreSqlCommandOwner {
     )
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
+    placeRead("commandContext", false);
     const door = playDestination(scope, context.principalId);
     const prepared = door?.preparation;
     const refusal =
@@ -1203,7 +1212,7 @@ export class PostgreSqlCommandOwner {
    * stepped out of the world is told what is open once they are back, as their next act brings them.
    */
   async visitorWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
-    const read = await this.visitorRead(scope, context, "look");
+    const read = await this.visitorRead(scope, context, "visitorWorld", "look");
     return this.projectWorld(scope, context, read, () => this.visitorSight(read));
   }
 
@@ -1347,7 +1356,11 @@ export class PostgreSqlCommandOwner {
   }
 
   async visitorMap(scope: RuntimeScope, context: TrustedExecutionContext) {
-    const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
+    const { authorization, state, installed, visitor } = await this.visitorRead(
+      scope,
+      context,
+      "visitorMap",
+    );
     const earlier = await readEarlierPlaces(this.client, authorization, visitor);
     const { principalId } = authorization;
     const visitors = visitorsOf(state.document.state);
@@ -1384,6 +1397,7 @@ export class PostgreSqlCommandOwner {
     const read = await this.visitorRead(
       scope,
       context,
+      name,
       stored ? "look" : name === "visitorHint" ? "hint" : undefined,
       stored,
     );
@@ -1487,6 +1501,14 @@ export class PostgreSqlCommandOwner {
         if (pending !== undefined) return pending;
         if (glanced.passed) onUploads?.(glanced.passed);
         onLeader?.(read.requests.leader);
+        const look = await this.projectLook(
+          read,
+          context,
+          sight,
+          play,
+          glanced.saved ? undefined : onSeen,
+          onWorld && whole && !read.watching ? delivery?.news?.present : undefined,
+        );
         if (onWorld && whole) {
           onWorld(
             await this.projectWorld(
@@ -1499,13 +1521,6 @@ export class PostgreSqlCommandOwner {
             read.requests.world?.turnChoices,
           );
         }
-        const look = await this.projectLook(
-          read,
-          context,
-          sight,
-          play,
-          glanced.saved ? undefined : onSeen,
-        );
         if (look.ok && whole && glanced.news && delivery?.news && starts) {
           const { entering, worldMedia, receive } = delivery.news;
           receive(
@@ -1540,7 +1555,15 @@ export class PostgreSqlCommandOwner {
       }
     }
     // A branch or an unmaterialized route still needs the lineage-aware reader.
-    const read = await this.visitorRead(scope, context, "look", undefined, !!kept, KeptLooks.pack);
+    const read = await this.visitorRead(
+      scope,
+      context,
+      "look",
+      "look",
+      undefined,
+      !!kept,
+      KeptLooks.pack,
+    );
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
     return this.projectLook(read, context, sight, play, onSeen);
@@ -1859,7 +1882,7 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
     play = true,
   ): Promise<{ look: VisitorLook; stored: HydratedWorldOwner }> {
-    const read = await this.visitorRead(scope, context, "look");
+    const read = await this.visitorRead(scope, context, "lookWithState", "look");
     const look = await this.projectLook(read, context, await this.visitorSight(read), play);
     return { look, stored: read.state };
   }
@@ -1893,6 +1916,7 @@ export class PostgreSqlCommandOwner {
     sight: ReturnType<typeof sightOf>,
     play: boolean,
     onSeen?: (partitionId: string, through: bigint) => Promise<void>,
+    present?: Parameters<typeof lookFields>[0]["present"],
   ): Promise<VisitorLook> {
     const { authorization, state, resources, visitor, watching } = read;
     const world = state.document.state;
@@ -1906,6 +1930,7 @@ export class PostgreSqlCommandOwner {
     if (!view.ok) return view;
 
     const fields = await lookFields({
+      ...(present && { present }),
       waits: this,
       ...(read.requests && { requests: read.requests }),
       play,
@@ -1920,7 +1945,11 @@ export class PostgreSqlCommandOwner {
       view,
       ...(!watching && {
         roles: context.roles,
-        history: { reader: read.reader, context, ...("partitionId" in state && { stored: state }) },
+        history: {
+          reader: read.reader,
+          context,
+          ...("partitionId" in state && { stored: state }),
+        },
       }),
       watching,
       clockPolicy: state.clockPolicy,

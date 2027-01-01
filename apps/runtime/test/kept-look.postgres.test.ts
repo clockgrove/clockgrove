@@ -148,6 +148,10 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         return owner.look(scope, contextOf(identity), kept);
       });
       expect.soft(turn.playMetrics?.placeInMemory).toBe(true);
+      expect(turn.playMetrics?.placeReads).toEqual([
+        { name: "look", loaded: true },
+        { name: "look", loaded: false },
+      ]);
       await act("alice-join", undefined, undefined, alice);
       const sense = (kind: string, objectId?: string) => ({
         action: { kind, ...(objectId && { target: objectId }) },

@@ -18,9 +18,10 @@ import {
 } from "@clockgrove/kernel";
 
 import { latestDoorWitness, withClientTransaction } from "@clockgrove/persistence";
+import type { VisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { radioRecord } from "./turn-radio.js";
 import { type LivingScene, livingLook, visibleLook } from "./visitor-look.js";
-import type { SightedRead } from "./visitor-looks/family.js";
+import type { Look, SightedRead } from "./visitor-looks/family.js";
 import { peopleHere } from "./visitor-looks/people.js";
 import { narratorOf } from "./visitors.js";
 
@@ -118,6 +119,52 @@ async function paintingFocus(
   return focus;
 }
 
+function turnFacts(
+  perception: Look,
+  scene: LivingScene,
+  people: readonly string[],
+  doorSequence: string,
+) {
+  const { visitor, state, sight } = perception;
+  const { policy, observer } = sight;
+  const hearing = visitorBodySenses(policy).includes("hearing");
+  return {
+    ok: true as const,
+    partitionId: visitor.partitionId,
+    shelfPrivacy: shelfPrivacy(sight, scene, people),
+    hearing,
+    doorSequence: hearing && policy.fastenings?.length ? doorSequence : "0",
+    answer: {
+      ...livingTurnAnswer(
+        scene,
+        visitor.worldId,
+        observer.personaId,
+        sight.moves,
+        people.map(perception.person),
+      ),
+      ...rosterFacts(perception, people),
+      ...(policy.bodies && { abilities: playerAbilities(policy, state, visitor) }),
+      ...narratorOf(policy),
+    },
+  };
+}
+
+/** Only private owner replies carry these facts, never the public scene. */
+export async function joinedTurn(perception: Look) {
+  const { allowedMedia = [], guestMedia = [] } = perception.sight.policy as VisitorPolicy;
+  return {
+    allowedMedia,
+    guestMedia,
+    ...turnFacts(
+      perception,
+      livingLook(perception),
+      await peopleHere(perception),
+      perception.requests!.doorSequence,
+    ),
+  };
+}
+export type JoinedTurn = Awaited<ReturnType<typeof joinedTurn>>;
+
 export async function readVisitorTurn(
   read: SightedRead,
   painting = false,
@@ -177,18 +224,8 @@ export async function readVisitorTurn(
       : { withoutHearing: true }),
   });
   return {
-    ok: true,
-    partitionId: visitor.partitionId,
+    ...turnFacts(perception, scene, people, doorSequence),
     ...(painting && { focus: await paintingFocus(perception, scene) }),
-    shelfPrivacy: shelfPrivacy(sight, scene, people),
-    doorSequence,
-    hearing,
     radio,
-    answer: {
-      ...livingTurnAnswer(scene, visitor.worldId, sight.observer.personaId, sight.moves, visitors),
-      ...rosterFacts(perception, people),
-      ...(policy.bodies && { abilities: playerAbilities(policy, state, visitor) }),
-      ...narratorOf(policy),
-    },
   };
 }

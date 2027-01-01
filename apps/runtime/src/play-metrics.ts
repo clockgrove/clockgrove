@@ -17,6 +17,7 @@ function counters() {
     usageHookMs: 0,
     retryMs: 0,
     placeLoaded: false,
+    placeReads: [] as { name: string; loaded: boolean }[],
     placeInMemory: undefined as boolean | undefined,
     packInMemory: undefined as boolean | undefined,
   };
@@ -73,9 +74,14 @@ export function lookMemory(hit: { placeInMemory?: boolean; packInMemory?: boolea
   call.packInMemory ??= hit.packInMemory;
 }
 
-export function placeLoaded(): void {
+export function placeRead(name: string, loaded: boolean): void {
   const call = current.getStore();
-  if (call) call.placeLoaded = true;
+  if (!call) return;
+  call.placeReads.push({ name, loaded });
+  call.placeLoaded ||= loaded;
+}
+export function placeLoaded(): void {
+  placeRead("act", true);
 }
 
 // A journal writer can stay open across acts. Count it once for each call that uses it.
@@ -146,6 +152,7 @@ export function includeOwnerMetrics({ playMetrics }: OwnerMetrics): void {
   call.modelCalls += playMetrics.modelCalls;
   call.usageHookMs += playMetrics.usageHookMs;
   call.retryMs += playMetrics.retryMs;
+  call.placeReads.push(...playMetrics.placeReads);
   call.placeLoaded ||= playMetrics.placeLoaded;
   call.placeInMemory ??= playMetrics.placeInMemory;
   call.packInMemory ??= playMetrics.packInMemory;
