@@ -720,6 +720,7 @@ export async function applyMigrations(tools, environment, options = {}) {
   const recreate = schema && !matches && options.recreateOtherSchema === true;
   const upgrade = schema && !recreate;
   // A new installation's baseline already contains every upgrade, so it only records them.
+  /** @type {string | Buffer} */
   let input = baseline.map(asOneStatement).join("") + recordUpgrades(upgrades, stamp);
   if (upgrade) {
     const recorded = await recordedUpgrades(async (sql) =>
