@@ -78,6 +78,12 @@ export type LookReplay = NonNullable<
 const physical = new Set<string>(WORLD_KERNEL_EVENT_TYPES);
 
 export interface SceneFeedStart {
+  readonly crossing?: {
+    readonly movementId: string;
+    readonly description: string;
+    readonly detailLevel: string;
+    readonly modality: string;
+  };
   readonly cursor: string;
   readonly sequence: bigint;
   readonly state: WorldState;

@@ -1,6 +1,6 @@
 // test-tier: 1
-// test-seconds: 3
-// test-claim: A player reads plain resident actions with or without visitor senses and hears one crossing per walk.
+// test-seconds: 6.1
+// test-claim: A player reads plain resident actions with or without visitor senses and reads repeated crossings once without losing news positions.
 // test-reason: Player news and live captions replay the installed pack and PostgreSQL journal.
 
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -12,10 +12,12 @@ import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/
 import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/winnability.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
-import { readGuestPerceptions } from "../src/guest-perceptions.js";
+import { runWithGuestCitations } from "../src/guest-citations.js";
+import { readGuestPerceptions, readVisitorPage } from "../src/guest-perceptions.js";
+import { collectSceneCues, type SceneCueHint } from "../src/scene-cues.js";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
 import { testPlayerCaller } from "./trusted-context.js";
-import { visitorFixture } from "./visitor-fixture.js";
+import { putResource, visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 it.each([false, true])("reads resident actions with light %s", async (light) => {
@@ -32,6 +34,10 @@ it.each([false, true])("reads resident actions with light %s", async (light) => 
       source.manifest.spaces.find((s: Json) => s.path === path).sha256 = await sha256Hex(
         source.resources[path],
       );
+      const senses = "policies/perception.json";
+      const perception = decodeResource(source.resources[senses]!, senses) as Json;
+      perception.policy.modalities.push({ modality: "sound", range: 20000 });
+      await putResource(source, "policies", senses, perception);
       await editVisitorPolicy(source, (policy) => ({
         ...policy,
         eventPhrasing: [{ type: "containment.removed", text: "{actorDescription}".repeat(200) }],
@@ -60,7 +66,8 @@ it.each([false, true])("reads resident actions with light %s", async (light) => 
       codeVersion: "test",
       protocolVersion: 1,
     });
-    const read = (cursor: string) =>
+    const cues: SceneCueHint[] = [];
+    const read = (cursor: string, hints: SceneCueHint[] = []) =>
       withClient(fixture.environment, (client) =>
         readScenePerceptions(
           client,
@@ -76,10 +83,30 @@ it.each([false, true])("reads resident actions with light %s", async (light) => 
               interest: { selection: null, conversation: false, operator: false },
             },
           },
-          { describe: false, cues: [], cursor },
+          { describe: false, cues: hints, cursor },
         ),
       );
     const cursor = (await read("")).cursor!;
+
+    const guest = constructTrustedExecutionContext({
+      ...context,
+      roles: ["member", "world-guest"],
+    });
+    const page = (cursor: string | null) =>
+      withClient(fixture.environment, (client) =>
+        runWithGuestCitations({ RUNTIME_SIGNING_SECRET: "player-words-journey" }, () =>
+          readVisitorPage(
+            client,
+            new PostgreSqlWorldOwnerReader(client),
+            undefined,
+            scope,
+            guest,
+            { name: "visitor.perception", cursor, maxEvents: 1 },
+            "player-words-journey",
+          ),
+        ),
+      );
+    let subscription = await page(null);
 
     const keeper = "beacon.master";
     const doAct = async (key: string, type: string, payload: object) => {
@@ -90,6 +117,7 @@ it.each([false, true])("reads resident actions with light %s", async (light) => 
         identity,
         type,
       );
+      collectSceneCues(cues, result.events.length, result.events);
       return result.events.map((event) => event.type);
     };
     expect(
@@ -124,10 +152,6 @@ it.each([false, true])("reads resident actions with light %s", async (light) => 
     });
     const live = await read(cursor);
 
-    const guest = constructTrustedExecutionContext({
-      ...context,
-      roles: ["member", "world-guest"],
-    });
     const readGuest = (query?: { after: number }) =>
       withClient(fixture.environment, (client) =>
         readGuestPerceptions(
@@ -148,10 +172,40 @@ it.each([false, true])("reads resident actions with light %s", async (light) => 
       "Hammer does something with Chest.",
       "Something happened.",
     ];
+    const audible = await read(
+      cursor,
+      cues.map((cue) => ({ ...cue, expiresAt: "2099-01-01T00:00:00Z" })),
+    );
+    expect
+      .soft(audible.frames.map((frame) => "description" in frame && frame.description))
+      .toEqual([
+        "Keeper sets off. You hear footsteps.",
+        "Keeper moves about. You hear footsteps.",
+        "Keeper stops. You see movement.",
+        ...lines.slice(3),
+      ]);
+    // A new reader starting after the first crossing has seen none of this walk.
+    const first = live.frames[1];
+    if (first?.type !== "perception") throw new Error("Missing first crossing");
+    const late = await read(first.cursor);
+    expect
+      .soft(late.frames.map((frame) => "description" in frame && frame.description))
+      .toEqual(lines.slice(1));
+    // All three crossings still occupy positions, even when presented as one line.
+    const resumed = await readGuest({ after: 4 });
+    expect.soft(resumed.next).toBe(8);
+    expect
+      .soft(resumed.items)
+      .toEqual(lines.slice(2).map((text) => expect.objectContaining({ text })));
     expect(live.frames.map((frame) => "description" in frame && frame.description)).toEqual(lines);
     expect((await readGuest({ after: 0 })).items).toEqual(
       lines.map((text) => expect.objectContaining({ text })),
     );
+    for (const text of lines) {
+      subscription = await page(subscription.cursor);
+      expect(subscription.events.map((event) => event.data.text)).toEqual([text]);
+    }
+    expect(subscription.hasMore).toBe(false);
     expect((await readGuest()).perceived).toEqual(lines);
   });
 });
