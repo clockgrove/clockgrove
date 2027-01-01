@@ -2,7 +2,7 @@ import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import { decodeOpaqueId, type SpaceUsageAdmissionSource } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
 import type { ModelGateway } from "@clockgrove/model-gateway";
-import { freshTraceId, withClientTransaction } from "@clockgrove/persistence";
+import { authorizedRead, freshTraceId, withClientTransaction } from "@clockgrove/persistence";
 import { NO_CALL, type TalkUsage, talkUsage } from "./cost-totals.js";
 import { appendFeatureCall, type FeatureConnection, recordModelCost } from "./model-accounting.js";
 import { type AdmissionAnswer, admitSpaceSpend, spaceAdmission } from "./usage-admission.js";
@@ -54,6 +54,8 @@ export async function holdSpaceCall(caller: SpaceCaller): Promise<AdmissionAnswe
     principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
     privacyCeiling: { version: 1 as const, allowedCategories: ["operator_evidence" as const] },
   };
+  if (authorization.tenantId !== tenantId)
+    return { admitted: false, cause: "usage_admission_unavailable" };
   const settle = (usage: Usage, costMicrousd: number | null = null) =>
     recordModelCost(source, call, "settlement", costMicrousd, usage, () =>
       connect((client) =>
@@ -74,24 +76,23 @@ export async function holdSpaceCall(caller: SpaceCaller): Promise<AdmissionAnswe
     );
   let row: Record<string, unknown> | undefined;
   try {
-    await connect((client) =>
-      withClientTransaction(client, { authorization }, async () => {
-        const answered = await client.query(
-          "SELECT * FROM clockgrove.admit_space_usage($1,$2,$3,$4,$5,$6,$7,$8)",
-          [
-            tenantId,
-            worldId,
-            timelineId,
-            spaceId,
-            source,
-            call,
-            caller.calls?.least ?? 1,
-            caller.calls?.most ?? 1,
-          ],
-        );
-        row = answered.rows[0] as Record<string, unknown>;
-      }),
-    );
+    await connect(async (client) => {
+      const answered = await authorizedRead(
+        client,
+        authorization,
+        "SELECT * FROM clockgrove.admit_space_usage(caller.tenant,$1,$2,$3,$4,$5,$6,$7)",
+        [
+          worldId,
+          timelineId,
+          spaceId,
+          source,
+          call,
+          caller.calls?.least ?? 1,
+          caller.calls?.most ?? 1,
+        ],
+      );
+      row = answered.rows[0] as Record<string, unknown>;
+    });
   } catch {
     row = undefined;
   }

@@ -116,6 +116,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
         const path = new URL(request.url).pathname;
         return {
           scope: body.scope,
+          mediaSend: path === "/v1/runtime/media/send",
           requestId:
             typeof body.commandId === "string"
               ? decodeOpaqueId(body.commandId, "CommandId")
