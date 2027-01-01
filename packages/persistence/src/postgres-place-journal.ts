@@ -403,7 +403,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   readonly #glanced = new WeakMap<PlaceGlance, PlaceMemory>();
   /** Reads remembered while no memory is loaded: the memory loaded next keeps them. */
   #seeds = new Map<string, Promise<unknown>>();
-  #loading: Promise<PlaceMemory> | undefined;
+  #loading: Promise<{ memory: PlaceMemory; physicalLoad: boolean }> | undefined;
   #incarnation = 0;
   #queue: QueuedAct[] = [];
   /** Acts stepped and not yet answered, by command ID. */
@@ -1316,12 +1316,17 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     this.#loading ??= this.#read(request, act).finally(() => {
       this.#loading = undefined;
     });
-    return this.#loading;
+    // Each waiter reports the shared read in its own call context.
+    return this.#loading.then(({ memory, physicalLoad }) => {
+      if (physicalLoad) act.onLoad?.();
+      return memory;
+    });
   }
 
   /** Reads the place: what a lone command reads under its locks, in one read-only transaction whose
    * one snapshot holds the place and every fact read with it. */
-  async #read(request: JournalExecuteRequest, act: PlaceActOptions): Promise<PlaceMemory> {
+  async #read(request: JournalExecuteRequest, act: PlaceActOptions) {
+    let physicalLoad = false;
     const route = request.route!;
     const scope = {
       tenantId: request.authorization.tenantId,
@@ -1425,7 +1430,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           ) {
             row.aggregate = { ...header, document: seed.document, rows: seed.rows };
           } else {
-            act.onLoad?.();
+            physicalLoad = true;
             if (seed) row = record((await read(true)).rows[0], "place load");
           }
           const schedules: readonly EncodedScheduleItem[] = await readPendingSchedules(client, key);
@@ -1509,7 +1514,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     );
     this.#memory = memory;
     this.loads += 1;
-    return memory;
+    return { memory, physicalLoad };
   }
 
   /** Starts the next write if none is in flight. No timer: whatever is queued now goes, but for due

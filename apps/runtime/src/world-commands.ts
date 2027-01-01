@@ -1287,7 +1287,7 @@ export class PostgreSqlCommandOwner {
     onSeen?: (partitionId: string, through: bigint) => Promise<void>,
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
-    KeptLooks.used(!!glanced);
+    if (kept) KeptLooks.used(!!glanced);
     if (glanced) return this.projectLook(glanced.read, context, glanced.sight, play, onSeen);
     const read = await this.visitorRead(scope, context, "look", undefined, !!kept, KeptLooks.pack);
     const sight = await this.visitorSight(read);

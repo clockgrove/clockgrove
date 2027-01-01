@@ -10,7 +10,7 @@ import { expect, it, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { KeptLooks } from "../src/kept-looks.js";
-import { measuredOwner } from "../src/play-metrics.js";
+import { measuredOwner, placeLoaded } from "../src/play-metrics.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
@@ -134,6 +134,12 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         packInMemory: true,
       });
       expect(whole + actLoads).toBe(1);
+      // A typed act can inspect surroundings without consulting memory before its delivered look.
+      const turn = await measuredOwner(true, async () => {
+        await owner.look(scope, contextOf(identity));
+        return owner.look(scope, contextOf(identity), kept);
+      });
+      expect.soft(turn.playMetrics?.placeInMemory).toBe(true);
       await act("alice-join", undefined, undefined, alice);
       const sense = (kind: string, objectId?: string) => ({
         action: { kind, ...(objectId && { target: objectId }) },
@@ -141,6 +147,27 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       const [dark] = await looks();
       expect(dark).toMatchObject({ name: "Darkness", entities: [] });
       expect(await watched()).toMatchObject({ name: "Darkness", entities: [] });
+      // Start both journal calls together, regardless of when their fixture connections open.
+      journal.forget();
+      const ready = Promise.withResolvers<void>();
+      let entered = 0;
+      const shared = await Promise.all(
+        [identity, alice].map((visitor) => {
+          const through = journal.forAct({ onLoad: placeLoaded });
+          return measuredOwner(true, () =>
+            act(`shared-${visitor.principalId}`, sense("listen"), "visitor.sense", visitor, {
+              ...through,
+              executeWorldCommand: async (...args) => {
+                if (++entered === 2) ready.resolve();
+                await ready.promise;
+                return through.executeWorldCommand(...args);
+              },
+            }),
+          );
+        }),
+      );
+      expect(actLoads).toBe(1);
+      expect(shared.map((result) => result.playMetrics?.placeLoaded)).toEqual([true, true]);
       await act("hear", sense("listen"), "visitor.sense");
       await act("alice-hears", sense("listen"), "visitor.sense", alice);
       await looks();
