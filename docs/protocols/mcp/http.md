@@ -68,7 +68,9 @@ A pending act may have committed. The `content` array carries accompanying text,
 ## POST /v1/runtime/visitors/state
 
 The scene includes the view fields, a `news` object and, for players, a `command`
-object under one authorization. Watchers receive no command identity. Use
+object under one authorization. Watchers receive no command identity. A player
+without `runtime:world-observe` receives empty news and cannot consume or
+replay perceptions. Use
 `remember: false` when preparing a command to leave the opening unclaimed.
 Before joining, that response may include a refused view alongside the identity needed to join.
 

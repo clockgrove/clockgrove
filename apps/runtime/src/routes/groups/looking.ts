@@ -1,7 +1,9 @@
+import { AuthorizationRefusedError } from "@clockgrove/application";
 import { ContractDecodeError, decodeOpaqueId, record } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { citeItems, type PrivateRead, privateReads } from "../../guest-citations.js";
 import type { GuestPerceptionQuery } from "../../guest-perceptions.js";
+import { OBSERVE_GRANT } from "../../inspector.js";
 import { decodeHistoryRequest, historyRequests } from "../../player-history.js";
 import { displayLeader, type Leader } from "../../private-worlds.js";
 import type { RuntimeScope } from "../../types.js";
@@ -188,14 +190,21 @@ export const lookingRoutes: RouteGroup<"looking"> = {
           commandOnly: () => historyRequests.has(request),
           remember: (q) => q.remember,
           ask: async (scope, context, q) => {
+            // A command-only player can see their location even when replaying
+            // the first unread event would require a separate observation grant.
+            const observe = context.grants.some((grant) => grant === OBSERVE_GRANT);
+            if (!observe && (q.consume || q.feed))
+              throw new AuthorizationRefusedError("perception read requires observation");
             const stored = q.revision !== true;
             const view = await stateView(server, request, scope, context, q.remember, stored);
             if (!view.ok && q.remember) return view;
-            const feed = await requiredRead(server, "guestPerceptions")(
-              scope,
-              context,
-              q.feed ?? (q.consume ? undefined : { peek: true, stored }),
-            );
+            const feed = observe
+              ? await requiredRead(server, "guestPerceptions")(
+                  scope,
+                  context,
+                  q.feed ?? (q.consume ? undefined : { peek: true, stored }),
+                )
+              : undefined;
             // Catch-up for the view can advance the revision. Read the command
             // envelope last, without advancing the world a second time.
             const command = isWorldWatcher(context)
@@ -208,7 +217,13 @@ export const lookingRoutes: RouteGroup<"looking"> = {
                 );
             return {
               ok: true,
-              answer: { ...view.answer, command, news: { ...feed, items: citeItems(feed.items) } },
+              answer: {
+                ...view.answer,
+                command,
+                news: feed
+                  ? { ...feed, items: citeItems(feed.items) }
+                  : { version: 1, items: [], perceived: [], speech: [] },
+              },
             };
           },
         }),

@@ -75,7 +75,24 @@ it("replays personal discoveries and hearing evidence after shared light changes
         credential,
       );
       expect(result.status, JSON.stringify(result.body)).toBe(200);
-      return result.body;
+      const { command, news, ...view } = result.body as Record<string, unknown>;
+      const player = credential === guest ? "outsider" : "runtime";
+      expect(command).toEqual({
+        version: 1,
+        ...owner.scope,
+        personaId: "persona-" + player,
+        worldMembershipId: "membership-" + player,
+        routingEpoch: "1",
+        authorityEpoch: "1",
+        partitionRevision: expect.stringMatching(/^\d+$/u),
+      });
+      expect(news).toEqual({
+        version: 1,
+        items: expect.any(Array),
+        speech: expect.any(Array),
+        perceived: expect.any(Array),
+      });
+      return view;
     };
     let acknowledgePage: (() => void) | undefined;
     const connect = async (credential?: string) => {
