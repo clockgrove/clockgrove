@@ -263,133 +263,6 @@ interface LockedCase {
   readonly worldId: string | undefined;
 }
 
-/** Decode the rows in the same order for standalone and look replay. */
-export function decodeBirthRows(
-  state: Row,
-  sections: readonly unknown[],
-  spaceState: readonly unknown[],
-  schedules: readonly unknown[],
-  random: readonly unknown[],
-  refs: readonly unknown[],
-): BirthState {
-  return {
-    birthVersion: BIRTH_VERSION,
-    stateSchemaVersion: integer(state, "state_schema_version"),
-    statePartitionId: text(state, "state_partition_id"),
-    scalars: node(state, "scalars"),
-    clockPolicy: node(state, "clock_policy"),
-    simulationEpoch: text(state, "simulation_epoch"),
-    seedProjectionHash: text(state, "seed_projection_hash"),
-    sections: sections.map((value): BirthSectionRow => {
-      const stored = row(value);
-      return {
-        section: sectionName(text(stored, "section")),
-        sectionVersion: integer(stored, "section_version"),
-        node: node(stored, "node"),
-      };
-    }),
-    spaceState: spaceState.map((value): BirthSpaceRow => {
-      const stored = row(value);
-      return {
-        partitionId: text(stored, "partition_id"),
-        spaceId: text(stored, "space_id"),
-        kind: elementKind(text(stored, "element_kind")),
-        key: text(stored, "element_key"),
-        ordinal: integer(stored, "ordinal"),
-        node: node(stored, "node"),
-      };
-    }),
-    schedules: schedules.map((value): BirthScheduleRow => {
-      const stored = row(value);
-      return { ordinal: integer(stored, "ordinal"), node: node(stored, "node") };
-    }),
-    randomStreams: random.map((value): BirthRandomStreamRow => {
-      const stored = row(value);
-      return {
-        name: text(stored, "stream_name"),
-        algorithm: text(stored, "algorithm"),
-        algorithmVersion: integer(stored, "algorithm_version"),
-        draws: text(stored, "draws"),
-        stateWords: textArray(stored, "state_words"),
-      };
-    }),
-    seedRefs: refs.map((value) => {
-      const stored = row(value);
-      return {
-        seedId: text(stored, "seed_id"),
-        seedVersion: integer(stored, "seed_version"),
-        sha256: text(stored, "sha256"),
-      };
-    }),
-  };
-}
-
-/** Keep the projection order used by birth replay and its hash. */
-export const sharedBirthSql = (() => {
-  const list = (name: keyof BirthState, order: string) =>
-    `'${name}', (SELECT coalesce(jsonb_agg(item ORDER BY ${order}), '[]')
-         FROM jsonb_array_elements(birth->'birth'->'${name}') AS item)`;
-  return `birth || jsonb_build_object('birth', birth->'birth' || jsonb_build_object(
-                ${list("sections", "item->>'section'")},
-                ${list("spaceState", "item->>'kind', (item->>'ordinal')::integer")},
-                ${list("schedules", "(item->>'ordinal')::integer")},
-                ${list("randomStreams", "item->>'name'")}))`;
-})();
-
-/** Apply this world's IDs, clock and dealt streams to a shared pack birth. */
-export function decodeSharedBirth(tenantId: string, header: Row, value: unknown): BirthState {
-  const shared = value as SharedBirth;
-  if (!shared?.birth || typeof shared.tenantId !== "string" || !Array.isArray(shared.minted))
-    throw new TypeError("Missing shared pack birth");
-  const rename = renameBirth(shared, tenantId, text(header, "birth_key"));
-  const birth = JSON.parse(rename(json(shared.birth))) as BirthState;
-  return {
-    ...birth,
-    ...(Array.isArray(header.deal_streams) && {
-      randomStreams: header.deal_streams as BirthState["randomStreams"],
-    }),
-    // The starter's choice of clock is the world's own, not its pack's.
-    clockPolicy: node(header, "clock_policy"),
-    seedProjectionHash: text(header, "seed_projection_hash"),
-  };
-}
-
-/** Resolve the birth's named seeds and places from the installed pack bytes. */
-export function resolveBirthResources(
-  resources: Awaited<ReturnType<typeof contentFor>>["resources"],
-  birth: BirthState,
-) {
-  const seedResource = ({
-    id,
-    version,
-    sha256,
-    path,
-    content,
-  }: (typeof resources)[number]): BirthSeedResource => ({
-    seedId: id,
-    seedVersion: version,
-    sha256,
-    path,
-    bytes: content.slice(),
-  });
-  const key = (id: string, version: number, sha256: string) =>
-    JSON.stringify([id, version, sha256]);
-  const seeds = new Map(
-    resources
-      .filter((r) => r.kind === "cognitiveSeeds")
-      .map((r) => [key(r.id, r.version, r.sha256), r]),
-  );
-  const seedResources = birth.seedRefs.flatMap(({ seedId, seedVersion, sha256 }) => {
-    const seed = seeds.get(key(seedId, seedVersion, sha256));
-    return seed ? [seedResource(seed)] : [];
-  });
-  const places = resources.find(
-    ({ kind, content }) =>
-      kind === "policies" && declaresPlaces(JSON.parse(new TextDecoder().decode(content))),
-  );
-  return { seedResources, ...(places && { placesPolicy: seedResource(places) }) };
-}
-
 /**
  * PostgreSQL implementation of the world provisioning store. Each method commits exactly one short
  * transaction of database work (events only through `clockgrove.execute_journal`).
@@ -684,14 +557,56 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
           WHERE ${where} ORDER BY ordinal`,
           scope,
         );
-        const birth = decodeBirthRows(
-          state,
-          sections.rows,
-          spaceState.rows,
-          schedules.rows,
-          random.rows,
-          refs.rows,
-        );
+        const birth: BirthState = {
+          birthVersion: BIRTH_VERSION,
+          stateSchemaVersion: integer(state, "state_schema_version"),
+          statePartitionId: text(state, "state_partition_id"),
+          scalars: node(state, "scalars"),
+          clockPolicy: node(state, "clock_policy"),
+          simulationEpoch: text(state, "simulation_epoch"),
+          seedProjectionHash: text(state, "seed_projection_hash"),
+          sections: sections.rows.map((value): BirthSectionRow => {
+            const stored = row(value);
+            return {
+              section: sectionName(text(stored, "section")),
+              sectionVersion: integer(stored, "section_version"),
+              node: node(stored, "node"),
+            };
+          }),
+          spaceState: spaceState.rows.map((value): BirthSpaceRow => {
+            const stored = row(value);
+            return {
+              partitionId: text(stored, "partition_id"),
+              spaceId: text(stored, "space_id"),
+              kind: elementKind(text(stored, "element_kind")),
+              key: text(stored, "element_key"),
+              ordinal: integer(stored, "ordinal"),
+              node: node(stored, "node"),
+            };
+          }),
+          schedules: schedules.rows.map((value): BirthScheduleRow => {
+            const stored = row(value);
+            return { ordinal: integer(stored, "ordinal"), node: node(stored, "node") };
+          }),
+          randomStreams: random.rows.map((value): BirthRandomStreamRow => {
+            const stored = row(value);
+            return {
+              name: text(stored, "stream_name"),
+              algorithm: text(stored, "algorithm"),
+              algorithmVersion: integer(stored, "algorithm_version"),
+              draws: text(stored, "draws"),
+              stateWords: textArray(stored, "state_words"),
+            };
+          }),
+          seedRefs: refs.rows.map((value) => {
+            const stored = row(value);
+            return {
+              seedId: text(stored, "seed_id"),
+              seedVersion: integer(stored, "seed_version"),
+              sha256: text(stored, "sha256"),
+            };
+          }),
+        };
         return {
           birth,
           ...(await this.birthResources(authorization.tenantId, state, birth)),
@@ -707,7 +622,35 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       packVersion: text(header, "pack_version"),
       contentHash: text(header, "content_hash"),
     });
-    return resolveBirthResources(resources, birth);
+    const seedResource = ({
+      id,
+      version,
+      sha256,
+      path,
+      content,
+    }: (typeof resources)[number]): BirthSeedResource => ({
+      seedId: id,
+      seedVersion: version,
+      sha256,
+      path,
+      bytes: content.slice(),
+    });
+    const key = (id: string, version: number, sha256: string) =>
+      JSON.stringify([id, version, sha256]);
+    const seeds = new Map(
+      resources
+        .filter((r) => r.kind === "cognitiveSeeds")
+        .map((r) => [key(r.id, r.version, r.sha256), r]),
+    );
+    const seedResources = birth.seedRefs.flatMap(({ seedId, seedVersion, sha256 }) => {
+      const seed = seeds.get(key(seedId, seedVersion, sha256));
+      return seed ? [seedResource(seed)] : [];
+    });
+    const places = resources.find(
+      ({ kind, content }) =>
+        kind === "policies" && declaresPlaces(JSON.parse(new TextDecoder().decode(content))),
+    );
+    return { seedResources, ...(places && { placesPolicy: seedResource(places) }) };
   }
 
   /**
@@ -717,15 +660,31 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
   private async readSharedBirth(tenantId: string, header: Row): Promise<StoredBirth> {
     const pack = [tenantId, text(header, "pack_id"), text(header, "pack_version")];
     const where = "tenant_id = $1 AND pack_id = $2 AND pack_version = $3";
+    const list = (name: keyof BirthState, order: string) =>
+      `'${name}', (SELECT coalesce(jsonb_agg(item ORDER BY ${order}), '[]')
+         FROM jsonb_array_elements(birth->'birth'->'${name}') AS item)`;
     const found = await this.client.query(
-      `SELECT ${sharedBirthSql} AS birth
+      `SELECT birth || jsonb_build_object('birth', birth->'birth' || jsonb_build_object(
+                ${list("sections", "item->>'section'")},
+                ${list("spaceState", "item->>'kind', (item->>'ordinal')::integer")},
+                ${list("schedules", "(item->>'ordinal')::integer")},
+                ${list("randomStreams", "item->>'name'")})) AS birth
          FROM clockgrove_birth.pack_births WHERE ${where}`,
       pack,
     );
-    const shared = row(found.rows[0]).birth;
-    const birth = decodeSharedBirth(tenantId, header, shared);
+    const shared = row(found.rows[0]).birth as SharedBirth;
+    const rename = renameBirth(shared, tenantId, text(header, "birth_key"));
+    const birth = JSON.parse(rename(json(shared.birth))) as BirthState;
     return {
-      birth,
+      birth: {
+        ...birth,
+        ...(Array.isArray(header.deal_streams) && {
+          randomStreams: header.deal_streams as BirthState["randomStreams"],
+        }),
+        // The starter's choice of clock is the world's own, not its pack's.
+        clockPolicy: node(header, "clock_policy"),
+        seedProjectionHash: text(header, "seed_projection_hash"),
+      },
       ...(await this.birthResources(tenantId, header, birth)),
     };
   }

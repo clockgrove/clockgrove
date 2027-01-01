@@ -112,12 +112,13 @@ export async function* sceneHistory(
   const after = startAfter === "origin" ? 0n : startAfter;
   const source = new PostgreSqlJournalRangeSource(client, authorization);
   const cached = request.start;
-  const { lookReplay } = request;
+  let lookReplay: LookReplay | undefined;
   let state: WorldState;
   let through: bigint;
   /** The last event `state` holds already, which may be the first one read. */
   let covered = 0n;
   if (cached && cached.sequence === after && cached.cursor === request.cursor) {
+    lookReplay = request.lookReplay;
     through = after;
     state = cached.state;
   } else {
@@ -128,7 +129,7 @@ export async function* sceneHistory(
     const unbounded = request.after !== undefined;
     const artifacts = request.artifacts;
     const latest =
-      !lookReplay && pack && artifacts
+      pack && artifacts
         ? (
             await snapshots.listRecent(
               authorization,
@@ -167,7 +168,7 @@ export async function* sceneHistory(
         yield null;
         return;
       }
-      const birth = lookReplay ?? new PostgreSqlWorldProvisioningStore(client);
+      const birth = new PostgreSqlWorldProvisioningStore(client);
       state = (
         await replayBirth(authorization, scope, {
           birth,

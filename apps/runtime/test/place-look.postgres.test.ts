@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 7
-// test-claim: Joined looks, assisted choices and typed surroundings send one statement plus one for a cold pack or stale head in one place, several places and sealed rounds. Pauses, assists, dark introductions, mutes, suspensions, watcher inscriptions, passed media, confirmations, wait reports, waiting acts and undo and restart requests refresh without moving the head.
+// test-claim: Warm joined looks replay only new dark-room remarks. Joined looks, assisted choices and typed surroundings send one statement plus one for a cold pack or stale head in one place, several places and sealed rounds. Pauses, assists, dark introductions, mutes, suspensions, watcher inscriptions, passed media, confirmations, wait reports, waiting acts and undo and restart requests refresh without moving the head.
 import { visitorKey } from "@clockgrove/application";
 import { decodeCanonicalNode, decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -111,10 +111,34 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                 "../src/world-commands.js"
               );
               const { KeptLooks } = await import("../src/kept-looks.js");
+              const replaySizes: number[] = [];
+              if (variant === "dark") {
+                const query = raw.query.bind(raw);
+                vi.spyOn(raw, "query").mockImplementation(async (text, values) => {
+                  const result = await query(text, values);
+                  for (const row of result.rows as { replay?: { events: unknown[] } }[]) {
+                    if (row.replay) replaySizes.push(row.replay.events.length);
+                  }
+                  return result;
+                });
+              }
               const owner = new PostgreSqlCommandOwner(raw);
               const first = await owner.look(scope, context, new KeptLooks(() => undefined));
+              // Finish the cold reconstruction's deferred read transaction inside its wire count.
+              await raw.releaseRead();
+              if (variant === "dark") {
+                expect(replaySizes).toEqual([]);
+                expect(
+                  executions.some(({ statement }) =>
+                    statement.includes("FROM clockgrove.snapshots"),
+                  ),
+                ).toBe(true);
+                expect(
+                  executions.filter(({ statement }) => statement.includes("read_partition_rows")),
+                ).toHaveLength(1);
+              }
               expect(
-                executions.map(({ statement }) => [
+                (variant === "dark" ? executions.slice(0, 2) : executions).map(({ statement }) => [
                   statement.includes("read_partition_rows"),
                   statement.includes("pack_artifact_resources"),
                   statement.includes("authoring_declarations"),
@@ -159,6 +183,23 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                 expect(heard).toMatchObject({ people: [{ id: other.personaId }] });
                 expect(await look(false)).toEqual(heard);
                 expect(heard).toEqual(await owner.look(scope, context));
+                await raw.releaseRead();
+                const remark = async (id: string) => {
+                  expect((await submit(id, { text: id }, null, other, "visitor.say")).outcome).toBe(
+                    "committed",
+                  );
+                };
+                for (let i = 0; i < 50; i++) await remark(`remark-${i}`);
+                expect(await owner.look(scope, context, kept)).toMatchObject({
+                  people: [{ id: other.personaId }],
+                });
+                replaySizes.length = 0;
+                await look(false);
+                expect(replaySizes).toEqual([0]);
+                await remark("another");
+                await look(false, true);
+                // Both the stale check and the fresh load start at the same folded head.
+                expect(replaySizes).toEqual([0, 1, 1]);
                 return;
               }
               expect(cold).toMatchObject({ people: [{ id: other.personaId }] });

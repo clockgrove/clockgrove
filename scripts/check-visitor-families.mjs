@@ -191,6 +191,7 @@ const lookBuilders = {
     "assertWorldCommandContext",
     "isWorldWatcher",
     "glancedThings",
+    "recognitionHint",
     "requireVisitor",
     "sightOf",
     "standingOf",

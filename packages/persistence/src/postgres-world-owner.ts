@@ -51,7 +51,11 @@ import {
 } from "./postgres-place-elsewhere.js";
 import { rememberRows } from "./postgres-place-glance.js";
 import { lookRoster } from "./postgres-place-visitors.js";
-import { decodeSceneReplay, heldSceneBirth, sceneReplaySql } from "./postgres-scene-replay.js";
+import {
+  decodeSceneReplay,
+  type RecognitionHint,
+  sceneReplaySql,
+} from "./postgres-scene-replay.js";
 import {
   DUE_ORDER,
   decodeContinuationRow,
@@ -495,10 +499,10 @@ export class PostgreSqlWorldOwnerReader {
     forWords = false,
     withWorld = false,
     known?: { pack: string; dark?: readonly string[]; shops: boolean },
+    recognition?: RecognitionHint,
   ) {
     assertReader(authorization, scope);
     const player = visitorKey({ ...member, principalId: authorization.principalId });
-    const origin = heldSceneBirth(scope);
     const physical = load
       ? `
       state.document_version AS "documentVersion", state.document,
@@ -576,19 +580,7 @@ export class PostgreSqlWorldOwnerReader {
         (SELECT to_jsonb(position) FROM (
           ${scenePositionSql("$2", "$3", "head.partition_id", "$4", "$6", "$5")}
         ) position) AS position,
-        (SELECT jsonb_build_object('event_id',event_id,'sequence',partition_sequence::text,
-            'undone',(SELECT max(through_sequence)::text FROM clockgrove.taken_back
-              WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=head.partition_id))
-          FROM clockgrove.journal_events events
-          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
-            AND space_id=$4 AND event_type='VisitorTransition' AND partition_sequence<=state.covered_head_sequence
-            AND principal_id=clockgrove.runtime_principal_id()
-            AND attribution->>'worldMembershipId'=$5 AND attribution->>'personaId'=$6
-            AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
-            AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
-              WHERE gone.tenant_id=$1 AND gone.timeline_id=$3 AND gone.partition_id=head.partition_id
-                AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
-          ORDER BY partition_sequence DESC LIMIT 1) AS visit,
+        recognition.visit AS visit,
         (SELECT coalesce(jsonb_agg(field#>>'{1,1}'),'[]')
           FROM clockgrove.partition_state_rows body
           CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
@@ -617,6 +609,24 @@ export class PostgreSqlWorldOwnerReader {
       ${ROUTE_FROM}
       JOIN clockgrove_birth.pack_installations installation USING (tenant_id,world_id)
       LEFT JOIN clockgrove_birth.world_birth_states birth USING (tenant_id,world_id,timeline_id)
+      LEFT JOIN LATERAL (
+        SELECT jsonb_build_object('event_id',event_id,'sequence',partition_sequence::text,
+            'undone',(SELECT max(through_sequence)::text FROM clockgrove.taken_back
+              WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=head.partition_id)) AS visit
+          FROM clockgrove.journal_events events
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
+            AND space_id=$4 AND event_type='VisitorTransition' AND partition_sequence<=state.covered_head_sequence
+            AND principal_id=clockgrove.runtime_principal_id()
+            AND attribution->>'worldMembershipId'=$5 AND attribution->>'personaId'=$6
+            AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
+            AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
+              WHERE gone.tenant_id=$1 AND gone.timeline_id=$3 AND gone.partition_id=head.partition_id
+                AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
+            AND EXISTS (SELECT FROM clockgrove.partition_state_rows body
+              WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
+                AND body.partition_id=head.partition_id AND body.collection='visitor' AND body.row_key<>$8)
+          ORDER BY partition_sequence DESC LIMIT 1
+      ) recognition ON true
       CROSS JOIN LATERAL (SELECT ${CLOCK_POLICY_COLUMNS} OFFSET 0) policy
       LEFT JOIN LATERAL (
         ${
@@ -649,7 +659,7 @@ export class PostgreSqlWorldOwnerReader {
         player,
         CLOCK_POLICY_CHANGED,
         fatalSceneFormat,
-        JSON.stringify({ ...known, birth: origin?.hash }),
+        JSON.stringify({ ...known, recognition }),
       ],
     );
     if (!rows.length) return undefined;
@@ -756,9 +766,7 @@ export class PostgreSqlWorldOwnerReader {
               ),
             }
           : undefined,
-        replay: watching
-          ? undefined
-          : decodeSceneReplay(row.replay, scope, content, brought, origin),
+        replay: watching ? undefined : decodeSceneReplay(row.replay, content, brought),
         shopDeeds: decodeShopDeeds(row.shop_deeds),
         playWait: decodeLookWait(row.play_wait, clockPolicy, player),
         writingOffers: row.offers as string[],

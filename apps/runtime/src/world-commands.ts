@@ -217,6 +217,7 @@ import {
 import { type SpaceAdmissionGrant, spaceAdmission } from "./usage-admission.js";
 import { choices } from "./visitor-looks/choices.js";
 import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
+import { recognitionHint } from "./visitor-looks/people.js";
 import {
   glancedThings,
   lookFields,
@@ -1411,6 +1412,9 @@ export class PostgreSqlCommandOwner {
         forWords,
         withWorld,
         kept.known,
+        watching
+          ? undefined
+          : recognitionHint(scope, { worldMembershipId, personaId }, authorization.principalId),
       );
     const head = await snapshot();
     if (!head) return undefined;
