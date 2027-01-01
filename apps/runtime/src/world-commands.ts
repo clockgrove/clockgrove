@@ -1436,7 +1436,7 @@ export class PostgreSqlCommandOwner {
     onSeen?: (partitionId: string, through: bigint) => Promise<void>,
     /** Decide whether time must advance or a crossing must finish before acknowledging a look. */
     defer?: (readiness: {
-      inTransit: boolean;
+      inTransit?: boolean;
       unattended: boolean | null;
       sealedDeadline: bigint | undefined;
     }) => T | undefined,
