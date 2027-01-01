@@ -64,60 +64,6 @@ END $$;
 
 REVOKE ALL ON FUNCTION clockgrove.erase_player_moderation(text,text,text) FROM PUBLIC;
 
--- Tier 3: retires a principal's content-free record in a world (cases, grants, widenings, audit,
--- holds, sanction journal, statements and status), shredding any evidence left first, and answers
--- how many cases it shredded. It locks the principal's cases first (as hold placement, dismissal
--- and sanctions lock theirs), then the principal's sanction lock, and only then rechecks that the
--- principal's life there ended 2 years ago, that no case is held and that the evidence left fits
--- `budget` cases; otherwise it changes nothing and answers null. The audit's and journal's
--- append-only triggers admit these deletes only under this transaction-local setting. Called only
--- by the sweep.
-CREATE OR REPLACE FUNCTION clockgrove.retire_moderation_principal(t text, w text, p text, budget integer) RETURNS integer
-    LANGUAGE plpgsql
-    SET search_path TO 'pg_catalog', 'clockgrove'
-    AS $$
-DECLARE c text; n integer := 0;
-BEGIN
-  PERFORM 1 FROM clockgrove.moderation_cases mc
-    WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p ORDER BY mc.case_id FOR UPDATE;
-  PERFORM pg_advisory_xact_lock(hashtext('principal-sanction:'||t||':'||w||':'||p));
-  IF coalesce(clockgrove.moderation_principal_life_ended_at(t,w,p), 'infinity'::timestamptz)
-       > statement_timestamp() - interval '2 years'
-    OR EXISTS (SELECT 1 FROM clockgrove.moderation_cases mc
-      WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p
-        AND (mc.erasure_pending OR clockgrove.moderation_case_held(mc.tenant_id, mc.case_id)))
-    OR (SELECT count(*) FROM clockgrove.moderation_cases mc
-      WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p AND mc.evidence_shredded_at IS NULL)
-       > budget
-    THEN RETURN NULL; END IF;
-  FOR c IN SELECT mc.case_id FROM clockgrove.moderation_cases mc
-    WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p AND mc.evidence_shredded_at IS NULL LOOP
-    PERFORM clockgrove.shred_moderation_case(t,c);
-    n := n + 1;
-  END LOOP;
-  PERFORM set_config('clockgrove.moderation_retention', 'retire', true);
-  DELETE FROM clockgrove.principal_sanctions ps WHERE ps.tenant_id=t AND ps.world_id=w AND ps.principal_id=p;
-  DELETE FROM clockgrove.principal_sanction_statements s WHERE s.tenant_id=t AND s.world_id=w AND s.principal_id=p;
-  DELETE FROM clockgrove.principal_sanction_journal j WHERE j.tenant_id=t AND j.world_id=w AND j.principal_id=p;
-  DELETE FROM clockgrove.moderation_legal_holds x
-   WHERE x.tenant_id=t AND x.case_id IN (SELECT mc.case_id FROM clockgrove.moderation_cases mc
-     WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p);
-  DELETE FROM clockgrove.moderation_case_audit a
-   WHERE a.tenant_id=t AND a.case_id IN (SELECT mc.case_id FROM clockgrove.moderation_cases mc
-     WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p);
-  DELETE FROM clockgrove.moderation_case_widenings v
-   WHERE v.tenant_id=t AND v.case_id IN (SELECT mc.case_id FROM clockgrove.moderation_cases mc
-     WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p);
-  DELETE FROM clockgrove.moderation_case_grants g
-   WHERE g.tenant_id=t AND g.case_id IN (SELECT mc.case_id FROM clockgrove.moderation_cases mc
-     WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p);
-  DELETE FROM clockgrove.moderation_cases mc WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p;
-  PERFORM set_config('clockgrove.moderation_retention', '', true);
-  RETURN n;
-END $$;
-
-REVOKE ALL ON FUNCTION clockgrove.retire_moderation_principal(text,text,text,integer) FROM PUBLIC;
-
 -- Pending player erasure bypasses age thresholds once neither a hold nor a sanction applies.
 -- The scheduled sweep, on the database clock, at most 100 cases shredded and 100 principals a run;
 -- the next run takes the rest. Shreds (closing an open case as `expired`) each case without a hold
@@ -133,12 +79,14 @@ CREATE OR REPLACE FUNCTION clockgrove.retire_moderation_records() RETURNS jsonb
 DECLARE k record; p record; shredded integer := 0; retired integer := 0; n integer;
 BEGIN
   FOR k IN
-    SELECT mc.tenant_id, mc.world_id, mc.principal_id, mc.case_id, mc.state, mc.erasure_pending
+    SELECT mc.tenant_id, mc.world_id, mc.principal_id, mc.case_id, mc.state, action.erase_now
       FROM clockgrove.moderation_cases mc
-     WHERE (mc.erasure_pending OR mc.evidence_shredded_at IS NULL)
-       AND clockgrove.moderation_case_held(mc.tenant_id, mc.case_id) IS NOT TRUE
-       AND CASE WHEN mc.erasure_pending THEN NOT clockgrove.moderation_case_sanctioned(mc.tenant_id, mc.case_id)
-         ELSE mc.opened_at <= statement_timestamp() - interval '2 years'
+      CROSS JOIN LATERAL (
+        SELECT mc.erasure_pending AND NOT clockgrove.moderation_case_sanctioned(mc.tenant_id, mc.case_id) AS erase_now
+      ) action
+     WHERE clockgrove.moderation_case_held(mc.tenant_id, mc.case_id) IS NOT TRUE
+       AND (action.erase_now OR (mc.evidence_shredded_at IS NULL AND (
+            mc.opened_at <= statement_timestamp() - interval '2 years'
          OR mc.closed_reason='dismissed'
          OR (SELECT r.decided_at FROM clockgrove.principal_sanction_journal r
               WHERE r.tenant_id=mc.tenant_id AND r.world_id=mc.world_id AND r.principal_id=mc.principal_id
@@ -146,11 +94,11 @@ BEGIN
                 AND r.decided_at > (SELECT max(j.decided_at) FROM clockgrove.principal_sanction_journal j
                   WHERE j.tenant_id=mc.tenant_id AND j.case_id=mc.case_id)
               ORDER BY r.decided_at LIMIT 1)
-            <= statement_timestamp() - interval '1 year' END
+            <= statement_timestamp() - interval '1 year')))
      ORDER BY mc.opened_at, mc.case_id LIMIT 100
      FOR UPDATE OF mc SKIP LOCKED
   LOOP
-    IF k.erasure_pending THEN
+    IF k.erase_now THEN
       IF clockgrove.erase_moderation_case(k.tenant_id,k.world_id,k.principal_id,k.case_id) THEN
         shredded := shredded + 1;
       END IF;
@@ -171,7 +119,7 @@ BEGIN
            <= statement_timestamp() - interval '2 years'
        AND NOT EXISTS (SELECT 1 FROM clockgrove.moderation_cases held
          WHERE held.tenant_id=mc.tenant_id AND held.world_id=mc.world_id AND held.principal_id=mc.principal_id
-           AND (held.erasure_pending OR clockgrove.moderation_case_held(held.tenant_id, held.case_id)))
+           AND clockgrove.moderation_case_held(held.tenant_id, held.case_id))
      ORDER BY 1, 2, 3 LIMIT 100
   LOOP
     n := clockgrove.retire_moderation_principal(p.tenant_id, p.world_id, p.principal_id, 100 - shredded);

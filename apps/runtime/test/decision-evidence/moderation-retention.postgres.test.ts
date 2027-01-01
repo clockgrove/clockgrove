@@ -354,7 +354,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
           DECLARE h text; t text := '${tenantId}'; w text := '${worldId}'; p text := '${PRINCIPAL}';
           BEGIN
             h := clockgrove.place_moderation_legal_hold(t,'${threat}','legal_request',now()+interval '30 days');
-            UPDATE clockgrove.moderation_cases SET opened_at=now()-interval '3 years' WHERE case_id='${threat}';
             INSERT INTO clockgrove.moderation_cases
               SELECT (jsonb_populate_record(k, '{"case_id":"other","principal_id":"other"}')).*
               FROM clockgrove.moderation_cases k WHERE case_id='${selfHarm}';
@@ -368,7 +367,34 @@ it.skipIf(!isNativeWorldOwnerChild())(
             PERFORM clockgrove.retire_moderation_records();
             IF NOT EXISTS (SELECT FROM clockgrove.moderation_case_keys WHERE case_id='${threat}')
               THEN RAISE EXCEPTION 'lost sanctioned evidence'; END IF;
+          END $test$;
+          SAVEPOINT deadlines;
+          DO $test$
+          BEGIN
+            UPDATE clockgrove.moderation_cases SET opened_at=now()-interval '3 years' WHERE case_id='${threat}';
+            PERFORM clockgrove.retire_moderation_records();
+            IF NOT EXISTS (SELECT FROM clockgrove.moderation_cases WHERE case_id='${threat}'
+                            AND erasure_pending AND evidence_shredded_at IS NOT NULL)
+              OR EXISTS (SELECT FROM clockgrove.moderation_case_keys WHERE case_id='${threat}')
+              OR EXISTS (SELECT FROM clockgrove.moderation_case_evidence WHERE case_id='${threat}')
+              OR NOT EXISTS (SELECT FROM clockgrove.principal_sanctions WHERE principal_id='${PRINCIPAL}')
+              THEN RAISE EXCEPTION 'pending sanction changed evidence deadline'; END IF;
+            UPDATE clockgrove.world_memberships SET committed_at=now()-interval '3 years',
+              revoked_at=now()-interval '731 days' WHERE principal_id='${PRINCIPAL}';
+            PERFORM clockgrove.retire_moderation_records();
+            IF EXISTS (SELECT FROM clockgrove.moderation_cases WHERE principal_id='${PRINCIPAL}')
+              OR EXISTS (SELECT FROM clockgrove.principal_sanctions WHERE principal_id='${PRINCIPAL}')
+              OR EXISTS (SELECT FROM clockgrove.principal_sanction_journal WHERE principal_id='${PRINCIPAL}')
+              THEN RAISE EXCEPTION 'pending sanction blocked principal retirement'; END IF;
+          END $test$;
+          ROLLBACK TO deadlines;
+          DO $test$
+          DECLARE h text; t text := '${tenantId}'; w text := '${worldId}'; p text := '${PRINCIPAL}';
+          BEGIN
             h := clockgrove.place_moderation_legal_hold(t,'${threat}','legal_request',now()+interval '30 days');
+            UPDATE clockgrove.moderation_cases SET opened_at=now()-interval '3 years' WHERE case_id='${threat}';
+            UPDATE clockgrove.world_memberships SET committed_at=now()-interval '3 years',
+              revoked_at=now()-interval '731 days' WHERE principal_id=p;
             PERFORM clockgrove.lift_principal_sanction(t,w,p,'Appeal upheld.');
             PERFORM clockgrove.retire_moderation_records();
             IF NOT EXISTS (SELECT FROM clockgrove.moderation_case_evidence WHERE case_id='${threat}' AND flagged)

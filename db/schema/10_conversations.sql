@@ -3425,7 +3425,7 @@ BEGIN
        > statement_timestamp() - interval '2 years'
     OR EXISTS (SELECT 1 FROM clockgrove.moderation_cases mc
       WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p
-        AND (mc.erasure_pending OR clockgrove.moderation_case_held(mc.tenant_id, mc.case_id)))
+        AND clockgrove.moderation_case_held(mc.tenant_id, mc.case_id))
     OR (SELECT count(*) FROM clockgrove.moderation_cases mc
       WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p AND mc.evidence_shredded_at IS NULL)
        > budget
@@ -3473,12 +3473,14 @@ CREATE FUNCTION clockgrove.retire_moderation_records() RETURNS jsonb
 DECLARE k record; p record; shredded integer := 0; retired integer := 0; n integer;
 BEGIN
   FOR k IN
-    SELECT mc.tenant_id, mc.world_id, mc.principal_id, mc.case_id, mc.state, mc.erasure_pending
+    SELECT mc.tenant_id, mc.world_id, mc.principal_id, mc.case_id, mc.state, action.erase_now
       FROM clockgrove.moderation_cases mc
-     WHERE (mc.erasure_pending OR mc.evidence_shredded_at IS NULL)
-       AND clockgrove.moderation_case_held(mc.tenant_id, mc.case_id) IS NOT TRUE
-       AND CASE WHEN mc.erasure_pending THEN NOT clockgrove.moderation_case_sanctioned(mc.tenant_id, mc.case_id)
-         ELSE mc.opened_at <= statement_timestamp() - interval '2 years'
+      CROSS JOIN LATERAL (
+        SELECT mc.erasure_pending AND NOT clockgrove.moderation_case_sanctioned(mc.tenant_id, mc.case_id) AS erase_now
+      ) action
+     WHERE clockgrove.moderation_case_held(mc.tenant_id, mc.case_id) IS NOT TRUE
+       AND (action.erase_now OR (mc.evidence_shredded_at IS NULL AND (
+            mc.opened_at <= statement_timestamp() - interval '2 years'
          OR mc.closed_reason='dismissed'
          OR (SELECT r.decided_at FROM clockgrove.principal_sanction_journal r
               WHERE r.tenant_id=mc.tenant_id AND r.world_id=mc.world_id AND r.principal_id=mc.principal_id
@@ -3486,11 +3488,11 @@ BEGIN
                 AND r.decided_at > (SELECT max(j.decided_at) FROM clockgrove.principal_sanction_journal j
                   WHERE j.tenant_id=mc.tenant_id AND j.case_id=mc.case_id)
               ORDER BY r.decided_at LIMIT 1)
-            <= statement_timestamp() - interval '1 year' END
+            <= statement_timestamp() - interval '1 year')))
      ORDER BY mc.opened_at, mc.case_id LIMIT 100
      FOR UPDATE OF mc SKIP LOCKED
   LOOP
-    IF k.erasure_pending THEN
+    IF k.erase_now THEN
       IF clockgrove.erase_moderation_case(k.tenant_id,k.world_id,k.principal_id,k.case_id) THEN
         shredded := shredded + 1;
       END IF;
@@ -3511,7 +3513,7 @@ BEGIN
            <= statement_timestamp() - interval '2 years'
        AND NOT EXISTS (SELECT 1 FROM clockgrove.moderation_cases held
          WHERE held.tenant_id=mc.tenant_id AND held.world_id=mc.world_id AND held.principal_id=mc.principal_id
-           AND (held.erasure_pending OR clockgrove.moderation_case_held(held.tenant_id, held.case_id)))
+           AND clockgrove.moderation_case_held(held.tenant_id, held.case_id))
      ORDER BY 1, 2, 3 LIMIT 100
   LOOP
     n := clockgrove.retire_moderation_principal(p.tenant_id, p.world_id, p.principal_id, 100 - shredded);
