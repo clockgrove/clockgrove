@@ -891,6 +891,26 @@ test("the look supplies contrasting ink and ground to the whole strip", async ()
     expect(svg).toContain(`<rect y="110" width="1024" height="94" fill="${ground}"/>`);
     expect([...svg.matchAll(/<text [^>]*fill="(.*?)"/g)].map((m) => m[1])).toEqual([ink, ink]);
   }
+
+  const { pictures } = await make("#242020", "#fff4da");
+  const board = createPictures({
+    ...pictures.look,
+    kind: "board",
+    tile: [256, 110],
+    places: new Map([
+      ...pictures.look.places,
+      ["Gate", { short: "Gate", sign: "sign.hall", at: [160, 55] }],
+    ]),
+  });
+  const exits = [{ name: "west", to: "gate", destination: "Gate" }];
+  const { svg } = board.picture({ ...current, look: { ...current.look, exits } });
+  expect(svg).toContain('fill="#fff4da">Gate</text>');
+  const pixel = await sharp(Buffer.from(svg))
+    .extract({ left: 0, top: 110, width: 1, height: 1 })
+    .removeAlpha()
+    .raw()
+    .toBuffer();
+  expect([...pixel]).toEqual([36, 32, 32]);
 });
 
 test("ordinary lines use the card and long and wide words stay inside it", async () => {
@@ -899,11 +919,15 @@ test("ordinary lines use the card and long and wide words stay inside it", async
     "The soil is still damp from the rain and the beans will be ready to pick in a few days",
     "WIDE WORDS WITH MANY W AND M LETTERS ".repeat(3).trim(),
     "田".repeat(80),
+    "Ａｚ".repeat(27),
     "W".repeat(120),
   ]) {
     const { svg } = pictures.picture(moment("Garden", "Plant", [fact("first", "soil", words)]));
     const [heading, ...lines] = lettering(svg);
     expect(heading).toBe("Garden");
+    if (words.startsWith("Ａ")) {
+      expect(lines).toEqual(["Plant:", words.slice(0, 27), words.slice(27), "."]);
+    }
     expect(lines.join("").replaceAll(" ", "")).toBe("Plant:" + words.replaceAll(" ", "") + ".");
     expect([...svg.matchAll(/font-size="(\d+)"/g)].map((m) => Number(m[1]))).toEqual(
       Array(lines.length + 1).fill(29),
