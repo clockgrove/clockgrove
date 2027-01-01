@@ -33,6 +33,18 @@
       "reason": "Ship the reading face and fallbacks with their licences for reproducible player lettering."
     },
     {
+      "path": "apps/media-factory/src/picture/fonts/NotoSansAdlam.ttf",
+      "source": "@expo-google-fonts/noto-sans-adlam@0.4.1",
+      "license": "OFL-1.1",
+      "reason": "Ship the reading face and fallbacks with their licences for reproducible player lettering."
+    },
+    {
+      "path": "apps/media-factory/src/picture/fonts/NotoSansAdlam-OFL.txt",
+      "source": "@expo-google-fonts/noto-sans-adlam@0.4.1",
+      "license": "OFL-1.1",
+      "reason": "Ship the reading face and fallbacks with their licences for reproducible player lettering."
+    },
+    {
       "path": "apps/media-factory/src/picture/fonts/NotoSansArabic.ttf",
       "source": "@expo-google-fonts/noto-sans-arabic@0.4.3",
       "license": "OFL-1.1",
@@ -81,6 +93,18 @@
       "reason": "Ship the reading face and fallbacks with their licences for reproducible player lettering."
     },
     {
+      "path": "apps/media-factory/src/picture/fonts/NotoSansGothic.ttf",
+      "source": "@expo-google-fonts/noto-sans-gothic@0.4.1",
+      "license": "OFL-1.1",
+      "reason": "Ship the reading face and fallbacks with their licences for reproducible player lettering."
+    },
+    {
+      "path": "apps/media-factory/src/picture/fonts/NotoSansGothic-OFL.txt",
+      "source": "@expo-google-fonts/noto-sans-gothic@0.4.1",
+      "license": "OFL-1.1",
+      "reason": "Ship the reading face and fallbacks with their licences for reproducible player lettering."
+    },
+    {
       "path": "apps/media-factory/src/picture/fonts/NotoSansHebrew.ttf",
       "source": "@expo-google-fonts/noto-sans-hebrew@0.4.1",
       "license": "OFL-1.1",
@@ -113,6 +137,18 @@
     {
       "path": "apps/media-factory/src/picture/fonts/NotoSansKR-OFL.txt",
       "source": "@expo-google-fonts/noto-sans-kr@0.4.4",
+      "license": "OFL-1.1",
+      "reason": "Ship the reading face and fallbacks with their licences for reproducible player lettering."
+    },
+    {
+      "path": "apps/media-factory/src/picture/fonts/NotoSansMath.ttf",
+      "source": "@expo-google-fonts/noto-sans-math@0.4.2",
+      "license": "OFL-1.1",
+      "reason": "Ship the reading face and fallbacks with their licences for reproducible player lettering."
+    },
+    {
+      "path": "apps/media-factory/src/picture/fonts/NotoSansMath-OFL.txt",
+      "source": "@expo-google-fonts/noto-sans-math@0.4.2",
       "license": "OFL-1.1",
       "reason": "Ship the reading face and fallbacks with their licences for reproducible player lettering."
     },

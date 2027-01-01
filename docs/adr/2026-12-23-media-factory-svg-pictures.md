@@ -33,8 +33,9 @@ SVG document from fixed templates: one `rect` background, lines and boxes for th
 (`image/png` or `image/svg+xml`). For player lettering (#3595), fontkit shapes the pack or bundled
 font and writes the glyph paths. Their fractional positions preserve kerning and advances.
 bidi-js orders runs across the whole line. Each line keeps its XML-escaped words in a
-group title and transparent selectable text. For characters outside all bundled and pack
-faces, SVG viewers can still draw the original text with a local font. Painter references keep the original
+group title and transparent selectable text. When no face covers a grapheme, the factory
+measures and draws Unifont’s replacement glyph. No visible player text depends on host
+fonts. Painter references keep the original
 `text` elements and line breaks so their recipe stays stable. A client that needs a raster image renders the SVG
 itself. For MCP turn images (#2437), the factory renders that same SVG on the world's behalf
 with sharp. The byte stability guarantee applies to the source SVG.

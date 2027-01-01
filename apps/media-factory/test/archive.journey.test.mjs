@@ -126,12 +126,20 @@ test("installed factory draws and mixes with licensed dependencies", () => {
     const [picture, png] = invoke("draw", { answer });
     const config = join(cwd, "empty.conf");
     writeFileSync(config, "<fontconfig></fontconfig>");
-    const empty = execFileSync(join(cwd, "node_modules/.bin/clockgrove-media"), ["draw"], {
-      cwd,
-      input: JSON.stringify({ answer }) + "\n",
-      env: { ...process.env, NODE_PATH: "", FONTCONFIG_FILE: config },
-    });
-    assert.deepEqual(empty.subarray(empty.indexOf(10) + 1), png);
+    const styled = { ...answer, look: { ...answer.look, name: "𝕬𝖉𝖆 𐌰𐌽𐌰 𞤀𞤣𞤢 \u{F0000}" } };
+    const [, styledPng] = invoke("draw", { answer: styled });
+    assert.notDeepEqual(styledPng, png);
+    for (const [input, expected] of [
+      [answer, png],
+      [styled, styledPng],
+    ]) {
+      const empty = execFileSync(join(cwd, "node_modules/.bin/clockgrove-media"), ["draw"], {
+        cwd,
+        input: JSON.stringify({ answer: input }) + "\n",
+        env: { ...process.env, NODE_PATH: "", FONTCONFIG_FILE: config },
+      });
+      assert.deepEqual(empty.subarray(empty.indexOf(10) + 1), expected);
+    }
     assert.equal(
       picture.alt,
       "You are in Long cave, in the light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",

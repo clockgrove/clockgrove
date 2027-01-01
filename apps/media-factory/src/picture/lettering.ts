@@ -6,6 +6,7 @@ import { create, type Font } from "fontkit";
 const bundled = (name: string) =>
   create(readFileSync(new URL(`./fonts/${name}.ttf`, import.meta.url))) as Font;
 const reading = bundled("Literata");
+const lastResort = bundled("Unifont");
 const fallback = [
   "NotoSansJP",
   "NotoSansArabic",
@@ -17,7 +18,9 @@ const fallback = [
   "NotoSansThai",
   "NotoSansDevanagari",
   "NotoEmoji",
-  "Unifont",
+  "NotoSansAdlam",
+  "NotoSansGothic",
+  "NotoSansMath",
 ].map(bundled);
 const clusters = new Intl.Segmenter("en", { granularity: "grapheme" });
 // Node loads the CommonJS factory directly. NodeNext types its default as a namespace.
@@ -31,8 +34,8 @@ function runs(words: string, preferred: Font) {
   visual.forEach((logical, rank) => {
     positions[logical] = rank;
   });
-  const parts: { font: Font | undefined; text: string; level: number; position: number }[] = [];
-  const faces = [preferred, reading, ...fallback];
+  const parts: { font: Font; text: string; level: number; position: number }[] = [];
+  const faces = [preferred, reading, ...fallback, lastResort];
   // Keep graphemes and joining sequences logical for fontkit. Only move whole runs.
   for (const { segment, index } of clusters.segment(line)) {
     const level = embedding.levels[index]!;
@@ -40,10 +43,11 @@ function runs(words: string, preferred: Font) {
       level % 2 ? (order.getMirroredCharacter(c) ?? c) : c,
     );
     if (!letters.length) continue;
-    const font = faces.find((f) =>
+    const match = faces.find((f) =>
       letters.every((c) => c === "\u200d" || f.hasGlyphForCodePoint(c.codePointAt(0)!)),
     );
-    const text = letters.join("");
+    const font = match ?? lastResort;
+    const text = match ? letters.join("") : "\uFFFD";
     const last = parts.at(-1);
     if (last && last.font === font && last.level === level) last.text += text;
     else parts.push({ font, text, level, position: positions[index]! });
@@ -63,14 +67,6 @@ export function shape(words: string, size: number, font = reading) {
   let below = 0;
   const shaped = runs(words, font).map(({ font, text, level }) => {
     const origin = advance;
-    // Preserve the actual characters for SVG readers with additional script support.
-    if (!font) {
-      advance += size * Array.from(clusters.segment(text)).length;
-      right = Math.max(right, advance);
-      above = Math.max(above, size);
-      below = Math.max(below, size / 4);
-      return { text, origin };
-    }
     const run = font.layout(text, [], null, null, level % 2 ? "rtl" : "ltr");
     const scale = size / font.unitsPerEm;
     const box = run.bbox;
@@ -85,9 +81,7 @@ export function shape(words: string, size: number, font = reading) {
   function draw(x: number, y: number, anchor: string, ink: string) {
     const start = x - left - (anchor === "middle" ? width / 2 : 0);
     const title = escapeText(words);
-    const paths = shaped.map(({ run, scale, origin, text }) => {
-      if (!run)
-        return `<text x="${start + origin}" y="${y}" font-size="${size}">${escapeText(text)}</text>`;
+    const paths = shaped.map(({ run, scale, origin }) => {
       let cursor = 0;
       const glyphs = run.glyphs.map((glyph, i) => {
         const pos = run.positions[i]!;

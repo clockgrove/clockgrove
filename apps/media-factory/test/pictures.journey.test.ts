@@ -136,6 +136,9 @@ describe("pictures of what a visitor perceives", () => {
       ["กาน", "Literata", "NotoSansThai"],
       ["अमित", "Literata", "NotoSansDevanagari"],
       ["😀", "Literata", "NotoEmoji"],
+      ["𝕬𝖉𝖆", "Literata", "NotoSansMath"],
+      ["𐌰𐌽𐌰", "Literata", "NotoSansGothic"],
+      ["𞤀𞤣𞤢", "Literata", "NotoSansAdlam"],
       ["ប", "Literata", "Unifont"],
     ] as const) {
       const svg = await card(name, chosen);
@@ -147,6 +150,12 @@ describe("pictures of what a visitor perceives", () => {
         glyphs.map((g) => g.path.toSVG()),
       );
     }
+    const unknown = "\u{F0000}";
+    const missing = await card(unknown);
+    expect(missing).toContain(`>${unknown}</text>`);
+    const unifont = create(await face("Unifont"));
+    if ("fonts" in unifont) throw Error("Expected Unifont");
+    expect(missing).toContain(`d="${unifont.glyphForCodePoint(0xfffd).path.toSVG()}"`);
     const arabic = create(await face("NotoSansArabic"));
     const latin = create(await face("Literata"));
     if ("fonts" in arabic || "fonts" in latin) throw Error("Expected single faces");

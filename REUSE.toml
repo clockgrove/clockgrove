@@ -181,6 +181,12 @@ SPDX-License-Identifier = "OFL-1.1"
 
 [[annotations]]
 precedence = "override"
+path = ["apps/media-factory/src/picture/fonts/NotoSansAdlam.ttf", "apps/media-factory/src/picture/fonts/NotoSansAdlam-OFL.txt"]
+SPDX-FileCopyrightText = "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/adlam)"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+precedence = "override"
 path = ["apps/media-factory/src/picture/fonts/NotoSansArabic.ttf", "apps/media-factory/src/picture/fonts/NotoSansArabic-OFL.txt"]
 SPDX-FileCopyrightText = "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)"
 SPDX-License-Identifier = "OFL-1.1"
@@ -205,6 +211,12 @@ SPDX-License-Identifier = "OFL-1.1"
 
 [[annotations]]
 precedence = "override"
+path = ["apps/media-factory/src/picture/fonts/NotoSansGothic.ttf", "apps/media-factory/src/picture/fonts/NotoSansGothic-OFL.txt"]
+SPDX-FileCopyrightText = "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/gothic)"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+precedence = "override"
 path = ["apps/media-factory/src/picture/fonts/NotoSansHebrew.ttf", "apps/media-factory/src/picture/fonts/NotoSansHebrew-OFL.txt"]
 SPDX-FileCopyrightText = "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/hebrew)"
 SPDX-License-Identifier = "OFL-1.1"
@@ -219,6 +231,12 @@ SPDX-License-Identifier = "OFL-1.1"
 precedence = "override"
 path = ["apps/media-factory/src/picture/fonts/NotoSansKR.ttf", "apps/media-factory/src/picture/fonts/NotoSansKR-OFL.txt"]
 SPDX-FileCopyrightText = "Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+precedence = "override"
+path = ["apps/media-factory/src/picture/fonts/NotoSansMath.ttf", "apps/media-factory/src/picture/fonts/NotoSansMath-OFL.txt"]
+SPDX-FileCopyrightText = "Copyright 2022 The Noto Project Authors (https://github.com/notofonts/math)"
 SPDX-License-Identifier = "OFL-1.1"
 
 [[annotations]]
