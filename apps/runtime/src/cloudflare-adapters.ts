@@ -1663,8 +1663,8 @@ export class SpaceDO extends OwnerAdapter {
     first = false,
   ): Promise<bigint> {
     if (this.ownerClaim === undefined) {
+      const retry = this.claimMayHaveLanded;
       this.ownerClaim = this.withOwner(async (owner) => {
-        const retry = this.claimMayHaveLanded;
         const { route, seat } = this.seat;
         this.claimMayHaveLanded = true;
         if (first && !retry) {
@@ -1685,56 +1685,52 @@ export class SpaceDO extends OwnerAdapter {
             route === undefined ? undefined : { route, seat },
           );
         }
-        return owner
-          .claimClockOwner(
-            scope,
-            this.instanceId,
-            {
-              retry,
-              load: read !== undefined,
-              acquired: (generation, state, town, empty, snapshot) => {
-                this.claimedAuthority = state.authorization;
-                this.mayHaveCatchUp = state.catchUp === true;
-                if (town) this.restCheckAt = Number.POSITIVE_INFINITY;
-                if (empty) this.waiting.emptyAtClaim();
-                this.placeJournal(scope, generation).remember(
-                  "clock-authorization",
-                  async () => state.authorization,
+        return owner.claimClockOwner(
+          scope,
+          this.instanceId,
+          {
+            retry,
+            load: read !== undefined,
+            acquired: (generation, state, town, empty, snapshot) => {
+              this.claimedAuthority = state.authorization;
+              this.mayHaveCatchUp = state.catchUp === true;
+              if (town) this.restCheckAt = Number.POSITIVE_INFINITY;
+              if (empty) this.waiting.emptyAtClaim();
+              this.placeJournal(scope, generation).remember(
+                "clock-authorization",
+                async () => state.authorization,
+              );
+              if (snapshot) {
+                const journal = this.placeJournal(scope, generation);
+                journal.loadAlarm(
+                  { ...scope, partitionId: state.partitionId, streamId: state.streamId },
+                  snapshot,
+                  state.policy,
                 );
-                if (snapshot) {
-                  const journal = this.placeJournal(scope, generation);
-                  journal.loadAlarm(
-                    { ...scope, partitionId: state.partitionId, streamId: state.streamId },
-                    snapshot,
-                    state.policy,
-                  );
-                  if (snapshot.packContentHash)
-                    journal.remember("act-content:" + scope.tenantId + ":" + scope.worldId, () =>
-                      owner.reader.actContent(state.authorization, scope, {
-                        tenantId: scope.tenantId,
-                        worldId: scope.worldId,
-                        principalId: state.authorization.principalId,
-                        contentHash: String(snapshot.packContentHash),
-                        packId: String(snapshot.pack_id),
-                        packVersion: String(snapshot.pack_version),
-                        ...(typeof snapshot.shop_quote_salt === "string" && {
-                          shopQuoteSalt: snapshot.shop_quote_salt,
-                        }),
+                if (snapshot.packContentHash)
+                  journal.remember("act-content:" + scope.tenantId + ":" + scope.worldId, () =>
+                    owner.reader.actContent(state.authorization, scope, {
+                      tenantId: scope.tenantId,
+                      worldId: scope.worldId,
+                      principalId: state.authorization.principalId,
+                      contentHash: String(snapshot.packContentHash),
+                      packId: String(snapshot.pack_id),
+                      packVersion: String(snapshot.pack_version),
+                      ...(typeof snapshot.shop_quote_salt === "string" && {
+                        shopQuoteSalt: snapshot.shop_quote_salt,
                       }),
-                    );
-                }
-                read?.(state);
-              },
+                    }),
+                  );
+              }
+              read?.(state);
             },
-            route === undefined ? undefined : { route, seat },
-          )
-          .catch((error: unknown) => {
-            // A refused retry tells us nothing about the earlier ambiguous attempt.
-            if (statementRefused(error) || error instanceof AuthorizationRefusedError)
-              this.claimMayHaveLanded = retry;
-            throw error;
-          });
+          },
+          route === undefined ? undefined : { route, seat },
+        );
       }).catch((error: unknown) => {
+        // A refused retry tells us nothing about the earlier ambiguous attempt.
+        if (statementRefused(error) || error instanceof AuthorizationRefusedError)
+          this.claimMayHaveLanded = retry;
         this.ownerClaim = undefined;
         throw error;
       });
@@ -2752,6 +2748,7 @@ export class SpaceDO extends OwnerAdapter {
       (work) => runtimeConnection(this.environment)(work),
       {
         ownerGeneration: generation,
+        writerConnection: runtimeConnection(this.environment, "dedicated"),
         looked: () => this.looks.lookedPlace,
         metrics: this.metrics,
         ...(hooks === undefined ? {} : { testHooks: hooks }),

@@ -19,7 +19,8 @@ For a new guest, the MCP door admits the guest and checks the caller and request
 runtime connection. The cold check also brings the town inputs. Birth includes keeper entry and
 the invitation. An invited player enters in place of birth. The place uses the resulting membership
 and command preparation to load, save and read on its own connection. The save includes any
-initial clock controls. The opening, news, actions and game goals come from that first look.
+initial clock controls. If the first join is refused after birth, the door starts the clock
+and schedules the alarm so the keeper can continue with the returned token. The opening, news, actions and game goals come from that first look.
 Independent reactions follow the reply. A lost reply leaves the saved world reachable by the
 same principal and start key.
 

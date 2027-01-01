@@ -257,13 +257,15 @@ export async function startWorld(
       entry: started.entry,
       ...(invitation !== undefined && { invitation, validUntil: started.validUntil }),
     };
-    const bound = await inWorld(context, token, started);
+    let bound = token;
     try {
+      bound = await inWorld(context, token, started);
       return {
         ...own,
         ...(await joinPrivate(context, bound, !!admissionChecks()?.created, undefined, name)),
       };
     } catch (error) {
+      await admissionChecks()?.recoverClock?.();
       // The world stands without its starter: they go on in it, rather than start another.
       if (error instanceof SharedRefusal)
         throw new SharedRefusal({ ...own, token: bound, ...error.body });

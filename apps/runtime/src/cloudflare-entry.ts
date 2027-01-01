@@ -1030,9 +1030,10 @@ const sharedPersonalDetailsPort = (env: RuntimeEnvironment) =>
 /** Open an independent Hyperdrive connection for each database operation. */
 export function runtimeConnection(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
+  lifetime?: "dedicated",
 ): ConsolidationConnection {
   return (operation) =>
-    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation);
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation, lifetime);
 }
 
 export {
@@ -2960,7 +2961,7 @@ async function doorRequest(
     const { token = "world" } = call?.params?.arguments ?? {};
     if (
       call?.method === "tools/call" &&
-      (call.params?.name === "play_start" ||
+      ((call.params?.name === "play_start" && call.params.arguments?.operation === undefined) ||
         (call.params?.name === "play_join" && call.params.arguments?.invitation))
     )
       checks.entering = call.params.name === "play_start" ? "start" : "join";

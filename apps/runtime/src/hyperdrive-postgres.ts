@@ -420,8 +420,9 @@ export function withPlayConnection<T>(
 export async function withHyperdrivePostgreSqlClient<T>(
   connectionString: string,
   operation: (client: PostgreSqlClient) => Promise<T>,
+  lifetime?: "dedicated",
 ): Promise<T> {
-  const call = playing.getStore();
+  const call = lifetime === "dedicated" ? undefined : playing.getStore();
   if (call?.client && call.active() && call.connectionString === connectionString) {
     return operation(call.client);
   }

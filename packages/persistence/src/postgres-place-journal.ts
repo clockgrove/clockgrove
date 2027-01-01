@@ -424,6 +424,8 @@ export interface PlaceClockFacts {
 }
 
 export interface PostgreSqlPlaceJournalOptions {
+  /** A lingering writer can outlive the request that pumped the queue. */
+  readonly writerConnection?: PlaceConnection;
   readonly looked?: () => LookedPlace | undefined;
   /** The owner's generation (`partition_states.clock_owner_generation`); every batch names it. */
   readonly ownerGeneration: bigint;
@@ -1783,7 +1785,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         .finally(done));
     let began = false;
     try {
-      await this.#open(async (client) => {
+      const connect = this.options.writerConnection ?? this.#open;
+      await connect(async (client) => {
         began = true;
         for (let settled: (() => void) | undefined = done; settled !== undefined; ) {
           let next: Promise<(() => void) | undefined> | undefined;

@@ -40,6 +40,7 @@ class PlayChecks {
   visiting = false;
   answered?: ReturnType<typeof Promise.withResolvers<void>>;
   townClock?: TimelineClockPolicy;
+  recoverClock?: () => Promise<void>;
   created = false;
   joined = false;
   joinGames?: Record<string, unknown>;

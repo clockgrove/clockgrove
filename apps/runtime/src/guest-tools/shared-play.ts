@@ -1320,7 +1320,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
       const checks = admissionChecks();
       if (
         checks &&
-        (name === "play_start" || (name === "play_join" && given.invitation !== undefined))
+        ((name === "play_start" && given.operation === undefined) ||
+          (name === "play_join" && given.invitation !== undefined))
       ) {
         checks.entering = name === "play_start" ? "start" : "join";
         checks.visiting = true;

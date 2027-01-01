@@ -2167,9 +2167,10 @@ export class PostgreSqlCommandOwner {
             await this.startClock(scope, townClock, { place, ownerGeneration, group });
           if (place && !alone)
             run = await this.earnedInPlace(place, scope, wallTime, budget, group);
-          run ??= await apart(() => {
+          run ??= await apart(async () => {
             // The writes before this are done, and steps still held were dropped.
             if (place) this.movedOn(place, budget, group, alone);
+            if (alone && townClock) await this.startClock(scope, townClock);
             return this.catchUpToEarned(scope, wallTime(), ownerGeneration, budget, correlationId);
           });
           const clock = budget.authorization;

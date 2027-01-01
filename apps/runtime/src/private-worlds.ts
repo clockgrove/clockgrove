@@ -222,6 +222,10 @@ export function privateWorldsPort(
 ): PrivateWorldsPort {
   const store = <T>(operation: (store: PostgreSqlKeptWorldStore) => Promise<T>) =>
     withClient((client) => operation(new PostgreSqlKeptWorldStore(client)));
+  const scheduleAlarm = (scope: RuntimeScope) =>
+    attend(scope).catch((error: unknown) =>
+      console.error("private world alarm not set", error instanceof Error ? error.name : ""),
+    );
   // Whoever is let in is in, whatever becomes of the alarm: their first act sets it as well.
   const attended = async (tenantId: string, entered: EnteredWorld | undefined) => {
     if (
@@ -232,9 +236,7 @@ export function privateWorldsPort(
         playChecks()?.door?.play?.home
       )
     )
-      await attend({ tenantId, ...scopeOf(entered) } as RuntimeScope).catch((error: unknown) =>
-        console.error("private world alarm not set", error instanceof Error ? error.name : ""),
-      );
+      await scheduleAlarm({ tenantId, ...scopeOf(entered) } as RuntimeScope);
     return entered;
   };
   const letIn = (context: TrustedExecutionContext, way: Way) =>
@@ -423,13 +425,19 @@ export function privateWorldsPort(
           source.needsPack = false;
           const checks = playChecks();
           if (checks) checks.created = result.created;
-          if (result.follow && result.policy && checks?.door?.play?.home)
-            checks.townClock = result.policy;
-          else if (result.follow)
-            await new PostgreSqlCommandOwner(client).followClock(
-              { ...town, ...scopeOf(result.entered) } as RuntimeScope,
-              town,
-            );
+          if (result.follow) {
+            const scope = { ...town, ...scopeOf(result.entered) } as RuntimeScope;
+            if (result.policy && checks?.door?.play?.home) {
+              checks.townClock = result.policy;
+              // Birth stands even if the place never receives the join.
+              checks.recoverClock = async () => {
+                await withClient((client) =>
+                  new PostgreSqlCommandOwner(client).followClock(scope, town),
+                );
+                await scheduleAlarm(scope);
+              };
+            } else await new PostgreSqlCommandOwner(client).followClock(scope, town);
+          }
           return { ...result.entered, issued: result.invitation };
         }
         const born = await kept.change(

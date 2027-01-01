@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 12
-// test-claim: Private starts and an invited join send only the expected statements over two runtime connections, return the opening and look, and save one world per key.
+// test-claim: Private starts and an invited join send only the expected statements over two runtime connections, return the opening and look, save one world per key and start its clock even after a refused name.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -132,13 +132,21 @@ it.for(["single", "several"])(
           );
         expect(await saved()).toBe(home.world.worldId);
         if (layout === "several") {
-          expect(
-            await adminSql(
+          const clockCommands = (worldId: string) =>
+            adminSql(
               source.environment,
               `SELECT count(DISTINCT command_id) FROM clockgrove.journal_events
-              WHERE world_id='${home.world.worldId}' AND command_id IN ('world-start:${home.world.worldId}:SetClockPolicy', 'world-start:${home.world.worldId}:ResumeWorld')`,
-            ),
-          ).toBe("2");
+              WHERE world_id='${worldId}' AND command_id IN ('world-start:${worldId}:SetClockPolicy', 'world-start:${worldId}:ResumeWorld')`,
+            );
+          expect(await clockCommands(home.world.worldId)).toBe("2");
+          const refused = await call("play_start", { name: "4111 1111 1111 1111" });
+          expect(refused.value).toMatchObject({
+            error: "sensitive-text",
+            token: expect.any(String),
+          });
+          expect(await clockCommands(refused.value.world.worldId)).toBe("2");
+          const retry = await call("play_join", { token: refused.value.token, name: "Rain" });
+          expect(retry.value.look.you.name).toBe("Rain");
         }
         if (layout === "single") {
           const friend = await measure(
