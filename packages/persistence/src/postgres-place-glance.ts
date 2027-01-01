@@ -58,6 +58,7 @@ type Brought = NonNullable<LockedPartitionState["brought"]>;
 /** What a visitor's look reads of a place its owner keeps in memory, at one partition head. */
 export interface PlaceGlance {
   /** The last step is waiting for a following act before the journal can write it. */
+  readonly document?: LockedPartitionState["document"];
   readonly heldForAct?: boolean;
   readonly fence?: Pick<LookRows, "partitionId" | "streamId" | "routingEpoch" | "ownerGeneration">;
   readonly headSequence: bigint;
@@ -97,6 +98,7 @@ export function glanceAt(
   live: Pick<LivePartition, "glance" | "visitors">,
   at: Pick<
     PlaceGlance,
+    | "document"
     | "heldForAct"
     | "fence"
     | "headSequence"
@@ -163,6 +165,7 @@ export class LookedPlace implements GlancedPlace {
     const { brought } = this;
     const fence = physical.get(this);
     const at = {
+      document: this.read.document,
       ...(fence && {
         fence: {
           partitionId: fence.partitionId,

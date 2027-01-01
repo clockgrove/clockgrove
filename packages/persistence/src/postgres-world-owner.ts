@@ -6,15 +6,19 @@ import type {
   RuntimeAuthorizationContext,
   RuntimeAuthorizationScope,
   TimelineClockPolicy,
+  WorldVisitors,
 } from "@clockgrove/application";
 import {
   AuthorizationRefusedError,
   CLOCK_POLICY_CHANGED,
   canonicalBytes,
+  clockRunsOnItsOwn,
   decodeTimelineClockPolicy,
   decodeVisitorTransition,
+  decodeWorldContinuation,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
+  LEARNED_READ_LIMIT,
   type VisitorLooker,
   visitorCommandGrant,
   visitorKey,
@@ -40,7 +44,18 @@ import {
   decodePartitionCognitionRow,
   readPartitionCognition,
 } from "./postgres-partition-cognition.js";
+import {
+  decodeParty,
+  decodePlayersElsewhere,
+  playersElsewhereSql,
+} from "./postgres-place-elsewhere.js";
 import { rememberRows } from "./postgres-place-glance.js";
+import { lookRoster } from "./postgres-place-visitors.js";
+import {
+  decodeSceneReplay,
+  type RecognitionHint,
+  sceneReplaySql,
+} from "./postgres-scene-replay.js";
 import {
   DUE_ORDER,
   decodeContinuationRow,
@@ -75,6 +90,7 @@ import {
   clockPolicyOf,
   decodeFatalQuestion,
   decodeLockedPartitionState,
+  decodeShopDeeds,
   fatalQuestionSql,
   readTimelineClockPolicy,
   record,
@@ -481,6 +497,9 @@ export class PostgreSqlWorldOwnerReader {
     load: boolean,
     onPack: (held: boolean) => void,
     forWords = false,
+    withWorld = false,
+    known?: { pack: string; dark?: readonly string[]; shops: boolean },
+    recognition?: RecognitionHint,
   ) {
     assertReader(authorization, scope);
     const player = visitorKey({ ...member, principalId: authorization.principalId });
@@ -529,6 +548,30 @@ export class PostgreSqlWorldOwnerReader {
         } AS waited,
         ARRAY(SELECT clockgrove.game_writing_offers(head.tenant_id,$2,$3,$4)) AS offers,
         ${forWords ? `ARRAY(SELECT to_jsonb(upload) FROM (${passedMediaSql}) upload)` : "NULL"} AS uploads,
+        ${watching ? "$11::jsonb" : sceneReplaySql} AS replay,
+        ${watching ? "'[]'::jsonb" : `CASE WHEN installation.content_hash=$11::jsonb->>'pack' AND $11::jsonb->>'shops'='false' THEN '[]'::jsonb ELSE clockgrove.look_shop_deeds($1,$2,$3,head.partition_id,$4,$5,$6,${LEARNED_READ_LIMIT}) END`} AS shop_deeds,
+        (SELECT to_jsonb(leader) FROM clockgrove.world_leader($1,$2,$3) leader) AS leader,
+        (SELECT mode FROM clockgrove.world_mode($1,$2,$3,$4)) AS world_mode,
+        ${
+          withWorld
+            ? `coalesce((SELECT guest_assists FROM clockgrove.member_feed_cursors
+           WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()),true) AS assists,
+          clockgrove.look_company($1,$2,$3,head.partition_id,$4,$5,$6) AS company,
+          CASE WHEN EXISTS (SELECT FROM clockgrove.timeline_partitions other
+            WHERE other.tenant_id=$1 AND other.world_id=$2 AND other.timeline_id=$3 AND other.partition_id<>head.partition_id)
+            THEN ARRAY(SELECT to_jsonb(away) FROM (${playersElsewhereSql("head.partition_id")}) away)
+          END AS away,
+          clockgrove.may_undo($2,$3,true) AS running_undo,
+          clockgrove.may_undo($2,$3,false) AS stopped_undo,
+          CASE WHEN EXISTS (SELECT FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2 AND NOT branch)
+            THEN $2=ANY(clockgrove.my_kept_worlds($1)) END AS restore,
+          (SELECT count(DISTINCT field#>>'{1,1}')>1 FROM clockgrove.partition_state_rows body
+            CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
+            WHERE body.tenant_id=$1 AND body.timeline_id=$3 AND body.collection='visitor' AND field->>0='principalId'
+              AND body.partition_id=(SELECT partition_id FROM clockgrove.partition_states
+                WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 ORDER BY space_id COLLATE "C" LIMIT 1)) AS shared,`
+            : ""
+        }
         room.anchor,
         ${lookWaitSql} AS play_wait,
         ARRAY(SELECT clockgrove.read_game_writings(head.tenant_id,$2,$3,$4,room.anchor)
@@ -537,19 +580,7 @@ export class PostgreSqlWorldOwnerReader {
         (SELECT to_jsonb(position) FROM (
           ${scenePositionSql("$2", "$3", "head.partition_id", "$4", "$6", "$5")}
         ) position) AS position,
-        (SELECT jsonb_build_object('event_id',event_id,'sequence',partition_sequence::text,
-            'undone',(SELECT max(through_sequence)::text FROM clockgrove.taken_back
-              WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=head.partition_id))
-          FROM clockgrove.journal_events events
-          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
-            AND space_id=$4 AND event_type='VisitorTransition' AND partition_sequence<=state.covered_head_sequence
-            AND principal_id=clockgrove.runtime_principal_id()
-            AND attribution->>'worldMembershipId'=$5 AND attribution->>'personaId'=$6
-            AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
-            AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
-              WHERE gone.tenant_id=$1 AND gone.timeline_id=$3 AND gone.partition_id=head.partition_id
-                AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
-          ORDER BY partition_sequence DESC LIMIT 1) AS visit,
+        recognition.visit AS visit,
         (SELECT coalesce(jsonb_agg(field#>>'{1,1}'),'[]')
           FROM clockgrove.partition_state_rows body
           CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
@@ -578,6 +609,24 @@ export class PostgreSqlWorldOwnerReader {
       ${ROUTE_FROM}
       JOIN clockgrove_birth.pack_installations installation USING (tenant_id,world_id)
       LEFT JOIN clockgrove_birth.world_birth_states birth USING (tenant_id,world_id,timeline_id)
+      LEFT JOIN LATERAL (
+        SELECT jsonb_build_object('event_id',event_id,'sequence',partition_sequence::text,
+            'undone',(SELECT max(through_sequence)::text FROM clockgrove.taken_back
+              WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=head.partition_id)) AS visit
+          FROM clockgrove.journal_events events
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
+            AND space_id=$4 AND event_type='VisitorTransition' AND partition_sequence<=state.covered_head_sequence
+            AND principal_id=clockgrove.runtime_principal_id()
+            AND attribution->>'worldMembershipId'=$5 AND attribution->>'personaId'=$6
+            AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
+            AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
+              WHERE gone.tenant_id=$1 AND gone.timeline_id=$3 AND gone.partition_id=head.partition_id
+                AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
+            AND EXISTS (SELECT FROM clockgrove.partition_state_rows body
+              WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
+                AND body.partition_id=head.partition_id AND body.collection='visitor' AND body.row_key<>$8)
+          ORDER BY partition_sequence DESC LIMIT 1
+      ) recognition ON true
       CROSS JOIN LATERAL (SELECT ${CLOCK_POLICY_COLUMNS} OFFSET 0) policy
       LEFT JOIN LATERAL (
         ${
@@ -610,6 +659,7 @@ export class PostgreSqlWorldOwnerReader {
         player,
         CLOCK_POLICY_CHANGED,
         fatalSceneFormat,
+        JSON.stringify({ ...known, recognition }),
       ],
     );
     if (!rows.length) return undefined;
@@ -666,6 +716,19 @@ export class PostgreSqlWorldOwnerReader {
       throw new TypeError("Missing world attendance");
     if (!Array.isArray(row.waited)) throw new TypeError("Missing waited acts");
     if (!Array.isArray(row.brought)) throw new TypeError("Missing brought things");
+    const brought = decodeBrought(row.brought);
+    const crossing = row.company == null ? undefined : record(row.company, "company");
+    const company = crossing && Array.isArray(crossing.members) && decodeParty(crossing.members);
+    const elsewhere =
+      company && Array.isArray(row.away)
+        ? {
+            ...decodePlayersElsewhere(row.away, authorization.principalId),
+            company,
+            memberships: company.get(authorization.principalId) ?? [],
+          }
+        : undefined;
+    const leader = row.leader == null ? null : record(row.leader, "world leader");
+    const continuation = decodeContinuationRow(row);
     const passed = forWords ? decodeUploads(row.uploads) : undefined;
     return {
       passed,
@@ -676,7 +739,35 @@ export class PostgreSqlWorldOwnerReader {
             ? BigInt(row.sealed_deadline)
             : undefined,
       },
+      ...(continuation && {
+        continuation: {
+          commandId: continuation.commandId,
+          record: decodeWorldContinuation(continuation),
+        },
+      }),
       requests: {
+        leader: leader && {
+          id: text(leader, "id"),
+          name: text(leader, "name"),
+          self: leader.self === true,
+        },
+        mode: text(row, "world_mode"),
+        world: withWorld
+          ? {
+              assists: row.assists === true,
+              undo: (clockRunsOnItsOwn(clockPolicy) ? row.running_undo : row.stopped_undo) === true,
+              restore: row.restore === null ? undefined : row.restore === true,
+              admitted,
+              roster: (visitors: WorldVisitors) => lookRoster(visitors, admitted),
+              elsewhere,
+              shared: row.shared === true,
+              roles: new Map(
+                Object.entries((crossing?.roles ?? {}) as Record<string, string[] | null>),
+              ),
+            }
+          : undefined,
+        replay: watching ? undefined : decodeSceneReplay(row.replay, content, brought),
+        shopDeeds: decodeShopDeeds(row.shop_deeds),
         playWait: decodeLookWait(row.play_wait, clockPolicy, player),
         writingOffers: row.offers as string[],
         writings: {
@@ -697,10 +788,16 @@ export class PostgreSqlWorldOwnerReader {
       ownerGeneration,
       clockPolicy,
       stored,
-      brought: decodeBrought(row.brought),
+      brought,
       revision: BigInt(text(row, "revision")),
       headSequence: BigInt(text(row, "coveredHeadSequence")),
-      ...selectedContent(scope.worldId, pack, content, ["policies", "spaces"], true),
+      ...selectedContent(
+        scope.worldId,
+        pack,
+        content,
+        withWorld ? ["policies", "spaces", "archetypes"] : ["policies", "spaces"],
+        true,
+      ),
     };
   }
 

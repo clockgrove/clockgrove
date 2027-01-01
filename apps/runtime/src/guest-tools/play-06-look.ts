@@ -1,5 +1,5 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
-import { definePlayTool } from "./play.js";
+import { definePlayTool, lookForPlay } from "./play.js";
 import { sharedRun } from "./played-acts.js";
 import { FILE_WORDS, object, text } from "./schema.js";
 
@@ -35,7 +35,7 @@ definePlayTool({
         version: 1,
         ...scope,
       }));
-    const look = await shared.lookAt(token, scope, placeId);
+    const look = await lookForPlay(shared, token, scope, placeId);
     const land = plot && (await sharedRun("plot")(shared, { ...plot, token }, context));
     // Last, as it uses up what is new: a refused look or plot leaves that for the next call.
     const { opening, ...unread } = await shared.perceptions(token, scope, look, { entering: true });
