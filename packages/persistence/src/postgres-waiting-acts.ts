@@ -4,7 +4,11 @@ import type {
 } from "@clockgrove/application";
 import { type CommandId, decodeOpaqueId, type PrincipalId } from "@clockgrove/contracts";
 import { decodeStoredOutcome } from "./postgres-journal.js";
-import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import {
+  authorizedRead,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
 
 /** Why an act that waited was never judged: the world could not take it at its turn. */
@@ -105,23 +109,33 @@ export class PostgreSqlWaitingActs {
    * a receipt, unless that is the open one of `bytes`, the command as the journal knows it.
    */
   async add(act: WaitingAct, bytes: Uint8Array): Promise<boolean> {
-    const rows = await this.query(
-      `INSERT INTO clockgrove.waiting_acts
+    const { tenantId, worldId, timelineId, spaceId } = this.scope;
+    const { rows } = await authorizedRead(
+      this.client,
+      this.authorization,
+      `SELECT caller.tenant, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text, $9::bigint, $10::text, $11::jsonb
+        WHERE caller.tenant = $1 AND NOT EXISTS (SELECT 1 FROM clockgrove.command_receipts
+                           WHERE tenant_id = caller.tenant AND command_id = $5
+                             AND (status <> 'pending' OR command_bytes <> $12::bytea))`,
+      [
+        tenantId,
+        worldId,
+        timelineId,
+        spaceId,
+        act.commandId,
+        act.principalId,
+        act.personaId,
+        act.act,
+        act.takes.toString(),
+        act.requestHash,
+        JSON.stringify(act.request),
+        bytes,
+      ],
+      (read) => `INSERT INTO clockgrove.waiting_acts
          (tenant_id, world_id, timeline_id, space_id, command_id, principal_id, persona_id, act,
           takes, request_hash, request)
-       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9::bigint, $10, $11::jsonb
-        WHERE NOT EXISTS (SELECT 1 FROM clockgrove.command_receipts
-                           WHERE tenant_id = $1 AND command_id = $5
-                             AND (status <> 'pending' OR command_bytes <> $12::bytea))
+       ${read}
        ON CONFLICT (tenant_id, command_id) DO NOTHING RETURNING command_id`,
-      act.commandId,
-      act.principalId,
-      act.personaId,
-      act.act,
-      act.takes.toString(),
-      act.requestHash,
-      JSON.stringify(act.request),
-      bytes,
     );
     return rows.length > 0;
   }

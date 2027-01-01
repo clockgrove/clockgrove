@@ -35,6 +35,7 @@ import { insertInitialSchedules, insertStateRows } from "./postgres-schedules.js
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
+import type { InstalledWorldResources } from "./postgres-world-owner.js";
 
 /** Every seed/projection boundary where a test can interrupt provisioning. */
 export type ProvisioningFaultPoint =
@@ -515,178 +516,24 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
 
   async readBirth(input: BirthScope): Promise<StoredBirth> {
     const { authorization, worldId, timelineId } = input;
-    const scope = [authorization.tenantId, worldId, timelineId, BIRTH_VERSION];
-    const where = `tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND birth_version = $4`;
     return withClientTransaction<StoredBirth>(
       this.client,
       { authorization, begin: "BEGIN READ ONLY" },
       async () => {
-        const header = await this.client.query(
-          `SELECT state_schema_version, state_partition_id, scalars, clock_policy, pack_id,
-                pack_version, content_hash, simulation_epoch::text AS simulation_epoch, seed_projection_hash,
-                -- Read by name, so a schema not yet upgraded, which has no such column, says NULL.
-                to_jsonb(world_birth_states)->>'birth_key' AS birth_key,
-                to_jsonb(world_birth_states)->'deal_streams' AS deal_streams
-           FROM clockgrove_birth.world_birth_states WHERE ${where}`,
-          scope,
+        const found = await this.client.query(
+          `SELECT ${birthStateSql} AS state FROM clockgrove_birth.world_birth_states birth
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND birth_version=$4`,
+          [authorization.tenantId, worldId, timelineId, BIRTH_VERSION],
         );
-        const state = row(header.rows[0]);
-        if (state.birth_key !== null) return this.readSharedBirth(authorization.tenantId, state);
-        const sections = await this.client.query(
-          `SELECT section, section_version, node FROM clockgrove_birth.birth_state_sections
-          WHERE ${where} ORDER BY section`,
-          scope,
-        );
-        const spaceState = await this.client.query(
-          `SELECT partition_id, space_id, element_kind, element_key, ordinal, node
-           FROM clockgrove_birth.birth_space_state
-          WHERE ${where} ORDER BY element_kind, ordinal`,
-          scope,
-        );
-        const schedules = await this.client.query(
-          `SELECT ordinal, node FROM clockgrove_birth.birth_schedules WHERE ${where} ORDER BY ordinal`,
-          scope,
-        );
-        const random = await this.client.query(
-          `SELECT stream_name, algorithm, algorithm_version, draws::text AS draws, state_words
-           FROM clockgrove_birth.birth_random_streams WHERE ${where} ORDER BY stream_name`,
-          scope,
-        );
-        const refs = await this.client.query(
-          `SELECT seed_id, seed_version, sha256 FROM clockgrove_birth.birth_cognitive_seed_refs
-          WHERE ${where} ORDER BY ordinal`,
-          scope,
-        );
-        const birth: BirthState = {
-          birthVersion: BIRTH_VERSION,
-          stateSchemaVersion: integer(state, "state_schema_version"),
-          statePartitionId: text(state, "state_partition_id"),
-          scalars: node(state, "scalars"),
-          clockPolicy: node(state, "clock_policy"),
-          simulationEpoch: text(state, "simulation_epoch"),
-          seedProjectionHash: text(state, "seed_projection_hash"),
-          sections: sections.rows.map((value): BirthSectionRow => {
-            const stored = row(value);
-            return {
-              section: sectionName(text(stored, "section")),
-              sectionVersion: integer(stored, "section_version"),
-              node: node(stored, "node"),
-            };
-          }),
-          spaceState: spaceState.rows.map((value): BirthSpaceRow => {
-            const stored = row(value);
-            return {
-              partitionId: text(stored, "partition_id"),
-              spaceId: text(stored, "space_id"),
-              kind: elementKind(text(stored, "element_kind")),
-              key: text(stored, "element_key"),
-              ordinal: integer(stored, "ordinal"),
-              node: node(stored, "node"),
-            };
-          }),
-          schedules: schedules.rows.map((value): BirthScheduleRow => {
-            const stored = row(value);
-            return { ordinal: integer(stored, "ordinal"), node: node(stored, "node") };
-          }),
-          randomStreams: random.rows.map((value): BirthRandomStreamRow => {
-            const stored = row(value);
-            return {
-              name: text(stored, "stream_name"),
-              algorithm: text(stored, "algorithm"),
-              algorithmVersion: integer(stored, "algorithm_version"),
-              draws: text(stored, "draws"),
-              stateWords: textArray(stored, "state_words"),
-            };
-          }),
-          seedRefs: refs.rows.map((value) => {
-            const stored = row(value);
-            return {
-              seedId: text(stored, "seed_id"),
-              seedVersion: integer(stored, "seed_version"),
-              sha256: text(stored, "sha256"),
-            };
-          }),
-        };
-        return {
-          birth,
-          ...(await this.birthResources(authorization.tenantId, state, birth)),
-        };
+        const state = row(row(found.rows[0]).state);
+        const { resources } = await contentFor(this.client, authorization.tenantId, {
+          packId: text(state, "pack_id"),
+          packVersion: text(state, "pack_version"),
+          contentHash: text(state, "content_hash"),
+        });
+        return storedBirth(state, resources);
       },
     );
-  }
-
-  /** Resolve only the seeds named by this birth, in its recorded order. */
-  private async birthResources(tenantId: string, header: Row, birth: BirthState) {
-    const { resources } = await contentFor(this.client, tenantId, {
-      packId: text(header, "pack_id"),
-      packVersion: text(header, "pack_version"),
-      contentHash: text(header, "content_hash"),
-    });
-    const seedResource = ({
-      id,
-      version,
-      sha256,
-      path,
-      content,
-    }: (typeof resources)[number]): BirthSeedResource => ({
-      seedId: id,
-      seedVersion: version,
-      sha256,
-      path,
-      bytes: content.slice(),
-    });
-    const key = (id: string, version: number, sha256: string) =>
-      JSON.stringify([id, version, sha256]);
-    const seeds = new Map(
-      resources
-        .filter((r) => r.kind === "cognitiveSeeds")
-        .map((r) => [key(r.id, r.version, r.sha256), r]),
-    );
-    const seedResources = birth.seedRefs.flatMap(({ seedId, seedVersion, sha256 }) => {
-      const seed = seeds.get(key(seedId, seedVersion, sha256));
-      return seed ? [seedResource(seed)] : [];
-    });
-    const places = resources.find(
-      ({ kind, content }) =>
-        kind === "policies" && declaresPlaces(JSON.parse(new TextDecoder().decode(content))),
-    );
-    return { seedResources, ...(places && { placesPolicy: seedResource(places) }) };
-  }
-
-  /**
-   * A kept world's birth: its pack's shared one under the world's own IDs, each list in the order
-   * `readBirth` gives it, which a replay bundle's hash covers.
-   */
-  private async readSharedBirth(tenantId: string, header: Row): Promise<StoredBirth> {
-    const pack = [tenantId, text(header, "pack_id"), text(header, "pack_version")];
-    const where = "tenant_id = $1 AND pack_id = $2 AND pack_version = $3";
-    const list = (name: keyof BirthState, order: string) =>
-      `'${name}', (SELECT coalesce(jsonb_agg(item ORDER BY ${order}), '[]')
-         FROM jsonb_array_elements(birth->'birth'->'${name}') AS item)`;
-    const found = await this.client.query(
-      `SELECT birth || jsonb_build_object('birth', birth->'birth' || jsonb_build_object(
-                ${list("sections", "item->>'section'")},
-                ${list("spaceState", "item->>'kind', (item->>'ordinal')::integer")},
-                ${list("schedules", "(item->>'ordinal')::integer")},
-                ${list("randomStreams", "item->>'name'")})) AS birth
-         FROM clockgrove_birth.pack_births WHERE ${where}`,
-      pack,
-    );
-    const shared = row(found.rows[0]).birth as SharedBirth;
-    const rename = renameBirth(shared, tenantId, text(header, "birth_key"));
-    const birth = JSON.parse(rename(json(shared.birth))) as BirthState;
-    return {
-      birth: {
-        ...birth,
-        ...(Array.isArray(header.deal_streams) && {
-          randomStreams: header.deal_streams as BirthState["randomStreams"],
-        }),
-        // The starter's choice of clock is the world's own, not its pack's.
-        clockPolicy: node(header, "clock_policy"),
-        seedProjectionHash: text(header, "seed_projection_hash"),
-      },
-      ...(await this.birthResources(tenantId, header, birth)),
-    };
   }
 
   async commitProjectionVerified(
@@ -915,4 +762,139 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       );
     }
   }
+}
+
+// The replay bundle hash covers list order, including for a pack's shared birth.
+const sharedList = (name: keyof BirthState, order: string) =>
+  `'${name}', (SELECT coalesce(jsonb_agg(item ORDER BY ${order}), '[]')
+     FROM jsonb_array_elements(pack.birth->'birth'->'${name}') AS item)`;
+
+const birthScopeSql = `tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND birth_version=birth.birth_version`;
+const packScopeSql = `tenant_id=$1 AND pack_id=birth.pack_id AND pack_version=birth.pack_version`;
+
+const birthStateSql = `to_jsonb(birth) || jsonb_build_object('simulation_epoch', birth.simulation_epoch::text) ||
+  CASE WHEN birth.birth_key IS NOT NULL THEN jsonb_build_object('shared', (
+    SELECT pack.birth || jsonb_build_object('birth', pack.birth->'birth' || jsonb_build_object(
+      ${sharedList("sections", "item->>'section'")},
+      ${sharedList("spaceState", "item->>'kind', (item->>'ordinal')::integer")},
+      ${sharedList("schedules", "(item->>'ordinal')::integer")},
+      ${sharedList("randomStreams", "item->>'name'")}))
+    FROM clockgrove_birth.pack_births pack WHERE ${packScopeSql}))
+  ELSE jsonb_build_object(
+    'sections', ARRAY(SELECT to_jsonb(s) FROM clockgrove_birth.birth_state_sections s
+      WHERE ${birthScopeSql} ORDER BY section),
+    'spaceState', ARRAY(SELECT to_jsonb(s) FROM clockgrove_birth.birth_space_state s
+      WHERE ${birthScopeSql} ORDER BY element_kind, ordinal),
+    'schedules', ARRAY(SELECT to_jsonb(s) FROM clockgrove_birth.birth_schedules s
+      WHERE ${birthScopeSql} ORDER BY ordinal),
+    'random', ARRAY(SELECT to_jsonb(s) || jsonb_build_object('draws', draws::text)
+      FROM clockgrove_birth.birth_random_streams s WHERE ${birthScopeSql} ORDER BY stream_name),
+    'refs', ARRAY(SELECT to_jsonb(s) FROM clockgrove_birth.birth_cognitive_seed_refs s
+      WHERE ${birthScopeSql} ORDER BY ordinal))
+  END`;
+
+function listRows(state: Row, name: string): unknown[] {
+  const values = state[name];
+  if (!Array.isArray(values)) throw new TypeError(`Missing birth list ${name}`);
+  return values;
+}
+
+function decodeBirthState(state: Row): BirthState {
+  if (state.birth_key !== null) {
+    const shared = state.shared as SharedBirth;
+    const rename = renameBirth(shared, text(state, "tenant_id"), text(state, "birth_key"));
+    const birth = JSON.parse(rename(json(shared.birth))) as BirthState;
+    return {
+      ...birth,
+      ...(Array.isArray(state.deal_streams) && {
+        randomStreams: state.deal_streams as BirthState["randomStreams"],
+      }),
+      // The starter's choice of clock is the world's own, not its pack's.
+      clockPolicy: node(state, "clock_policy"),
+      seedProjectionHash: text(state, "seed_projection_hash"),
+    };
+  }
+  return {
+    birthVersion: BIRTH_VERSION,
+    stateSchemaVersion: integer(state, "state_schema_version"),
+    statePartitionId: text(state, "state_partition_id"),
+    scalars: node(state, "scalars"),
+    clockPolicy: node(state, "clock_policy"),
+    simulationEpoch: text(state, "simulation_epoch"),
+    seedProjectionHash: text(state, "seed_projection_hash"),
+    sections: listRows(state, "sections").map((value): BirthSectionRow => {
+      const stored = row(value);
+      return {
+        section: sectionName(text(stored, "section")),
+        sectionVersion: integer(stored, "section_version"),
+        node: node(stored, "node"),
+      };
+    }),
+    spaceState: listRows(state, "spaceState").map((value): BirthSpaceRow => {
+      const stored = row(value);
+      return {
+        partitionId: text(stored, "partition_id"),
+        spaceId: text(stored, "space_id"),
+        kind: elementKind(text(stored, "element_kind")),
+        key: text(stored, "element_key"),
+        ordinal: integer(stored, "ordinal"),
+        node: node(stored, "node"),
+      };
+    }),
+    schedules: listRows(state, "schedules").map((value): BirthScheduleRow => {
+      const stored = row(value);
+      return { ordinal: integer(stored, "ordinal"), node: node(stored, "node") };
+    }),
+    randomStreams: listRows(state, "random").map((value): BirthRandomStreamRow => {
+      const stored = row(value);
+      return {
+        name: text(stored, "stream_name"),
+        algorithm: text(stored, "algorithm"),
+        algorithmVersion: integer(stored, "algorithm_version"),
+        draws: text(stored, "draws"),
+        stateWords: textArray(stored, "state_words"),
+      };
+    }),
+    seedRefs: listRows(state, "refs").map((value) => {
+      const stored = row(value);
+      return {
+        seedId: text(stored, "seed_id"),
+        seedVersion: integer(stored, "seed_version"),
+        sha256: text(stored, "sha256"),
+      };
+    }),
+  };
+}
+
+function storedBirth(state: Row, resources: InstalledWorldResources["resources"]): StoredBirth {
+  const birth = decodeBirthState(state);
+  const seedResource = ({
+    id,
+    version,
+    sha256,
+    path,
+    content,
+  }: (typeof resources)[number]): BirthSeedResource => ({
+    seedId: id,
+    seedVersion: version,
+    sha256,
+    path,
+    bytes: content.slice(),
+  });
+  const key = (id: string, version: number, sha256: string) =>
+    JSON.stringify([id, version, sha256]);
+  const seeds = new Map(
+    resources
+      .filter((r) => r.kind === "cognitiveSeeds")
+      .map((r) => [key(r.id, r.version, r.sha256), r]),
+  );
+  const seedResources = birth.seedRefs.flatMap(({ seedId, seedVersion, sha256 }) => {
+    const seed = seeds.get(key(seedId, seedVersion, sha256));
+    return seed ? [seedResource(seed)] : [];
+  });
+  const places = resources.find(
+    ({ kind, content }) =>
+      kind === "policies" && declaresPlaces(JSON.parse(new TextDecoder().decode(content))),
+  );
+  return { birth, seedResources, ...(places && { placesPolicy: seedResource(places) }) };
 }

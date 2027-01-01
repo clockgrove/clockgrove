@@ -14,6 +14,7 @@ import { GUEST_RETRY_MS } from "../guest-actions.js";
 import {
   citeItems,
   guestCitation,
+  type LookNews,
   type PrivateRead,
   privateReads,
   turnReads,
@@ -375,6 +376,16 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
   }
 
+  const delivered = new WeakMap<
+    SharedLook,
+    {
+      token: string;
+      scope: Fields;
+      entering: boolean;
+      value: LookNews;
+    }
+  >();
+
   async function perceptions(
     token: string,
     scope: Fields,
@@ -382,7 +393,15 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     entry?: { entering: true },
     held?: Claim["held"],
   ) {
-    const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, entry, undefined, held);
+    const news = look && delivered.get(look);
+    if (look) delivered.delete(look);
+    const read =
+      news &&
+      news.token === token &&
+      news.entering === !!entry &&
+      Object.entries(sharedScope(scope)).every(([key, value]) => news.scope[key] === value)
+        ? news.value
+        : await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, entry, undefined, held);
     let items = list(read.items);
     if (look)
       for (const family of guestFamilies) items = family.look?.perceptions?.(look, items) ?? items;
@@ -401,15 +420,20 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     includeEffect: (id: unknown) => boolean = () => true,
     receipt?: typeof deletionReceipt,
     onWorld?: PrivateRead["onWorld"],
+    entering?: boolean,
+    held?: Claim["held"],
   ): Promise<SharedLook> {
     const internal: PrivateRead = onWorld ? { onWorld } : {};
+    // The owner checks a named room before it moves the cursor.
+    if (entering !== undefined)
+      internal.news = { entering, ...(placeId !== undefined && { placeId }) };
     const looked = await observe(
       "/v1/runtime/visitors/look",
       token,
       scope,
       {},
       receipt,
-      undefined,
+      internal.news && held,
       internal,
     );
     const seen = Array.isArray(looked.acts)
@@ -435,6 +459,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     };
     for (const family of guestFamilies) family.look?.remember?.(look, seen);
     if (internal.writers) writingSources.set(look, internal.writers);
+    if (internal.news?.value)
+      delivered.set(look, {
+        token,
+        scope: sharedScope(scope),
+        entering: internal.news.entering,
+        value: internal.news.value,
+      });
     return look;
   }
 
@@ -709,7 +740,17 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const consumes = entering || outcome.status === "committed" || outcome.status === "waited";
       // Leave effects for the next feed read. A retried command already has its own cue.
       const current = receiptId(committed);
-      const look = await lookAt(token, scope, undefined, (id) => consumes && id !== current);
+      const reportBeforeNews = entering ? command.report : words?.report;
+      const look = await lookAt(
+        token,
+        scope,
+        undefined,
+        (id) => consumes && id !== current,
+        undefined,
+        undefined,
+        consumes && !reportBeforeNews ? !!entering : undefined,
+        held,
+      );
       if (entering) {
         const report = await command.report?.(observe, token, scope, payload);
         const { opening, ...unread } = await perceptions(

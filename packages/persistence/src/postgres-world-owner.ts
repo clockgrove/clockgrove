@@ -33,6 +33,12 @@ import {
 } from "@clockgrove/contracts";
 import type { GamesState } from "@clockgrove/domain";
 import { decodeScenePosition, scenePositionSql } from "./postgres-feed-cursors.js";
+import {
+  decodeLookNews,
+  deliverLook,
+  deliveryHint,
+  type LookDelivery,
+} from "./postgres-look-news.js";
 import { decodeRecognitionVisit } from "./postgres-notebook.js";
 import {
   contentFor,
@@ -500,6 +506,7 @@ export class PostgreSqlWorldOwnerReader {
     withWorld = false,
     known?: { pack: string; dark?: readonly string[]; shops: boolean },
     recognition?: RecognitionHint,
+    delivery?: LookDelivery,
   ) {
     assertReader(authorization, scope);
     const player = visitorKey({ ...member, principalId: authorization.principalId });
@@ -659,8 +666,9 @@ export class PostgreSqlWorldOwnerReader {
         player,
         CLOCK_POLICY_CHANGED,
         fatalSceneFormat,
-        JSON.stringify({ ...known, recognition }),
+        JSON.stringify({ ...known, recognition, delivery: deliveryHint(delivery) }),
       ],
+      delivery && deliverLook(delivery, load, watching),
     );
     if (!rows.length) return undefined;
     if (rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
@@ -732,6 +740,9 @@ export class PostgreSqlWorldOwnerReader {
     const passed = forWords ? decodeUploads(row.uploads) : undefined;
     return {
       passed,
+      saved: row.saved === true,
+      opening: typeof row.saved_opening === "string" ? row.saved_opening : undefined,
+      news: delivery?.news ? decodeLookNews(row, content, brought) : undefined,
       readiness: {
         unattended: row.unattended,
         sealedDeadline:

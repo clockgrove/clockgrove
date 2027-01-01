@@ -508,6 +508,11 @@ export function gameNotice(ending: NonNullable<ReturnType<typeof gameEndingFor>>
 /** What came of the reader's own orders. A guest reads its category without the mark: `round`. */
 export const ROUND_ALONE = "round-alone";
 export const DELIVERY = "delivery";
+
+/** What a game or the clock tells a player, which nobody's act explains. */
+const notices = new Set([ROUND_TURN, "game", ROUND, ROUND_ALONE, DELIVERY, "skip"]);
+export const isNotice = (category: string) => notices.has(category);
+
 /** A warning felt by one body alone. */
 export const DANGER = "danger";
 export const HARM_RESOLVER = "visitor-harm@1";
@@ -915,6 +920,7 @@ export async function readScenePerceptions(
     };
     readonly guestEvidence?: {
       /** The player look has already loaded the policies for this cut. */
+      readonly claimed?: import("./guest-perceptions.js").ClaimedLook;
       readonly lookResources?: InstalledWorldResources;
       readonly replay?: LookReplay;
       readonly muted?: ReadonlySet<string>;
@@ -976,8 +982,9 @@ export async function readScenePerceptions(
     principalId,
     privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
   };
+  const claimed = request.guestEvidence?.claimed;
   const installed =
-    (recognising ? request.guestEvidence?.lookResources : undefined) ??
+    (recognising || claimed ? request.guestEvidence?.lookResources : undefined) ??
     (await reader.installedResources(
       authorization,
       audience,
@@ -1007,7 +1014,7 @@ export async function readScenePerceptions(
   const head = stored.coveredHeadSequence;
   const scope = { ...audience, partitionId: stored.partitionId };
   const watching = isWorldWatcher(context);
-  const lookReplay = recognising ? request.guestEvidence?.replay : undefined;
+  const lookReplay = recognising ? request.guestEvidence?.replay : claimed?.news.replay;
   let muted = lookReplay ? request.guestEvidence?.muted : undefined;
   const mutedAuthors = async () => (muted ??= await mutedPlayers(client, context));
   const visitorScope = { ...scope, worldMembershipId, personaId, watching };
@@ -1312,7 +1319,9 @@ export async function readScenePerceptions(
       ? sensing && (await mayVisit())
         ? []
         : undefined
-      : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, last)));
+      : sensing &&
+        (claimed?.requests.heard ??
+          (await unlessRefused(visitorHeard(client, caller, visitorScope, last))));
   const describe =
     sensing && heard?.length && request.guestEvidence?.describeHearings
       ? describeHearing(sensing, state)
@@ -1402,6 +1411,7 @@ export async function readScenePerceptions(
     {
       ...request,
       ...(lookReplay && { lookReplay }),
+      ...(claimed && { claimed }),
       bodyChanges: !!(
         state.elements?.fire ||
         visitors?.playerNeeds?.harmSteps ||
@@ -1865,12 +1875,12 @@ export async function readScenePerceptions(
             isBroughtArchetype(findEntity(entry.before.entities, use.targetId)?.archetypeId ?? "")
           ? { objectId: use.targetId, by: "tear" as const }
           : undefined;
-    if (erased && !lookReplay && !watching && placeIn(at) && !media) {
+    if (erased && (!lookReplay || claimed) && !watching && placeIn(at) && !media) {
       const { objectId, by } = erased;
       const holder = findEntity(entry.before.entities, objectId)?.heldBy;
-      const sender = await unlessRefused(
-        visitorBroughtItem(client, caller, visitorScope, objectId),
-      );
+      const sender = claimed
+        ? claimed.news.mine.has(objectId)
+        : await unlessRefused(visitorBroughtItem(client, caller, visitorScope, objectId));
       if (sender || (holder?.kind === "persona" && holder.personaId === personaId)) {
         const description = sender
           ? {
@@ -3043,7 +3053,9 @@ export async function readScenePerceptions(
     }
     if (event.type === VISITOR_MEDIA) {
       // The media caption carries no speech or participants for recognition.
-      if (lookReplay) continue;
+      if (lookReplay && !claimed) continue;
+      const fresh = claimed?.news.media.get(event.eventId);
+      if (claimed && !fresh) continue;
       // The player perceives it too, a shared guest included: the receipt carries only the kind.
       const played = decodeVisitorMedia(event);
       const { objectId, kind, assetId, mediaId, spaceId: playedAt } = played;
@@ -3056,10 +3068,12 @@ export async function readScenePerceptions(
       const brought =
         mediaId === undefined
           ? undefined
-          : await broughtMediaWords(client, authorization, scope, event.eventId);
+          : fresh
+            ? (fresh.words ?? undefined)
+            : await broughtMediaWords(client, authorization, scope, event.eventId);
       if (mediaId !== undefined && brought === undefined) continue;
       // The author's words stay in the pack, but nobody is told them once the thing was torn up.
-      if (mediaId === undefined) {
+      if (!fresh && mediaId === undefined) {
         torn ??= await tornThings(client, authorization, scope);
         if (torn.has(objectId)) continue;
       }
@@ -3078,7 +3092,16 @@ export async function readScenePerceptions(
         event.principalId === principalId &&
         visitors?.allowedMedia?.includes(medium) &&
         granted?.includes(medium)
-          ? await openedMedia(client, authorization, scope, event.eventId, OPEN_WITHIN_S, undefined)
+          ? fresh
+            ? { assetId, late: fresh.late }
+            : await openedMedia(
+                client,
+                authorization,
+                scope,
+                event.eventId,
+                OPEN_WITHIN_S,
+                undefined,
+              )
           : undefined;
       const item = map?.entities.find(({ id }) => id === objectId);
       // Name the object only as this listener's senses show it; the words reach them regardless.

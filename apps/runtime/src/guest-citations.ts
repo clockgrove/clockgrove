@@ -38,7 +38,19 @@ export interface WritingSources {
   place?: string;
   made?: Record<string, string>;
 }
+/** The shared tools consume only these fields of the owner's observation. */
+export interface LookNews {
+  opening?: string;
+  perceived: string[];
+  speech: readonly { readonly text: string }[];
+  items: readonly ({ text: string } | { speech: { readonly text: string } })[];
+}
+export interface NewsRequest {
+  entering: boolean;
+  placeId?: string;
+}
 export interface PrivateRead {
+  news?: NewsRequest & { value?: LookNews };
   onWorld?: (world: Record<string, unknown>) => void;
   writers?: WritingSources;
   muted?: ReadonlySet<string>;

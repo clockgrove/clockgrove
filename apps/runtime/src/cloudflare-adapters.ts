@@ -253,7 +253,7 @@ import {
 } from "./decision-shadow.js";
 import { engineSpan } from "./engine-telemetry.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
-import { runWithGuestCitations } from "./guest-citations.js";
+import { type LookNews, runWithGuestCitations } from "./guest-citations.js";
 import { readPlainLine, spokenSession, spokenTurn } from "./guest-talk.js";
 import { guestCommands } from "./guest-tools/listed-families.js";
 import {
@@ -3114,7 +3114,8 @@ export class SpaceDO extends OwnerAdapter {
   /** The visitors' acts here that wait for an earlier one of theirs. */
   private readonly waiting = new WaitingActs({
     now: () => this.now(),
-    store: (scope, work) => this.withOwner(async (owner) => work(await owner.waitingActs(scope))),
+    store: (scope, work) =>
+      this.withOwner(async (owner) => work(await owner.waitingActs(scope, this.place?.journal))),
     clock: async (scope) =>
       this.place?.journal.clockFacts(scope) ??
       (await this.withOwner((owner) => owner.reader.clockOwner(scope))),
@@ -3573,11 +3574,13 @@ export class SpaceDO extends OwnerAdapter {
     remember = false,
     measure = false,
     includeWorld = false,
+    request?: import("./guest-citations.js").NewsRequest,
   ): Promise<
     WorldCommandRpcReply<
       | { rested: true }
       | {
           look: VisitorLook;
+          news?: LookNews;
           rested: false;
           world?: Awaited<ReturnType<PostgreSqlCommandOwner["visitorWorld"]>>;
           leader?: Leader | null;
@@ -3592,21 +3595,31 @@ export class SpaceDO extends OwnerAdapter {
           const through = this.now();
           let world: Awaited<ReturnType<PostgreSqlCommandOwner["visitorWorld"]>> | undefined;
           let leader: Leader | null | undefined;
+          let news: LookNews | undefined;
           const read = (checkDeadline: boolean) =>
-            this.withOwner((owner) =>
-              owner.look<"due" | "rested">(
+            this.withOwner((owner) => {
+              // A claim and the decision to deliver it must use the same readiness.
+              const ready =
+                this.played !== undefined ? "none" : this.mayHaveRested ? "town" : "all";
+              const checkpoint = remember ? owner.lookCheckpoint(scope, context) : undefined;
+              const collect =
+                request !== undefined &&
+                context.callerKind === "person" &&
+                context.grants.some((grant) => grant === "runtime:world-observe") &&
+                context.privacyCeiling.allowedCategories.includes("public_scene");
+              return owner.look<"due" | "rested">(
                 scope,
                 context,
                 this.looks,
                 hasMemberPlay(this.environment),
-                remember ? owner.lookCheckpoint(scope, context) : undefined,
+                checkpoint,
                 ({ unattended, sealedDeadline }) => {
                   if (checkDeadline && sealedDeadline !== undefined && sealedDeadline <= through)
                     return "due";
-                  if (this.played !== undefined) return "rested";
+                  if (ready === "none") return "rested";
                   // Even a recently attended private world may have missed a wake on restart.
                   if (unattended === null) this.readWithoutCatchUpUntil = Number.POSITIVE_INFINITY;
-                  if (this.mayHaveRested) return "rested";
+                  if (ready === "town" && unattended !== null) return "rested";
                   return undefined;
                 },
                 undefined,
@@ -3618,8 +3631,25 @@ export class SpaceDO extends OwnerAdapter {
                 (value) => {
                   leader = value;
                 },
-              ),
-            );
+                checkpoint || collect
+                  ? {
+                      ready,
+                      through: checkDeadline ? through : -1n,
+                      ...(collect && {
+                        news: {
+                          ...request,
+                          ...(this.environment.WORLD_MEDIA !== undefined && {
+                            worldMedia: this.environment.WORLD_MEDIA,
+                          }),
+                          receive(value: LookNews) {
+                            news = value;
+                          },
+                        },
+                      }),
+                    }
+                  : undefined,
+              );
+            });
           let look = await read(true);
           if (look === "due") {
             await this.settleBeforeRead(scope, through);
@@ -3631,6 +3661,7 @@ export class SpaceDO extends OwnerAdapter {
             look,
             rested: false as const,
             ...(world && { world }),
+            ...(news && { news }),
             ...(leader !== undefined && { leader }),
           };
         }),

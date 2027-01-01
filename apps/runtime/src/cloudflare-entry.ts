@@ -2165,6 +2165,7 @@ async function lookFromOwner(
   context: TrustedContext,
   remember: boolean,
   includeWorld: boolean,
+  request?: import("./guest-citations.js").NewsRequest,
 ) {
   const route = await runtimeRouteName("space", scope);
   return unwrapWorldCommandRpc(
@@ -2177,6 +2178,7 @@ async function lookFromOwner(
         remember,
         measuringPlay(),
         includeWorld,
+        request,
       ),
     ),
   );
@@ -4652,18 +4654,28 @@ function runtimeWorker(
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             claimGuestOpening(client, worldAuthorization(context), scope, premise),
           ),
-        look: async (asked, caller, remember, onWorld, onLeader) => {
+        look: async (asked, caller, remember, onWorld, onLeader, news) => {
           const { scope, context } = await atHome(env, asked, caller);
           // A crossing keeps the turn at its departure place. Read the destination
           // from PostgreSQL without asking the departure owner or visiting a second owner.
           const crossing = visit && visit.home.spaceId !== scope.spaceId;
           if (!scope.timelineId.startsWith("branch:") && !crossing) {
-            const look = () =>
+            const read = () =>
               place
                 ? place
-                    .lookAround(scope, context, undefined, undefined, remember, false, !!onWorld)
+                    .lookAround(
+                      scope,
+                      context,
+                      undefined,
+                      undefined,
+                      remember,
+                      false,
+                      !!onWorld,
+                      news,
+                    )
                     .then(unwrapWorldCommandRpc)
-                : lookFromOwner(env, scope, context, remember, !!onWorld);
+                : lookFromOwner(env, scope, context, remember, !!onWorld, news);
+            const look = () => (news && consume ? consume(read) : read());
             let reply = await look();
             if (reply.rested) {
               await privateWorlds.arrive(scope, context);
@@ -4671,6 +4683,7 @@ function runtimeWorker(
               if (reply.rested) throw new WorldOwnerUnavailableError();
             }
             if (place) observedPlace = await runtimeRouteName("space", scope);
+            if (news && reply.news) news.value = reply.news;
             if (reply.world) onWorld?.(reply.world);
             if (reply.leader !== undefined) onLeader?.(reply.leader);
             return reply.look;
