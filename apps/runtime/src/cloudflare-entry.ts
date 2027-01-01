@@ -269,6 +269,7 @@ import { moderationShadowPolicy } from "./moderation-shadow.js";
 import { sweepNewsSignals } from "./news-signals.js";
 import { readNotebook } from "./notebook.js";
 import {
+  addressedResident,
   embeddingSentence,
   PostgreSqlAwaySummaryReader,
   PostgreSqlEntitySelectionReader,
@@ -4135,6 +4136,7 @@ export function visitPlace(
 export function answerPlaceTurn(
   env: RuntimeEnvironment,
   place: SpaceDO,
+  looks: import("./kept-looks.js").KeptLooks,
   turn: PlaceTurn,
   changes: NonNullable<GuestToolContext["changes"]>,
   consume: <T>(read: () => Promise<T>) => Promise<T>,
@@ -4153,6 +4155,7 @@ export function answerPlaceTurn(
         const confirm = attempt ? action.confirm : args.confirm;
         const worker = runtimeWorker(env, composeRuntime(env), {
           place,
+          looks,
           home: turn.home,
           consume,
           currentRevision,
@@ -4235,6 +4238,7 @@ function runtimeWorker(
   dependencies = composeRuntime(env),
   visit?: {
     place: SpaceDO;
+    looks: import("./kept-looks.js").KeptLooks;
     words: boolean;
     currentRevision: (scope: RuntimeScope) => bigint | undefined;
     confirm?: string;
@@ -4602,6 +4606,10 @@ function runtimeWorker(
               composeWorldOwnerReader(env, client),
             ).structuralRelationships(scope, context),
           ),
+        speaker: (input, context, guestRoom) =>
+          visit
+            ? addressedResident(input, context, guestRoom, visit.looks)
+            : Promise.resolve(undefined),
         select: (input, context, guestRoom) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             new PostgreSqlEntitySelectionReader(
@@ -5234,10 +5242,17 @@ function runtimeWorker(
             ...(placed && { placed }),
             ...(place && { place }),
           }),
-        plainLine: (scope, context, actorId) =>
-          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-            readPlainLine(client, worldAuthorization(context), scope, actorId),
-          ),
+        plainLine: (scope, context, actorId) => {
+          const door = playDestination(scope, context.principalId);
+          const prepared = door?.preparation;
+          const installation =
+            prepared?.tenantMember && prepared.installation && door?.player === context.principalId
+              ? { ...prepared.installation, principalId: context.principalId }
+              : undefined;
+          return withHyperdrivePostgreSqlClient(connection, (client) =>
+            readPlainLine(client, worldAuthorization(context), scope, actorId, installation),
+          );
+        },
         saidBefore: (context, said, actorId, claims) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             residentLinesBefore(client, worldAuthorization(context), said, actorId, claims),

@@ -21,30 +21,71 @@ REVOKE ALL ON FUNCTION clockgrove.guard_player_journal_format() FROM PUBLIC;
 CREATE TRIGGER player_journal_format BEFORE INSERT OR UPDATE OF encrypted_player_journal
 ON clockgrove.worlds FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_player_journal_format();
 
--- Internal step of privileged cleanup. Call for all affected worlds in one
--- transaction. Any refusal rolls back the entire set. Return only deferral.
+-- The caller authorizes one player in the town. Neither the list of worlds
+-- nor the player's other identity is supplied by the requester.
 CREATE FUNCTION clockgrove.retire_player_journal(t text, w text, p text) RETURNS boolean
 LANGUAGE plpgsql SET search_path TO 'pg_catalog', 'clockgrove' AS $$
-DECLARE eligible boolean;
+DECLARE
+  town text := w;
+  player text := p;
+  subjects text[];
+  family text[] := ARRAY[town];
+  child record;
+  evidence record;
+  deferred boolean := false;
 BEGIN
-  IF p IS NULL OR p = '' THEN
-    RAISE EXCEPTION 'A player is required';
-  END IF;
-  SELECT encrypted_player_journal INTO STRICT eligible FROM clockgrove.worlds
-    WHERE tenant_id=t AND world_id=w FOR NO KEY UPDATE;
-  IF NOT eligible THEN
-    RAISE EXCEPTION 'This world predates player erasure. Its owner can recreate it to support erasure.';
-  END IF;
-
-  -- DELETE needs a fresh snapshot after waiting for a first key INSERT
-  -- whose RLS check holds the membership FOR SHARE until commit.
   IF current_setting('transaction_isolation') <> 'read committed' THEN
     RAISE EXCEPTION 'Player retirement requires read committed isolation';
   END IF;
+  IF player IS NULL OR player = '' OR player LIKE 'system:%' THEN
+    RAISE EXCEPTION 'A player is required';
+  END IF;
+
+  -- claim_guest holds the town FOR SHARE. Read the mapping in a fresh
+  -- snapshot after any claim in progress has finished.
+  PERFORM FROM clockgrove.worlds h WHERE h.tenant_id=t AND h.world_id=town
+    AND h.encrypted_player_journal FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'This world predates player erasure. Its owner can recreate it to support erasure.';
+  END IF;
+  IF EXISTS (SELECT FROM clockgrove_birth.kept_worlds k
+             WHERE k.tenant_id=t AND k.world_id=town) THEN
+    RAISE EXCEPTION 'Request player erasure in the town that started this world.';
+  END IF;
+  PERFORM clockgrove.lock_visitor_admission(t,town,player);
+  subjects := clockgrove.visitor_principals(t,town,player);
+
+  -- Private birth only permits a town as parent. Include former players
+  -- and watchers even when no current membership would identify them.
+  FOR child IN
+    SELECT h.world_id, h.encrypted_player_journal
+    FROM clockgrove_birth.kept_worlds k JOIN clockgrove.worlds h USING (tenant_id,world_id)
+    WHERE k.tenant_id=t AND k.town_world_id=town
+    ORDER BY h.world_id FOR NO KEY UPDATE OF h
+  LOOP
+    IF NOT child.encrypted_player_journal THEN
+      RAISE EXCEPTION 'A private world predates player erasure. Its owner can recreate it to support erasure.';
+    END IF;
+    family := array_append(family,child.world_id);
+  END LOOP;
+
+  -- Drain every membership before destroying any key. DELETE then sees
+  -- first contributions that committed while the UPDATE was waiting.
   UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp()
-    WHERE tenant_id=t AND world_id=w AND principal_id=p AND revoked_at IS NULL;
+    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects) AND revoked_at IS NULL;
   DELETE FROM clockgrove.player_journal_keys
-    WHERE tenant_id=t AND world_id=w AND principal_id=p;
-  RETURN clockgrove.erase_player_moderation(t,w,p);
+    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects);
+
+  FOR evidence IN
+    SELECT DISTINCT world_id, principal_id FROM clockgrove.moderation_cases
+    WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects)
+    ORDER BY world_id, principal_id
+  LOOP
+    -- A hold must never short-circuit cleanup in the remaining scopes.
+    IF clockgrove.erase_player_moderation(t,evidence.world_id,evidence.principal_id) THEN
+      deferred := true;
+    END IF;
+  END LOOP;
+  RETURN deferred;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.retire_player_journal(text,text,text) FROM PUBLIC;

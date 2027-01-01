@@ -16,7 +16,9 @@ Deploy the key table before enabling encrypted writers. Installing the table alo
 
 The upgrade sets `worlds.encrypted_player_journal` to false for existing worlds and new births by default. Only privileged provisioning can set it at birth. Leave it off until every writer encrypts contributions and old writers have drained. Never mark an old world eligible.
 
-In one privileged READ COMMITTED transaction, call `clockgrove.retire_player_journal(tenant, world, principal)` in stable world order for each affected scope. A refusal must abort the entire request. It revokes memberships across timelines, waits for key users, destroys the key and requests moderation cleanup. True means some records await deletion. A retry repeats the same checks. This step alone does not fence new admission or clean other stores.
+After authorizing the request, call `clockgrove.retire_player_journal(tenant, town, principal)` in a privileged READ COMMITTED transaction. Supply the town and one principal. The database follows the town's guest claim in either direction and includes every kept world started there, even after a player leaves. A legacy world anywhere in the family stops the transaction before retirement. Roll back the whole request on error.
+
+The family operation revokes memberships across timelines, waits for key users, destroys the keys and requests moderation cleanup. True means some records await deletion. A retry repeats the checks. Preserve the claim and family links through this step. This internal operation alone does not prevent later admissions or clean other stores. Keep encrypted births disabled until the complete request path is installed.
 
 Keep the wrapped key in `clockgrove.player_journal_keys` only. Timeline forks, undo and receipts must never copy it. Keep its wrapping key available while any row names it. After cutting off access and draining outstanding uses, privileged cleanup deletes the player's key row in each affected world. Opening old ciphertext must never create a replacement key.
 

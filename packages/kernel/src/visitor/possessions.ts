@@ -95,7 +95,7 @@ export interface VisitorMobility {
   readonly archetypes: readonly {
     readonly id: string;
     readonly mobility: "anchored" | "space" | "world";
-    readonly container?: { readonly open: boolean };
+    readonly container?: { readonly open: boolean; readonly placement?: "on" | "in" };
   }[];
   readonly acceptsGifts: readonly string[];
   /** Containers a fastening holds shut or has let open, by object id, whatever their archetype says. */

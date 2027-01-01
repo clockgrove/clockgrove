@@ -161,6 +161,7 @@ import {
   withTrace,
 } from "@clockgrove/persistence";
 import type { ActivationOwners } from "./activation-routes.js";
+import { type AnswerLine, answerFields } from "./answer-lines.js";
 import { attemptSpeech, freshAttempts } from "./attempt-envelope.js";
 import type { CanonicalRuntimeStateSource } from "./canonical-state.js";
 import { nowDate } from "./clock.js";
@@ -366,6 +367,11 @@ export interface RuntimeOwnerBindings extends RouteBindings {
       version: 1;
       relationships: readonly import("@clockgrove/domain").StructuralRelationship[];
     }>;
+    speaker?(
+      input: EntitySelectionRequest,
+      context: TrustedContext,
+      guestRoom: boolean,
+    ): Promise<Pick<EntitySelection["physical"], "lifecycle" | "conversationMode"> | undefined>;
     select?(
       input: EntitySelectionRequest,
       context: TrustedContext,
@@ -1811,30 +1817,45 @@ export class RuntimeWorker {
         note.outcome = "unavailable";
         return jsonResponse({ error: "conversation_unavailable" }, 503);
       }
-      const line = (
-        suffix: string,
-        type: string,
-        payload: object,
+      const line = async (
+        part: Pick<
+          BuiltVisitorCommand,
+          "id" | "type" | "payload" | "answerLines" | "spaceId" | "ask"
+        >,
         heard?: readonly string[],
-        lineNote?: RequestNote,
-      ) =>
-        this.guestLine(
+        lineNote: RequestNote = { ids: {}, authorization: "not_evaluated" },
+      ) => {
+        let committed: WorldCommandResult | undefined;
+        const response = await this.visitorCommand(
           request,
-          scope,
-          context,
-          metadata.correlationId,
-          `${talkId}:${suffix}`,
-          type,
-          payload,
-          heard,
+          {
+            scope,
+            who,
+            correlationId: metadata.correlationId,
+            talkMessage: talk.messageId,
+            ...part,
+          },
           lineNote,
-          // Only the first line stands on where the guest is: what follows answers it.
-          suffix === "said" || suffix === "plain" ? spaceId : undefined,
-          suffix === "said" || suffix === "plain" ? ask : undefined,
+          (result) => {
+            if (result.value.status === "committed") committed = result;
+          },
+          heard,
         );
+        return committed ?? response;
+      };
       const sayNote: RequestNote = { ids: {}, authorization: "not_evaluated" };
       const heardWords = sound ? undefined : [talk.text];
-      const say = await line("said", first.type, first.fields, heardWords, sayNote);
+      const say = await line(
+        {
+          id: guestSaidId(talkId),
+          type: first.type,
+          payload: { schemaVersion: 1, ...first.fields },
+          spaceId,
+          ask,
+        },
+        heardWords,
+        sayNote,
+      );
       if (say instanceof Response && sayNote.dropped !== true) return say;
       const said = say instanceof Response ? undefined : say;
       note.outcome = "committed";
@@ -1940,33 +1961,32 @@ export class RuntimeWorker {
         asked && answersFor.length > 0
           ? await this.bindings.worldCommands?.saidBefore?.(context, asked, actorId, answersFor)
           : undefined;
-      const spokenIn: (string | undefined)[] = [];
-      for (const [index, text] of lines.entries()) {
-        // A retry whose words are heard later answers them under its own command.
-        const suffix = said === undefined ? "plain" : `${ALOUD_LINE}${index}`;
-        // A source is journaled with every other line it was said in, or, if one can't be named, not.
-        const journaled = given[index]!.flatMap(({ lines: others, before: earlier, ...source }) => {
-          const claimed = earlier ? before && linesClaiming(source.claim, before) : [];
-          const saidIn = [...(claimed ?? []), ...others.map((at) => spokenIn[at])];
-          if (!claimed || saidIn.includes(undefined)) return [];
-          return [{ ...source, ...(saidIn.length > 0 && { saidIn }) }];
-        });
-        const spoken = await line(suffix, VISITOR_ANSWER, {
+      const answer = lines.map(
+        (text, index): AnswerLine => ({
+          id: `${talkId}:${said === undefined ? "plain" : ALOUD_LINE + index}`,
           actorId,
           text,
-          ...(journaled.length > 0 && { sources: journaled }),
-          // Without a completed turn there is no model step to hold the reason.
+          sources: given[index]!.flatMap(({ before: earlier, ...source }) => {
+            if (!earlier) return [source];
+            const saidIn = before && linesClaiming(source.claim, before);
+            return saidIn ? [{ ...source, saidIn }] : [];
+          }),
           ...(!words.length && {
             plainReason: !said ? "budget" : receipt ? "invalid" : "unavailable",
           }),
-        });
-        if (!(spoken instanceof Response)) {
-          spokenIn.push(ownEvent(spoken.events)?.eventId);
-          continue;
-        }
-        // With no line of the guest's own, this is the first word of a guest the world refuses.
+        }),
+      );
+      const [opening, ...answerLines] = answer;
+      const spoken = await line({
+        id: opening!.id,
+        type: VISITOR_ANSWER,
+        payload: { schemaVersion: 1, ...answerFields(opening!, []) },
+        answerLines,
+        // Only a plain response without a player's line starts a new act.
+        ...(!said && { spaceId, ask }),
+      });
+      if (spoken instanceof Response) {
         if (spoken.status >= 500 || said === undefined) return spoken;
-        // The resident left or died while it was answering, or the guest's words were taken back.
         return answered({ reply: null, reason: "They did not answer." });
       }
       return answered({
@@ -1980,48 +2000,6 @@ export class RuntimeWorker {
     }
   }
 
-  /**
-   * One line of a guest's talk, journaled as the guest's own visitor command under the fixed `id`: a
-   * retry replays it. The committed result, or the answer the command route gives a refusal.
-   */
-  private async guestLine(
-    request: Request,
-    scope: RuntimeScope,
-    context: TrustedContext,
-    correlationId: RuntimeRequestMetadata["correlationId"],
-    id: string,
-    type: string,
-    fields: object,
-    heard?: readonly string[],
-    note: RequestNote = { ids: {}, authorization: "not_evaluated" },
-    spaceId?: SpaceId,
-    ask?: Ask,
-  ): Promise<WorldCommandResult | Response> {
-    const { personaId, worldMembershipId } = context;
-    if (personaId === undefined || worldMembershipId === undefined)
-      throw new AuthorizationRefusedError("guest talk refused");
-    let committed: WorldCommandResult | undefined;
-    const response = await this.visitorCommand(
-      request,
-      {
-        scope,
-        who: { ...context, personaId, worldMembershipId },
-        correlationId,
-        id,
-        type,
-        payload: { schemaVersion: 1, ...fields },
-        spaceId,
-        ask,
-      },
-      note,
-      (result) => {
-        if (result.value.status === "committed") committed = result;
-      },
-      heard,
-    );
-    return committed ?? response;
-  }
-
   /** A visitor's command the server builds under a fixed id, or its earlier attempt and receipt. */
   private async prepareVisitorCommand(
     {
@@ -2033,6 +2011,8 @@ export class RuntimeWorker {
       payload,
       revision,
       mcpClientId,
+      talkMessage,
+      answerLines,
       spaceId,
       invited,
       ask,
@@ -2054,6 +2034,7 @@ export class RuntimeWorker {
       (built) => ({
         scope,
         epochs: built.epochs,
+        ...(answerLines && { answerLines }),
         requireVisitorIdentity: true,
         ...(mcpClientId !== undefined && { mcpClientId }),
         ...(spaceId !== undefined && { visitorSpaceId: spaceId }),
@@ -2080,6 +2061,7 @@ export class RuntimeWorker {
         } as unknown as WorldCommandInput["command"],
       }),
       {
+        ...(talkMessage && { talkMessage }),
         ...(revision && { revision }),
         ...(ask?.settledMode && { settledMode: ask.settledMode }),
         correlationId,
@@ -2214,19 +2196,18 @@ export class RuntimeWorker {
   ): Promise<Response | VoiceMode> {
     const select = this.bindings.observation?.select;
     if (select === undefined) return refusal(note, "inspector_unavailable", 503);
-    const actor = await select(
-      { version: 1, ...scope, objectId: actorId } as EntitySelectionRequest,
-      context,
-      guestRoom,
-    );
+    const input = { version: 1, ...scope, objectId: actorId } as EntitySelectionRequest;
+    const actor =
+      (await this.bindings.observation?.speaker?.(input, context, guestRoom)) ??
+      (await select(input, context, guestRoom)).physical;
     if (
-      actor.physical.lifecycle === "dead" &&
+      actor.lifecycle === "dead" &&
       !(typeof allowDead === "function" ? await allowDead() : allowDead)
     ) {
       note.outcome = "refused";
       return jsonResponse({ error: "conversation_not_active" }, 409);
     }
-    if (actor.physical.conversationMode !== undefined) return actor.physical.conversationMode;
+    if (actor.conversationMode !== undefined) return actor.conversationMode;
     note.outcome = "refused";
     return jsonResponse({ error: "talk_unavailable" }, 409);
   }
@@ -2479,6 +2460,8 @@ interface ChosenAct {
 }
 
 interface BuiltVisitorCommand {
+  readonly talkMessage?: string;
+  readonly answerLines?: readonly AnswerLine[];
   readonly ask?: Ask;
   readonly scope: RuntimeScope;
   readonly who: TrustedContext & {

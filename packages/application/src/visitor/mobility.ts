@@ -548,9 +548,17 @@ function handlingResult(act: VisitorAct, action: LocalAction, name: string, acce
     case "drop":
       return `You drop ${name}.`;
     case "placeInContainer":
-      return `You put ${name} into ${actThing(act, action.containerId)}.`;
-    case "removeFromContainer":
-      return `You take ${name} out of ${actThing(act, action.containerId)}.`;
+    case "removeFromContainer": {
+      const holder = actThing(act, action.containerId);
+      const entity = findEntity(act.state.entities, action.containerId);
+      const kind = entity?.archetypeId.split("@")[0];
+      const on =
+        act.policy.mobility?.archetypes.find(({ id }) => id === kind)?.container?.placement ===
+        "on";
+      return action.kind === "placeInContainer"
+        ? `You put ${name} ${on ? "on" : "in"} ${holder}.`
+        : `You take ${name} ${on ? "off" : "out of"} ${holder}.`;
+    }
     case "give":
       if (accepted) return `You accept ${name}.`;
       return `You give ${name} to ${action.recipient.kind === "character" ? actThing(act, action.recipient.objectId) : "another visitor"}.`;

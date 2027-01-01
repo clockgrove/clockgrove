@@ -37,12 +37,13 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
           friend = joined.value.token;
           expect(friend).not.toBe(token);
         }
-        const act = async (action: object, who = token) => {
+        const act = async (action: object, who = token, expectedText?: string) => {
           const reply = await call("play_act", { token: who, action });
           expect(
             reply,
             JSON.stringify([action, reply.value.outcome ?? reply.value.error]),
           ).toMatchObject({ error: false, value: { outcome: { status: "committed" } } });
+          if (expectedText) expect(reply.value.outcome.text).toBe(expectedText);
           return reply.value.look;
         };
         const walk = async (...exits: string[]) => {
@@ -76,8 +77,12 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
         };
         const take = (thingId: string, who = token) =>
           act({ kind: "carry", act: "pickup", thingId }, who);
-        const deposit = (objectId: string, who = token) =>
-          act({ kind: "put", objectId, containerId: "bellwater.hooks" }, who);
+        const deposit = (objectId: string, name: string, who = token) =>
+          act(
+            { kind: "put", objectId, containerId: "bellwater.hooks" },
+            who,
+            `You put the ${name} on hooks.`,
+          );
         const target = "bellwater.lantern";
         const bell = "bellwater.bell";
         const fork = "bellwater.fork";
@@ -161,7 +166,7 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
           await refused("span", "too-heavy-for-way");
           await walk("ledge", "stairs", "mouth", "hut");
         }
-        await deposit(bell, friend);
+        await deposit(bell, "tide bell", friend);
         const one = { score: 1 };
         expect(await games()).toMatchObject({
           playing: [{ players: together ? [one, one] : [one] }],
@@ -201,7 +206,7 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
         await take("bellwater.stone");
         await walk("well", "kiln", "span", "gallery", "ledge", "stairs", "mouth", "hut");
         expect((await games()).ended).toEqual([]);
-        await deposit("bellwater.stone");
+        await deposit("bellwater.stone", "pearl stone");
         const win = { result: "win", score: 2 };
         expect((await games()).ended).toMatchObject([
           { ending: "home", players: together ? [win, win] : [win] },

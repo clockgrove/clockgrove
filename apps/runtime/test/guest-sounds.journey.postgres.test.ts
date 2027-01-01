@@ -35,7 +35,10 @@ it("makes a guest's sound heard as far as it carries, and nothing more", {
 }, async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
   const running = await start("hall", true, undefined, {
-    policy: ({ spaces }) => ({
+    policy: ({ spaces, entities }) => ({
+      entities: entities.map((item) =>
+        item.id === "beacon.glass" ? { ...item, article: "the" } : item,
+      ),
       spaces: spaces.map((room) => (room.id === "beacon.tower" ? { ...room, dark: true } : room)),
     }),
     refereeScript: {
@@ -82,7 +85,12 @@ it("makes a guest's sound heard as far as it carries, and nothing more", {
     { text: `You hear someone ${doing}, by the way “${way}”.` },
   ];
   const cases = [
-    { words: SHANTY, told: "sing aloud toward Glass", doing: "singing", at: " toward Glass" },
+    {
+      words: SHANTY,
+      told: "sing aloud toward the Glass",
+      doing: "singing",
+      at: " toward the Glass",
+    },
     { words: KNOCK, told: "knock or bang toward the way “north”", doing: "knocking" },
     { words: HELP, told: "call out", doing: "calling out", tower: true },
     { words: OPEN, told: "sing aloud toward the way “east”", doing: "singing" },
