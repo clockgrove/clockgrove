@@ -277,11 +277,15 @@ export function visitorRefereeDecision(
         // A way out is told by what the player sees of it, so its gate or lock can be asked for.
         const { kind, ...operands } = offer.act;
         if (form === "terse") {
-          const fields = Object.keys(operands).join(", ");
+          // Speech modes have different meanings even when their operand names coincide.
+          const { speech, ...rest } = operands;
+          const mode = speech === "report" || speech === "excerpt";
+          const args = mode ? rest : operands;
+          const fields = Object.keys(args).join(", ");
           const does = offer.says
             ? `such as "${offer.says}"${fields && `, by its ${fields}`}`
             : (acts[kind] ?? kind);
-          options[label] = brief(kind, does, operands);
+          options[label] = brief(mode ? `${kind} ${speech}` : kind, does, args);
           return;
         }
         if (offer.says) {

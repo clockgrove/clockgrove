@@ -568,7 +568,8 @@ player's last act and available words from their own journal in this visit, excl
 taken-back events and resident replies. Speech includes the addressee when known. If any match will do, the model picks one. If the player means a
 particular act but leaves the choice unclear, the model asks which and nominates
 matching acts by closed choices. The `no-effect` refusal quotes up to four distinct
-visible menu names, including strikes. A single distinct name can be confirmed.
+visible menu names, including strikes. Each speech act and recipient can be
+nominated only once, in the selected wording. A single distinct name can be confirmed.
 With no safe name, the ordinary no-match refusal applies. The question takes no time
 and changes no scene. The model picks from the current menu as usual. When its pick
 matches an exact label from the last question, speech and operands use the original
@@ -581,6 +582,12 @@ refused as if they had named it. The answer is that command's, with the act in
 choice in its authority decision and receipt, with no event and no time spent, so replay
 sees only the named act and asks no model. An act the world asks to confirm answers
 with its warning, to be confirmed by naming it.
+
+For speech the referee can choose a direct line unchanged, a passage by first and last
+segment (including punctuation and symbols), or an indirect report. A report keeps the player's words with the fixed prefix
+`[Reported speech] ` under the usual speech limit. The speaker stays on the line.
+The same screened text reaches listeners and the addressed resident, who answers the
+reported question. Named Say, Talk and Whisper always use the supplied text.
 
 An act that needs a name, a description, an amount or a set, such as building or a trade, asks a
 second closed question about the same words. A text is a run of the player's own words, picked by
