@@ -31,11 +31,20 @@ export async function lookForPlay(
   token: string,
   scope: Fields,
   placeId?: string,
+  includeNews = false,
 ) {
   let world: Fields | undefined;
-  const look = await shared.lookAt(token, scope, placeId, undefined, undefined, (value) => {
-    world = value;
-  });
+  const look = await shared.lookAt(
+    token,
+    scope,
+    placeId,
+    undefined,
+    undefined,
+    (value) => {
+      world = value;
+    },
+    includeNews ? true : undefined,
+  );
   if (world)
     lookWorlds.set(look, { caller: shared.lookAt, token, scope: sharedScope(scope), world });
   return look;

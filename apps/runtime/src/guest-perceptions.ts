@@ -31,7 +31,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
 import { citationOf, guestCitation, openedEvents } from "./guest-citations.js";
-import { explanation, isNotice, ownAct, residentOrigin } from "./guest-why.js";
+import { explanation, ownAct, residentOrigin } from "./guest-why.js";
 import { historicalMoment } from "./historical-look.js";
 import { type HistoryRequest, playerHistory } from "./player-history.js";
 import {
@@ -40,6 +40,7 @@ import {
   gameNotice,
   HARM_RESOLVER,
   HOLDING_ALONE,
+  isNotice,
   type PerceivedSource,
   ROUND_ALONE,
   readScenePerceptions,
@@ -170,6 +171,15 @@ export type GuestPerceptionQuery =
       readonly at?: string;
     };
 
+type Snapshot = NonNullable<Awaited<ReturnType<PostgreSqlWorldOwnerReader["lookSnapshot"]>>>;
+export interface ClaimedLook {
+  stored: HydratedWorldOwner;
+  resources: Snapshot["installed"];
+  requests: Snapshot["requests"];
+  news: NonNullable<Snapshot["news"]>;
+  starts: ReturnType<import("./kept-looks.js").KeptLooks["newsStarts"]>;
+}
+
 /** The world's descriptions and speech, oldest first. */
 export async function readGuestPerceptions(
   client: PostgreSqlClient,
@@ -186,6 +196,7 @@ export async function readGuestPerceptions(
     live: boolean;
     received(item: Perception & { eventIds: string[] }, position: number, outcome?: string): void;
   },
+  claimed?: ClaimedLook,
 ) {
   const again = query && !("entering" in query) ? query : undefined;
   const follow = again && "after" in again ? again : undefined;
@@ -194,21 +205,24 @@ export async function readGuestPerceptions(
   if (!personaId || !worldMembershipId || context.callerKind !== "person")
     throw new AuthorizationRefusedError("only a visitor reads their perceptions here");
   const authorization = worldAuthorization(context);
-  const stored = subscription?.stored ?? (await reader.hydrate(authorization, scope));
+  const stored =
+    claimed?.stored ?? subscription?.stored ?? (await reader.hydrate(authorization, scope));
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const head = stored.coveredHeadSequence;
   const acrossPlaces =
     (!again || follow) && stored.document.state.place && !isWorldWatcher(context);
   const mergePlaces = follow && acrossPlaces;
   const positions: { partition: string; sequence: string }[] = [];
-  const position = await guestScenePosition(client, authorization, place);
+  const position = claimed
+    ? { ...claimed.requests.position, consumed: claimed.news.consumed, atJoin: claimed.news.atJoin }
+    : await guestScenePosition(client, authorization, place);
   let { consumed, watchedFrom } = position;
   let latestPosition = { partitionId: stored.partitionId as string, sequence: 0n };
   const page = again && "latest" in again ? again : undefined;
   if (page?.at && isWorldWatcher(context))
     throw new AuthorizationRefusedError("only players may revisit a look");
   // A watcher never joins: they perceive from their first look on.
-  if (consumed === null && isWorldWatcher(context)) {
+  if (!claimed && consumed === null && isWorldWatcher(context)) {
     await advanceGuestScenePosition(client, authorization, place, head, true);
     consumed = head;
     watchedFrom = head;
@@ -227,7 +241,8 @@ export async function readGuestPerceptions(
         ((query && "entering" in query && position.opening === null) ||
           (position.atJoin && stored.document.state.visitors?.some((body) => body.needs)))))
   ) {
-    const installed = await reader.installedResources(authorization, scope, "policies");
+    const installed =
+      claimed?.resources ?? (await reader.installedResources(authorization, scope, "policies"));
     const policies = installed.resources.map(({ content, path }) => decodeResource(content, path));
     entryPolicy = visitorPolicyOf(policies);
     partitioned = !!behaviorPolicyOf(policies)?.places;
@@ -302,6 +317,11 @@ export async function readGuestPerceptions(
         ...(artifacts && { artifacts }),
         worldMedia,
         guestEvidence: {
+          ...(claimed && {
+            claimed,
+            lookResources: claimed.resources,
+            muted: claimed.requests.muted,
+          }),
           describeHearings: !!subscription && !subscription.outcomes && !subscription.live,
           ...(history && { replayed: history.replayed, hearing: history.hearing }),
           ...((page || inStay || follow || changedThings) && {
@@ -541,14 +561,18 @@ export async function readGuestPerceptions(
     (consumed < head || (consumed === head && !isWorldWatcher(context)))
   ) {
     const player = { principalId: context.principalId, personaId, worldMembershipId };
-    const notices = await advanceGuestScenePosition(
-      client,
-      authorization,
-      place,
-      head,
-      false,
-      acrossPlaces ? player : undefined,
-    );
+    const notices = claimed
+      ? acrossPlaces
+        ? claimed.news.notices
+        : []
+      : await advanceGuestScenePosition(
+          client,
+          authorization,
+          place,
+          head,
+          false,
+          acrossPlaces ? player : undefined,
+        );
     for (const row of notices) {
       const result = notice(row);
       if (result) items.push(result.item);
@@ -563,7 +587,8 @@ export async function readGuestPerceptions(
   let opening =
     page && !page.at && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;
   const premise = entryPolicy?.opening;
-  if (
+  if (claimed) opening = claimed.news.opening;
+  else if (
     query &&
     "entering" in query &&
     position.opening === null &&

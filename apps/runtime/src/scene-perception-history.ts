@@ -58,6 +58,7 @@ import {
 } from "@clockgrove/domain";
 import { recallFactOf } from "@clockgrove/kernel";
 import {
+  PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlJournalRangeSource,
@@ -99,6 +100,7 @@ export async function* sceneHistory(
   startAfter: bigint | "origin",
   head: bigint,
   request: SceneFeedRequest & {
+    readonly claimed?: import("./guest-perceptions.js").ClaimedLook;
     readonly lookReplay?: LookReplay;
     readonly firstEventIsVisitor?: boolean;
     /** Include indirect changes of room, such as a group carrying a lift. */
@@ -117,7 +119,13 @@ export async function* sceneHistory(
   let through: bigint;
   /** The last event `state` holds already, which may be the first one read. */
   let covered = 0n;
-  if (cached && cached.sequence === after && cached.cursor === request.cursor) {
+  if (request.claimed?.news.replay) {
+    lookReplay = request.claimed.news.replay;
+    through = lookReplay.from;
+    const start = request.claimed.starts.get(through);
+    if (!start) throw new Error("Missing claimed start");
+    state = start.state;
+  } else if (cached && cached.sequence === after && cached.cursor === request.cursor) {
     lookReplay = request.lookReplay;
     through = after;
     state = cached.state;
@@ -127,7 +135,8 @@ export async function* sceneHistory(
     // A shared guest's read (`after`) must cover its whole unread range: with no recent snapshot it
     // replays from an older fork or from birth rather than report a gap it would then skip.
     const unbounded = request.after !== undefined;
-    const artifacts = request.artifacts;
+    const artifacts =
+      request.artifacts ?? (request.claimed ? new PostgreSqlArtifactStore(client) : undefined);
     const latest =
       pack && artifacts
         ? (

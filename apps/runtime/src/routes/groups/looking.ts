@@ -23,6 +23,7 @@ declare module "../visitor-read.js" {
       remember: boolean,
       onWorld?: PrivateRead["onWorld"],
       onLeader?: (leader: Leader | null) => void,
+      news?: PrivateRead["news"],
     ): Promise<VisitorLook>;
     visitorContext?(
       scope: RuntimeScope,
@@ -66,6 +67,7 @@ export const lookingRoutes: RouteGroup<"looking"> = {
               (value) => {
                 snapshotLeader = value;
               },
+              internal?.news,
             );
             if (!answer.ok) return { answer, ok: false };
             if (internal && writers) internal.writers = writers;
@@ -73,7 +75,7 @@ export const lookingRoutes: RouteGroup<"looking"> = {
               snapshotLeader === undefined
                 ? await server.bindings.privateWorlds?.leader(scope, context)
                 : displayLeader(snapshotLeader ?? undefined);
-            // MCP combines the opening with unread perceptions only after its whole look succeeds.
+            // MCP claims the opening with unread perceptions.
             const opening =
               premise &&
               !request.headers.has("clockgrove-defer-opening") &&
