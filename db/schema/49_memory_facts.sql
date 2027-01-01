@@ -17,7 +17,16 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, clockgrove A
     = (i.tenant_id,i.world_id,i.timeline_id,i.actor_id,i.event_id)
   WHERE i.event_id=ANY(ids) AND i.source_kind IN ('episode','belief')
     AND (clockgrove.runtime_actor_memory_reader(t, i.world_id, i.timeline_id, i.actor_id, i.actor_sequence)
-      OR clockgrove.runtime_can_access(t, 'private_cognition'))
+      OR clockgrove.runtime_can_access(t, 'private_cognition')
+      -- After death an evidence reader gets only the exact included revisions in a
+      -- readable manifest, as in cognitive_search_manifest_reader and actor_memory_recall.
+      OR historical AND clockgrove.runtime_can_access(t,'operator_evidence') AND EXISTS (
+        SELECT 1 FROM clockgrove.context_manifests m
+        WHERE m.tenant_id=t AND m.session_id=sid AND m.actor_id=i.actor_id AND m.world_id=i.world_id
+          AND m.entries @> jsonb_build_array(jsonb_build_object('decision','included',
+            'source',i.source_kind,'sourceId',i.source_id,'version',i.revision,'sourceHash',i.source_hash))
+          AND NOT jsonb_path_exists(m.entries, '$[*].rank.relationship ? (@ > 0)')
+          AND clockgrove.manifest_sources_readable(t,m.world_id,m.timeline_id,m.space_id,m.entries)))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.actor_memory_facts(text,text,text[],boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.actor_memory_facts(text,text,text[],boolean) TO clockgrove_runtime;
