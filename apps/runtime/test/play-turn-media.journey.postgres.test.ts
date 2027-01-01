@@ -87,7 +87,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(inputs).toEqual([]);
 
       const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });
-      expect(started).toEqual(["draw", "sound"]);
+      expect(started.toSorted()).toEqual(["draw", "sound"]);
       expect(plain.look.heard).toEqual([
         { sound: "A low hum", text: "A low hum from the north.", exit: "north", distanceM: 2 },
       ]);

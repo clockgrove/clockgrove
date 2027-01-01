@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { bandText, decodeAnswer, type TurnAnswer } from "@clockgrove/client";
+import { bandText, buildView, decodeAnswer, type TurnAnswer } from "@clockgrove/client";
 import {
   type ClientPresents,
   DEFAULT_READER,
@@ -102,7 +102,6 @@ type Turn = {
   seen?: readonly string[];
   bandHistory?(): Pick<Turn, "before" | "seen"> | undefined;
   door?: boolean;
-  beforeClip?(): Promise<boolean>;
   radio?: object;
   sourceEvents?: readonly string[];
   board?: object;
@@ -382,6 +381,33 @@ export async function mediaBill(
   else if (why) failed("The world couldn't verify the result.");
   return { made, ...qualification, spentMicrousd, ...(content && !why && { frame }) };
 }
+// One command frame budget per private host. The caller gates both sides of every hit.
+export function freeFrames() {
+  const frames = new Map<string, ArrayBuffer>();
+  let size = 0;
+  return async (request: Request, make: () => Promise<Response>): Promise<Response> => {
+    const key = request.headers.get("x-view");
+    if (!key) return make();
+    const hit = frames.get(key);
+    if (hit) return new Response(hit);
+    const response = await make();
+    if (!response.ok) return response;
+    const audio = new URL(request.url).pathname === "/sound";
+    const bytes = await response.arrayBuffer();
+    const bill = await mediaBill(new Response(bytes), audio, audio, () => {});
+    if ("frame" in bill && bill.frame && !frames.has(key)) {
+      while (size + bytes.byteLength > 32 * 1024 * 1024 && frames.size) {
+        const oldest = frames.keys().next().value!;
+        size -= frames.get(oldest)!.byteLength;
+        frames.delete(oldest);
+      }
+      frames.set(key, bytes);
+      size += bytes.byteLength;
+    }
+    return new Response(bytes);
+  };
+}
+
 const hasDrawing = (why: unknown) =>
   why === "overflow" || why === "mismatch" || why === "cant-tell";
 const overflowMessage = "This scene is too large to paint or read back in full.";
@@ -544,6 +570,35 @@ async function render(
   let failure: string | undefined;
   async function run(qualifiedReader?: string, recordings?: Recordings, limitCalls?: number) {
     if (free && signal.aborted) return { spentMicrousd: 0 };
+    let view: string | undefined;
+    if (free) {
+      // Use the same projection as the renderer. A turn number alone changes neither form.
+      const identity =
+        turn.board || turn.memory
+          ? input
+          : [
+              factory.settings.digest,
+              audio && turn.door === true,
+              buildView(
+                pictureAnswer(answer),
+                !audio && turn.before ? pictureAnswer(turn.before) : undefined,
+                audio ? undefined : turn.seen,
+                audio ? undefined : factory.settings.facts,
+              ),
+            ];
+      const key = JSON.stringify([
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        scope.spaceId,
+        holder,
+        verb,
+        identity,
+      ]);
+      view = Buffer.from(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)),
+      ).toString("hex");
+    }
     const response = await sendWithSounds(
       admittedInput(input, qualifiedReader, limitCalls),
       recordings,
@@ -552,6 +607,7 @@ async function render(
           method: "POST",
           body,
           ...(free && { signal }),
+          ...(view && { headers: { "x-view": view } }),
         }),
     );
     if (free && response.status === 504) {
@@ -757,111 +813,113 @@ async function turnBand(factory: WorldMedia, turn: Turn) {
 const drawn = (content: Awaited<ReturnType<typeof render>>) =>
   content.some((part) => part.type === "text" && part.text.startsWith("Picture description: "));
 
-/** One local slot, so related jobs run in order. A stalled command cannot strand play. */
+/** Independent deadlines. Preserve picture-first presentation regardless of completion order. */
 export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
+  if (asked === "both") {
+    const [picture, sound] = await Promise.all([
+      oneForm(factory, turn, "pictures"),
+      oneForm(factory, turn, "sound"),
+    ]);
+    return { content: [...picture.content, ...sound.content] };
+  }
+  return oneForm(factory, turn, asked);
+}
+
+async function oneForm(
+  factory: WorldMedia,
+  turn: Turn,
+  form: Form,
+): Promise<{ content: NonNullable<ReturnType<typeof blocksFor>>; clip?: string }> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const forms: Form[] = asked === "both" ? ["pictures", "sound"] : [asked];
     const content = [];
     let clip: string | undefined;
-    for (const form of forms) {
-      const free = form === "pictures" || form === "sound";
-      const missing = [
+
+    const free = form === "pictures" || form === "sound";
+    const missing = [
+      text(
+        form === "painting"
+          ? paintingPending
+          : `${labels[form]} unavailable. ${free ? discarded : "The world took too long."}`,
+      ),
+    ];
+    // Free results have no shelf. Allow cold starts up to the cold command bound
+    // (10 s total per form), even if the host never signals readiness. Paid jobs are collectible.
+    timer = setTimeout(() => controller.abort(), free ? freeCommandMs : foregroundMs);
+    let painted = false;
+    let drawFallback = false;
+    let partial = false;
+    const start = () =>
+      render(
+        factory,
+        {
+          ...turn,
+          pending: (id) => {
+            clip = id;
+          },
+        },
+        form,
+        controller,
+        () => {
+          painted = true;
+        },
+        () => {
+          drawFallback = true;
+        },
+        () => {
+          partial = true;
+        },
+      ).catch(() => [text(`${labels[form]} unavailable. The job failed.`)]);
+    // Keep the bill and verified frame even when the response has already gone out.
+    const running = free ? start() : factory.retain(start);
+    const result = await Promise.race([
+      running,
+      new Promise<typeof missing>((resolve) =>
+        controller.signal.addEventListener("abort", () => resolve(missing)),
+      ),
+    ]);
+    clearTimeout(timer);
+    if (clip && (controller.signal.aborted || turn.clip)) {
+      content.push(
         text(
-          form === "painting"
-            ? paintingPending
-            : `${labels[form]} unavailable. ${free ? discarded : "The world took too long."}`,
+          `Radio play pending. Call play_look with this player's token and clip "${clip}", or collect it on the turn route.`,
         ),
-      ];
-      if (controller.signal.aborted) {
-        content.push(
-          text(
-            `${labels[form]} unavailable. The picture took too long, so this job never started.`,
-          ),
-        );
-        continue;
-      }
-      if (form === "sound" && turn.beforeClip) turn = { ...turn, door: await turn.beforeClip() };
-      // Free results have no shelf. Allow cold starts up to the cold command bound
-      // (10 s total per form), even if the host never signals readiness. Paid jobs are collectible.
-      timer = setTimeout(() => controller.abort(), free ? freeCommandMs : foregroundMs);
-      let painted = false;
-      let drawFallback = false;
-      let partial = false;
-      const start = () =>
-        render(
-          factory,
-          {
-            ...turn,
-            pending: (id) => {
-              clip = id;
-            },
-          },
-          form,
-          controller,
-          () => {
-            painted = true;
-          },
-          () => {
-            drawFallback = true;
-          },
-          () => {
-            partial = true;
-          },
-        ).catch(() => [text(`${labels[form]} unavailable. The job failed.`)]);
-      // Keep the bill and verified frame even when the response has already gone out.
-      const running = free ? start() : factory.retain(start);
-      const result = await Promise.race([
-        running,
-        new Promise<typeof missing>((resolve) =>
-          controller.signal.addEventListener("abort", () => resolve(missing)),
-        ),
+      );
+      return { content, clip };
+    }
+    if (partial || (drawFallback && !controller.signal.aborted)) {
+      // Never store a failed command's turn-specific drawing on a shared row.
+      const freeDraw = new AbortController();
+      timer = setTimeout(() => freeDraw.abort(), freeCommandMs);
+      const fallback = await Promise.race([
+        render(factory, turn, "pictures", freeDraw).catch(() => []),
+        new Promise<[]>((resolve) => freeDraw.signal.addEventListener("abort", () => resolve([]))),
       ]);
-      clearTimeout(timer);
-      if (clip && (controller.signal.aborted || turn.clip)) {
+      if (!gate("painting", await turn.grant()).allowed)
+        return { content: [text("Painting unavailable.")] };
+      const verified = partial && painted && result.some((block) => block.type === "image");
+      if (!verified) content.push(...result);
+      if (fallback.some((block) => block.type === "image")) {
+        if (!verified) turn.pictured?.();
+        content.push(...fallback);
+      }
+      if (verified) {
+        turn.pictured?.();
         content.push(
-          text(
-            `Radio play pending. Call play_look with this player's token and clip "${clip}", or collect it on the turn route.`,
+          ...result.map((block) =>
+            block.type === "text" ? text(`Close-up of part of the place. ${block.text}`) : block,
           ),
         );
-        return { content, clip };
       }
-      if (partial || (drawFallback && !controller.signal.aborted)) {
-        // Never store a failed command's turn-specific drawing on a shared row.
-        const freeDraw = new AbortController();
-        timer = setTimeout(() => freeDraw.abort(), freeCommandMs);
-        const fallback = await Promise.race([
-          render(factory, turn, "pictures", freeDraw).catch(() => []),
-          new Promise<[]>((resolve) =>
-            freeDraw.signal.addEventListener("abort", () => resolve([])),
-          ),
-        ]);
-        if (!gate("painting", await turn.grant()).allowed)
-          return { content: [text("Painting unavailable.")] };
-        const verified = partial && painted && result.some((block) => block.type === "image");
-        if (!verified) content.push(...result);
-        if (fallback.some((block) => block.type === "image")) {
-          if (!verified) turn.pictured?.();
-          content.push(...fallback);
-        }
-        if (verified) {
-          turn.pictured?.();
-          content.push(
-            ...result.map((block) =>
-              block.type === "text" ? text(`Close-up of part of the place. ${block.text}`) : block,
-            ),
-          );
-        }
-      } else if (painted && !controller.signal.aborted) {
-        const band = await turnBand(factory, turn);
-        if (!band) return { content: [text("Painting unavailable.")] };
-        turn.pictured?.();
-        content.push(...result, ...band);
-      } else {
-        if ((form === "pictures" || form === "painting") && drawn(result)) turn.pictured?.();
-        content.push(...result);
-      }
+    } else if (painted && !controller.signal.aborted) {
+      const band = await turnBand(factory, turn);
+      if (!band) return { content: [text("Painting unavailable.")] };
+      turn.pictured?.();
+      content.push(...result, ...band);
+    } else {
+      if ((form === "pictures" || form === "painting") && drawn(result)) turn.pictured?.();
+      content.push(...result);
     }
     return { content };
   } finally {

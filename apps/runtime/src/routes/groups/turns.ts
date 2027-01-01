@@ -175,13 +175,13 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               doorSequence: turn.doorSequence,
               ids: idsShown(answer as unknown as TurnAnswer),
             };
-            // A joined picture already knows its comparison. Record it once the
-            // render outcome is known, before consuming any cue for a following clip.
+            // With both forms, consume the cue and open the comparison together below.
+            // Only picture-only turns can defer the write until rendering completes.
             const drawing =
               joined &&
               !painting &&
               !textOnly &&
-              (asked === "pictures" || asked === "both") &&
+              asked === "pictures" &&
               factory &&
               server.bindings.rememberLook;
             // An unchanged view already has a completed comparison. Advance its
@@ -189,7 +189,6 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             const previous = saved?.choices?.previous;
             const unchanged =
               drawing &&
-              !audio &&
               previous &&
               !previous.before &&
               isDeepStrictEqual(previous.answer, JSON.parse(JSON.stringify(look.answer)));
@@ -256,10 +255,6 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     pictured: () => {
                       pictured = true;
                     },
-                    ...(drawing &&
-                      audio && {
-                        beforeClip: async () => !!(await finish())?.door && turn.hearing,
-                      }),
                     ...(turn.hearing &&
                       (asked === "radio" ? prior?.radioDoor : prior?.door) && { door: true }),
                     radio: saved?.radio ?? turn.radio,
