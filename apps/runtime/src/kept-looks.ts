@@ -22,7 +22,31 @@ import { installedVisitors } from "./visitors.js";
  * last look read whole.
  */
 export class KeptLooks implements GlancedPlace {
-  known?: { pack: string; dark?: readonly string[]; shops: boolean };
+  known?: {
+    entry: { opening?: string; denied: string[] };
+    pack: string;
+    dark?: readonly string[];
+    shops: boolean;
+  };
+  // Keep only physical cuts, shared by everyone at that sequence. Eight
+  // lets alternating visitors resume without retaining an unbounded journal.
+  private readonly cuts = new Map<bigint, NewsStart>();
+  private line?: string;
+  newsStarts(scope: RuntimeAuthorizationScope) {
+    const key = keyOf(scope);
+    return this.line === key ? new Map(this.cuts) : new Map<bigint, NewsStart>();
+  }
+  delivered(scope: RuntimeAuthorizationScope, stored: HydratedWorldOwner) {
+    const key = keyOf(scope);
+    if (this.line !== key) this.cuts.clear();
+    this.line = key;
+    this.cuts.set(stored.coveredHeadSequence, {
+      partitionId: stored.partitionId,
+      packContentHash: stored.packContentHash,
+      state: stored.document.state,
+    });
+    if (this.cuts.size > 8) this.cuts.delete(this.cuts.keys().next().value!);
+  }
   #looked: LookedPlace | undefined;
   /** Which memory each glance was taken of, to ask whether what it shows is committed. */
   readonly #sources = new WeakMap<PlaceGlance, GlancedPlace>();
@@ -47,6 +71,13 @@ export class KeptLooks implements GlancedPlace {
   forGlance(...[resources, facts]: Parameters<typeof installedVisitors>) {
     const installed = installedVisitors(resources, facts);
     this.known = {
+      entry: {
+        ...("opening" in installed.policy &&
+          typeof installed.policy.opening === "string" && { opening: installed.policy.opening }),
+        denied: installed.policy.spaces
+          .filter((room) => room.denyEntry !== undefined)
+          .map((room) => room.id),
+      },
       pack: resources.contentHash,
       shops: !!installed.policy.shops?.trustTerms?.length,
       ...(visitorBodySenses({
@@ -158,3 +189,10 @@ const isNewer = (one: PlaceGlance, other: PlaceGlance) =>
   one.headSequence === other.headSequence
     ? one.revision > other.revision
     : one.headSequence > other.headSequence;
+
+const keyOf = ({ tenantId, worldId, timelineId, spaceId }: RuntimeAuthorizationScope) =>
+  JSON.stringify([tenantId, worldId, timelineId, spaceId]);
+
+type NewsStart = Pick<HydratedWorldOwner, "partitionId" | "packContentHash"> & {
+  state: HydratedWorldOwner["document"]["state"];
+};

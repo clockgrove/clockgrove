@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac } from "node:crypto";
+import type { readGuestPerceptions } from "./guest-perceptions.js";
 
 const signingKey = new AsyncLocalStorage<string | undefined>();
 
@@ -38,7 +39,13 @@ export interface WritingSources {
   place?: string;
   made?: Record<string, string>;
 }
+export type LookNews = Awaited<ReturnType<typeof readGuestPerceptions>>;
+export interface NewsRequest {
+  entering: boolean;
+  placeId?: string;
+}
 export interface PrivateRead {
+  news?: NewsRequest & { value?: LookNews };
   onWorld?: (world: Record<string, unknown>) => void;
   writers?: WritingSources;
   muted?: ReadonlySet<string>;

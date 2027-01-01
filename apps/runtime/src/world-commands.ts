@@ -78,6 +78,7 @@ import {
   visitorCommandGrant,
   visitorKey,
   visitorStanding,
+  visitorView,
   type WorldBehaviorPack,
   type WorldCommandJournal,
   type WorldCommandResult,
@@ -185,6 +186,7 @@ import type { UtilityDriver } from "./decision-shadow.js";
 import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
 import { readAccountEvidence } from "./game-account.js";
+import { readGuestPerceptions } from "./guest-perceptions.js";
 import { KeptLooks } from "./kept-looks.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { OwnerMovedError } from "./owner-object.js";
@@ -200,6 +202,7 @@ import {
 import { includeOwnerMetrics, type OwnerMetrics, placeLoaded, playWait } from "./play-metrics.js";
 import { playerAssists } from "./player-assists.js";
 import { type HistoryRequest, playerHistory } from "./player-history.js";
+import { OPEN_WITHIN_S } from "./player-media.js";
 import {
   isPurchaseCommandId,
   mayHoldPurchaseGrant,
@@ -960,6 +963,15 @@ class VisitorPreview extends Error {
   }
 }
 
+interface LookDelivery {
+  through: bigint;
+  ready: "all" | "town" | "none";
+  news?: import("./guest-citations.js").NewsRequest & {
+    worldMedia?: string;
+    receive(value: Awaited<ReturnType<typeof readGuestPerceptions>>): void;
+  };
+}
+
 /** The families' own reads, such as a plot's state, which `ownerReads` answers. */
 export interface PostgreSqlCommandOwner extends OwnerReads {}
 
@@ -1343,8 +1355,18 @@ export class PostgreSqlCommandOwner {
     onUploads?: (items: readonly { item: string; kind: "photo" | "sound" }[]) => void,
     onWorld?: (world: Awaited<ReturnType<PostgreSqlCommandOwner["visitorWorld"]>>) => void,
     onLeader?: (leader: import("./private-worlds.js").Leader | null) => void,
+    delivery?: LookDelivery,
   ): Promise<VisitorLook | T> {
     if (kept) {
+      if (
+        delivery?.news &&
+        (!context.grants.some((g) => g === "runtime:world-observe") ||
+          !context.privacyCeiling.allowedCategories.includes("public_scene") ||
+          context.callerKind !== "person")
+      )
+        throw new AuthorizationRefusedError(VISITOR_DENIED);
+      const starts = delivery?.news && kept.newsStarts(scope);
+      const send = delivery && (delivery.news || onSeen) ? delivery : undefined;
       const forWords = !!onUploads;
       // Skip the probe on a cold owner. Only a failed fence warrants a second snapshot.
       const first = await this.glancedLook(
@@ -1354,10 +1376,12 @@ export class PostgreSqlCommandOwner {
         !kept.holds(scope),
         forWords,
         !!onWorld,
+        send,
+        starts,
       );
       const glanced =
         first === "stale"
-          ? await this.glancedLook(scope, context, kept, true, forWords, !!onWorld)
+          ? await this.glancedLook(scope, context, kept, true, forWords, !!onWorld, send, starts)
           : first;
       if (glanced === "stale") throw new Error("Missing loaded place");
       KeptLooks.used(!!glanced && !glanced.loaded);
@@ -1378,7 +1402,42 @@ export class PostgreSqlCommandOwner {
             ),
           );
         }
-        return this.projectLook(read, context, sight, play, onSeen);
+        const look = await this.projectLook(
+          read,
+          context,
+          sight,
+          play,
+          glanced.saved ? undefined : onSeen,
+        );
+        if (look.ok && whole && glanced.news && delivery?.news && starts) {
+          const { entering, worldMedia, receive } = delivery.news;
+          receive(
+            await readGuestPerceptions(
+              this.client,
+              this.reader,
+              undefined,
+              scope,
+              context,
+              entering ? { entering: true } : undefined,
+              undefined,
+              worldMedia,
+              undefined,
+              {
+                stored: whole,
+                resources: read.resources,
+                requests: read.requests,
+                news: glanced.news,
+                starts,
+              },
+            ),
+          );
+          kept.delivered(scope, whole);
+        }
+        if (look.ok && glanced.saved) {
+          const { premise: _, ...answer } = look;
+          return { ...answer, ...(glanced.opening && { opening: glanced.opening }) };
+        }
+        return look;
       }
     }
     // A branch or an unmaterialized route still needs the lineage-aware reader.
@@ -1395,12 +1454,30 @@ export class PostgreSqlCommandOwner {
     load: boolean,
     forWords: boolean,
     withWorld: boolean,
+    delivery?: LookDelivery,
+    starts?: ReturnType<KeptLooks["newsStarts"]>,
   ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
+    // Capture before the statement can acknowledge anything. A pending
+    // write must settle before PostgreSQL can use this head as its fence.
+    const captured =
+      delivery && !load
+        ? kept.glance(
+            scope,
+            { principalId: authorization.principalId, worldMembershipId, personaId },
+            () => ({ personas: [personaId] }),
+          )
+        : undefined;
+    if (
+      delivery &&
+      !load &&
+      (!captured?.fence || !captured.document || !(await kept.committed(captured)))
+    )
+      return "stale" as const;
     const snapshot = () =>
       this.reader.lookSnapshot(
         authorization,
@@ -1415,6 +1492,23 @@ export class PostgreSqlCommandOwner {
         watching
           ? undefined
           : recognitionHint(scope, { worldMembershipId, personaId }, authorization.principalId),
+        delivery && {
+          ready: delivery.ready,
+          through: delivery.through,
+          ...(captured && { memory: captured }),
+          ...(delivery.news && {
+            news: {
+              entering: delivery.news.entering,
+              ...(delivery.news.placeId !== undefined && { placeId: delivery.news.placeId }),
+              within: OPEN_WITHIN_S,
+              starts: Array.from(starts ?? [], ([sequence, { partitionId, packContentHash }]) => ({
+                sequence: String(sequence),
+                partition: partitionId,
+                pack: packContentHash,
+              })),
+            },
+          }),
+        },
       );
     const head = await snapshot();
     if (!head) return undefined;
@@ -1429,11 +1523,28 @@ export class PostgreSqlCommandOwner {
       ...watchingFrom(watching, installed.policy),
     };
     const self = { ...visitor, principalId: authorization.principalId };
-    if (head.stored) {
-      const state = head.stored;
-      const view = kept.loaded(scope, state, head.brought, self);
+    if (
+      captured?.document &&
+      (captured.headSequence !== head.headSequence ||
+        captured.revision !== head.revision ||
+        captured.packContentHash !== resources.contentHash ||
+        captured.fence?.partitionId !== head.partitionId ||
+        captured.fence.streamId !== head.streamId ||
+        captured.fence.routingEpoch !== head.routingEpoch ||
+        captured.fence.ownerGeneration !== head.ownerGeneration)
+    )
+      return "stale" as const;
+    const full = head.stored ?? (captured && kept.whole(head, captured));
+    if (full) {
+      const state = full;
+      const view = head.stored
+        ? kept.loaded(scope, state, head.brought, self)
+        : visitorView(state.document.state, self, head.brought);
       return {
-        loaded: true,
+        loaded: !!head.stored,
+        news: head.news,
+        saved: head.saved,
+        opening: head.opening,
         whole: state,
         passed: head.passed,
         readiness: head.readiness,
@@ -1506,6 +1617,9 @@ export class PostgreSqlCommandOwner {
     const whole = withWorld ? kept.whole(current, glance) : undefined;
     return {
       loaded: false,
+      news: undefined,
+      saved: false,
+      opening: undefined,
       whole,
       passed: current.passed,
       readiness: current.readiness,

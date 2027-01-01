@@ -241,18 +241,19 @@ export function authorizedRead(
   authorization: RuntimeAuthorizationContext,
   select: string,
   values: readonly unknown[],
+  wrap?: (protectedRead: string) => string,
 ) {
   const setup = authorizationStatement(authorization);
   const settings = setup.text.replace(
     /\$(\d+)/gu,
     (_, index: string) => "$" + (values.length + Number(index)),
   );
+  const read = `SELECT protected.* FROM caller CROSS JOIN LATERAL (
+   ${select} OFFSET 0
+ ) AS protected`;
   return withClientStatement(
     client,
-    `WITH caller(tenant) AS MATERIALIZED (${settings})
- SELECT protected.* FROM caller CROSS JOIN LATERAL (
-   ${select} OFFSET 0
- ) AS protected`,
+    `WITH caller(tenant) AS MATERIALIZED (${settings}) ${wrap ? wrap(read) : read}`,
     [...values, ...setup.values],
   );
 }

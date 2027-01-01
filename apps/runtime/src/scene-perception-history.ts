@@ -99,6 +99,7 @@ export async function* sceneHistory(
   startAfter: bigint | "origin",
   head: bigint,
   request: SceneFeedRequest & {
+    readonly claimed?: import("./guest-perceptions.js").ClaimedLook;
     readonly lookReplay?: LookReplay;
     readonly firstEventIsVisitor?: boolean;
     /** Include indirect changes of room, such as a group carrying a lift. */
@@ -117,7 +118,24 @@ export async function* sceneHistory(
   let through: bigint;
   /** The last event `state` holds already, which may be the first one read. */
   let covered = 0n;
-  if (cached && cached.sequence === after && cached.cursor === request.cursor) {
+  if (request.claimed) {
+    const { starts, news } = request.claimed;
+    lookReplay = news.replay;
+    if (!lookReplay) throw new Error("Missing claimed events");
+    through = lookReplay.from;
+    const start = starts.get(through);
+    if (start) state = start.state;
+    else if (news.birth) {
+      const birth = news.birth;
+      state = (
+        await replayBirth(authorization, scope, {
+          birth: { readBirth: async () => birth },
+          decodeResource,
+          events: new JournalRangeReader(source, JOURNAL_EVENT_REGISTRY),
+        })
+      ).state;
+    } else throw new Error("Missing claimed start");
+  } else if (cached && cached.sequence === after && cached.cursor === request.cursor) {
     lookReplay = request.lookReplay;
     through = after;
     state = cached.state;
