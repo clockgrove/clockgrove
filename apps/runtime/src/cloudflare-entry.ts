@@ -306,6 +306,7 @@ import {
   playAdmission,
   playDestination,
   playRoute,
+  visitorQuestion,
   withPlayAdmission,
 } from "./play-caller.js";
 import {
@@ -2156,7 +2157,9 @@ async function atHome(
 ): Promise<{ readonly scope: RuntimeScope; readonly context: TrustedContext }> {
   const connection = env.HYPERDRIVE?.connectionString;
   if (!connection || scope.timelineId.startsWith("branch:")) return { scope, context };
-  const prepared = playDestination(scope, context.principalId)?.home;
+  const prepared =
+    playDestination(scope, context.principalId)?.home ??
+    visitorQuestion.getStore()?.home(scope, context.principalId);
   if (prepared)
     return { scope: { ...scope, spaceId: prepared }, context: { ...context, spaceId: prepared } };
   const key = JSON.stringify([scope.tenantId, scope.worldId, scope.spaceId]);
@@ -3735,7 +3738,7 @@ function defaultRuntimeComposition(
     const read = async () => {
       const caller = await withHyperdrivePostgreSqlClient(
         env.HYPERDRIVE?.connectionString ?? "",
-        (client) => checkCaller(client, issuer, subject, target),
+        (client) => checkCaller(client, issuer, subject, target, visitorQuestion.getStore()),
       );
       const checks = admissionChecks();
       if (checks && caller?.play) {
@@ -4382,6 +4385,8 @@ function runtimeWorker(
         await privateWorlds.arrive(scope, context);
         return;
       }
+      const question = visitorQuestion.getStore();
+      if (question) question.current = true;
       return "current" as const;
     } catch (error) {
       if (place || !(error instanceof WorldOwnerUnavailableError)) throw error;

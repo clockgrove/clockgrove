@@ -209,7 +209,7 @@ import {
   wallMsBehind,
 } from "./place-pace.js";
 import { placeWords } from "./place-words.js";
-import { playChecks, playDestination } from "./play-caller.js";
+import { playChecks, playDestination, visitorQuestion } from "./play-caller.js";
 import {
   includeOwnerMetrics,
   type OwnerMetrics,
@@ -1081,6 +1081,7 @@ export class PostgreSqlCommandOwner {
             undefined,
             undefined,
             question,
+            visitorQuestion.getStore(),
           )
         : undefined;
     const state =

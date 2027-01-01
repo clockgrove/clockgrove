@@ -273,6 +273,238 @@ export interface InstalledWorldResources {
   }[];
 }
 
+function snapshotSql(
+  watching: boolean,
+  load: boolean,
+  forWords: boolean,
+  withWorld: boolean,
+  question?: "visitorMap" | "visitorHint",
+  tenant = "caller.tenant",
+) {
+  const evidence =
+    question === "visitorMap" && !watching
+      ? `ARRAY(SELECT to_jsonb(prior) FROM clockgrove.earlier_map($1,$2,$3,head.partition_id,$4,$5,$6) prior) AS earlier,`
+      : question === "visitorHint"
+        ? `coalesce((SELECT guest_assists FROM clockgrove.member_feed_cursors
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()),true) AS assists,
+        ARRAY(SELECT to_jsonb(prior) FROM (${undoneSql("head.partition_id", "$6", "$5")}) prior) AS undone,`
+        : "";
+  const physical = evidence + (load ? PHYSICAL_SNAPSHOT : "");
+  return `
+      SELECT head.partition_id, head.space_id, stream.stream_id, head.routing_epoch::text AS routing_epoch,
+        state.clock_owner_generation::text AS generation, state.revision::text AS revision,
+        state.covered_head_sequence::text AS "coveredHeadSequence",
+        installation.content_hash AS "packContentHash", installation.pack_id AS "packId",
+        installation.pack_version AS "packVersion", installation.shop_quote_salt,
+        (SELECT coalesce(jsonb_agg(muted_id),'[]') FROM clockgrove.my_player_mutes(head.tenant_id,head.world_id)) AS muted,
+        CASE WHEN room.zero_health THEN (SELECT to_jsonb(fatal) FROM (
+          ${fatalQuestionSql(`encode(sha256(convert_to(format($10,
+            to_json(head.world_id),to_json(head.timeline_id),
+            jsonb_path_query_first(state.document, 'strict $[1][*] ? (@[0] == "header")[1][1][*]
+              ? (@[0] == "state")[1][1][*] ? (@[0] == "partitionId")[1][1]'),
+            to_json(state.revision::text),to_json($8::text),to_json(state.covered_head_sequence::text)
+          ),'UTF8')),'hex')`)}
+        ) fatal) END AS fatal_question,
+        (SELECT to_jsonb(asked) FROM clockgrove.asked_undo(head.world_id,$3,$4) asked) AS undo,
+        (SELECT to_jsonb(asked) FROM clockgrove.asked_restart(head.world_id,$3,$4) asked) AS restart,
+        ${
+          watching
+            ? "'[]'::jsonb"
+            : `(SELECT coalesce(jsonb_agg(waited),'[]') FROM (
+          ${waitedActsSql("head.tenant_id", "$6", "encode(command_bytes,'base64') AS encoded_bytes")}
+        ) waited)`
+        } AS waited,
+        ARRAY(SELECT clockgrove.game_writing_offers(head.tenant_id,$2,$3,$4)) AS offers,
+        ${forWords ? `ARRAY(SELECT to_jsonb(upload) FROM (${passedMediaSql}) upload)` : "NULL"} AS uploads,
+        ${watching ? "$11::jsonb" : sceneReplaySql} AS replay,
+        ${watching ? "'[]'::jsonb" : `CASE WHEN installation.content_hash=$11::jsonb->>'pack' AND $11::jsonb->>'shops'='false' THEN '[]'::jsonb ELSE clockgrove.look_shop_deeds($1,$2,$3,head.partition_id,$4,$5,$6,${LEARNED_READ_LIMIT}) END`} AS shop_deeds,
+        (SELECT to_jsonb(leader) FROM clockgrove.world_leader($1,$2,$3) leader) AS leader,
+        (SELECT mode FROM clockgrove.world_mode($1,$2,$3,$4)) AS world_mode,
+        ${
+          withWorld
+            ? `coalesce((SELECT guest_assists FROM clockgrove.member_feed_cursors
+           WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()),true) AS assists,
+          extract(epoch FROM statement_timestamp())::text AS observed_at,
+          (SELECT jsonb_build_object('pictures', pictures, 'sound', sound, 'previous', last_look) FROM clockgrove.turn_choices
+           WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()) AS turn_choices,
+          clockgrove.look_company($1,$2,$3,head.partition_id,$4,$5,$6) AS company,
+          CASE WHEN EXISTS (SELECT FROM clockgrove.timeline_partitions other
+            WHERE other.tenant_id=$1 AND other.world_id=$2 AND other.timeline_id=$3 AND other.partition_id<>head.partition_id)
+            THEN ARRAY(SELECT to_jsonb(away) FROM (${playersElsewhereSql("head.partition_id")}) away)
+          END AS away,
+          clockgrove.may_undo($2,$3,true) AS running_undo,
+          clockgrove.may_undo($2,$3,false) AS stopped_undo,
+          CASE WHEN EXISTS (SELECT FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2 AND NOT branch)
+            THEN $2=ANY(clockgrove.my_kept_worlds($1)) END AS restore,
+          (SELECT count(DISTINCT field#>>'{1,1}')>1 FROM clockgrove.partition_state_rows body
+            CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
+            WHERE body.tenant_id=$1 AND body.timeline_id=$3 AND body.collection='visitor' AND field->>0='principalId'
+              AND body.partition_id=(SELECT partition_id FROM clockgrove.partition_states
+                WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 ORDER BY space_id COLLATE "C" LIMIT 1)) AS shared,`
+            : ""
+        }
+        room.anchor,
+        ${lookWaitSql} AS play_wait,
+        ARRAY(SELECT clockgrove.read_game_writings(head.tenant_id,$2,$3,$4,room.anchor)
+          WHERE room.anchor IS NOT NULL) AS inscriptions,
+        clockgrove.look_hearing($1,$2,$3,head.partition_id,$4,$5,$6,state.covered_head_sequence,$7) AS heard,
+        (SELECT to_jsonb(position) FROM (
+          ${scenePositionSql("$2", "$3", "head.partition_id", "$4", "$6", "$5")}
+        ) position) AS position,
+        recognition.visit AS visit,
+        (SELECT coalesce(jsonb_agg(field#>>'{1,1}'),'[]')
+          FROM clockgrove.partition_state_rows body
+          CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
+          WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
+            AND body.partition_id=head.partition_id AND body.collection='visitor' AND field->>0='placedBy'
+            AND clockgrove.visitor_authorized($1,$2,$3,head.partition_id,$4,$5,$6,NULL,field#>>'{1,1}',$7)
+        ) AS admitted,
+        clockgrove.world_unattended(head.tenant_id,head.world_id) AS unattended,
+        ${SEALED_DEADLINE_SQL}
+        ${physical}
+        state.continuation, state.continuation_hash, state.continuation_command_id,
+        policy.*,
+        clockgrove.visitor_authorized($1,$2,$3,head.partition_id,$4,$5,$6,NULL,NULL,$7) AS allowed,
+        ${BROUGHT_SNAPSHOT} AS brought
+      ${ROUTE_FROM}
+      JOIN clockgrove_birth.pack_installations installation USING (tenant_id,world_id)
+      LEFT JOIN clockgrove_birth.world_birth_states birth USING (tenant_id,world_id,timeline_id)
+      LEFT JOIN LATERAL (
+        SELECT jsonb_build_object('event_id',event_id,'sequence',partition_sequence::text,
+            'undone',(SELECT max(through_sequence)::text FROM clockgrove.taken_back
+              WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=head.partition_id)) AS visit
+          FROM clockgrove.journal_events events
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
+            AND space_id=$4 AND event_type='VisitorTransition' AND partition_sequence<=state.covered_head_sequence
+            AND principal_id=clockgrove.runtime_principal_id()
+            AND attribution->>'worldMembershipId'=$5 AND attribution->>'personaId'=$6
+            AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
+            AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
+              WHERE gone.tenant_id=$1 AND gone.timeline_id=$3 AND gone.partition_id=head.partition_id
+                AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
+            AND EXISTS (SELECT FROM clockgrove.partition_state_rows body
+              WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
+                AND body.partition_id=head.partition_id AND body.collection='visitor' AND body.row_key<>$8)
+          ORDER BY partition_sequence DESC LIMIT 1
+      ) recognition ON true
+      CROSS JOIN LATERAL (SELECT ${CLOCK_POLICY_COLUMNS} OFFSET 0) policy
+      LEFT JOIN LATERAL (
+        ${
+          watching
+            ? `SELECT convert_from(r.content,'UTF8')::jsonb->>'entrySpaceId' AS anchor, false AS zero_health
+          FROM clockgrove_birth.pack_artifact_resources r
+          WHERE r.tenant_id=installation.tenant_id AND r.pack_id=installation.pack_id
+            AND r.pack_version=installation.pack_version AND r.resource_kind='policies'
+            AND convert_from(r.content,'UTF8')::jsonb->>'type'='clockgrove.visitor-policy'`
+            : `SELECT field#>>'{1,1}' AS anchor,
+          jsonb_path_exists(body.value, 'strict $[1][*] ? (@[0] == "needs")[1][1][*]
+            ? (@[0] == "health" && @[1][1] == "0")') AS zero_health
+        FROM clockgrove.partition_state_rows body
+        CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
+        WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
+          AND body.partition_id=head.partition_id AND body.collection='visitor' AND body.row_key=$8
+          AND field->>0='spaceId' AND field#>>'{1,0}'='string'`
+        }
+      ) room ON true
+      WHERE head.tenant_id=${tenant} AND head.tenant_id=$1 AND head.world_id=$2
+        AND head.timeline_id=$3 AND head.space_id=$4 AND timeline.kind<>'branch'`;
+}
+
+/** A single request's speculative live read. Only the matching authorized visitor
+ * can consume it, and only after the place confirms no clock work was due. */
+export class VisitorQuestion {
+  constructor(readonly name: "visitorMap" | "visitorGames" | "visitorPlot" | "visitorHint") {}
+  private row?: Record<string, unknown>;
+  current = false;
+  played = false;
+
+  statement(check: string) {
+    const evidence =
+      this.name === "visitorGames" || this.name === "visitorPlot" ? undefined : this.name;
+    const fields: Record<string, string> = {
+      1: "$3",
+      2: "$4",
+      3: "$5",
+      4: "admitted_visitor.home",
+      5: "admitted_visitor.member_id",
+      6: "admitted_visitor.persona",
+      7: "$10",
+      8: "admitted_visitor.body_key",
+      9: "$11",
+      10: "$12",
+      11: "$13",
+    };
+    const select = snapshotSql(
+      false,
+      true,
+      false,
+      false,
+      evidence,
+      "admitted_visitor.tenant",
+    ).replace(/\$(\d+)/gu, (_, index: string) => fields[index]!);
+    return `WITH checked AS MATERIALIZED (${check}),
+      player AS MATERIALIZED (
+        SELECT $3::text AS tenant, facts#>>'{membership,player_id}' AS person,
+          facts#>>'{membership,player_membership}' AS member_id,
+          facts#>>'{membership,player_persona}' AS persona,
+          set_config('app.principal_id',facts#>>'{membership,player_id}',true),
+          set_config('app.privacy_ceiling',facts#>>'{membership,privacy_ceiling}',true)
+        FROM checked WHERE facts->>'refusal' IS NULL
+          AND facts#>>'{membership,banned_at}' IS NULL
+          AND facts#>>'{membership,player_banned}' IS DISTINCT FROM 'true'
+          AND facts#>>'{membership,player_id}' IS NOT NULL
+          AND facts#>'{membership,grants}' ? 'runtime:world-command'
+          AND facts#>'{membership,privacy_ceiling,allowedCategories}' ? 'public_scene'
+      ), admitted_visitor AS MATERIALIZED (
+        SELECT *, coalesce(clockgrove.home_of_space(tenant,$4,$6),$6) AS home,
+          format('[%s,%s,%s]',to_json(person),to_json(member_id),to_json(persona)) AS body_key
+        FROM player
+      )
+      SELECT checked.facts, admitted_visitor.body_key, question.* FROM checked
+        LEFT JOIN admitted_visitor ON true LEFT JOIN LATERAL (
+          ${select} OFFSET 0
+        ) question ON true`;
+  }
+
+  parameters() {
+    return [visitorCommandGrant("visitor.join"), CLOCK_POLICY_CHANGED, fatalSceneFormat, "{}"];
+  }
+
+  prepare(row: Record<string, unknown> | undefined) {
+    if (row?.allowed === true) this.row = row;
+  }
+
+  home(scope: RuntimeAuthorizationScope, principalId: string) {
+    const row = this.row;
+    if (!row || typeof row.space_id !== "string") return;
+    const facts = row.facts as { membership: Record<string, string> };
+    const m = facts.membership;
+    if (
+      m.tenant_id === scope.tenantId &&
+      m.world_id === scope.worldId &&
+      m.timeline_id === scope.timelineId &&
+      m.space_id === scope.spaceId &&
+      m.player_id === principalId
+    )
+      return decodeOpaqueId(row.space_id, "SpaceId");
+    return;
+  }
+
+  take(scope: RuntimeAuthorizationScope, player: string) {
+    const row = this.row;
+    delete this.row;
+    if (!this.current || !row || row.body_key !== player || row.space_id !== scope.spaceId) return;
+    const { membership } = row.facts as { membership: Record<string, string> };
+    if (
+      membership.tenant_id === scope.tenantId &&
+      membership.world_id === scope.worldId &&
+      membership.timeline_id === scope.timelineId
+    )
+      return row;
+    return;
+  }
+}
+
 /** Request-scoped reads of canonical placement, live state and immutable installed resources. */
 export class PostgreSqlWorldOwnerReader {
   constructor(
@@ -716,154 +948,32 @@ export class PostgreSqlWorldOwnerReader {
     recognition?: RecognitionHint,
     delivery?: LookDelivery,
     question?: "visitorMap" | "visitorHint",
+    admission?: VisitorQuestion,
   ) {
     assertReader(authorization, scope);
     const player = visitorKey({ ...member, principalId: authorization.principalId });
-    const evidence =
-      question === "visitorMap" && !watching
-        ? `ARRAY(SELECT to_jsonb(prior) FROM clockgrove.earlier_map($1,$2,$3,head.partition_id,$4,$5,$6) prior) AS earlier,`
-        : question === "visitorHint"
-          ? `coalesce((SELECT guest_assists FROM clockgrove.member_feed_cursors
-          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()),true) AS assists,
-        ARRAY(SELECT to_jsonb(prior) FROM (${undoneSql("head.partition_id", "$6", "$5")}) prior) AS undone,`
-          : "";
-    const physical = evidence + (load ? PHYSICAL_SNAPSHOT : "");
-    const { rows } = await authorizedRead(
-      this.client,
-      authorization,
-      `
-      SELECT head.partition_id, head.space_id, stream.stream_id, head.routing_epoch::text AS routing_epoch,
-        state.clock_owner_generation::text AS generation, state.revision::text AS revision,
-        state.covered_head_sequence::text AS "coveredHeadSequence",
-        installation.content_hash AS "packContentHash", installation.pack_id AS "packId",
-        installation.pack_version AS "packVersion", installation.shop_quote_salt,
-        (SELECT coalesce(jsonb_agg(muted_id),'[]') FROM clockgrove.my_player_mutes(head.tenant_id,head.world_id)) AS muted,
-        CASE WHEN room.zero_health THEN (SELECT to_jsonb(fatal) FROM (
-          ${fatalQuestionSql(`encode(sha256(convert_to(format($10,
-            to_json(head.world_id),to_json(head.timeline_id),
-            jsonb_path_query_first(state.document, 'strict $[1][*] ? (@[0] == "header")[1][1][*]
-              ? (@[0] == "state")[1][1][*] ? (@[0] == "partitionId")[1][1]'),
-            to_json(state.revision::text),to_json($8::text),to_json(state.covered_head_sequence::text)
-          ),'UTF8')),'hex')`)}
-        ) fatal) END AS fatal_question,
-        (SELECT to_jsonb(asked) FROM clockgrove.asked_undo(head.world_id,$3,$4) asked) AS undo,
-        (SELECT to_jsonb(asked) FROM clockgrove.asked_restart(head.world_id,$3,$4) asked) AS restart,
-        ${
-          watching
-            ? "'[]'::jsonb"
-            : `(SELECT coalesce(jsonb_agg(waited),'[]') FROM (
-          ${waitedActsSql("head.tenant_id", "$6", "encode(command_bytes,'base64') AS encoded_bytes")}
-        ) waited)`
-        } AS waited,
-        ARRAY(SELECT clockgrove.game_writing_offers(head.tenant_id,$2,$3,$4)) AS offers,
-        ${forWords ? `ARRAY(SELECT to_jsonb(upload) FROM (${passedMediaSql}) upload)` : "NULL"} AS uploads,
-        ${watching ? "$11::jsonb" : sceneReplaySql} AS replay,
-        ${watching ? "'[]'::jsonb" : `CASE WHEN installation.content_hash=$11::jsonb->>'pack' AND $11::jsonb->>'shops'='false' THEN '[]'::jsonb ELSE clockgrove.look_shop_deeds($1,$2,$3,head.partition_id,$4,$5,$6,${LEARNED_READ_LIMIT}) END`} AS shop_deeds,
-        (SELECT to_jsonb(leader) FROM clockgrove.world_leader($1,$2,$3) leader) AS leader,
-        (SELECT mode FROM clockgrove.world_mode($1,$2,$3,$4)) AS world_mode,
-        ${
-          withWorld
-            ? `coalesce((SELECT guest_assists FROM clockgrove.member_feed_cursors
-           WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()),true) AS assists,
-          extract(epoch FROM statement_timestamp())::text AS observed_at,
-          (SELECT jsonb_build_object('pictures', pictures, 'sound', sound, 'previous', last_look) FROM clockgrove.turn_choices
-           WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()) AS turn_choices,
-          clockgrove.look_company($1,$2,$3,head.partition_id,$4,$5,$6) AS company,
-          CASE WHEN EXISTS (SELECT FROM clockgrove.timeline_partitions other
-            WHERE other.tenant_id=$1 AND other.world_id=$2 AND other.timeline_id=$3 AND other.partition_id<>head.partition_id)
-            THEN ARRAY(SELECT to_jsonb(away) FROM (${playersElsewhereSql("head.partition_id")}) away)
-          END AS away,
-          clockgrove.may_undo($2,$3,true) AS running_undo,
-          clockgrove.may_undo($2,$3,false) AS stopped_undo,
-          CASE WHEN EXISTS (SELECT FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2 AND NOT branch)
-            THEN $2=ANY(clockgrove.my_kept_worlds($1)) END AS restore,
-          (SELECT count(DISTINCT field#>>'{1,1}')>1 FROM clockgrove.partition_state_rows body
-            CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
-            WHERE body.tenant_id=$1 AND body.timeline_id=$3 AND body.collection='visitor' AND field->>0='principalId'
-              AND body.partition_id=(SELECT partition_id FROM clockgrove.partition_states
-                WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 ORDER BY space_id COLLATE "C" LIMIT 1)) AS shared,`
-            : ""
-        }
-        room.anchor,
-        ${lookWaitSql} AS play_wait,
-        ARRAY(SELECT clockgrove.read_game_writings(head.tenant_id,$2,$3,$4,room.anchor)
-          WHERE room.anchor IS NOT NULL) AS inscriptions,
-        clockgrove.look_hearing($1,$2,$3,head.partition_id,$4,$5,$6,state.covered_head_sequence,$7) AS heard,
-        (SELECT to_jsonb(position) FROM (
-          ${scenePositionSql("$2", "$3", "head.partition_id", "$4", "$6", "$5")}
-        ) position) AS position,
-        recognition.visit AS visit,
-        (SELECT coalesce(jsonb_agg(field#>>'{1,1}'),'[]')
-          FROM clockgrove.partition_state_rows body
-          CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
-          WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
-            AND body.partition_id=head.partition_id AND body.collection='visitor' AND field->>0='placedBy'
-            AND clockgrove.visitor_authorized($1,$2,$3,head.partition_id,$4,$5,$6,NULL,field#>>'{1,1}',$7)
-        ) AS admitted,
-        clockgrove.world_unattended(head.tenant_id,head.world_id) AS unattended,
-        ${SEALED_DEADLINE_SQL}
-        ${physical}
-        state.continuation, state.continuation_hash, state.continuation_command_id,
-        policy.*,
-        clockgrove.visitor_authorized($1,$2,$3,head.partition_id,$4,$5,$6,NULL,NULL,$7) AS allowed,
-        ${BROUGHT_SNAPSHOT} AS brought
-      ${ROUTE_FROM}
-      JOIN clockgrove_birth.pack_installations installation USING (tenant_id,world_id)
-      LEFT JOIN clockgrove_birth.world_birth_states birth USING (tenant_id,world_id,timeline_id)
-      LEFT JOIN LATERAL (
-        SELECT jsonb_build_object('event_id',event_id,'sequence',partition_sequence::text,
-            'undone',(SELECT max(through_sequence)::text FROM clockgrove.taken_back
-              WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=head.partition_id)) AS visit
-          FROM clockgrove.journal_events events
-          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
-            AND space_id=$4 AND event_type='VisitorTransition' AND partition_sequence<=state.covered_head_sequence
-            AND principal_id=clockgrove.runtime_principal_id()
-            AND attribution->>'worldMembershipId'=$5 AND attribution->>'personaId'=$6
-            AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
-            AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
-              WHERE gone.tenant_id=$1 AND gone.timeline_id=$3 AND gone.partition_id=head.partition_id
-                AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
-            AND EXISTS (SELECT FROM clockgrove.partition_state_rows body
-              WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
-                AND body.partition_id=head.partition_id AND body.collection='visitor' AND body.row_key<>$8)
-          ORDER BY partition_sequence DESC LIMIT 1
-      ) recognition ON true
-      CROSS JOIN LATERAL (SELECT ${CLOCK_POLICY_COLUMNS} OFFSET 0) policy
-      LEFT JOIN LATERAL (
-        ${
-          watching
-            ? `SELECT convert_from(r.content,'UTF8')::jsonb->>'entrySpaceId' AS anchor, false AS zero_health
-          FROM clockgrove_birth.pack_artifact_resources r
-          WHERE r.tenant_id=installation.tenant_id AND r.pack_id=installation.pack_id
-            AND r.pack_version=installation.pack_version AND r.resource_kind='policies'
-            AND convert_from(r.content,'UTF8')::jsonb->>'type'='clockgrove.visitor-policy'`
-            : `SELECT field#>>'{1,1}' AS anchor,
-          jsonb_path_exists(body.value, 'strict $[1][*] ? (@[0] == "needs")[1][1][*]
-            ? (@[0] == "health" && @[1][1] == "0")') AS zero_health
-        FROM clockgrove.partition_state_rows body
-        CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
-        WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
-          AND body.partition_id=head.partition_id AND body.collection='visitor' AND body.row_key=$8
-          AND field->>0='spaceId' AND field#>>'{1,0}'='string'`
-        }
-      ) room ON true
-      WHERE head.tenant_id=caller.tenant AND head.tenant_id=$1 AND head.world_id=$2
-        AND head.timeline_id=$3 AND head.space_id=$4 AND timeline.kind<>'branch'`,
-      [
-        scope.tenantId,
-        scope.worldId,
-        scope.timelineId,
-        scope.spaceId,
-        member.worldMembershipId,
-        member.personaId,
-        watching ? "runtime:world-observe" : visitorCommandGrant("visitor.join"),
-        player,
-        CLOCK_POLICY_CHANGED,
-        fatalSceneFormat,
-        JSON.stringify({ ...known, recognition, delivery: deliveryHint(delivery) }),
-      ],
-      delivery && deliverLook(delivery, load, watching),
-    );
+    const prepared = !watching && load && !delivery ? admission?.take(scope, player) : undefined;
+    const { rows } = prepared
+      ? { rows: [prepared] }
+      : await authorizedRead(
+          this.client,
+          authorization,
+          snapshotSql(watching, load, forWords, withWorld, question),
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.spaceId,
+            member.worldMembershipId,
+            member.personaId,
+            watching ? "runtime:world-observe" : visitorCommandGrant("visitor.join"),
+            player,
+            CLOCK_POLICY_CHANGED,
+            fatalSceneFormat,
+            JSON.stringify({ ...known, recognition, delivery: deliveryHint(delivery) }),
+          ],
+          delivery && deliverLook(delivery, load, watching),
+        );
     if (!rows.length) return undefined;
     if (rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
     const row = record(rows[0], "place look");
@@ -946,7 +1056,7 @@ export class PostgreSqlWorldOwnerReader {
       earlier: Array.isArray(row.earlier) ? decodeEarlierPlaces(row.earlier) : undefined,
       hint:
         question === "visitorHint" && Array.isArray(row.undone)
-          ? { assists: row.assists === true, undone: decodeUndone(row.undone) }
+          ? { assists: row.assists === true, undone: decodeUndone(row.undone), activity: admission }
           : undefined,
       passed,
       recorded: row.recorded === true || row.saved === true,

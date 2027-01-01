@@ -42,14 +42,22 @@ it("bounds warm visitor questions by looking", async ({ onTestFinished }) => {
       const { token } = (await call("play_join")).value;
       const scope = await guestScope(world.origin, token);
       const post = poster(world.origin);
+      await call("play_look", { token });
       measuring = true;
 
       let look = 0;
-      for (const name of ["state", "map", "games", "plot", "hint"]) {
+      for (const name of ["look", "map", "games", "plot", "hint"]) {
         // Use the same quiet wire boundary as private-start-wire.
         for (let seen = -1; seen !== statements.length; await setTimeout(500))
           seen = statements.length;
         trips = statements.length = 0;
+        if (name === "look") {
+          const reply = await call("play_look", { token });
+          expect(reply.value.look.place.id).toBe("beacon.hall");
+          look = trips;
+          expect(look).toBe(2);
+          continue;
+        }
         const response = await post(
           "/v1/runtime/visitors/" + name,
           name === "plot"
@@ -59,7 +67,6 @@ it("bounds warm visitor questions by looking", async ({ onTestFinished }) => {
         );
         const answer = await response.json();
         const expected: Record<string, unknown> = {
-          state: { ok: true, spaceId: "beacon.hall" },
           map: { places: [{ spaceId: "beacon.hall" }] },
           games: { playing: [], ended: [], invitations: [], mayStart: [], over: null },
           plot: { ok: true, plot: null, open: [], growers: [], offers: [] },
@@ -70,17 +77,27 @@ it("bounds warm visitor questions by looking", async ({ onTestFinished }) => {
         };
         expect(answer, name).toMatchObject(expected[name] as object);
         expect(trips).toBeGreaterThan(0);
-        if (name === "state") look = trips;
         expect(response.status, name).toBe(200);
-        if (name !== "state")
-          expect(
-            statements.filter(
-              (s) =>
-                s.statement.includes("clockgrove.visitor_authorized(") &&
-                s.statement.includes("clockgrove.read_partition_rows("),
-            ),
-            name,
-          ).toHaveLength(1);
+        expect(
+          statements.filter(
+            (s) =>
+              s.statement.includes("clockgrove.visitor_authorized(") &&
+              s.statement.includes("clockgrove.read_partition_rows("),
+          ),
+          name,
+        ).toHaveLength(1);
+        expect(
+          statements.some((s) => s.statement.includes("clockgrove.check_caller(")),
+          name,
+        ).toBe(true);
+        expect(
+          statements.some((s) => s.statement.includes("clockgrove.mark_world_played(")),
+          name,
+        ).toBe(true);
+        if (name === "hint")
+          expect(statements.some((s) => s.statement.includes("clockgrove.record_hint("))).toBe(
+            true,
+          );
         expect.soft(trips, name).toBeLessThanOrEqual(look);
       }
     } finally {
