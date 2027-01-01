@@ -58,6 +58,7 @@ import {
   actSummary,
   committedOutcome,
   enrichOutcome,
+  isActSentence,
   lookedAct,
   performedOf,
   plain,
@@ -972,8 +973,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     // The command link travels beside the saved answer, never in the guest projection.
     const linked = message(result.outcome);
-    if (linked && commandId)
-      withReceipt(linked, actSentence ? { actText: linked.text } : {}, commandId);
+    if (linked && commandId) withReceipt(linked, {}, commandId, actSentence);
     // A private mute can change between an act and a retry with its key. Recheck
     // speech against the same evidence as play_why without consuming new events.
     const spoken = list(result.items).filter((item) => "speech" in item);
@@ -1063,8 +1063,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           : {
               writers: writingSources.get(message(result.look) ?? {}),
               commandId: receiptId(outcome ?? {}),
-              ...(typeof outcome?.text === "string" &&
-                receiptValue(outcome).actText === outcome.text && { actSentence: true }),
+              ...(outcome && isActSentence(outcome) && { actSentence: true }),
               result: broughtWords(result, (item) => String(withheldWords(item))),
               ...(refresh?.needed(message(result.outcome) ?? {}) && { refresh: refresh.bytes }),
             },
