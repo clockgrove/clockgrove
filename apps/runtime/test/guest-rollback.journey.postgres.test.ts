@@ -175,16 +175,6 @@ it.each(["rollback", "failed disposable deploy"])(
               // The serving DB may be the secondary after an earlier switch.
               const primary = new URL(admin);
               primary.pathname = destination;
-              const prepare = (change: string, freeze?: ReleaseLock["freeze"]) =>
-                prepareDatabase({
-                  source,
-                  destination,
-                  change,
-                  phase,
-                  work: root,
-                  migrationEnv,
-                  freeze,
-                });
               const stale = new Client({ connectionString: connection("clockgrove_admin") });
               const candidate = new Client({ connectionString: primary.toString() });
               await candidate.connect();
@@ -200,6 +190,16 @@ it.each(["rollback", "failed disposable deploy"])(
                   markRetired(): Promise<void>;
                   resumeSource(source?: string): Promise<void>;
                 };
+                const prepare = (change: string, freeze?: ReleaseLock["freeze"]) =>
+                  prepareDatabase({
+                    source,
+                    destination,
+                    change,
+                    phase,
+                    work: root,
+                    migrationEnv,
+                    freeze,
+                  });
                 // A hosted database ends sessions left idle in a transaction; a slow step must not.
                 const idleLimit = async (change: string) => {
                   for (const name of [source, destination])
