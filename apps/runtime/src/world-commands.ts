@@ -4087,63 +4087,54 @@ export class PostgreSqlCommandOwner {
     firing: RuleFiringCommand,
     ownerGeneration?: bigint,
     place?: OwnedPlace,
-    principal?: string,
   ) {
     const journal = place?.journal;
-    const facts = journal?.clockFacts(scope);
-    if (journal && facts && principal === `system:world:${scope.worldId}`) {
-      const authorization: RuntimeAuthorizationContext = {
-        tenantId: scope.tenantId,
-        principalId: decodeOpaqueId(principal, "PrincipalId"),
-        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
-      };
-      return executeRuleCommand(
-        {
-          authorization,
-          target: scope,
-          route: {
-            partitionId: decodeOpaqueId(facts.partitionId, "PartitionId"),
-            spaceId: scope.spaceId,
-            streamId: decodeOpaqueId(facts.streamId, "StreamId"),
-          },
-        },
-        firing,
-        {
-          journal: journal.forAct(
-            {
-              metrics: this.metrics,
-              ...(place?.meter && { meter: place.meter }),
-              fence: { routingEpoch: facts.routingEpoch, authorityEpoch: facts.routingEpoch },
-              ...(this.notifier && { notifier: this.notifier }),
-            },
-            facts.policy.version,
-          ),
-          ...this.behaviorPorts(authorization, scope, journal),
-        },
-      );
-    }
-    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    const facts = journal && (await journal.ready(scope)) ? journal.clockFacts(scope) : undefined;
+    const owner = facts ?? (await this.reader.clockOwner(scope, ownerGeneration));
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
-    const { authorization } = owner;
+    const authorization: RuntimeAuthorizationContext =
+      "authorization" in owner
+        ? owner.authorization
+        : {
+            tenantId: scope.tenantId,
+            principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+            privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+          };
+    const fence = { routingEpoch: owner.routingEpoch, authorityEpoch: owner.routingEpoch };
     return executeRuleCommand(
       {
         authorization,
         target: scope,
-        route: { partitionId: owner.partitionId, spaceId: scope.spaceId, streamId: owner.streamId },
+        route: {
+          partitionId: decodeOpaqueId(owner.partitionId, "PartitionId"),
+          spaceId: scope.spaceId,
+          streamId: decodeOpaqueId(owner.streamId, "StreamId"),
+        },
       },
       firing,
       {
-        journal: new PostgreSqlWorldCommandJournal(
-          this.client,
-          this.notifier,
-          {},
-          undefined,
-          { routingEpoch: owner.routingEpoch, authorityEpoch: owner.routingEpoch },
-          undefined,
-          ownerGeneration,
-          this.metrics,
-        ),
-        ...this.behaviorPorts(authorization, scope),
+        journal: journal
+          ? journal.forAct(
+              {
+                metrics: this.metrics,
+                ...(place?.meter && { meter: place.meter }),
+                ...(place?.stepped && { stepped: place.stepped }),
+                fence,
+                ...(this.notifier && { notifier: this.notifier }),
+              },
+              owner.policy.version,
+            )
+          : new PostgreSqlWorldCommandJournal(
+              this.client,
+              this.notifier,
+              {},
+              undefined,
+              fence,
+              undefined,
+              ownerGeneration,
+              this.metrics,
+            ),
+        ...this.behaviorPorts(authorization, scope, journal),
       },
     );
   }
