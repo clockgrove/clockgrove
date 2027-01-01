@@ -555,8 +555,8 @@ jobs:
         run: test "$START_RESULT" = success && test "$LANE_RESULT" = success && test "$COMMAND_RESULT" = success
 
   wave1-long-runs:
-    # The Wave 1 30-day and one-year runs of green-lake-yard@1 and test-world@1 on Node and workerd
-    # (plan §9.3, §13). A job of its own, so the year-long runs do not lengthen the canonical gate.
+    # The Wave 1 30-day and one-year runs of green-lake-yard@1 and test-world@1 on Node and workerd.
+    # A job of its own, so the year-long runs do not lengthen the canonical gate.
     if: ${{ !cancelled() && (github.event.schedule == '17 10 * * *' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave1-long-runs')) }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 150
@@ -644,8 +644,8 @@ jobs:
           retention-days: 90
 
   wave3-load-curves:
-    # The Wave 3 hot-space and catch-up-storm load curves and where each runtime budget trips (plan
-    # §19, issue 851). A job of its own, so nothing else shares its runner while it measures. Its receipt
+    # The Wave 3 hot-space and catch-up-storm load curves and where each runtime budget trips (issue 851).
+    # A job of its own, so nothing else shares its runner while it measures. Its receipt
     # (candidate and log digest) and wave3-load-curves.json are retained for the Wave 3 evidence
     # manifest. Decision: 30 minutes, as the other toolchain jobs; the fixture's own bound is
     # 10 minutes on the reference host (WALL_TIME_BOUND_MS in

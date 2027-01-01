@@ -33,8 +33,8 @@ When adding a concept, ask whether every world needs it or only one, and whether
 - **Archetypes for shape, instances for identity.** Archetypes and traits declare defaults and ceilings; instances hold identity, containment, condition and exceptional restrictions. Mobility narrows world, space, role, archetype, instance; deny wins.
 - **Bounded behaviour.** Declarative rules, known component operations and declared capabilities only. No code uploaded into a live world.
 - **Assets are ids, not files.** A pack's `assets` entry is exactly `{ "id": "<identity>" }`. Asset files, style, licence and review belong to the client that draws the world.
-- **Migrations are validated and planned by the SDK.** Applying them to installed worlds is Wave 7 work.
-- **Authoring produces typed changes.** Natural-language authoring compiles to a validated changeset on a preview timeline, promoted as fresh intent (Wave 7). Exporting live changes into pack source is a separate, deliberate step.
+- **Migrations are validated and planned by the SDK.**
+- **Authoring produces typed changes.** Natural-language authoring compiles to a validated changeset on a preview timeline, promoted as fresh intent. Exporting live changes into pack source is a separate, deliberate step.
 
 ## Packs generated from a brief
 

@@ -9,7 +9,7 @@ Try to break the proposal while change is cheap. Attack assumptions, not style.
 
 ## Inputs
 
-Read the proposal, the documents it claims to follow (ADRs, protocol contracts, wave plan, and the package contract from the Documentation map in `AGENTS.md`), and `architecture-guardian`. Check every claim against those documents, not memory. Resolve conflicts with `docs/clockgrove-documentation-index.md`, "Authority order".
+Read the proposal, the documents it claims to follow (ADRs, protocol contracts, release bar, and the package contract from the Documentation map in `AGENTS.md`), and `architecture-guardian`. Check every claim against those documents, not memory. Resolve conflicts with `docs/clockgrove-documentation-index.md`, "Authority order".
 
 Start with:
 
@@ -22,7 +22,7 @@ Start with:
 
 Run the ones that apply.
 
-1. **Product.** Which user outcome improves? Does the current wave need it? If not, prefer a seam. Does it drift toward a generic agent framework, game backend or billing system?
+1. **Product.** Which user outcome improves? Does the Objective need it? If not, prefer a seam. Does it drift toward a generic agent framework, game backend or billing system?
 2. **Authority.** Draw the fact-ownership map. Look for two writers of one fact, a cache or provider becoming authority, Management writing world truth, a UI, model or tool mutating directly. If nobody can say which side wins a disagreement, the design is incomplete.
 3. **Failure.** Inject failure at each interruption point in `architecture-guardian`, plus lease or epoch change, partition and partial batches. Does any retry duplicate money, messages, objects, actors, genesis, memories or events?
 4. **Durability.** What lives only in memory or on local disk? Can a blank process rebuild? Are durable IDs independent of runtime instances?
@@ -35,7 +35,7 @@ Run the ones that apply.
 
 ## Kill criteria
 
-Recommend rejecting or deferring when the design creates conflicting authority, has unspecifiable recovery, expands scope without proving the wave outcome, leaks provider semantics into durable identity, duplicates a retry or durability model, needs global coordination for a local fact, cannot be qualified with realistic evidence, or solves a speculative problem better left as a seam.
+Recommend rejecting or deferring when the design creates conflicting authority, has unspecifiable recovery, expands scope without proving the Objective outcome, leaks provider semantics into durable identity, duplicates a retry or durability model, needs global coordination for a local fact, cannot be qualified with realistic evidence, or solves a speculative problem better left as a seam.
 
 ## Output
 

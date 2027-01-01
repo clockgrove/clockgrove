@@ -11,7 +11,7 @@ Actors act on what they perceived, remember, believe and learned. Cognition stay
 
 These documents win over this page.
 
-- Boundaries: Wave 6 §3 in `docs/waves/`.
+- Boundaries: `docs/protocols/cognitive-events.md`.
 - Decision tiers: `docs/adr/clockgrove-adr-actor-decision-ladder.md`.
 - Field guides and counterfactual Why: `docs/adr/clockgrove-adr-field-guides-and-counterfactual-why.md`.
 - Contracts: `docs/protocols/` (`conversations.md`, `conversation-fibers.md`, `runs.md`, `context-assembly.md`, `capabilities.md`, `mcp.md`, `decision-shadow.md`), `packages/model-gateway/docs/model-gateway.md`, `packages/kernel/docs/perception.md` and `utility-decisions.md`.
@@ -22,7 +22,7 @@ Cognition may receive authorized perceptions, retrieve its own context, converse
 
 ## Rules
 
-- **Keep epistemic kinds apart.** Perception, episode, claim, evidence, belief, relationship, summary and skill are separate state classes (Wave 6 §3.1). Testimony is not firsthand experience. Summaries keep source links and uncertainty. Embeddings and indexes are rebuildable projections.
+- **Keep epistemic kinds apart.** Perception, episode, claim, evidence, belief, relationship, summary and skill are separate state classes. Testimony is not firsthand experience. Summaries keep source links and uncertainty. Embeddings and indexes are rebuildable projections.
 - **Decide at the lowest tier that can.** Tiers: reflex, utility scoring, compiled policy, bounded decision model, open-ended LLM. A tier that cannot decide abstains with a recorded reason. Tiers 1–3 run the world with models off. A decision model picks only among kernel-validated candidates, through a configured alias, with a budget and a deterministic fallback. Replay reads recorded answers and calls no model.
 - **Wake on relevance.** Perception is actor-relative and policy-filtered (location, senses, audience, privacy, timing). Resolve audiences; do not fan every event out to every actor. A logical actor stays dormant until something needs it.
 - **Authorize before retrieving.** Each turn records a context manifest: every candidate source with its version, trust label and decision, and the rule behind each exclusion (`context-assembly.md`). Raw prompts, transcripts and provider payloads are protected evidence, not context.

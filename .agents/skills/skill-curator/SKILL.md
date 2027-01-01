@@ -12,7 +12,7 @@ Keep the repository's skills few, correct and in step with the docs.
 A lesson goes to the first destination that fits; a mechanism cannot be ignored, prose can.
 
 1. **Check or config**: a `pnpm check` rule, dependency-cruiser rule or test that makes the mistake fail.
-2. **Canonical doc**: if it changes what Clockgrove is, owns or guarantees, update the ADR, wave plan, protocol, runbook or package contract (`AGENTS.md` Documentation map).
+2. **Canonical doc**: if it changes what Clockgrove is, owns or guarantees, update the ADR, release bar, protocol, runbook or package contract (`AGENTS.md` Documentation map).
 3. **Skill**: a repeatable procedure that spans tasks and is not already covered.
 4. **Nothing**: the usual outcome.
 
