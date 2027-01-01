@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import { containerFactory, mediaSlot } from "../../runtime/src/media-container.js";
 import { worldTurn } from "../../runtime/src/world-media.js";
 import { mediaContainer } from "../container.mjs";
+import { runMedia } from "../runner.mjs";
 import { previewWind } from "../src/radio/set.js";
 import { answer, files, ink } from "./fixture.mjs";
 
@@ -133,6 +134,27 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
     ]);
     expect(jobs.slice(3)).toEqual(["/draw", "/draw"]);
     expect([reads, uploads, workers().length]).toEqual([1, 1, 3]);
+    // The optimized PCM path must deliver the same mastered MP3 as the shell.
+    const doorway = await worldTurn(factory, { ...turn, door: true }, "sound");
+    const assets = JSON.parse(
+      new TextDecoder().decode(art.get("factory/" + factory.settings.digest + ".json")),
+    );
+    const frame = await runMedia(
+      "sound",
+      Buffer.from(
+        JSON.stringify({
+          ...assets,
+          answer: turn.answer,
+          door: true,
+          kind: "clip",
+        }) + "\n",
+      ),
+    );
+    expect(doorway.content[0].text).toContain("A door.");
+    expect(
+      doorway.content[1].data === frame.subarray(frame.indexOf(10) + 1).toString("base64"),
+    ).toBe(true);
+    expect(doorway.content[1].data === first.content[3].data).toBe(false);
     const gallery = await worldTurn(
       factory,
       { ...turn, answer: { ...turn.answer, look: { ...answer.look, name: "Chart gallery" } } },

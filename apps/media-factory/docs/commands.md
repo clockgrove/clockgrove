@@ -97,7 +97,9 @@ before uploading the next pack.
 The slot sends `X-Free: 1` on drawings and clips with the digest in the frame.
 Two credential-free children keep the parsed look and up to 16 mastered
 sound combinations in memory. They rebuild captions from the current view.
-The clip renderer prepares normalized float WAVs as 24-bit PCM once per pack.
+For 24 kHz PCM clips the renderer mixes decoded samples in memory using
+the same loudness, peak and MP3 libraries as the shell command. Other
+formats use the general Assetgrove mixer.
 Each form runs one job at a time, with room for two pairs and a ten-second deadline including queue time. Failed
 children are replaced on demand. The slot keeps up to 32 MiB of verified
 frames by player, scope, view and pack. The world checks grants on every

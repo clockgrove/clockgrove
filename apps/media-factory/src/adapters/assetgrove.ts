@@ -306,10 +306,10 @@ const { WaveFile } = wavefile;
  * Decisions: 24 kHz carries ambience and short effects in a third of CD rate's bytes; −16 LUFS
  * (±1, true peak −1 dBTP) is the common loudness for speech and ambience on phones.
  */
-const SOUND_PROFILE: SceneProfile = {
+export const SOUND_PROFILE = {
   sampleRate: 24_000,
   loudness: { target: -16, tolerance: 1, truePeakCeiling: -1, encoderHeadroom: 1 },
-};
+} satisfies SceneProfile;
 
 /** Decision: measuring or cutting one sound wants its length, never its loudness, so aim low. */
 const MEASURE_PROFILE: SceneProfile = {
@@ -318,7 +318,7 @@ const MEASURE_PROFILE: SceneProfile = {
 };
 
 /** Decision: how far a mix goes down for its peaks. No recorded sound is this much sharper than loud. */
-const QUIETEST = -48;
+export const QUIETEST = -48;
 
 // At the mix rate each PCM frame is one output frame. Counting complete frames
 // avoids mastering and encoding a throwaway mix before the foreground clip.
@@ -338,12 +338,12 @@ function pcmSeconds(bytes: Uint8Array): number | undefined {
       return undefined;
     if (
       (numChannels === 1 || numChannels === 2) &&
-      ((audioFormat === 1 && (wav.bitDepth === "16" || wav.bitDepth === "24")) ||
+      ((audioFormat === 1 && wav.bitDepth === "16") ||
         (audioFormat === 3 && wav.bitDepth === "32f"))
     ) {
       // Use the actual payload, not the declared duration or chunk size.
       const { samples } = wav.data as { samples: Uint8Array };
-      const frameBytes = numChannels * (wav.bitDepth === "32f" ? 4 : Number(wav.bitDepth) / 8);
+      const frameBytes = numChannels * (wav.bitDepth === "16" ? 2 : 4);
       if (samples.byteLength && samples.byteLength % frameBytes === 0)
         return samples.byteLength / frameBytes / sampleRate;
     } else {
@@ -357,23 +357,8 @@ function pcmSeconds(bytes: Uint8Array): number | undefined {
   return undefined;
 }
 
-// Wavefile's float unpacker dominates repeated mixes. Convert installed normalized
-// float WAVs once to signed 24-bit PCM, retaining headroom and the source rate.
-export function prepareClipSound(bytes: Uint8Array) {
-  try {
-    const wav = new WaveFile(bytes);
-    if (wav.bitDepth === "32f" && wav.getSamples(true).every((x) => Math.abs(x) <= 1)) {
-      wav.toBitDepth("24");
-      return wav.toBuffer();
-    }
-  } catch {
-    // Other formats still go through Assetgrove's decoder.
-  }
-  return bytes;
-}
-
 /** Mixes through the library's `mixScene` into MP3, which it encodes itself, needing no FFmpeg. */
-export function localMixer(warmClip = false): Mixer {
+export function localMixer(): Mixer {
   return {
     async mix(parts, files, { signal }) {
       let mixed: Awaited<ReturnType<typeof mixScene>> | undefined;
@@ -396,17 +381,6 @@ export function localMixer(warmClip = false): Mixer {
           );
         } catch (error) {
           if (base <= QUIETEST || !String(error).includes("true peak")) throw error;
-          // Assetgrove reports the gain shortfall to tenths. Skip only 4 dB
-          // steps certain to fail even allowing rounding at both ends.
-          const peak =
-            warmClip && /true peak at (-?[\d.]+) dBTP, above (-?[\d.]+) dBTP/.exec(String(error));
-          if (peak) {
-            let excess = Number(peak[1]) - Number(peak[2]) - 0.1;
-            while (excess > 4 && base > QUIETEST + 4) {
-              base -= 4;
-              excess -= 4;
-            }
-          }
         }
       const [output] = mixed.outputs;
       if (output === undefined) throw new Error("The mix gave no clip");

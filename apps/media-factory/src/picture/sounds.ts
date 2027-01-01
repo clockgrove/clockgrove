@@ -136,16 +136,17 @@ export async function createSounds(
   installation?: MixCache,
 ): Promise<Sounds | undefined> {
   if (look === undefined || look.sounds.size === 0) return undefined;
-  const sounds = look.sounds;
+  const sounds = new Map(look.sounds);
   // Several light levels can use one bed. Measure identical assets once per
   // invocation, still applying the role-specific duration check to every key.
-  const measured = new Map<string, { bytes: Buffer; seconds: number }>();
+  const measured = new Map<string, { file: Uint8Array; bytes: Buffer; seconds: number }>();
   let index = 0;
   for (const sound of sounds.values()) {
     const field = soundField(sound.key, index++);
     const prior = measured.get(sound.path);
-    const seconds = prior?.bytes.equals(sound.bytes)
-      ? prior.seconds
+    const shared = prior?.bytes.equals(sound.bytes) ? prior : undefined;
+    const seconds = shared
+      ? shared.seconds
       : await mixer
           .seconds(sound.bytes, {
             signal: AbortSignal.timeout(MIX_DEADLINE_MS),
@@ -153,10 +154,14 @@ export async function createSounds(
           .catch(() => {
             throw new SoundError(`look.json ${field}: cannot read sound file`);
           });
-    measured.set(sound.path, {
-      bytes: Buffer.from(sound.bytes.buffer, sound.bytes.byteOffset, sound.bytes.byteLength),
-      seconds,
-    });
+    // Reuse the same decoded PCM when multiple light keys name the same file.
+    if (shared) sounds.set(sound.key, { ...sound, bytes: shared.file });
+    else
+      measured.set(sound.path, {
+        file: sound.bytes,
+        bytes: Buffer.from(sound.bytes.buffer, sound.bytes.byteOffset, sound.bytes.byteLength),
+        seconds,
+      });
     const bed = (BED_SOUNDS as readonly string[]).includes(sound.key);
     if (bed && Math.abs(seconds - CLIP_SECONDS) > BED_TOLERANCE_S)
       throw new SoundError(`look.json ${field}: must play for ${CLIP_SECONDS} seconds`);
