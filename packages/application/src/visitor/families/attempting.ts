@@ -424,7 +424,7 @@ interface Unfit {
 // place enquiry can recover the offered examination in that case.
 function placeEnquiry(menu: VisitorWordsMenu, action: string) {
   if (
-    !/^(?:(?:look|listen|feel)(?: around| here| around here)?|where am i|what is here|what's here)[?.!]*$/iu.test(
+    !/^(?:(?:look|listen|feel)(?: around| here| around here)?|where am i|what(?: is|['’]s) here)[?.!]*$/iu.test(
       action.trim(),
     )
   )

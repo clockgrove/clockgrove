@@ -28,6 +28,8 @@ async function visit() {
       "Look around": missing,
       "where am I?": { kind: "none" },
       "what is here?": around,
+      "What's here?": missing,
+      "What’s here?": { kind: "none" },
       listen: around,
       feel: around,
       "what is on the desk?": { kind: "act", act: { kind: "examine" }, answers: { first: "5" } },
@@ -47,7 +49,15 @@ async function visit() {
 
 it("reads the surroundings even when sight fails", async () => {
   const { ask, north } = await visit();
-  const enquiries = ["Look around", "where am I?", "what is here?", "listen", "feel"];
+  const enquiries = [
+    "Look around",
+    "where am I?",
+    "what is here?",
+    "What's here?",
+    "What’s here?",
+    "listen",
+    "feel",
+  ];
   for (const words of enquiries) {
     expect(await ask(words)).toMatchObject({
       status: "committed",
