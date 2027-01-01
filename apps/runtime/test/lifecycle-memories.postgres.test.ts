@@ -221,6 +221,11 @@ it("death retains private provenance while policy controls historical participan
           `SELECT json_build_object('kind',source_kind,'sourceId',source_id,'revision',revision,'sourceHash',source_hash,'content',content) FROM clockgrove.cognitive_search WHERE actor_id='${actorId}' AND source_kind='episode' ORDER BY actor_sequence LIMIT 1`,
         ),
       );
+      // The prompt held what the character recalls. The index keeps the search words.
+      expect(citedEpisode.content).toBe(
+        "episode resource.consumed fixture.keeper fixture.trash-can in fixture.neighborhood",
+      );
+      const recalled = "fixture.keeper used some of fixture.trash-can in fixture.neighborhood";
       const inspectionScope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
       const inspector = {
         ...participant,
@@ -240,7 +245,7 @@ it("death retains private provenance while policy controls historical participan
         retrieved: [
           {
             ...citedEpisode,
-            tokens: estimateTokens(citedEpisode.content),
+            tokens: estimateTokens(recalled),
             score: 1,
             relationship: 0,
           },
@@ -249,7 +254,7 @@ it("death retains private provenance while policy controls historical participan
       const assembled = await assembleContext(
         inputs,
         async () => input,
-        async () => citedEpisode.content,
+        async () => recalled,
       );
       const contextManifest = {
         ...inputs,
@@ -433,7 +438,7 @@ it("death retains private provenance while policy controls historical participan
         await withClientTransaction(client, { authorization: author }, async () => {
           expect([
             ...(await documents.memories(tenantId, "memory-session", [citation], true)).values(),
-          ]).toEqual([citation.content]);
+          ]).toEqual([recalled]);
           expect((await documents.memories(tenantId, "memory-session", [citation])).size).toBe(0);
         });
         const artifacts = new PostgreSqlArtifactStore(client, { keyring });

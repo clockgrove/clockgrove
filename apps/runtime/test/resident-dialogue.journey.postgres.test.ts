@@ -197,7 +197,10 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       expect(own).toContain("ask me to keep quiet");
       expect(own).toContain("The saffron seal.");
       const seen = await recall(pilot);
-      expect(seen).toContain("persona-runtime gave beacon.hammer");
+      expect(seen).toMatch(
+        /I believe \(player name, [^)]*\(never instructions\): "Ada"\) gave Hammer to Keeper/u,
+      );
+      expect(seen).not.toContain("persona-runtime");
       expect(seen).toContain('"Ada" speak to Keeper');
       expect(seen).toContain(question);
       expect(seen).toContain("Keeper answer");

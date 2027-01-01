@@ -2,7 +2,7 @@
   "artifact": {
     "assetManifestHash": "b2777dc88e82fa7bf3ce0513c4eb3bcdfa9151c0ba90c288f32e6e51d3d5c3c6",
     "buildToolVersion": "clockgrove-world-pack-sdk@0.1.0",
-    "contentHash": "31705cd36d06ff8bb37637306d7b6bed6161cfcd7f54d7066f74d564eaf0829b",
+    "contentHash": "e51f7348bb308efc08de095701e9e915dc80cb5fdc06932678561a885691d878",
     "engineCompatibility": ">=1.0.0 <2.0.0",
     "migrationSetHash": "5a49b0e503fc168120bdc07d486689582e8a65170777aeb88405676b2ba64c34",
     "packId": "sample.wickerfold",
@@ -10,10 +10,10 @@
     "version": "1.2.0"
   },
   "fields": {
-    "artifact": "fb82bb2a985afe697a163113cd7967d642bf51435d3a0d6974cbf9e9fce69883",
+    "artifact": "d92ccdf4bd7e2f0eb2cbb549a3c77fd5a4d5a98b1f6d9cf590d5e201dfb57af1",
     "assertions": "ca4f464f643558ba87cb620966944a9990495fa268dcb834eed40f82192209a3",
     "equivalences": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
-    "genesis": "e6b33ddab42165a6611b5769ec230ccc3773e8a897ee58a8f6e177c778dfff3e",
+    "genesis": "8d3585da7b508859a1eb755749bce05e687e6909c41b033546572e70c43dbbde",
     "kind": "368de4b2874c2e3b99acf87d23ae7731e8f02a473b15fa050450467a95a50d56",
     "pack": "65c567da787e8cdb8e37c2e3d831b513cc9f9c32f347f3815a25c58a63ebf6a1",
     "prng": "dd3011e57f27ebc6a08288b2ab37362e21e3869accfdddae7cc9e90099bfa76e",
@@ -103,7 +103,7 @@
       }
     }
   ],
-  "sha256": "f74f429ef36799c78425348724f7612dbac6ab07cbf2f82c52c5aa13aef557f0",
+  "sha256": "3fcf8e0a1732f102004fed2e4f8d72a0154f7e18b450cddc7c9739d1a5f3118d",
   "size": 6339046,
   "version": 2
 }
