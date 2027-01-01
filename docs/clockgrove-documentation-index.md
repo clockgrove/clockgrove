@@ -48,7 +48,7 @@ Changing one needs an ADR.
 - Closed world: every resource increase has a journaled cause ([kernel ecology](../packages/kernel/docs/ecology.md#closed-world)).
 - Identity is `Principal -> WorldMembership -> WorldPersona -> Presence`. Workspace membership is separate.
 - Inventory and object mobility are local to one world and timeline. Mobility narrows world, space, role or persona, archetype, instance; deny wins.
-- A logical actor implies no resident process, model call or Durable Object. One million logical actors per world is a qualification target.
+- A logical actor implies no resident process, model call or Durable Object.
 - Privacy has five categories. Only `public_scene` enters shared projection ([shared contracts](protocols/shared-contracts.md)).
 - The engine is world-agnostic. Platform code names no world but `worlds/fixture` and `worlds/playground`; `scripts/world-boundaries.json` lists the refused names and `pnpm check` enforces them.
 - The loose-quadtree index and any renderer sit behind the spatial and scene contracts. Their identifiers never enter domain contracts.
