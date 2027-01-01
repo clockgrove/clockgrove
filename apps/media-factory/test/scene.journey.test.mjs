@@ -905,6 +905,24 @@ test("hidden captions leave the card at its authored height and the description 
   expect(alt).toContain("Since your last look:");
   const standard = await authored("Garden", ["soil"], []);
   expect(alt).toBe(standard.pictures.picture(current, before).alt);
+
+  const fullBleed = createPictures({
+    ...pictures.look,
+    tile: [640, 110],
+    slots: { ...pictures.look.slots, things: [[-200, 54]] },
+  });
+  const entities = [...current.look.entities, { id: "second", name: "Pot", description: "Clay." }];
+  const crowded = fullBleed.picture({ ...current, look: { ...current.look, entities } });
+  expect(crowded.svg).toContain('viewBox="0 0 640 110"');
+  expect(
+    [...crowded.svg.matchAll(/<text [^>]*y="(\d+)" [^>]*>(.*?)<\/text>/g)].map(([, y, words]) => [
+      Number(y),
+      words,
+    ]),
+  ).toEqual([
+    [94, "Garden"],
+    [94, "+1"],
+  ]);
 });
 
 test("painter captions survive hiding the player strip", async () => {

@@ -100,8 +100,14 @@ function styled(
     );
     body.push("</svg>");
   };
+  // Without a strip the canvas cannot grow, so keep annotations over the artwork.
+  const overlay: string[] | undefined = !scene && look.captions === false ? [] : undefined;
   let bottomLabel = height;
   const annotation = (x: number, y: number, words: string, anchor = "middle") => {
+    if (overlay) {
+      overlay.push(label(x, Math.min(y, height - EDGE), words, anchor));
+      return;
+    }
     body.push(label(x, y, words, anchor));
     bottomLabel = Math.max(bottomLabel, y + EDGE);
   };
@@ -289,7 +295,7 @@ function styled(
   things(view.carried, look.slots.carried);
   body.push(...standing.flatMap(({ images }) => images));
   crop();
-  if (!scene && look.captions === false) return svg(width, height, body);
+  if (overlay) return svg(width, height, [...body, ...overlay]);
   const shown = (subject: string, reading: { fact: string; value: string }) =>
     pictureShows(drawn.get(subject) ?? "", reading);
   const readings = view.visibleFacts ?? [];
