@@ -541,6 +541,14 @@ export function guardedPickup(act: VisitorAct, objectId: string, taking?: Object
   return undefined;
 }
 
+// Open shelves and open boxes share the same mobility declaration. Use the
+// authored head noun, never the internal handle or whether the lid is open.
+function surface(holder: string) {
+  return /(?:^|[\s-])(?:bench|counter|desk|ledge|platform|shelf|sill|table|tray|workbench|windowsill|tabletop|countertop)$/iu.test(
+    holder,
+  );
+}
+
 function handlingResult(act: VisitorAct, action: LocalAction, name: string, accepted: boolean) {
   switch (action.kind) {
     case "pickup":
@@ -548,9 +556,13 @@ function handlingResult(act: VisitorAct, action: LocalAction, name: string, acce
     case "drop":
       return `You drop ${name}.`;
     case "placeInContainer":
-      return `You put ${name} into ${actThing(act, action.containerId)}.`;
-    case "removeFromContainer":
-      return `You take ${name} out of ${actThing(act, action.containerId)}.`;
+    case "removeFromContainer": {
+      const holder = actThing(act, action.containerId);
+      const on = surface(holder);
+      return action.kind === "placeInContainer"
+        ? `You put ${name} ${on ? "on" : "in"} ${holder}.`
+        : `You take ${name} ${on ? "off" : "out of"} ${holder}.`;
+    }
     case "give":
       if (accepted) return `You accept ${name}.`;
       return `You give ${name} to ${action.recipient.kind === "character" ? actThing(act, action.recipient.objectId) : "another visitor"}.`;
@@ -684,7 +696,11 @@ export function moveThing(
       !visitorDark(act.policy, act.spaceId, movement.next, observer.senses),
     );
   const name =
-    view && !view.article && !view.proper && /^\p{Ll}/u.test(view.name)
+    (action.kind === "pickup" || action.kind === "drop") &&
+    view &&
+    !view.article &&
+    !view.proper &&
+    /^\p{Ll}/u.test(view.name)
       ? `the ${view.name}`
       : view
         ? sentenceName(view)

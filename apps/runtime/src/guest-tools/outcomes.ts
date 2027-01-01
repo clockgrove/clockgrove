@@ -19,15 +19,21 @@ export function plain(code: unknown, reason: unknown) {
 }
 
 // Keep receipt facts off the guest answer while a command awaits its matching look.
-const receipts = new WeakMap<Fields, { value: Fields; commandId: unknown; actSentence: boolean }>();
+const receipts = new WeakMap<
+  Fields,
+  { value: Fields; commandId: unknown; actSentence: boolean; caption: boolean }
+>();
 
 export function withReceipt(
   outcome: Fields,
   value: Fields,
   commandId: unknown,
   actSentence = false,
+  caption = actSentence ||
+    (typeof value.actText === "string" && value.actText === outcome.text) ||
+    Array.isArray(value.sounds),
 ) {
-  receipts.set(outcome, { value, commandId, actSentence });
+  receipts.set(outcome, { value, commandId, actSentence, caption });
   return outcome;
 }
 
@@ -35,7 +41,10 @@ export function enrichOutcome(outcome: Fields, fields: Fields) {
   const enriched = { ...outcome, ...fields };
   const receipt = receipts.get(outcome);
   if (receipt)
-    receipts.set(enriched, "text" in fields ? { ...receipt, actSentence: false } : receipt);
+    receipts.set(
+      enriched,
+      "text" in fields ? { ...receipt, actSentence: false, caption: false } : receipt,
+    );
   return enriched;
 }
 
@@ -129,12 +138,11 @@ export function lookedAct(
   includeEffect: boolean,
 ): Fields {
   if (status === "committed")
-    return {
+    return enrichOutcome(committedOutcome(message(value) ?? {}, list(events), id), {
       id,
       act,
       ...(includeEffect && rest.performed !== undefined && { performed: rest.performed }),
-      ...committedOutcome(message(value) ?? {}, list(events), id),
-    };
+    });
   if (status !== "refused") return { id, act, status, ...rest };
   return {
     id,
@@ -183,12 +191,18 @@ export function actOperands(action: Fields | undefined): Fields | undefined {
   return kept.length ? Object.fromEntries(kept) : undefined;
 }
 
+/** Only the world's act sentence or a listen, never the player's speech or writing. */
+export function actCaption(outcome: Fields) {
+  if (outcome.status !== "committed" || typeof outcome.text !== "string") return;
+  if (receipts.get(outcome)?.caption) return outcome.text;
+}
+
 /** Retain only the player-facing result of an immediate or queued act. */
 export function historyOutcome(id: string, outcome: Fields) {
   const { status, code, reason, placeId, performed, fastening, endings, scoreChanges } = outcome;
   return status === "refused"
     ? { status, code, reason, refusalId: id }
-    : { status, placeId, performed, fastening, endings, scoreChanges };
+    : { status, placeId, performed, fastening, endings, scoreChanges, text: actCaption(outcome) };
 }
 
 export function actSummary(action: Fields | undefined, id: string, outcome: Fields, retry = false) {

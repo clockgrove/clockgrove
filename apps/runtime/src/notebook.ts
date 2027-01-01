@@ -55,6 +55,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { DamageHistory } from "./damage-history.js";
+import { listeningText } from "./listening-text.js";
 import { type ReplayBudget, sceneHistory } from "./scene-perception-history.js";
 import {
   DANGER,
@@ -334,15 +335,21 @@ function answered(known: Known, { eventId, simulationTime, value, ruling }: OwnA
       ),
     );
   }
-  if (found?.length)
+  if (sounds && (sounds.length || found?.length))
+    entries.push({
+      ...perceived(
+        listeningText(sounds, found ?? []),
+        ...(found ?? []).map((one) => known.shown(one)),
+      ),
+      heard: true,
+    });
+  else if (found?.length)
     entries.push(
       perceived(
         `You find: ${found.map((one) => sentenceName(one)).join(", ")}.`,
         ...found.map((one) => known.shown(one)),
       ),
     );
-  if (sounds?.length)
-    entries.push({ ...perceived(`You listen. ${sounds.join(" ")}`), heard: true });
   if (ruling) entries.push(perceived(ruling));
   // What a character taught is told by the lesson itself.
   if (learned?.length && !answer)
