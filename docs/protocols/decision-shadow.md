@@ -307,6 +307,13 @@ Four tiers (`packages/application/src/moderation-retention.ts`, `db/retention.js
    read sealed the flagged message) stops both;
    a case dismissed while held is shredded once the hold ends.
 
+Player erasure overrides ordinary retention for cases about the subject in that world.
+The internal database operation `erase_player_moderation` deletes each case and its review
+and sanction records immediately unless a legal hold or the sanction currently in force
+protects it. It returns only whether deletion was deferred. The case carries that decision
+through restarts. Once both protections end, the scheduled sweep deletes it without
+another request. This operation grants no additional access to evidence.
+
 Dismissal and holds are the moderation operator's (`operator_evidence`-admitting owner); refusals are
 `CG064` (`ModerationRetentionRefusedError`). `retire_moderation_records()` keeps the clock in the
 five-minute scheduled recoveries, at most 100 cases and 100 principals a run
