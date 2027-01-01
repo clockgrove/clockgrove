@@ -76,11 +76,14 @@ it("keeps clean files only with their records and retries unconfirmed removals",
       sweepPlayerMedia(connect, { delete: (key) => rm(join(root, key), { force: true }) });
     try {
       await mkdir(directory);
-      const accept = (job: string) =>
-        store.finish(job, "principal-outsider", 5, {
+      const accept = async (job: string) => {
+        const written = await store.write(job, "principal-outsider", (key) =>
+          writeFile(join(root, key), "clean"),
+        );
+        if (!written) return false;
+        return store.finish(job, "principal-outsider", 5, {
           result: "file",
-          async record(client, key) {
-            await writeFile(join(root, key), "clean");
+          async record(client) {
             if (job === orphan) throw new Error("lost before attachment");
             await installAuthorization(client, {
               tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
@@ -95,6 +98,7 @@ it("keeps clean files only with their records and retries unconfirmed removals",
             );
           },
         });
+      };
       await expect(accept(orphan)).rejects.toThrow("lost before attachment");
       expect(await accept(kept)).toBe(true);
       expect(await accept(kept)).toBe(false);

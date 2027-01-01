@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { z } from "zod";
 import { pictureRules } from "../../../infra/media-factory.js";
+import { pictureFont, readPictureAsset } from "../../../infra/picture-font.js";
 import { pictureSelector, pictureShows } from "../../contracts/src/painting.js";
 import { findEntity, isCharacter, type WorldState } from "../../domain/src/index.js";
 import { succeed, unreadable } from "../../simulator/cli/envelope.js";
@@ -13,6 +15,7 @@ type Visible = {
 };
 
 const selection = pictureRules.extend({
+  font: z.unknown().optional(),
   pieces: z.record(z.string(), z.string().min(1)),
 });
 
@@ -21,6 +24,7 @@ export async function lookCoverage(file: string, visible: Visible, state: WorldS
   let look: z.infer<typeof selection>;
   try {
     look = selection.parse(JSON.parse(await readFile(file, "utf8")));
+    await pictureFont(look.font, (path) => readPictureAsset(dirname(file), path));
     for (const key of Object.keys(look.backdropLettering ?? {}))
       if (!Object.hasOwn(look.pieces, key))
         throw new Error("backdropLettering names no backdrop " + key);

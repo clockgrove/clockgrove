@@ -127,7 +127,7 @@ it("draws six moments and a return strip", async () => {
 function checkFrame(view: View, svg: string, name: string) {
   type Layer = { x: string; y: string; width: string; height: string; href: string };
   const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "" });
-  const { image, text }: { image: Layer[]; text: { "#text": string }[] } = parser.parse(svg).svg;
+  const { image, g }: { image: Layer[]; g: { title: string }[] } = parser.parse(svg).svg;
   const paths = new Map([...pieces].map(([path, b]) => [Buffer.from(b).toString("base64"), path]));
   const drawn = new Map(
     image.map((i) => [
@@ -151,7 +151,7 @@ function checkFrame(view: View, svg: string, name: string) {
     );
   }
   expect(view.things).toHaveLength(43);
-  const caption = text.map((t) => t["#text"]).join(" ");
+  const caption = g.map((t) => t.title).join(" ");
   for (const { id, name } of view.things) {
     const facts = Object.fromEntries(
       (view.visibleFacts ?? []).filter((f) => f.subject === id).map((f) => [f.fact, f.value]),
@@ -167,7 +167,7 @@ function checkFrame(view: View, svg: string, name: string) {
     else if (family === "basket") file = facts.store === "empty" ? "basket-empty" : "basket-full";
     else if (facts.store)
       expect(caption).toContain(
-        `${name}: ${facts.store === "not empty" ? "There is some left." : `It is ${facts.store}.`}`,
+        `${name.charAt(0).toUpperCase() + name.slice(1)}: ${facts.store === "not empty" ? "There is some left." : `It is ${facts.store}.`}`,
       );
     if (id === "wick.well" || id === "wick.weathervane") file = "blank";
     expect(at(look.spots![id]!), id).toBe(`pieces/${file}.png`);

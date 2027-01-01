@@ -41,8 +41,9 @@ function checkCalls(kind: MediaKind, { violence, hate }: MediaFilters): JobCalls
 }
 
 export interface Intake {
+  releaseAdmission?(): Promise<void>;
   connect: Parameters<typeof playerMediaStore>[0];
-  bucket: Pick<R2BucketLike, "put">;
+  bucket: Pick<R2BucketLike, "put"> & R2ObjectEraser;
   slot(): Parameters<typeof checkUpload>[0];
   allowanceMicrousd: number;
   limitMicrousd: number;
@@ -151,8 +152,23 @@ export async function takePlayerMedia(
   const { authorization, scope, upload, kind, mode, filters, keep } = input;
   const sender = authorization.principalId;
   const store = playerMediaStore(intake.connect, scope, intake.allowanceMicrousd);
-  const job = await store.begin(sender, kind, mode, intake.limitMicrousd);
-  if (!job) {
+  const caller: SpaceCaller = {
+    connect: intake.connect,
+    scope,
+    source: "media",
+    usageSecret: intake.usageSecret,
+    authorization,
+    calls: checkCalls(kind, filters),
+  };
+  let job;
+  let hold;
+  try {
+    job = await store.begin(sender, kind, mode, intake.limitMicrousd);
+    if (job) hold = await holdSpaceCall(caller);
+  } finally {
+    await intake.releaseAdmission?.();
+  }
+  if (!job || !hold) {
     await intake.connect((client) =>
       new PostgreSqlMediaUploads(client).answer(
         authorization,
@@ -163,15 +179,6 @@ export async function takePlayerMedia(
     );
     return {};
   }
-  const caller: SpaceCaller = {
-    connect: intake.connect,
-    scope,
-    source: "media",
-    usageSecret: intake.usageSecret,
-    authorization,
-    calls: checkCalls(kind, filters),
-  };
-  const hold = await holdSpaceCall(caller);
   let result: Awaited<ReturnType<typeof checkPlayerMedia>>;
   if (hold.admitted) {
     let spent: number | "unknown" = 0;
@@ -238,9 +245,20 @@ export async function takePlayerMedia(
   const current = await input.current();
   const retain = keep === "file" && current?.keep === "file";
   const state = retain ? "kept" : "words";
+  // begin committed the pending job before checking. A failed put or settlement
+  // leaves that job for the sweep, including when storage lost its reply.
+  if (retain) {
+    const written = await store.write(job, sender, async (key) =>
+      intake.bucket.put(key, result.bytes, {
+        sha256: await sha256Hex(result.bytes),
+        httpMetadata: { contentType: result.contentType },
+      }),
+    );
+    if (!written) return {};
+  }
   await store.finish(job, sender, result.cost, {
     result: retain ? "file" : "words",
-    async record(client, key) {
+    async record(client) {
       await installAuthorization(client, authorization);
       if (!current) {
         await answer(client, { state: "refused", outcome: "not-allowed" });
@@ -266,11 +284,6 @@ export async function takePlayerMedia(
         return "discard";
       }
       await answer(client, { state: "passed", kind, item: job });
-      if (retain)
-        await intake.bucket.put(key, result.bytes, {
-          sha256: await sha256Hex(result.bytes),
-          httpMetadata: { contentType: result.contentType },
-        });
       return undefined;
     },
   });
