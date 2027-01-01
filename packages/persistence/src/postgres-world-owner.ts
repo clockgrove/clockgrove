@@ -40,6 +40,7 @@ import {
   type LookDelivery,
 } from "./postgres-look-news.js";
 import { decodeRecognitionVisit } from "./postgres-notebook.js";
+import { OwnerSeatTakenError } from "./postgres-owner-placements.js";
 import {
   contentFor,
   heldContent,
@@ -76,6 +77,7 @@ import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
   authorizedRead,
   installAuthorization,
+  withClientStatement,
   withClientTransaction,
 } from "./postgres-transaction.js";
 import { decodeQuestions } from "./postgres-undo.js";
@@ -126,6 +128,7 @@ export interface WorldOwnerRoute {
 
 /** What alarm planning and an advance read before any lock: the clock row and next deadline. */
 export interface ClockOwnerState extends WorldOwnerRoute {
+  readonly catchUp?: true;
   readonly gameDeadline?: bigint | null;
   readonly sealedDeadline?: bigint;
   readonly authorization: RuntimeAuthorizationContext;
@@ -140,6 +143,33 @@ export interface ClockOwnerState extends WorldOwnerRoute {
   readonly unsettledRuleHead?: bigint;
   readonly nextDueAt: bigint | null;
 }
+
+const PHYSICAL_SNAPSHOT = `
+      state.document_version AS "documentVersion", state.document,
+      clockgrove.read_partition_rows(state.tenant_id,state.timeline_id,state.partition_id) AS rows,
+      state.document_hash AS "documentHash", state.state_hash AS "stateHash",
+      state.simulation_time::text AS "simulationTime",
+      (SELECT coalesce(jsonb_agg(pending),'[]') FROM (
+        SELECT ${SCHEDULE_COLUMNS} FROM clockgrove.partition_schedules schedule
+        WHERE tenant_id=head.tenant_id AND timeline_id=head.timeline_id AND partition_id=head.partition_id
+          AND status='pending' ORDER BY ${DUE_ORDER}
+      ) pending) AS schedules,
+      (SELECT jsonb_build_object('document_version',document_version,'document',document,'cognition_hash',cognition_hash)
+        FROM clockgrove.partition_cognition
+        WHERE tenant_id=head.tenant_id AND timeline_id=head.timeline_id AND partition_id=head.partition_id) AS cognition,
+    `;
+const BROUGHT_SNAPSHOT = `        (SELECT coalesce(jsonb_agg(jsonb_build_object('objectId',payload->>'objectId',
+          'mediaId',payload->>'mediaId','mediaKind',payload->>'mediaKind','personaId',payload->>'personaId')
+          ORDER BY partition_sequence),'[]')
+         FROM clockgrove.journal_events events
+         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
+           AND space_id=$4 AND event_type='visitor.brought' AND partition_sequence<=state.covered_head_sequence
+           AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
+             WHERE gone.tenant_id=$1 AND gone.timeline_id=$3 AND gone.partition_id=head.partition_id
+             AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
+           AND NOT EXISTS (SELECT FROM clockgrove.events gone WHERE gone.tenant_id=$1 AND gone.world_id=$2
+             AND gone.timeline_id=$3 AND gone.event_type='visitor.withdrawn'
+             AND gone.payload->>'objectId'=events.payload->>'objectId'))`;
 
 const ROUTE_FROM = `FROM clockgrove.timeline_partitions AS head
            JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
@@ -276,25 +306,28 @@ export class PostgreSqlWorldOwnerReader {
     rules?: { readonly executionEnabled: boolean },
     correlationId?: RuntimeAuthorizationContext["correlationId"],
     planningAlarm = false,
+    claim?: {
+      id: string;
+      retry: boolean;
+      held: { route: string; seat: string | null } | undefined;
+      load: boolean;
+      acquired: (
+        generation: bigint,
+        state: ClockOwnerState,
+        town: boolean,
+        empty: boolean,
+        snapshot?: Record<string, unknown>,
+      ) => void;
+    },
   ): Promise<ClockOwnerState | undefined> {
-    return withClientTransaction(
-      this.client,
-      correlationId === undefined ? {} : { settings: { application_name: correlationId } },
-      async () => {
-        const resolved = await resolveAutonomousAuthorization(this.client, scope);
-        const authorization =
-          resolved === undefined
-            ? undefined
-            : { ...resolved, ...(correlationId === undefined ? {} : { correlationId }) };
-        if (authorization === undefined) return undefined;
-        await installAuthorization(this.client, authorization);
-        const result = await this.client.query(
-          `SELECT head.partition_id, head.space_id, stream.stream_id,
+    const load = claim?.load && !scope.timelineId.startsWith("branch:");
+    const query = `SELECT head.partition_id, head.space_id, stream.stream_id,
                 head.routing_epoch::text AS routing_epoch,
                 state.simulation_time::text AS simulation_time,
                 ${planningAlarm ? GAME_DEADLINE_SQL : ""}
                 state.revision::text AS revision,
                 greatest(state.clock_admitted_horizon, state.simulation_time)::text AS horizon,
+                state.catch_up_run_id IS NOT NULL AS catch_up,
                 state.clock_owner_generation::text AS generation,
                 state.continuation_command_id IS NOT NULL AS continuation,
                 CASE WHEN timeline.kind='branch' THEN NOT clockgrove.admit_preview_activity(head.tenant_id,head.world_id,head.timeline_id) ELSE false END AS preview_stopped,
@@ -325,39 +358,105 @@ export class PostgreSqlWorldOwnerReader {
              USING (tenant_id, world_id, timeline_id, partition_id)`
            }
            LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
-          WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3 AND head.space_id = $4`,
-          [
-            scope.tenantId,
-            scope.worldId,
-            scope.timelineId,
-            scope.spaceId,
-            ...(rules === undefined ? [] : [rules.executionEnabled]),
-          ],
+          WHERE head.tenant_id = $1 AND head.world_id = $2 AND head.timeline_id = $3 AND head.space_id = $4`;
+    const args = [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId];
+    const decode = (
+      result: { readonly rows: readonly unknown[] },
+      authorization: RuntimeAuthorizationContext,
+    ): ClockOwnerState => {
+      if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
+      const row = record(result.rows[0], "clock owner");
+      const generation = BigInt(text(row, "generation"));
+      if (ownerGeneration !== undefined && ownerGeneration !== generation)
+        throw new JournalRevisionConflictError("owner-generation", ownerGeneration, generation);
+      const nextDueAt = row.next_due_at;
+      return {
+        ...routeOf(row),
+        ...(row.catch_up === true && { catchUp: true as const }),
+        ...(typeof row.sealed_deadline === "string" && {
+          sealedDeadline: BigInt(row.sealed_deadline),
+        }),
+        ...(typeof row.game_deadline === "string" && { gameDeadline: BigInt(row.game_deadline) }),
+        authorization,
+        ...(typeof row.unsettled_rule_head === "string"
+          ? { unsettledRuleHead: BigInt(row.unsettled_rule_head) }
+          : {}),
+        ...(row.preview_stopped === true ? { previewStopped: true as const } : {}),
+        policy: clockPolicyOf(row),
+        simulationTime: BigInt(text(row, "simulation_time")),
+        revision: BigInt(text(row, "revision")),
+        horizon: BigInt(text(row, "horizon")),
+        continuation: row.continuation === true,
+        nextDueAt: typeof nextDueAt === "string" ? BigInt(nextDueAt) : null,
+      };
+    };
+    if (claim)
+      return withClientStatement(
+        this.client,
+        `SELECT state.principal, state.claimed_generation, state.seat, state.accepted, state.empty_line,
+                state.snapshot, ${GAME_DEADLINE_SQL}
+                CASE WHEN timeline.kind='branch' THEN NOT clockgrove.admit_preview_activity($1,$2,$3)
+                     ELSE false END AS preview_stopped,
+                clockgrove.world_unattended($1,$2) IS NULL AS town
+           FROM clockgrove.claim_alarm($1,$2,$3,$4,$5,$6,$7,$8,$9) state
+           CROSS JOIN LATERAL (SELECT state.kind) timeline`,
+        [...args, claim.id, claim.held?.route ?? null, claim.held?.seat ?? null, claim.retry, load],
+      ).then(({ rows }) => {
+        if (!rows.length) return undefined;
+        const row = record(rows[0], "claim");
+        const generation = BigInt(text(row, "claimed_generation"));
+        if (claim.held && row.seat !== claim.held.seat)
+          throw new OwnerSeatTakenError(
+            claim.held.route,
+            row.seat === null ? null : text(row, "seat"),
+          );
+        if (row.accepted !== true)
+          throw new JournalRevisionConflictError("owner-generation", generation - 1n, generation);
+        const { physical, ...snapshot } = record(row.snapshot, "claimed clock");
+        const state = decode(
+          {
+            rows: [
+              {
+                ...snapshot,
+                preview_stopped: row.preview_stopped,
+                game_deadline: row.game_deadline,
+                sealed_deadline: row.sealed_deadline,
+              },
+            ],
+          },
+          {
+            tenantId: scope.tenantId,
+            principalId: decodeOpaqueId(row.principal, "PrincipalId"),
+            privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+          },
         );
-        if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
-        const row = record(result.rows[0], "clock owner");
-        const generation = BigInt(text(row, "generation"));
-        if (ownerGeneration !== undefined && ownerGeneration !== generation)
-          throw new JournalRevisionConflictError("owner-generation", ownerGeneration, generation);
-        const nextDueAt = row.next_due_at;
-        return {
-          ...routeOf(row),
-          ...(typeof row.sealed_deadline === "string" && {
-            sealedDeadline: BigInt(row.sealed_deadline),
-          }),
-          ...(typeof row.game_deadline === "string" && { gameDeadline: BigInt(row.game_deadline) }),
+        claim.acquired(
+          generation,
+          state,
+          row.town === true,
+          row.empty_line === true,
+          load ? { ...snapshot, ...record(physical, "claimed place") } : undefined,
+        );
+        return state;
+      });
+    return withClientTransaction(
+      this.client,
+      correlationId === undefined ? {} : { settings: { application_name: correlationId } },
+      async () => {
+        const resolved = await resolveAutonomousAuthorization(this.client, scope);
+        const authorization =
+          resolved === undefined
+            ? undefined
+            : { ...resolved, ...(correlationId === undefined ? {} : { correlationId }) };
+        if (authorization === undefined) return undefined;
+        await installAuthorization(this.client, authorization);
+        return decode(
+          await this.client.query(query, [
+            ...args,
+            ...(rules === undefined ? [] : [rules.executionEnabled]),
+          ]),
           authorization,
-          ...(typeof row.unsettled_rule_head === "string"
-            ? { unsettledRuleHead: BigInt(row.unsettled_rule_head) }
-            : {}),
-          ...(row.preview_stopped === true ? { previewStopped: true as const } : {}),
-          policy: clockPolicyOf(row),
-          simulationTime: BigInt(text(row, "simulation_time")),
-          revision: BigInt(text(row, "revision")),
-          horizon: BigInt(text(row, "horizon")),
-          continuation: row.continuation === true,
-          nextDueAt: typeof nextDueAt === "string" ? BigInt(nextDueAt) : null,
-        };
+        );
       },
     );
   }
@@ -400,6 +499,38 @@ export class PostgreSqlWorldOwnerReader {
         return facts.map(({ fact, player }) => ({ fact, player }));
       },
     );
+  }
+
+  /** Attendance, news and (only for a turn watch) the games that can satisfy it. */
+  async alarmRest(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    news: readonly string[],
+    rounds: readonly string[],
+  ) {
+    const { rows } = await authorizedRead(
+      this.client,
+      authorization,
+      `
+    SELECT alone,
+      CASE WHEN alone THEN clockgrove.world_awaits_news(caller.tenant,$1,$3) END AS waiting,
+      CASE WHEN alone THEN clockgrove.world_awaits_news(caller.tenant,$1,$4) END AS other,
+      CASE WHEN alone THEN (SELECT convert_from(r.content,'UTF8')::jsonb
+        FROM clockgrove_birth.pack_installations i JOIN clockgrove_birth.pack_artifact_resources r USING(tenant_id,pack_id,pack_version)
+        WHERE i.tenant_id=caller.tenant AND i.world_id=$1 AND r.resource_kind='policies'
+        AND convert_from(r.content,'UTF8')::jsonb->>'type'='clockgrove.visitor-policy') END AS policy,
+      CASE WHEN alone THEN (SELECT jsonb_agg(jsonb_path_query_first(document,'strict ${OPEN_GAMES_PATH}'))
+        FROM clockgrove.partition_states WHERE tenant_id=caller.tenant AND world_id=$1 AND timeline_id=$2) END AS games
+    FROM clockgrove.world_unattended(caller.tenant,$1) AS alone`,
+      [scope.worldId, scope.timelineId, news, rounds],
+    );
+    const row = record(rows[0], "rest");
+    const alone = row.alone === null ? null : row.alone === true;
+    if (!alone || row.waiting !== true || row.other === true) return alone && row.waiting !== true;
+    const games = (row.games as unknown[]).flatMap((value) =>
+      value === null ? [] : (decodeCanonicalNode(value) as GamesState["open"]),
+    );
+    return { games, policy: row.policy };
   }
 
   /** The games open in any place of the world, without the rest of the places' state documents. */
@@ -510,22 +641,7 @@ export class PostgreSqlWorldOwnerReader {
   ) {
     assertReader(authorization, scope);
     const player = visitorKey({ ...member, principalId: authorization.principalId });
-    const physical = load
-      ? `
-      state.document_version AS "documentVersion", state.document,
-      clockgrove.read_partition_rows(state.tenant_id,state.timeline_id,state.partition_id) AS rows,
-      state.document_hash AS "documentHash", state.state_hash AS "stateHash",
-      state.simulation_time::text AS "simulationTime",
-      (SELECT coalesce(jsonb_agg(pending),'[]') FROM (
-        SELECT ${SCHEDULE_COLUMNS} FROM clockgrove.partition_schedules schedule
-        WHERE tenant_id=head.tenant_id AND timeline_id=head.timeline_id AND partition_id=head.partition_id
-          AND status='pending' ORDER BY ${DUE_ORDER}
-      ) pending) AS schedules,
-      (SELECT jsonb_build_object('document_version',document_version,'document',document,'cognition_hash',cognition_hash)
-        FROM clockgrove.partition_cognition
-        WHERE tenant_id=head.tenant_id AND timeline_id=head.timeline_id AND partition_id=head.partition_id) AS cognition,
-    `
-      : "";
+    const physical = load ? PHYSICAL_SNAPSHOT : "";
     const { rows } = await authorizedRead(
       this.client,
       authorization,
@@ -601,18 +717,7 @@ export class PostgreSqlWorldOwnerReader {
         state.continuation, state.continuation_hash, state.continuation_command_id,
         policy.*,
         clockgrove.visitor_authorized($1,$2,$3,head.partition_id,$4,$5,$6,NULL,NULL,$7) AS allowed,
-        (SELECT coalesce(jsonb_agg(jsonb_build_object('objectId',payload->>'objectId',
-          'mediaId',payload->>'mediaId','mediaKind',payload->>'mediaKind','personaId',payload->>'personaId')
-          ORDER BY partition_sequence),'[]')
-         FROM clockgrove.journal_events events
-         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
-           AND space_id=$4 AND event_type='visitor.brought' AND partition_sequence<=state.covered_head_sequence
-           AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
-             WHERE gone.tenant_id=$1 AND gone.timeline_id=$3 AND gone.partition_id=head.partition_id
-             AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
-           AND NOT EXISTS (SELECT FROM clockgrove.events gone WHERE gone.tenant_id=$1 AND gone.world_id=$2
-             AND gone.timeline_id=$3 AND gone.event_type='visitor.withdrawn'
-             AND gone.payload->>'objectId'=events.payload->>'objectId')) AS brought
+        ${BROUGHT_SNAPSHOT} AS brought
       ${ROUTE_FROM}
       JOIN clockgrove_birth.pack_installations installation USING (tenant_id,world_id)
       LEFT JOIN clockgrove_birth.world_birth_states birth USING (tenant_id,world_id,timeline_id)

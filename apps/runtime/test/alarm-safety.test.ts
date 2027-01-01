@@ -858,8 +858,18 @@ it.each(["activation", "cleanup"] as const)(
     // Each claims with the seat it holds: the first, which no replacement has given away.
     const held = { route: await runtimeRouteName("space", scope), seat: null };
     expect(clock.claim.mock.calls).toEqual([
-      [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n, held],
-      [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174001", 1n, held],
+      [
+        scope,
+        "cloudflare:123e4567-e89b-42d3-a456-426614174000",
+        { retry: false, load: true, acquired: expect.any(Function) },
+        held,
+      ],
+      [
+        scope,
+        "cloudflare:123e4567-e89b-42d3-a456-426614174001",
+        { retry: false, load: false, acquired: expect.any(Function) },
+        held,
+      ],
     ]);
     expect(clock.plan.mock.calls.map((call) => call[2])).toEqual(
       phase === "activation" ? [1n, 2n] : [1n, 1n, 2n],
@@ -903,7 +913,12 @@ it("fences the native trusted continuation RPC with the cached owner generation"
   await owner.resumeWorldCommand(scope, context);
   const held = { route: await runtimeRouteName("space", scope), seat: null };
   expect(clock.claim.mock.calls).toEqual([
-    [scope, "cloudflare:123e4567-e89b-42d3-a456-426614174000", 0n, held],
+    [
+      scope,
+      "cloudflare:123e4567-e89b-42d3-a456-426614174000",
+      { retry: false, load: false, acquired: expect.any(Function) },
+      held,
+    ],
   ]);
   expect(clock.resume.mock.calls).toEqual([
     [scope, context, 1n],

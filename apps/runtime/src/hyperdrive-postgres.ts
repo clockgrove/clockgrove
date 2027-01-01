@@ -72,6 +72,10 @@ function continuedQuery(
   });
 }
 
+/** The connection never opened or PostgreSQL explicitly rejected the statement.
+ * A broken connection after dispatch cannot establish this. */
+export class PostgreSqlStatementRefused extends Error {}
+
 /** One operation owns one connection, including all authorization and transaction SQL. */
 export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
   private opened: Client | undefined;
@@ -221,6 +225,7 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     next?: Continuation,
   ) {
     this.assertConnectionHealthy();
+    let connected = false;
     try {
       playConnection(this);
       this.connection ??= playWait("databaseMs", () => this.client.connect()).catch(
@@ -233,6 +238,7 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
         },
       );
       await this.connection;
+      connected = true;
       this.assertConnectionHealthy();
       // pg preserves serialized JSON strings and binary views without another serializer.
       if (next) {
@@ -279,11 +285,14 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
         this.fatalCode ??= ending;
         this.connectionFailed = true;
       }
-      this.assertConnectionHealthy();
+      this.assertConnectionHealthy(!connected);
       // Preserve SQLSTATE for journal conflict mapping without exposing driver details.
       const databaseError = error as { code?: unknown; detail?: unknown; where?: unknown } | null;
       const code = sqlState(error);
-      const failure = new Error("PostgreSQL query failed");
+      const failure =
+        code === undefined
+          ? new Error("PostgreSQL query failed")
+          : new PostgreSqlStatementRefused("PostgreSQL query failed");
       if (code !== undefined) Object.assign(failure, { code });
       const context =
         typeof databaseError?.where === "string" ? databaseError.where.split("\n") : [];
@@ -320,9 +329,11 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
    * A failed connection stays failed. When the server ended the session with a fatal error (for
    * example FATAL 25P03, the idle-in-transaction timeout), its SQLSTATE is kept for error mapping.
    */
-  private assertConnectionHealthy(): void {
+  private assertConnectionHealthy(unopened = false): void {
     if (!this.connectionFailed) return;
-    const failure = new Error("PostgreSQL connection failed");
+    const failure = unopened
+      ? new PostgreSqlStatementRefused("PostgreSQL connection failed")
+      : new Error("PostgreSQL connection failed");
     if (this.fatalCode !== undefined) Object.assign(failure, { code: this.fatalCode });
     throw failure;
   }

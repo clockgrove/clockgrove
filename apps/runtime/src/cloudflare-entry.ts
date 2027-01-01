@@ -223,6 +223,7 @@ import { hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js"
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   HyperdrivePostgreSqlClient,
+  PostgreSqlStatementRefused,
   withHyperdrivePostgreSqlClient,
 } from "./hyperdrive-postgres.js";
 import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
@@ -455,6 +456,10 @@ import { worldNews } from "./world-news.js";
 import { claimGuest, playerStay } from "./world-passes.js";
 
 installEngineTelemetry(workerEnv, waitUntil);
+
+export function statementRefused(error: unknown): boolean {
+  return error instanceof PostgreSqlStatementRefused;
+}
 
 /**
  * One invocation owns the connection for its reads and journal work, then closes it. Inside an owner
@@ -6169,11 +6174,7 @@ export function activationHintNotifier(
                   env.HYPERDRIVE?.connectionString ?? "",
                   async (client) => {
                     for (;;) {
-                      await entry.run(async () => {
-                        await pass(client, eventTypes);
-                        // Release the read under its own call before the socket lingers.
-                        if (!pending()) await client.releaseRead?.();
-                      });
+                      await entry.run(() => pass(client, eventTypes));
                       clearTimeout(timer);
                       if (!pending()) await nextHint(entry);
                       if (!pending()) return;
