@@ -20,8 +20,10 @@ import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refusedAt, type VisitorAct, withPerceptions } from "../act.js";
+import { playerName } from "../commons-results.js";
 import { keepExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
+import { actThing } from "../handling.js";
 import {
   offer,
   offersFrom,
@@ -146,6 +148,8 @@ const SAYS: Readonly<Record<VisitorSoundKind, string>> = {
 const HINT =
   "a sound and nothing more, even when they hope it will do something else; words meant for someone to understand are said or whispered instead";
 
+const way = (name: string) => `the way “${name}”`;
+
 /** Everyone and everything a sound could be aimed at here. */
 function aims({ people, residents, things, exits }: VisitorScene) {
   const talking = new Set(residents.map(({ id }) => id));
@@ -171,23 +175,28 @@ function aims({ people, residents, things, exits }: VisitorScene) {
       .map(({ id, name }) =>
         aim(id, name, { kind: "thing", objectId: decodeOpaqueId(id, "ObjectId") }),
       ),
-    ...exits.map(({ name }) => aim(name, `the way “${name}”`, { kind: "exit", exit: name })),
+    ...exits.map(({ name }) => aim(name, way(name), { kind: "exit", exit: name })),
   ] satisfies Extract<VisitorAsk, { kind: "one" }>["of"];
 }
 
 /** What the sound is aimed at as the journal names it, or `undefined` when it is not here. */
-function aimed(act: VisitorAct, at: SoundAim): SoundAim | undefined {
+function aimed(act: VisitorAct, at: SoundAim): { at: SoundAim; name: string } | undefined {
   if (at.kind === "persona")
     return at.personaId !== act.personaId &&
       act.locked.holdings?.presentRecipient?.recipientPersonaId === at.personaId
-      ? at
+      ? { at, name: playerName(act, at.personaId) }
       : undefined;
   if (at.kind === "character")
-    return characterPresent(act.state, act.spaceId, at.characterId) ? at : undefined;
+    return characterPresent(act.state, act.spaceId, at.characterId)
+      ? { at, name: actThing(act, at.characterId) }
+      : undefined;
   const scene = visitorScene(act, "", { people: [], residents: [], passed: [] });
-  if (at.kind === "exit") return scene?.exits.some(({ name }) => name === at.exit) ? at : undefined;
+  if (at.kind === "exit")
+    return scene?.exits.some(({ name }) => name === at.exit)
+      ? { at, name: way(at.exit) }
+      : undefined;
   const thing = scene?.things.find(({ id }) => id === at.objectId);
-  return thing && { kind: "thing", objectId: thing.objectId };
+  return thing && { at: { kind: "thing", objectId: thing.objectId }, name: thing.name };
 }
 
 /** Who perceives a recorded sound: by ear, in full in the room and faintly beyond it. */
@@ -264,7 +273,8 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
   },
   run(act, { sound }) {
     const { state, spaceId, personaId, commandId, policy } = act;
-    const at = sound.at && aimed(act, sound.at);
+    const aim = sound.at && aimed(act, sound.at);
+    const at = aim?.at;
     if (sound.at && !at)
       return refusedAt(
         "payload.action.at",
@@ -292,15 +302,7 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
       at?.kind === "character" && recorded.witnesses.includes(at.characterId)
         ? keepExchanges(act, at.characterId)
         : undefined;
-    const soundText = {
-      sing: "sang",
-      hum: "hummed",
-      whistle: "whistled",
-      call: "called out",
-      knock: "knocked",
-      clap: "clapped",
-      noise: "made a noise",
-    }[recorded.kind];
+    const soundText = `${SAYS[recorded.kind]}${aim ? ` toward ${aim.name}` : ""}`;
     const append = act.append(VISITOR_SOUND, recorded, {
       ...kept,
       receipt: { actText: `You ${soundText}.` },

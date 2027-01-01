@@ -1481,7 +1481,7 @@ export class PostgreSqlCommandOwner {
         }
         if (look.ok && glanced.saved) {
           const { premise: _, ...answer } = look;
-          return { ...answer, ...(glanced.opening && { opening: glanced.opening }) };
+          return { ...(glanced.opening && { opening: glanced.opening }), ...answer };
         }
         return look;
       }

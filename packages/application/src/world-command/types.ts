@@ -691,6 +691,8 @@ export type WorldCommandValue =
       eventCount: number;
       stateHash: string;
       visitorSpaceId?: SpaceId;
+      /** The committed act as told to its visitor. */
+      actText?: string;
       readonly undone?: {
         readonly acts: number;
         readonly players: readonly string[];
