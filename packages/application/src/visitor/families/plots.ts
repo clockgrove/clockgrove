@@ -229,7 +229,15 @@ export const plotsFamily: VisitorFamily<"plots"> = {
                 says,
                 VISITOR_COMMONS,
                 { action: act },
-                { quantity: { kind: "amount", says: amount, most } },
+                {
+                  quantity: {
+                    kind: "amount",
+                    omitted: kind === "plot-water" ? "most" : "one",
+                    label: kind === "plot-water" ? "water" : "harvested",
+                    says: amount,
+                    most,
+                  },
+                },
               ),
             ];
       };

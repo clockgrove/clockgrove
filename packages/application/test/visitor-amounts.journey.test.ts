@@ -49,6 +49,7 @@ import {
 } from "../src/index.js";
 import type { VisitorOffer } from "../src/visitor/offers.js";
 import { operandQuestions, operandsOf } from "../src/visitor/operands.js";
+import { bound } from "../src/world-command/resident-offers.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const yard = "yard" as SpaceId;
@@ -997,4 +998,28 @@ it("limits counting in darkness to a body with touch", async () => {
     }
     expect(await world.change("ada", { ...action, quantity: 4 })).toHaveProperty("made");
   }
+});
+
+it("keeps preflight quantities out of resident trade choices", async () => {
+  const menu = await theYard().menu("ada");
+  const trade = menu.find(({ act, asks }) => act.kind === "trade-offer" && asks?.giveQuantity)!;
+  expect([...bound(trade, "")].map(({ says }) => says)).toEqual([
+    "offer bob some of your logs for some coins",
+  ]);
+  const divide = menu.find(({ act }) => act.kind === "amount-divide" && act.objectId === "logs")!;
+  expect(bound(divide, "").next().value?.says).toBe(
+    "divide some off from logs (20 logs) (quantity 1)",
+  );
+});
+
+it("reads mixed digit answers for explicit and omitted amounts", async () => {
+  const menu = await theYard().menu("ada");
+  const divide = menu.find(({ act }) => act.kind === "amount-divide" && act.objectId === "logs")!;
+  expect(operandsOf(divide, "divide two", { a0_0: "2", a0_1: "none" })).toMatchObject({
+    given: { quantity: 2 },
+  });
+  expect(operandsOf(divide, "divide", { a0_0: "none", a0_1: "0" })).toMatchObject({
+    given: { quantity: 1 },
+  });
+  expect(operandsOf(divide, "divide zero", { a0_0: "0", a0_1: "0" })).toHaveProperty("missing");
 });

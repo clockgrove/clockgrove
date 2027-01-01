@@ -458,7 +458,7 @@ function chosenOf(
   const operands = "operands" in proposal ? (proposal.operands as VisitorOperands) : undefined;
   if (!operands) return undefined;
   if (!("given" in operands)) return { offer, operands };
-  const filled = withOperands(offer, operands, action);
+  const filled = withOperands(offer, operands, action, "typed");
   return filled.writes && action !== request.action
     ? { ...filled, clarifiedWriting: true }
     : filled;
