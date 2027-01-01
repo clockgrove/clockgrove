@@ -161,6 +161,7 @@ import {
   withTrace,
 } from "@clockgrove/persistence";
 import type { ActivationOwners } from "./activation-routes.js";
+import { freshAttempts } from "./attempt-envelope.js";
 import type { CanonicalRuntimeStateSource } from "./canonical-state.js";
 import { nowDate } from "./clock.js";
 import { consoleRuntimeLogger } from "./cloudflare-logs.js";
@@ -434,7 +435,10 @@ export interface RuntimeOwnerBindings extends RouteBindings {
         readonly mode?: WorldModeState;
         /** Its live place was found with the rest, so `submit` need not ask for it (issue 2051). */
         readonly placed?: true;
-      } & Pick<PreparedBuiltCommand, "installation" | "authored" | "branchMember" | "judgement">
+      } & Pick<
+        PreparedBuiltCommand,
+        "passed" | "resumeWords" | "installation" | "authored" | "branchMember" | "judgement"
+      >
     >;
     submit(
       input: WorldCommandInput,
@@ -899,7 +903,11 @@ export class RuntimeWorker {
           said = attempt?.words;
         }
         return {
-          input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) },
+          input: {
+            ...input,
+            ...(attempt && freshAttempts.has(request) && { freshWords: true }),
+            ...(mcpClientId === undefined ? {} : { mcpClientId }),
+          },
           ...(sensitive === undefined ? {} : { sensitive }),
           ...(preview || heard === undefined ? {} : { heard, publicIds }),
           ...(preview || seen === undefined ? {} : { seen }),
@@ -940,6 +948,7 @@ export class RuntimeWorker {
     });
     return this.settleAttempt(replay, note, ruled, answer, {
       scope,
+      beforePick: freshAttempts.get(request),
       context: trusted,
       payload,
       ...(said !== undefined && { said }),
@@ -963,7 +972,10 @@ export class RuntimeWorker {
       const { commandId, value } = ruled;
       let unless: string | undefined;
       if (value.status === "committed" && value.chosen && value.visitorSpaceId) {
+        await attempt.beforePick?.(value.chosen.type, value.chosen.payload);
         const played = await this.playChosen(request, note, attempt, {
+          ask: ruled.ask,
+          direct: value.refereeOptions === undefined,
           attemptId: commandId,
           offer: value.chosen,
           spaceId: value.visitorSpaceId,
@@ -1048,7 +1060,7 @@ export class RuntimeWorker {
     request: Request,
     note: RequestNote,
     { scope, context, said, mcpClientId }: Attempt,
-    { attemptId, offer, spaceId }: ChosenAct,
+    { attemptId, offer, spaceId, ask, direct }: ChosenAct,
   ): Promise<{ readonly answer: Response; readonly refused?: boolean }> {
     const { act, says, type, resident, heard: composed, invited, writes } = offer;
     const id = `${attemptId}:act`;
@@ -1061,10 +1073,15 @@ export class RuntimeWorker {
     const { personaId, worldMembershipId } = context;
     if (personaId === undefined || worldMembershipId === undefined)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
-    const ruling = { changed: true, act, reason: says, disclosure: AI_DECISION };
+    const ruling = direct
+      ? undefined
+      : { changed: true, act, reason: says, disclosure: AI_DECISION };
     const told = (result: WorldCommandResult, extra: object = {}) =>
       jsonResponse(
-        encodeCanonicalNode({ ...result, value: { ...result.value, ruling, ...extra } }),
+        encodeCanonicalNode({
+          ...result,
+          value: { ...result.value, ...(ruling && { ruling }), ...extra },
+        }),
         worldResultStatus(result),
       );
     // A sound aimed at a resident is answered as words to it are, but it holds no words of theirs.
@@ -1083,7 +1100,7 @@ export class RuntimeWorker {
           text: sound ? sound.cue : payload.text,
         }),
       });
-      const answered = await this.guestTalk(talk, note, spaceId, sound);
+      const answered = await this.guestTalk(talk, note, spaceId, sound, ask);
       if (answered?.ok) {
         const value = { status: "committed", visitorSpaceId: spaceId, ruling };
         const talked = { resident, answer: await answered.json() };
@@ -1131,7 +1148,7 @@ export class RuntimeWorker {
     const { ruled: result, answer } = await this.playedNow(
       request,
       note,
-      { ...command, revision: speech === undefined },
+      { ...command, ask, revision: speech === undefined },
       heard,
     );
     if (!result) return { answer };
@@ -1255,6 +1272,8 @@ export class RuntimeWorker {
           await this.screening(request, input.scope, identified.principalId, decoded),
         ));
       if (prepared.installation) input = { ...input, installation: prepared.installation };
+      if (prepared.passed) input = { ...input, passed: prepared.passed };
+      if (prepared.resumeWords) input = { ...input, resumeWords: prepared.resumeWords };
       // A preview must never enter the receipt replay path, which can finish a turn.
       if (options.preview && prepared.stored) throw new WorldOwnerUnavailableError();
       const { personalDetails } = this.bindings;
@@ -1635,6 +1654,7 @@ export class RuntimeWorker {
     note: RequestNote,
     spaceId: SpaceId,
     sound: SoundTo | undefined,
+    ask?: Ask,
   ): Promise<Response | undefined>;
   async guestTalk(
     request: Request,
@@ -1643,6 +1663,7 @@ export class RuntimeWorker {
     spaceId?: SpaceId,
     /** The sound the guest makes at the resident, which has no words. */
     sound?: SoundTo,
+    ask?: Ask,
   ): Promise<Response | undefined> {
     try {
       const identified = await this.authenticator.identify(request.clone());
@@ -1723,6 +1744,7 @@ export class RuntimeWorker {
           lineNote,
           // Only the first line stands on where the guest is: what follows answers it.
           suffix === "said" || suffix === "plain" ? spaceId : undefined,
+          suffix === "said" || suffix === "plain" ? ask : undefined,
         );
       const sayNote: RequestNote = { ids: {}, authorization: "not_evaluated" };
       const heardWords = sound ? undefined : [talk.text];
@@ -1886,6 +1908,7 @@ export class RuntimeWorker {
     heard?: readonly string[],
     note: RequestNote = { ids: {}, authorization: "not_evaluated" },
     spaceId?: SpaceId,
+    ask?: Ask,
   ): Promise<WorldCommandResult | Response> {
     const { personaId, worldMembershipId } = context;
     if (personaId === undefined || worldMembershipId === undefined)
@@ -1901,6 +1924,7 @@ export class RuntimeWorker {
         type,
         payload: { schemaVersion: 1, ...fields },
         spaceId,
+        ask,
       },
       note,
       (result) => {
@@ -1999,7 +2023,7 @@ export class RuntimeWorker {
         if (prepared.input === undefined)
           throw new AuthorizationRefusedError("tenant membership required");
         return {
-          input: prepared.input,
+          input: { ...prepared.input, ...(built.ask && { ask: built.ask }) },
           prepared,
           ...texts,
           ...(built.writing && { writing: built.writing }),
@@ -2338,10 +2362,14 @@ const CHOSEN_ATTEMPTS = 3;
 const REFEREE_ASKS = 3;
 const AI_DECISION = { voiceMode: "interpreted", text: "AI decision" } as const;
 
-type Ruled = Pick<WorldCommandResult, "commandId" | "value">;
+type Ask = WorldCommandInput["ask"];
+type Ruled = Pick<WorldCommandResult, "commandId" | "value"> & { readonly ask?: Ask };
 
 /** A player's attempt in their own words, as each ask of the referee sends it. */
 interface Attempt {
+  readonly beforePick?:
+    | ((type: string, payload: Record<string, unknown>) => Promise<void>)
+    | undefined;
   readonly scope: RuntimeScope;
   readonly context: TrustedContext;
   /** Its payload, without the words when they are held apart. */
@@ -2352,12 +2380,15 @@ interface Attempt {
 
 /** What a player's own words became, and where they stood when they said them. */
 interface ChosenAct {
+  readonly direct: boolean;
+  readonly ask?: Ask;
   readonly attemptId: CommandId;
   readonly offer: VisitorOffer;
   readonly spaceId: SpaceId;
 }
 
 interface BuiltVisitorCommand {
+  readonly ask?: Ask;
   readonly scope: RuntimeScope;
   readonly who: TrustedContext & {
     readonly personaId: WorldPersonaId;
@@ -2404,8 +2435,9 @@ function worldResult(
 ): Response {
   note.outcome = replayed ?? result.outcome;
   if (result.value.status === "committed") note.revision = result.value.revision;
+  const { ask: _ask, ...publicResult } = result as WorldCommandResult & { ask?: Ask };
   const visible = {
-    ...result,
+    ...publicResult,
     events: withoutGames(result.events, visitor?.type)
       .filter(({ type }) => !HIDDEN_EVENTS.has(type))
       .map(withoutBeliefs),

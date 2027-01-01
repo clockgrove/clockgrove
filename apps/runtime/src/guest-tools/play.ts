@@ -6,7 +6,6 @@ import { PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
 import type { deletionReceipt } from "../player-history.js";
 import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
-import { offeredWords, withoutSentenceMark } from "./offered-words.js";
 import { playedActs } from "./played-acts.js";
 
 import type { GuestToolContext } from "./registry.js";
@@ -59,27 +58,6 @@ function missingFields(choice: Fields) {
 /** Whether `choice` is `act`, with nothing or more filled in. */
 const fills = (act: Fields) => (choice: Fields) =>
   Object.entries(act).every(([key, value]) => choice[key] === value);
-
-/** Resolve only a unique offer in this visitor's scene. The command judges it again. */
-export async function offeredAct(
-  shared: SharedPlay,
-  token: string,
-  words: string,
-  confirm?: string,
-) {
-  const phrase = words.trim().toLowerCase();
-  const world = await shared.observe(WORLD_ROUTE, token, await shared.authorizedScope(token));
-  const fallback = withoutSentenceMark(phrase, true);
-  const use = offeredWords(world.useChoices, phrase, fallback, () => false);
-  if (use) return { ...use, ...(confirm !== undefined && { confirm }) };
-  if (confirm !== undefined) return;
-  return offeredWords(
-    world.holdChoices,
-    phrase,
-    fallback,
-    (input, label) => input === label.replace(/ for you$/u, " for me"),
-  );
-}
 
 /**
  * `result` with how the world's time moves (`time`) and what the player may do in it (`may`). An

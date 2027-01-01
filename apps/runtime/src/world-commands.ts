@@ -184,6 +184,7 @@ import type { UtilityDriver } from "./decision-shadow.js";
 import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
 import { readAccountEvidence } from "./game-account.js";
+import { offeredAct } from "./guest-tools/offered-words.js";
 import { KeptLooks } from "./kept-looks.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { OwnerMovedError } from "./owner-object.js";
@@ -196,6 +197,7 @@ import {
   simulationBehind,
   wallMsBehind,
 } from "./place-pace.js";
+import { placeWords } from "./place-words.js";
 import { includeOwnerMetrics, type OwnerMetrics, placeLoaded, playWait } from "./play-metrics.js";
 import { playerAssists } from "./player-assists.js";
 import { type HistoryRequest, playerHistory } from "./player-history.js";
@@ -239,6 +241,10 @@ import { NEWS_BY_TIME, NEWS_BY_TIME_IN_ROUNDS, roundsWait } from "./world-news-k
 export type { VisitorLook } from "./visitor-looks/family.js";
 
 export interface WorldCommandInput {
+  readonly freshWords?: true;
+  readonly passed?: VisitorSurroundings["passed"];
+  readonly resumeWords?: import("@clockgrove/persistence").PendingWords;
+  readonly ask?: import("@clockgrove/persistence").PendingAsk;
   /** Only the worker supplies this act’s fresh installation. */
   readonly installation?: ActInstallation;
   /** Only a server-built leave can end another player's membership. */
@@ -496,6 +502,8 @@ export function authorizeVisitorReceipt(
 }
 
 export interface PreparedBuiltCommand {
+  readonly passed?: VisitorSurroundings["passed"];
+  readonly resumeWords?: import("@clockgrove/persistence").PendingWords;
   readonly installation?: ActInstallation;
   readonly tenantMember: boolean;
   readonly ready: boolean;
@@ -1053,6 +1061,7 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
     revision = true,
     history?: HistoryRequest,
+    forWords?: false | ((context: import("@clockgrove/persistence").WordContext) => void),
   ) {
     assertWorldCommandContext(context, scope);
     const { worldMembershipId, personaId } = context;
@@ -1064,7 +1073,7 @@ export class PostgreSqlCommandOwner {
     )
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
-    const route = await this.reader.route(authorization, scope);
+    const route = await this.reader.route(authorization, scope, false, forWords);
     const partitionId = route.partitionId;
     const sequence =
       history && "save" in history && history.save.outcome.status === "refused"
@@ -1574,6 +1583,7 @@ export class PostgreSqlCommandOwner {
       scope: input.scope,
       principalId,
       correlationId: context.correlationId,
+      words: input.command.type === VISITOR_REFEREE,
       ...(input.command.type === READ_HOLDINGS
         ? {}
         : { commandId, commandBytes: worldCommandBytes(input, principalId) }),
@@ -1585,11 +1595,14 @@ export class PostgreSqlCommandOwner {
       const { result: stored } = replayedCommand(commandId, outcome);
       return { tenantMember: true, ready: true, stored };
     }
-    return undecidedAct(
-      input.scope,
-      await this.placeAsked(input.scope, principalId, asked),
-      screening,
-    );
+    return {
+      ...undecidedAct(
+        input.scope,
+        await this.placeAsked(input.scope, principalId, asked),
+        screening,
+      ),
+      ...(asked.pendingWords && { resumeWords: asked.pendingWords }),
+    };
   }
   /**
    * What was asked of a room that is run with others of its place, whose mode stops its acts too. The
@@ -1803,6 +1816,19 @@ export class PostgreSqlCommandOwner {
     /** Where a visitor's act stands among theirs, as the place's owner keeps them (`WaitingActs`). */
     inLine?: InLine,
   ): Promise<WorldCommandResult> {
+    if (place && input.command.type === VISITOR_REFEREE && input.freshWords && this.model?.words)
+      return this.submitAt(
+        input,
+        context,
+        trustedWallTime,
+        ownerGeneration,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        place,
+        inLine,
+      );
     // Work that writes outside a batch runs once every queued act is written, and the place's
     // memory is checked afterwards.
     if (input.previewStep) {
@@ -2608,13 +2634,52 @@ export class PostgreSqlCommandOwner {
       command.type === "visitor.commons"
         ? await readAccountEvidence(this.client, this.reader, input.scope, context, command.payload)
         : undefined;
+    const local =
+      command.type === VISITOR_REFEREE &&
+      place &&
+      (input.freshWords || !("confirmCommandId" in ((command.payload as object) ?? {}))) &&
+      !place.turn?.receiptOnly &&
+      !input.probe;
     const words =
-      command.type === VISITOR_REFEREE && this.model?.words && namesNothing(command.payload)
+      command.type === VISITOR_REFEREE &&
+      (this.model?.words || (local && input.freshWords)) &&
+      namesNothing(command.payload)
         ? {
-            alias: this.model.words.alias,
-            around: await this.surroundings(input.scope, context, place?.looks),
+            alias: this.model?.words?.alias ?? "",
+            ...(local && input.freshWords && { direct: offeredAct }),
+            around: local
+              ? ({
+                  people: [],
+                  residents: [],
+                  passed:
+                    input.passed ?? (await passedMedia(this.client, authorization, input.scope)),
+                } as VisitorSurroundings)
+              : await this.surroundings(input.scope, context, place?.looks),
             ...(input.held && { held: input.held.words }),
           }
+        : undefined;
+    let choice: WorldCommandInput["ask"];
+    const asking =
+      local && place && words && context.worldMembershipId && context.personaId
+        ? placeWords(
+            this.client,
+            place.journal,
+            fence,
+            {
+              ...input.scope,
+              partitionId: canonical.partitionId,
+              worldMembershipId: context.worldMembershipId,
+              personaId: context.personaId,
+            },
+            this.model,
+            words,
+            (await readContent()).installed,
+            place.stepped,
+            (ask) => {
+              choice = ask;
+            },
+            input.resumeWords,
+          )
         : undefined;
     const history =
       input.history ??
@@ -2675,10 +2740,12 @@ export class PostgreSqlCommandOwner {
         ...(history && { visitorHistory: history.capture }),
         journal:
           input.probe ??
+          asking ??
           (place
             ? place.journal.forAct(
                 {
                   fence,
+                  ...(input.ask && { ask: input.ask }),
                   ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
                   ...(place.stepped === undefined ? {} : { stepped: place.stepped }),
                   onLoad: placeLoaded,
@@ -2697,16 +2764,17 @@ export class PostgreSqlCommandOwner {
                 ownerGeneration,
                 this.metrics,
                 input.removePlayer,
+                input.ask,
               )),
         ...(accountEvidence && { accountEvidence }),
         ...this.behaviorPorts(authorization, input.scope, place?.journal, readContent),
         ...(command.type === "visitor.referee" &&
-        this.model &&
+        (this.model || asking) &&
         context.worldMembershipId &&
         context.personaId
           ? {
               referee: {
-                alias: this.model.alias.alias,
+                alias: this.model?.alias.alias ?? "",
                 ...(words && { words }),
                 ...(input.held && !words && { held: input.held.words }),
                 dispatch: async (prepared, anchor, receipt) => {
@@ -2748,8 +2816,10 @@ export class PostgreSqlCommandOwner {
       },
       { capturedWeather: input.capturedWeather === true },
     );
+    if (choice) return Object.assign(result, { ask: choice });
     if (
       history &&
+      !asking &&
       !input.probe &&
       result.value.status === "refused" &&
       result.value.refusal.reason &&

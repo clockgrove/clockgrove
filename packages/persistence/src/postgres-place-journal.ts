@@ -59,6 +59,7 @@ import {
   passesOrder,
   processDeadline,
 } from "./place-deadline.js";
+import type { PendingAsk } from "./postgres-ask.js";
 import {
   type CaptureMemory,
   captureRowsJson,
@@ -66,7 +67,7 @@ import {
   followingCaptures,
   forgetCapture,
 } from "./postgres-capture-chain.js";
-import { mapDatabaseError } from "./postgres-journal.js";
+import { encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import { declaresGames } from "./postgres-pack-content.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
 import { readSharedWorld } from "./postgres-place-elsewhere.js";
@@ -313,6 +314,7 @@ type PlaceActArguments = [
 /** What one act brings beside its request: whom its commit notifies, the placement its caller was
  * routed under, a signal for the moment it is stepped into memory, and what counts its round trips. */
 export interface PlaceActOptions {
+  readonly ask?: PendingAsk;
   readonly notifier?: JournalPostCommitNotifier;
   readonly fence?: Readonly<{ routingEpoch: bigint; authorityEpoch: bigint }>;
   /**
@@ -494,6 +496,62 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       visitorPolicy,
       clockPolicyVersion,
     );
+  }
+
+  /** A referee may inspect the live partition, but cannot advance it. Release the
+   * synchronous step before the provider starts, even when preparation throws. */
+  async readWords<T>(
+    request: JournalExecuteRequest,
+    act: PlaceActOptions,
+    read: (
+      locked: LockedPartitionState,
+      players: ReturnType<PlaceMemory["live"]["visitors"]["all"]>,
+      claim: Record<string, unknown>,
+      head: bigint,
+    ) => T,
+  ): Promise<T> {
+    const caller = callerOf(request);
+    if (!caller || request.command.type !== "visitor.referee")
+      throw new TypeError("Expected visitor words");
+    for (;;) {
+      while (this.#alone) await this.#alone.catch(() => undefined);
+      const memory = await this.#load(request, act);
+      if (this.#alone || memory !== this.#memory) continue;
+      if (!inScope(request, memory.scope))
+        throw new JournalRouteNotFoundError(memory.scope.partitionId);
+      if (
+        act.fence &&
+        (act.fence.routingEpoch !== memory.routingEpoch ||
+          act.fence.authorityEpoch !== memory.routingEpoch)
+      )
+        throw new JournalRevisionConflictError(
+          "routing-epoch",
+          act.fence.routingEpoch,
+          memory.routingEpoch,
+        );
+      const asked = { caller, everyone: true, persona: undefined };
+      if (!memory.visitors.holds(asked)) {
+        if (!(await this.#lookUp(memory, act, request, asked, [])))
+          throw new JournalRouteNotFoundError(memory.scope.partitionId);
+        continue;
+      }
+      const visiting = memory.visitors.visitorFacts(asked, request.command.payload);
+      try {
+        return read(
+          {
+            ...memory.locked,
+            ...visiting.locked,
+            clockPolicy: memory.clockPolicy,
+            ...(memory.sharedWorld && { sharedWorld: true }),
+          },
+          memory.live.visitors.all(),
+          JSON.parse(encodeRequest(request)),
+          memory.headSequence,
+        );
+      } finally {
+        memory.live.settle(false);
+      }
+    }
   }
 
   /**
@@ -1829,6 +1887,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       clockPolicyVersion,
       this.options.ownerGeneration,
       this.#metrics,
+      undefined,
+      act.ask,
     );
   }
 
@@ -2194,6 +2254,7 @@ function encodeAct(act: QueuedAct, by: number, reached: readonly ReachedVisitor[
     commandId: command.commandId,
     commandType: command.type,
     commandBytes: act.commandHex,
+    ask: act.act.ask,
     target: command.target,
     route: request.route,
     expected: Object.fromEntries(

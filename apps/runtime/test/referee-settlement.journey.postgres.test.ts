@@ -31,6 +31,7 @@ it("settles one and two calls and a hint on the wire", async ({ onTestFinished }
   let revoke = false;
   const holds: string[] = [];
   const choices: string[] = [];
+  const claims: string[] = [];
   const trips: RoundTrip[] = [];
   const logs: string[] = [];
   await database.withDisposableDatabase(async (source: LocalDatabaseFixture) => {
@@ -54,6 +55,14 @@ it("settles one and two calls and a hint on the wire", async ({ onTestFinished }
       time: "play",
       outbound: async () => {
         holds.push(await adminSql(source.environment, reservations));
+        claims.push(
+          await adminSql(
+            source.environment,
+            `SELECT count(*) FROM clockgrove.command_receipts r
+           JOIN claim_transactions t ON t.tx=r.xmin JOIN clockgrove.usage_reservations u ON u.session_id=t.session_id
+           WHERE r.status='pending' AND r.referee_dispatch IS NOT NULL AND u.source='private_referee'`,
+          ),
+        );
         choices.push(
           await adminSql(
             source.environment,
@@ -114,12 +123,12 @@ it("settles one and two calls and a hint on the wire", async ({ onTestFinished }
         else expect(metrics.usageHookMs).toBe(0);
         const statements = trips.map((t) => t.statement.trim());
         const admissions = statements.flatMap((sql, i) =>
-          sql.includes("clockgrove.admit_referee_usage(") ? [i] : [],
+          sql.includes("clockgrove.claim_referee_usage(") ? [i] : [],
         );
         expect(admissions).toHaveLength(calls);
         const finish = "SELECT clockgrove.finish_referee_call($1,$2,$3,$4,$5)";
         for (const index of admissions) {
-          expect(statements.slice(index + 1, index + 3)).toEqual(["COMMIT", finish]);
+          expect(statements[index + 1]).toBe(finish);
         }
         expect(statements.filter((x) => x.includes("finish_referee_call"))).toHaveLength(calls);
         expect(
@@ -132,6 +141,13 @@ it("settles one and two calls and a hint on the wire", async ({ onTestFinished }
         expect(await sql(reservations)).toBe("0");
         return value;
       };
+      // Admission has its own exception block (and subtransaction xmin). Capture its top-level xid.
+      await sql(`CREATE TABLE claim_transactions(session_id text, tx xid);
+        CREATE FUNCTION claim_transaction() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+        BEGIN INSERT INTO public.claim_transactions VALUES (NEW.session_id,pg_current_xact_id()::xid);
+        RETURN NEW; END $$;
+        CREATE TRIGGER claim_transaction AFTER INSERT ON clockgrove.usage_reservations
+        FOR EACH ROW WHEN (NEW.source='private_referee') EXECUTE FUNCTION claim_transaction()`);
       await sql(registerHook);
       expect((await measure("play_act", { words: wait }, 2)).outcome.status).toBe("committed");
       expect(
@@ -139,7 +155,13 @@ it("settles one and two calls and a hint on the wire", async ({ onTestFinished }
           "SELECT count(*) FROM clockgrove.feature_model_calls WHERE evidence->>'feature'='visitor-words'",
         ),
       ).toBe("2");
+      expect(claims).toEqual(["1", "0"]);
       expect(choices).toEqual(["0", "1"]);
+      expect(
+        await sql(`SELECT count(*) FROM clockgrove.command_receipts r
+        JOIN clockgrove.command_receipts c ON c.command_id=r.command_id||':act' AND c.xmin=r.xmin
+        WHERE r.status='committed' AND r.referee_answer IS NOT NULL`),
+      ).toBe("1");
       // Simulate loss after durable settlement by aborting every attempt to save the act.
       await sql(`CREATE FUNCTION interrupt_save() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN RAISE EXCEPTION 'interrupted act'; END $$;

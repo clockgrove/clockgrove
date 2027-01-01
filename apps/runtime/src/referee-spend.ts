@@ -10,7 +10,6 @@ import {
   type PostgreSqlClient,
   type RefereeVisitor,
   withClientStatement,
-  withClientTransaction,
 } from "@clockgrove/persistence";
 import { NO_CALL, talkUsage } from "./cost-totals.js";
 import { logModelCall } from "./local-model-log.js";
@@ -35,7 +34,16 @@ export type FinishCall = (
       },
 ) => Promise<void>;
 export interface Visit {
-  receipt?: { commandId: string; commandBytes: Uint8Array; recorded(): void };
+  receipt?: {
+    commandId: string;
+    commandBytes: Uint8Array;
+    recorded(): void;
+    claim?: {
+      request: Record<string, unknown>;
+      dispatch: object;
+      replay(result: unknown): never;
+    };
+  };
   client: PostgreSqlClient;
   authorization: RuntimeAuthorizationContext;
   visitor: RefereeVisitor;
@@ -102,42 +110,45 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
   const { tenantId } = authorization;
   const { worldId, timelineId, spaceId } = v;
   const scope = { tenantId, worldId, timelineId, spaceId };
-  const row = await withClientTransaction(client, { authorization }, async () => {
-    const result = await client.query(
-      "SELECT * FROM clockgrove.admit_referee_usage($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-      [
-        tenantId,
-        worldId,
-        timelineId,
-        v.partitionId,
-        spaceId,
-        v.worldMembershipId,
-        v.personaId,
-        ceiling,
-        invocation,
-        hint?.screen ?? null,
-      ],
-    );
-    return result.rows[0] as Record<string, unknown>;
-  });
+  const { principalId, privacyCeiling } = authorization;
+  const { partitionId, worldMembershipId, personaId } = v;
+  const context = {
+    ...scope,
+    principalId,
+    privacyCeiling,
+    partitionId,
+    worldMembershipId,
+    personaId,
+  };
+  const claim = receipt?.claim;
+  const { rows } = await withClientStatement(
+    client,
+    "SELECT * FROM clockgrove.claim_referee_usage($1,$2,$3,$4,$5,$6,$7)",
+    [
+      context,
+      ceiling,
+      invocation,
+      hint?.screen ?? null,
+      claim?.request ?? null,
+      claim?.dispatch ?? null,
+      claim ? receipt?.commandBytes : null,
+    ],
+  );
+  const row = rows[0] as Record<string, unknown>;
+  if (receipt && claim) {
+    if (row.replay != null) claim.replay(row.replay);
+    // A second call to fill operands belongs to the same pending command.
+    delete receipt.claim;
+  }
   if (row.decision === "skipped") return { ruling: String(row.cause), claimed: false };
   if (row.decision !== "admitted") return withheld(String(row.cause), false);
 
   const settle = (usage: typeof NO_CALL, cost: number | null) =>
     recordModelCost(feature, featureCallId(callId), "settlement", cost, usage, () =>
-      withClientTransaction(client, { authorization }, () =>
-        client.query("SELECT clockgrove.settle_referee_usage($1,$2,$3,$4,$5,$6,$7,$8,$9)", [
-          tenantId,
-          worldId,
-          timelineId,
-          spaceId,
-          invocation,
-          usage.calls,
-          usage.inputTokens,
-          usage.outputTokens,
-          cost,
-        ]),
-      ),
+      withClientStatement(client, "SELECT clockgrove.settle_referee_usage($1,$2)", [
+        context,
+        { ...usage, cost, invocation },
+      ]),
     );
   const grant = spaceAdmission(scope, "private_referee", row);
   const admission = await admitSpaceSpend(grant, globalThis.fetch, usageSecret).catch(
@@ -164,14 +175,12 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
   logModelCall(feature, id, outcome, cost);
   const amounts = { callId: id, costMicrousd: cost, reservedMicrousd: ceiling };
   if (receipt || hint) {
-    const { principalId, privacyCeiling } = authorization;
-    const { partitionId, worldMembershipId, personaId } = v;
     const { sessionId, runId, actorId } = record.attribution;
     const entry = featureEntry(scope, feature, { ...record, ...amounts }, modelTrace());
     // The caller interprets the labels before saving the complete receipt.
     const finish: FinishCall = async (target) => {
       const values = [
-        { ...scope, principalId, privacyCeiling, partitionId, worldMembershipId, personaId },
+        context,
         { ...usage, cost, invocation },
         { ...entry, sessionId, runId, actorId },
         target.kind === "hint"

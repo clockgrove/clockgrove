@@ -201,7 +201,11 @@ export interface LockedPartitionState {
   readonly visitorListeners?: Settlement["listeners"];
   readonly utilityAnswer?: unknown;
   readonly characterAnswers?: import("./game-character.js").CharacterAnswers;
-  readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
+  readonly refereeDecision?: {
+    unchanged?: boolean;
+    prepared: PreparedReferee;
+    answer: RefereeAnswer;
+  };
   readonly holdings?: VisitorHoldings;
   /** What the journal answered an undo; the rest is then the world as it went back to. */
   readonly takenBack?: TakenBack;
@@ -569,6 +573,12 @@ export interface WorldCommandPorts {
     readonly words?: {
       readonly alias: string;
       readonly around: VisitorSurroundings;
+      readonly direct?: (
+        words: string,
+        offers: readonly VisitorOffer[],
+        uses: readonly string[],
+        confirm?: string,
+      ) => VisitorOffer | undefined;
       /** The words, when the command names them by an id: nothing recorded of it may hold them. */
       readonly held?: string;
     };

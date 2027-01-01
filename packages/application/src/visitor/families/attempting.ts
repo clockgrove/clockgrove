@@ -865,6 +865,7 @@ function ask(
   context: Context,
   named: Hints & { action: string },
   unless: string | undefined,
+  confirm?: string,
 ) {
   const found = preparing(act, context, named);
   if ("refusal" in found) return found.refusal;
@@ -875,6 +876,24 @@ function ask(
       visitorDenial: "policy-denied",
     };
   const { offers, menu } = prepared.request;
+  const chosen =
+    menu &&
+    act.referee?.words?.direct?.(
+      named.action,
+      menu.acts,
+      act.policy.uses?.map((use) => use.name) ?? [],
+      confirm,
+    );
+  if (chosen)
+    return {
+      ...act.append(VISITOR_REFEREE, null, { receipt: { chosen } }),
+      takesNoTime: true as const,
+    };
+  if (confirm !== undefined)
+    return refused({
+      code: "invalid-input",
+      reason: "This confirmation does not match the warned act.",
+    });
   if (offers?.length === 0 && !menu?.acts.length)
     return {
       ...refused({
@@ -1002,12 +1021,17 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       }),
       referee: undecided(),
     });
-    if (confirmed && !(decision && asksFor(context, decision.prepared))) return mismatch();
+    if (
+      confirmed &&
+      (decision ? !asksFor(context, decision.prepared) : !act.referee?.words?.direct)
+    )
+      return mismatch();
     if (!decision) {
       // Words alone may ask for what is no work, so only a strike at something named is one yet.
       const tired =
         (referee.toolId ?? referee.targetId) !== undefined && tooTired(act, actingHolder(act));
-      return { ...(tired || ask(act, context, referee, unless)), referee: undecided() };
+      const result = tired || ask(act, context, referee, unless, confirmCommandId);
+      return result.outcome === "committed" ? result : { ...result, referee: undecided() };
     }
     const { answer } = decision;
     if (!answer.ok) {
@@ -1047,7 +1071,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
         },
       };
     };
-    const changed = () => changedSince(act, context, referee, prepared);
+    const changed = () => !decision.unchanged && changedSince(act, context, referee, prepared);
     // A confirmed act stands or falls by its warned effect alone, compared once that is known.
     if (!confirmed && reply.status === "completed" && changed()) {
       verifyReply(context, prepared, reply);

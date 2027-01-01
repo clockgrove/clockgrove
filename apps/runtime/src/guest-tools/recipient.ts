@@ -1,5 +1,6 @@
 import { visitorMatches } from "@clockgrove/kernel";
 import type { GuestLook } from "./family.js";
+import { type Fields, message } from "./schema.js";
 
 /** A player alias cannot redirect an exact handle from this look. */
 export function namedPersona(look: GuestLook, word: string) {
@@ -21,4 +22,36 @@ export function recipientOf(look: GuestLook, id: string) {
   return visitorMatches(look.things, id).length
     ? { kind: "character", objectId: id }
     : { kind: "persona", personaId: id };
+}
+
+export async function resolveNames(
+  lookAt: (token: string, scope: Fields) => Promise<GuestLook>,
+  token: string,
+  scope: Fields,
+  kind: string,
+  payload: Fields,
+) {
+  // A recipient's membership is checked before dispatch. Only a public name
+  // in this player's own look can stand for a persona there.
+  const action = message(payload.action);
+  const target = message(action?.at) ?? action ?? message(payload.instruction) ?? payload;
+  const field =
+    kind === "examine"
+      ? "target"
+      : target.kind === "strike"
+        ? "targetId"
+        : ["personaId", "personId", "to"].find((key) => typeof target[key] === "string");
+  if (field && typeof target[field] === "string" && !target[field].startsWith("persona-guest-")) {
+    const person = namedPersona(await lookAt(token, scope), target[field]);
+    if (person) {
+      const named = { ...target, [field]: person.id };
+      payload =
+        target === payload
+          ? named
+          : action
+            ? { ...payload, action: target === action ? named : { ...action, at: named } }
+            : { ...payload, instruction: named };
+    }
+  }
+  return payload;
 }
