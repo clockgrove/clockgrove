@@ -87,6 +87,12 @@ async function removeFence(connectionString, source, report) {
   }
 }
 
+/** Ends a fence's session once PostgreSQL has released its locks, so the next writer is not refused. */
+async function endFence(client) {
+  await client?.query("ROLLBACK; SELECT pg_advisory_unlock_all()").catch(() => {});
+  await client?.end().catch(() => {});
+}
+
 export class ActivationUnknownError extends Error {}
 
 async function installFence(client) {
@@ -155,7 +161,7 @@ export async function withReleaseLock(connectionString, operation, report = cons
           retire: () => markRetired(candidate),
           async open() {
             // Once traffic is committed, cleanup failure cannot justify rollback.
-            await candidate.end().catch(() => {});
+            await endFence(candidate);
             candidate = undefined;
             await removeFence(owner, database, report).catch(() =>
               report(
@@ -186,7 +192,7 @@ export async function withReleaseLock(connectionString, operation, report = cons
       async resumeSource(source = frozenSource) {
         if (!source) return;
         // COMMIT may have succeeded even if its connection died before acknowledgement.
-        await writer?.end().catch(() => {});
+        await endFence(writer);
         writer = undefined;
         const owner = databaseConnections({ owner: connectionString }, source).owner;
         await removeFence(owner, source, report);
@@ -198,8 +204,8 @@ export async function withReleaseLock(connectionString, operation, report = cons
       },
     });
   } finally {
-    await candidate?.end().catch(() => {});
-    await writer?.end().catch(() => {});
+    await endFence(candidate);
+    await endFence(writer);
     // Wait for PostgreSQL to release the transaction lock before the next deploy can start.
     if (locked) await client.query("ROLLBACK").catch(() => {});
     await client.end().catch(() => {});
