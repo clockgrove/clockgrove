@@ -182,9 +182,9 @@ test("recipe and three complete request byte digests move together", async () =>
   const digests = await Promise.all(scenes.map(async (scene) => hash(await bytes(scene))));
   expect([PAINTING_RECIPE, ...digests]).toEqual([
     7,
-    "895cc1798370c01c05d8e436e88df0cac75df7aeda1cc361776c445aace6d2fd",
-    "14d109aaff4e6b8d3a9b424ef6c4e0cd084c170f222515f6de846d0dc6083428",
-    "3fdbf81eda20e26a4a99254242fa2ed89b86308eebced96416525bf8b4f42eb5",
+    "5c88ecdaf7a1c8e5d65ee2459868d3c8bbeeb032a90acadc3db74e43b822b445",
+    "0c706b4bfd4b4784e8a2d5496fa9361c06d0ec520e7442ec7d5e9e0d8472e0a3",
+    "58c2a21b698d46f3858e782a2b88b926d1ca6cec3da3037f711e05ce89f766cc",
   ]);
 });
 
@@ -525,7 +525,7 @@ const icon = (color) =>
     `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="${color}"/></svg>`,
   );
 
-async function namedScene(kind, alike) {
+async function namedScene(kind, other = "blue") {
   const keys = kind === "way" ? ["sign.gallery", "sign.store"] : ids.map((id) => kind + ":" + id);
   const look = await parseLook(
     { ...ink, pieces: { ...ink.pieces, [keys[0]]: "red.svg", [keys[1]]: "other.svg" } },
@@ -533,7 +533,7 @@ async function namedScene(kind, alike) {
       path === "red.svg"
         ? icon("red")
         : path === "other.svg"
-          ? icon(alike ? "#ff0000" : "blue")
+          ? icon(other)
           : Buffer.from(files[path], "base64"),
   );
   const pair = names[kind].map((name, i) => ({ id: ids[i], name }));
@@ -552,8 +552,12 @@ async function namedScene(kind, alike) {
   return { look, current };
 }
 
-async function paintPair(kind, samples, { alike = false, board, swapped = false } = {}) {
-  const { look, current } = await namedScene(kind, alike);
+async function paintPair(
+  kind,
+  samples,
+  { alike = false, board, swapped = false, blank = false } = {},
+) {
+  const { look, current } = await namedScene(kind, blank ? "none" : alike ? "#ff0000" : "blue");
   const [left, right] = swapped ? names[kind].toReversed() : names[kind];
   const image = await sharp(
     Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="160">
@@ -597,6 +601,39 @@ test("exchanged names show the drawing for things, people and ways out", async (
     expect([...key.subarray(48 * 4, 48 * 4 + 3)]).toEqual([0, 0, 255]);
     expect([...key.subarray(144 * 4, 144 * 4 + 3)]).toEqual([255, 0, 0]);
   }
+});
+
+test("invisible art takes zero beside a visible thing", async () => {
+  const correct = await paintPair("thing", [1, 0], { blank: true });
+  expect(correct.result.painted).toBe(true);
+  const swapped = await paintPair("thing", [0, 1], { blank: true, swapped: true });
+  expect(swapped.result.why).toBe("mismatch");
+});
+
+test("painter gets each way sign assignment", async () => {
+  const { look, current } = await namedScene("way");
+  const scene = paintingScene(current, thingIds);
+  const signed = await paintRequest(scene, look);
+  expect(signed.prompt).toContain('Draw "Chart gallery" with sign.gallery.');
+  expect(signed.prompt).toContain('Draw "Oil store" with sign.store.');
+  const mixed = await paintRequest({ ...scene, ways: ["Chart gallery", "up"] }, look);
+  expect(mixed.prompt).toContain('Draw "Chart gallery" with sign.gallery.');
+  expect(mixed.prompt).toContain('Draw "up" with a generic sign.');
+});
+
+test("backdrop lettering tolerates zero alongside keyed ways", () => {
+  const pieces = [place, ...names.way.map((words, i) => ({ kind: "way", words, sample: i + 1 }))];
+  const facts = { light: "daylight", pieces, backdropLettering: ["Harbour Stores"] };
+  const check = (sample) =>
+    compare(
+      facts,
+      decodeForm({
+        light: "daylight",
+        pieces: [...pieces, { kind: "way", words: "Harbour Stores", sample }],
+      }),
+    );
+  expect(check(0)).toBe("match");
+  expect(check(1)).toBe("mismatch");
 });
 
 test("uncertain or missing artwork cannot pass, identical rendered pieces can", async () => {

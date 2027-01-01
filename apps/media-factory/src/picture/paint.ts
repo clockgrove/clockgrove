@@ -76,7 +76,7 @@ export async function paintRequest(
       type: "image/svg+xml",
     }),
   };
-  const { referenceLabels, prompt } = instructions(scene, factsOf(scene));
+  const { referenceLabels, prompt } = instructions(scene, factsOf(scene), look);
   const pieces: MakeReference[] = [];
   for (const key of look === undefined ? [] : piecesFor(scene, look)) {
     const piece = look?.pieces.get(key);
@@ -215,7 +215,7 @@ export function compare(facts: Expected, form: Form | null): Verdict {
       piece.states !== undefined ||
       piece.number !== undefined ||
       piece.holder !== undefined ||
-      piece.sample !== undefined,
+      (piece.sample !== undefined && piece.sample !== 0),
   );
   const want = JSON.stringify({
     light: lightCategory(facts.light),

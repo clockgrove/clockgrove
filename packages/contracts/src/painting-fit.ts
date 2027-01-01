@@ -129,16 +129,23 @@ export function piecesFor(scene: PaintingScene, look: Look): string[] {
   return sorted.sort((a, b) => Number(selected.has(b)) - Number(selected.has(a)));
 }
 
-export function instructions(scene: PaintingScene, facts: Facts) {
+export function instructions(scene: PaintingScene, facts: Facts, look?: Look) {
   // A visitor's portrait is filed under their id, which never reaches a model.
   const referenceLabels = new Map<string, string>(
     scene.people.flatMap(({ name, kind, piece }) =>
       piece && kind === "visitor" ? [[piece, `portrait:${name}`] as const] : [],
     ),
   );
+  const signs = scene.ways.map((way) => {
+    const key = look?.places.get(way)?.sign;
+    return key && look?.pieces.has(key) ? key : undefined;
+  });
   const prompt = [
     factsPrompt({ ...facts, light: scene.light }),
     ...(scene.placePiece ? [`Draw "${scene.place}" with ${scene.placePiece}.`] : []),
+    ...(signs.some(Boolean)
+      ? scene.ways.map((way, i) => `Draw "${way}" with ${signs[i] ?? "a generic sign"}.`)
+      : []),
     ...scene.things.map(({ name, piece }) => `Draw "${name}" with ${piece}.`),
     ...scene.people.map(({ name, kind, piece }) =>
       piece
@@ -175,7 +182,7 @@ export function sampleKeys(scene: PaintingScene, look: Look) {
 export function fitsPainting(scene: PaintingScene, look: Look | undefined, facts: Facts) {
   const keys = look ? piecesFor(scene, look) : [];
   if (keys.length > MAX_PIECES) return false;
-  const { prompt, referenceLabels } = instructions(scene, facts);
+  const { prompt, referenceLabels } = instructions(scene, facts, look);
   const labels = [
     "the drawn picture of this moment",
     ...keys.map((key) => referenceLabels.get(key) ?? key),

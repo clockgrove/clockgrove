@@ -26,7 +26,15 @@ export async function samplesFor(scene: PaintingScene, facts: paintingFit.Facts,
   await Promise.all(
     [...new Set(keys)].map(async (key) => {
       const piece = key && look?.pieces.get(key);
-      if (piece) pixels.set(key, await thumbnail(piece.bytes));
+      if (!piece) return;
+      const rgba = await thumbnail(piece.bytes);
+      // Fully transparent placeholders leave the actual artwork in the backdrop.
+      for (let alpha = 3; alpha < rgba.length; alpha += 4) {
+        if (rgba[alpha]) {
+          pixels.set(key, rgba);
+          break;
+        }
+      }
     }),
   );
   const samples: Sample[] = [];
