@@ -1,1 +1,9 @@
-export { altText, changes, changesIn, LIGHT, person, seen } from "@clockgrove/client";
+export {
+  altText,
+  changes,
+  changesIn,
+  LIGHT,
+  person,
+  placeSentence,
+  seen,
+} from "@clockgrove/client";

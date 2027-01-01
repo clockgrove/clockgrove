@@ -92,20 +92,16 @@ it("paints only missing living scenes and repaints one by place or key", async (
   await rename(executable, join(factory, "real.mjs"));
   // Only the remote gateway is offline. The real factory checks the board and compares the reader's literal gallery to each scene.
   const image = await readFile(join(cwd, "node_modules/clockgrove/lighthouse.png"));
-  const { readings } = JSON.parse(
-    await readFile(
-      resolve(
-        import.meta.dirname,
-        "../../../apps/media-factory/test/fixtures/painting/answers.json",
-      ),
-      "utf8",
-    ),
+  const answers = resolve(
+    import.meta.dirname,
+    "../../../apps/media-factory/test/fixtures/painting/answers.json",
   );
+  const { readings } = JSON.parse(await readFile(answers, "utf8"));
   await writeFile(
     executable,
     `
- const board=${readings.board};
- const gallery={light:"daylight",pieces:[{kind:"place",words:"Chart gallery",states:["It is day. The light is bright.", "The sky is open overhead."]},{kind:"way",words:"south"},{kind:"way",words:"up"}]};
+ const board=${JSON.stringify(JSON.parse(readings.board))};
+ const gallery={light:"daylight",pieces:[{kind:"place",words:"Chart gallery",states:["It is day. The light is bright."]},{kind:"way",words:"south"},{kind:"way",words:"up"}]};
  let n=0;
  globalThis.fetch=async()=> {
  const providerMetadata={gateway:{generationId:"gen_"+(++n),cost:"0.001"}};

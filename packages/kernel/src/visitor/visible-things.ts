@@ -16,7 +16,7 @@ import { CONDITION_STEPS } from "../breakage.js";
 import { worldContinuousAt } from "../world/continuous.js";
 import { visitorCondition } from "./condition.js";
 import { useConditions } from "./effects.js";
-import { conditionWords, thingFasteningHold } from "./fastenings.js";
+import { conditionWords, thingFasteningHold, withFastenings } from "./fastenings.js";
 import type { VisitorObserver } from "./knowledge.js";
 import type { LivingScene } from "./living-look.js";
 import { type CarryingMap, VISITOR_BODY_KIND, visitorFactRecord } from "./loads.js";
@@ -109,7 +109,8 @@ function states(
     tell("owner", ["yours", "another", "character", "household", "side", "everyone"], value, words);
   }
   const container = policy.mobility?.archetypes.find((a) => a.id === archetype(thing))?.container;
-  const closed = view && container && !containerOpen(policy.mobility, thing);
+  const shut = container && !containerOpen(policy.mobility, thing);
+  const closed = view && shut;
   const status = visitorCondition(policy, state, thing, view?.observer.senses.burning.includes(id));
   const element = state.elements?.things[id];
   const hidden =
@@ -195,7 +196,13 @@ function states(
         : resource.quantity === 0
           ? "empty"
           : "not empty";
-      tell("store", bounded ? levels : ["empty", "not empty"], value, `Its store is ${value}.`);
+      const words =
+        value === "not empty"
+          ? "There is some left."
+          : value === "partly full" && resource.quantity * 2 === capacity
+            ? "It is half full."
+            : `It is ${value}.`;
+      tell("store", bounded ? levels : ["empty", "not empty"], value, words);
     }
   }
   const kind = amountKind(policy, thing.resource?.kind);
@@ -249,9 +256,11 @@ function states(
         hold.fastening.to ? "another object" : undefined,
       ),
     );
-  if (container) {
-    const lid = closed ? "closed" : "open";
-    tell("lid", ["open", "closed"], lid, `It is ${lid}.`);
+  const hasLid = hold && hold.fastening.to === undefined;
+  // A bar can shut even a container without a lid fastening.
+  if (container && (!view || hasLid || shut)) {
+    const lid = shut ? "closed" : "open";
+    tell("lid", hasLid ? ["open", "closed"] : ["closed"], lid, `It is ${lid}.`);
   }
   const placed = ceilingOf(policy, thing.archetypeId) === "anchored" ? ["heldBy", "restsOn"] : [];
   for (const fact of ["size", "material", "moves", "bears", ...placed]) {
@@ -309,6 +318,7 @@ export function visibleThings(
   scene: LivingScene,
   observer: VisitorObserver,
 ): Reading[] {
+  policy = withFastenings(policy, state);
   const result: Reading[] = [];
   for (const [id, shown] of scene.shown) {
     const item = visitorItemById(policy, id);
@@ -323,6 +333,7 @@ export function visibleThings(
 
 /** The pack uses authored ids even for objects whose visitor handles are opaque. */
 export function thingVocabulary(policy: Policy, state: WorldState): Record<string, Vocabulary> {
+  policy = withFastenings(policy, state);
   const contents = ["nothing", ...Object.keys(pourRules(state.elements))];
   return Object.fromEntries(
     policy.entities.map((item) => {

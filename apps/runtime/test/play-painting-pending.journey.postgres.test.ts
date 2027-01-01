@@ -19,7 +19,7 @@ it("keeps the comparison until the painting arrives", async () => {
     kind,
     words,
     ...(kind === "place" && {
-      states: ["It is day. The light is bright.", "The sky is open overhead."],
+      states: ["It is day. The light is bright."],
     }),
   }));
   const { factory, inputs } = recordedFactory({

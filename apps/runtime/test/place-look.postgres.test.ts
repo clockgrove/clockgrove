@@ -1,17 +1,16 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 7
-// test-claim: Joined owner looks take one statement cold with a held pack and one warm, two on a stale head, and immediately omit a suspended visitor in a single place, a multi-place world and sealed rounds.
+// test-claim: Joined owner looks send one statement plus one for a cold pack or stale head in a single place, multiple places and sealed rounds. A mute hides a game inscription and suspension hides a visitor without moving the head.
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { expect, it } from "vitest";
+import { decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
+import { expect, it, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import type { LocalDatabaseFixture } from "../local/world.js";
-import { KeptLooks } from "../src/kept-looks.js";
-import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
-import { visitorFixture } from "./visitor-fixture.js";
+import { putResource, visitorFixture } from "./visitor-fixture.js";
 import { withClient } from "./world-fixture.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
@@ -23,6 +22,38 @@ it.each(["two-players", "places", "places-rounds"] as const)(
       const { sql, submit, target, route, identity, authorization } = await visitorFixture(
         fixture,
         variant,
+        undefined,
+        false,
+        async (source) => {
+          if (variant !== "two-players") return;
+          const path = "policies/visitors.json";
+          const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+          await putResource(source, "policies", path, {
+            ...visitors,
+            games: [
+              {
+                id: "visits",
+                name: "Visits",
+                about: "Tell what happened.",
+                players: { min: 1, max: 2 },
+                start: { on: "world" },
+                question: [{ ask: "Who arrived first?", answer: "person", event: "joined" }],
+                endings: [
+                  {
+                    id: "told",
+                    name: "Told",
+                    how: "Give the account.",
+                    says: "The account holds.",
+                    result: "win",
+                    when: { is: "account-held" },
+                    world: "stops",
+                    carryover: { kind: "writing", space: "beacon.hall", maxLength: 8, keep: 1 },
+                  },
+                ],
+              },
+            ],
+          });
+        },
       );
       const { tenantId, worldId, timelineId } = target;
       const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
@@ -64,8 +95,24 @@ it.each(["two-players", "places", "places-rounds"] as const)(
               PGPASSWORD: fixture.environment.PGPASSWORD ?? ["local", "fixture"].join("-"),
             },
             async (raw) => {
+              // Provisioning uses the same process and loads the pack. Start a fresh owner module graph.
+              vi.resetModules();
+              const { PostgreSqlCommandOwner } = await import("../src/world-commands.js");
+              const { KeptLooks } = await import("../src/kept-looks.js");
               const owner = new PostgreSqlCommandOwner(raw);
+              const first = await owner.look(scope, context, new KeptLooks(() => undefined));
+              expect(
+                executions.map(({ statement }) => [
+                  statement.includes("read_partition_rows"),
+                  statement.includes("pack_artifact_resources"),
+                  statement.includes("authoring_declarations"),
+                ]),
+              ).toEqual([
+                [true, false, false],
+                [false, true, true],
+              ]);
               const kept = new KeptLooks(() => undefined);
+              let attendance: boolean | null = null;
               const look = async (...loads: boolean[]) => {
                 executions.length = 0;
                 const seen = await owner.look(
@@ -75,7 +122,7 @@ it.each(["two-players", "places", "places-rounds"] as const)(
                   true,
                   undefined,
                   ({ unattended }) => {
-                    expect(unattended).toBeNull();
+                    expect(unattended).toBe(attendance);
                     return undefined;
                   },
                 );
@@ -88,12 +135,29 @@ it.each(["two-players", "places", "places-rounds"] as const)(
                 return seen;
               };
               const cold = await look(true);
+              expect(cold).toEqual(first);
               expect(cold).toMatchObject({ people: [{ id: other.personaId }] });
               expect(await look(false)).toEqual(cold);
               expect(
                 (await submit("speak", { text: "Hello" }, null, other, "visitor.say")).outcome,
               ).toBe("committed");
               expect(await look(false, true)).toMatchObject({ people: [{ id: other.personaId }] });
+              if (variant === "two-players") {
+                await sql(`INSERT INTO clockgrove_birth.kept_worlds
+                  (tenant_id,world_id,person_id,guest,game_writings)
+                  VALUES ('${tenantId}','${worldId}','reader',false,
+                    ARRAY['{"destination":"beacon.hall","words":"Lamp","writer":"alice"}'::jsonb])`);
+                attendance = false;
+                expect(await look(false)).toMatchObject({
+                  description: expect.stringContaining("Written here: “Lamp”"),
+                });
+                await sql(`INSERT INTO clockgrove.player_mutes
+                  (tenant_id,world_id,principal_id,muted_id,persona_id)
+                  VALUES ('${tenantId}','${worldId}','reader','alice','alice-persona')`);
+                expect(await look(false)).toMatchObject({
+                  description: expect.not.stringContaining("Lamp”"),
+                });
+              }
               await sql(`SELECT clockgrove.suspend_visitor('${tenantId}','${worldId}','alice')`);
               const alone = await look(false);
               expect(alone).toMatchObject({ ok: true });

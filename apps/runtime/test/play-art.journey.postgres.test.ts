@@ -20,7 +20,7 @@ it("paints the visitor's look and only their recent perceptions through the budg
         {
           kind: "place",
           words: "Lighthouse hall",
-          states: ["It is day. The light is bright.", "The sky is open overhead."],
+          states: ["It is day. The light is bright."],
         },
         { kind: "way", words: "north" },
         { kind: "way", words: "east" },

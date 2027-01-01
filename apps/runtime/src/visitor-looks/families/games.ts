@@ -206,25 +206,31 @@ export const gamesLookFamily: LookFamily<"games"> = {
     {
       order: 89,
       playerOnly: true,
-      async show({ state, client, authorization, visitor, sight }) {
+      async show({ state, client, authorization, visitor, sight, requests }) {
         if (
           !state.games?.ended.length ||
           !sight.policy.games?.some((game) => game.endings.some((e) => e.carryover))
         )
           return {};
-        const writingActs = await writingOffers(client, authorization, visitor);
+        const writingActs = await writingOffers(
+          client,
+          authorization,
+          visitor,
+          requests?.writingOffers,
+        );
         return writingActs.length ? { writingActs } : {};
       },
     },
     {
       order: 90,
-      async show({ client, authorization, visitor, sight, state }) {
+      async show({ client, authorization, visitor, sight, state, requests }) {
         const map = await withGameWritings(
           client,
           authorization,
           visitor,
           sight.policy,
           sight.anchor,
+          requests?.writings,
         );
         if (map === sight.policy) return {};
         // Let the same sight rules hide the inscriptions with the rest of the room.

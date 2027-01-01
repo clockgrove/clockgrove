@@ -165,7 +165,10 @@ function checkFrame(view: View, svg: string, name: string) {
     } else if (family === "barrel")
       file = `barrel-${facts.store === "partly full" ? "half" : facts.store}`;
     else if (family === "basket") file = facts.store === "empty" ? "basket-empty" : "basket-full";
-    else if (facts.store) expect(caption).toContain(`${name}: Its store is ${facts.store}.`);
+    else if (facts.store)
+      expect(caption).toContain(
+        `${name}: ${facts.store === "not empty" ? "There is some left." : `It is ${facts.store}.`}`,
+      );
     if (id === "wick.well" || id === "wick.weathervane") file = "blank";
     expect(at(look.spots![id]!), id).toBe(`pieces/${file}.png`);
   }

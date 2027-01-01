@@ -31,9 +31,14 @@ export function person(entry: SeenPerson): string {
   return entry.new ? `${entry.name} (${entry.kind}, new)` : `${entry.name} (${entry.kind})`;
 }
 
+export function placeSentence(place: string, view: Pick<View, "light" | "lightWords">): string {
+  const words = view.lightWords ?? LIGHT[view.light];
+  return `You are in ${place}${words ? `, ${words}` : ""}.`;
+}
+
 export function altText(view: View): string {
   const sentences = [
-    `You are in ${view.place}, ${view.lightWords ?? LIGHT[view.light]}.`,
+    placeSentence(view.place, view),
     `Ways out: ${list(
       view.ways.map(({ exit, to }) => (to === undefined ? exit : `${exit} to ${to}`)),
       "none you can see",
@@ -62,15 +67,23 @@ export function changesIn(
 ): string[] {
   const things = (words: string, entries: readonly { readonly name: string }[]) =>
     entries.length === 0 ? [] : [`${words} ${entries.map(({ name }) => name).join(", ")}`];
+  const from = since.lightWords ?? (since.light && LIGHT[since.light]);
+  const to = lightWords ?? LIGHT[light];
+  const lightChange =
+    since.light === undefined
+      ? []
+      : from && to
+        ? [`the light changed from ${from} to ${to}`]
+        : to
+          ? [`you are now ${to}`]
+          : from
+            ? [`you are no longer ${from}`]
+            : [];
   return [
     ...(since.moved === undefined
       ? []
       : [since.from === undefined ? "you moved" : `you came from ${since.from}`]),
-    ...(since.light === undefined
-      ? []
-      : [
-          `the light changed from ${since.lightWords ?? LIGHT[since.light]} to ${lightWords ?? LIGHT[light]}`,
-        ]),
+    ...lightChange,
     ...(since.states ?? []).map((words) => words.replace(/\.$/u, "")),
     ...since.relit.map(({ name, lit }) => `${name} is now ${lit ? "lit" : "out"}`),
     ...things("you took", since.taken),
