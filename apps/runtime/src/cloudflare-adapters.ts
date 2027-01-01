@@ -884,6 +884,7 @@ export class SpaceDO extends OwnerAdapter {
             answerPlaceTurn(
               this.environment,
               this,
+              this.looks,
               turn,
               changes,
               (read) => this.consume(turn.context.principalId, read),

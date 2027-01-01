@@ -1165,6 +1165,17 @@ BEGIN
     RAISE EXCEPTION 'place act already decided' USING ERRCODE = 'CG041', DETAIL = v_fault.command_id;
   END IF;
 
+  -- hold_line precedes this statement, so an undo we waited for is visible and no undo
+  -- can run between this check and the answer. A lone retry reads its refusal under that lock.
+  FOR v_act IN SELECT act FROM jsonb_array_elements(p_acts) AS acts(act)
+                WHERE act->>'commandType' = 'visitor.answer'
+  LOOP
+    PERFORM clockgrove.install_place_caller(p_writes#>ARRAY['callers', v_act->>'by']);
+    IF clockgrove.talk_taken_back(v_tenant, v_act->>'commandId') THEN
+      RAISE EXCEPTION 'talk taken back' USING ERRCODE = 'CG041', DETAIL = v_act->>'commandId';
+    END IF;
+  END LOOP;
+
   FOR v_act IN SELECT act FROM jsonb_array_elements(p_acts) AS acts(act) WHERE act ? 'ask'
   LOOP
     PERFORM clockgrove.install_place_caller(p_writes#>ARRAY['callers', v_act->>'by']);

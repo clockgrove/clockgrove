@@ -14,7 +14,9 @@ defineSharedTool({
     const { scopeOf, lookAt } = shared;
     const token = args.token!;
     const scope = await scopeOf(token);
-    const talkers = ((await lookAt(token, scope)).residents ?? []).filter(({ silent }) => !silent);
+    const talkers = ((await lookAt(token, scope, { targets: true })).residents ?? []).filter(
+      ({ silent }) => !silent,
+    );
     const matches = visitorMatches(talkers, args.personId!);
     // Ask on the locked command path as well, so the refusal and its
     // original words have a receipt. A changed roster must never turn it into speech.
