@@ -210,9 +210,11 @@ Recognized rejected proposals remain `invalid_output` and only explain refusals.
 Kernel checks `value.proposal` against pack policy. Destroy/kill require visitor confirmation.
 Explain refusals. Retain failure receipts/nullable costs.
 
-`visitorRefereeDecision(menu)`: one Choice per visitor menu, a plain-words label per offer
-plus `none`; `proposal(label)` maps back (else `undefined`). Player text stays in `state`.
-Oversize: shrinks, then `undefined`. Alias: `privateRefereeAlias()`.
+`visitorRefereeDecision(menu)` fits one Choice with an option per offer plus `none`.
+`proposal(label)` maps back (else `undefined`). Player text stays in `state`.
+`visitorRefereePages(menu, alias)` partitions in order under the alias's `maxOptions`
+and `maxInputBytes`. It shortens descriptions before splitting for size and yields
+`undefined` if one offer cannot fit. `privateRefereeAlias()` supplies the default limits.
 
 `planVisitorRefereeCall(gateway,alias,request)` returns `undefined` on missing primary, alias mismatch
 or oversize. Before one `send(signal?)`, commit primary

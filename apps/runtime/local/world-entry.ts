@@ -142,7 +142,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
   };
   installLocalReferee({
     alias,
-    words: decisionWords(wordsAlias, ({ action, proposal }) => {
+    words: decisionWords(wordsAlias, ({ action, proposal, partial }) => {
       const ruled = ruling(action, true);
       if (!ruled || "code" in ruled) return ruled;
       // A recorded act names its kind and operands; a strike or find is written as it is proposed.
@@ -179,6 +179,8 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
             };
           }
           const labels = question.type === "choice" ? Object.keys(question.options) : [];
+          // Mirror the provider rejection from #3486 independently of the alias.
+          if (labels.length > 255) throw new Error("Too many Choice options");
           const label = labels.find((label) => {
             const offered = proposal(label);
             const listed = offered?.kind === "act" ? offered.act : offered;
@@ -199,7 +201,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
               )
             );
           });
-          return { answer: reply(label), ...usage };
+          return { answer: reply(label ?? (partial ? "none" : undefined)), ...usage };
         },
       };
     }),
