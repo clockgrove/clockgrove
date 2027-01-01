@@ -420,6 +420,18 @@ interface Unfit {
   readonly operands: Exclude<VisitorOperands, { given: unknown }>;
 }
 
+// An omitted operand can also mean an unrecognised name. Only a complete
+// place enquiry can recover the offered examination in that case.
+function placeEnquiry(menu: VisitorWordsMenu, action: string) {
+  if (
+    !/^(?:(?:look|listen|feel)(?: around| here| around here)?|where am i|what is here|what's here)[?.!]*$/iu.test(
+      action.trim(),
+    )
+  )
+    return undefined;
+  return menu.acts.find(({ act }) => act.kind === "examine" && act.target === "here" && !act.sense);
+}
+
 /** What the model chose of a words menu: an act of the list, or none. A strike or find is neither. */
 function chosenOf(
   { request }: Prepared,
@@ -430,7 +442,7 @@ function chosenOf(
   if (!menu || reply.status !== "completed") return undefined;
   const { proposal } = reply.value;
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
-  if (proposal.kind === "none") return "none";
+  if (proposal.kind === "none") return placeEnquiry(menu, request.action) ?? "none";
   if (proposal.kind === "which" && "offers" in proposal && Array.isArray(proposal.offers)) {
     const names = new Set<string>();
     for (const index of proposal.offers.slice(0, SUGGESTED)) {
@@ -462,7 +474,11 @@ function chosenOf(
   if (!offer.asks) return offer;
   const operands = "operands" in proposal ? (proposal.operands as VisitorOperands) : undefined;
   if (!operands) return undefined;
-  if (!("given" in operands)) return { offer, operands };
+  if (!("given" in operands)) {
+    if (offer.act.kind === "examine" && "missing" in operands)
+      return placeEnquiry(menu, action) ?? { offer, operands };
+    return { offer, operands };
+  }
   if (offer.act.speech === "excerpt") {
     const range = operands.given.text;
     if (!range || typeof range !== "object" || !("from" in range)) return undefined;

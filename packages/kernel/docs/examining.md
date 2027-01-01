@@ -16,7 +16,9 @@ signs of impact or immersion, contributing needs at illness onset and whether sy
 Sight in the light reaches every declared place fact. Touch reaches ground, grip, footing and water.
 Smell reaches weather. Hearing reaches weather, passages and sky. Only senses the observer has count.
 Combined examination includes the room description, visible fresh tracks and ways with their
-current holds, and sounds within earshot. Exposed rain can be heard even without a declared sky.
+current holds, and sounds within earshot. A general look, listen or feel names no object and
+uses this combined reading of `here`. In darkness a sighted visitor hears that it is too dark
+to see and still gets what their other senses reach. Exposed rain can be heard even without a declared sky.
 
 ## What is told
 
