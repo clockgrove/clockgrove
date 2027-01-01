@@ -13,7 +13,7 @@ import {
 
 // Count turns, not TCP chunks. A streamed COPY can span many chunks in one direction.
 // For the standalone benchmark add the whole RTT on the first reply to each request.
-export async function measureCopy(latency = 0) {
+export async function withCopy(operation, latency = 0) {
   return withDisposableDatabase(
     async ({
       tools,
@@ -74,30 +74,46 @@ export async function measureCopy(latency = 0) {
           async (port) => {
             const owner = new URL(`postgres://clockgrove_admin@127.0.0.1:${port}/${source}`);
             owner.password = environment.PGPASSWORD ?? "";
-            return withReleaseLock(owner.href, async (lock) => {
-              const phase = (...args) => recordDeploymentPhase({ phases: [] }, {}, ...args);
-              let start;
-              const freeze = async () => {
-                await lock.freeze(source);
-                frozen = true;
-                start = performance.now();
+            const copy = async (failRestore = false) => {
+              trips = 0;
+              const messages = [];
+              const phase = (name, cmd, args, options) => {
+                if (failRestore && name === "database restore") options.input += "\nSELECT 1/0;\n";
+                return recordDeploymentPhase({ phases: [] }, {}, name, cmd, args, options);
               };
-              await freeze();
-              await prepareDatabase({
-                source,
-                destination,
-                phase,
-                work,
-                migrationEnv,
-                change: "upgrade",
-                freeze,
-              });
-              const ms = Math.round(performance.now() - start);
-              frozen = false;
-              const data = (
-                await psqlQuery(tools, migrationEnv, "SELECT world_id FROM clockgrove.worlds")
-              ).trim();
-              return { tables, trips, ms, data };
+              const result = await withReleaseLock(
+                owner.href,
+                async (lock) => {
+                  let start;
+                  const freeze = async (name) => {
+                    await lock.freeze(name);
+                    start = performance.now();
+                    frozen = true;
+                  };
+                  try {
+                    await prepareDatabase({
+                      source,
+                      destination,
+                      phase,
+                      work,
+                      migrationEnv,
+                      change: "upgrade",
+                      freeze,
+                    });
+                    return { trips, tables, ms: Math.round(performance.now() - start) };
+                  } finally {
+                    frozen = false;
+                  }
+                },
+                console.error,
+                (line) => messages.push(line),
+              );
+              return { ...result, messages };
+            };
+            return operation({
+              copy,
+              query,
+              candidate: (sql) => psqlQuery(tools, migrationEnv, sql),
             });
           },
           { reuseSessions: false },
@@ -109,5 +125,14 @@ export async function measureCopy(latency = 0) {
     },
   );
 }
+
+export const measureCopy = (latency) =>
+  withCopy(
+    async ({ copy, candidate }) => ({
+      ...(await copy()),
+      data: (await candidate("SELECT world_id FROM clockgrove.worlds")).trim(),
+    }),
+    latency,
+  );
 
 if (import.meta.main) console.log(await measureCopy(35));

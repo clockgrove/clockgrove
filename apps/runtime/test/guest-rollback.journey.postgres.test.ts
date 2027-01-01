@@ -175,8 +175,16 @@ it.each(["rollback", "failed disposable deploy"])(
               // The serving DB may be the secondary after an earlier switch.
               const primary = new URL(admin);
               primary.pathname = destination;
-              const prepare = (change: string) =>
-                prepareDatabase({ source, destination, change, phase, work: root, migrationEnv });
+              const prepare = (change: string, freeze?: ReleaseLock["freeze"]) =>
+                prepareDatabase({
+                  source,
+                  destination,
+                  change,
+                  phase,
+                  work: root,
+                  migrationEnv,
+                  freeze,
+                });
               const stale = new Client({ connectionString: connection("clockgrove_admin") });
               const candidate = new Client({ connectionString: primary.toString() });
               await candidate.connect();
@@ -236,8 +244,7 @@ it.each(["rollback", "failed disposable deploy"])(
                 });
                 expect((await stale.query(write)).rowCount).toBe(1);
                 await withReleaseLock(primary.toString(), async (lock: ReleaseLock) => {
-                  await lock.freeze(source);
-                  await prepare("upgrade");
+                  await prepare("upgrade", lock.freeze);
                   await lock.verify();
                   expect(
                     (
