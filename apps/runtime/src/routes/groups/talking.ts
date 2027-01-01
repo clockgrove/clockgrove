@@ -1,6 +1,7 @@
 import { GUEST_TALK_ROUTE } from "../../guest-shared.js";
 import { OBSERVE_GRANT } from "../../inspector.js";
-import { type RouteGroup, route } from "../group.js";
+import { type RouteGroup } from "../group.js";
+import { playOperation } from "../play.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -12,7 +13,7 @@ declare module "../group.js" {
 export const talkingRoutes: RouteGroup<"talking"> = {
   id: "talking",
   routes: [
-    route({
+    playOperation({
       path: GUEST_TALK_ROUTE,
       logs: "world_command_answered",
       right: { grant: OBSERVE_GRANT },

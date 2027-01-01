@@ -7,7 +7,8 @@ import {
   privateWorldAnswer,
 } from "../../private-worlds.js";
 import { WorldOwnerUnavailableError } from "../../world-commands.js";
-import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
+import { type GrantRight, type RouteGroup, type RouteServer } from "../group.js";
+import { playOperation } from "../play.js";
 import { BodyTooLargeError, type RequestNote, readBoundedText, readMetadata } from "../requests.js";
 
 declare module "../group.js" {
@@ -20,7 +21,7 @@ declare module "../group.js" {
 export const privateworldsRoutes: RouteGroup<"privateworlds"> = {
   id: "privateworlds",
   routes: Object.entries(PRIVATE_WORLD_ROUTES).map(([path, action]) =>
-    route({
+    playOperation({
       path,
       logs: "runtime_action_answered",
       right: {

@@ -21,7 +21,14 @@ function once<T>(keep: (value: T) => boolean = (value) => value !== undefined) {
     );
     return answer;
   };
-  return Object.assign(lookup, { forget: () => answers.clear() });
+  return Object.assign(lookup, {
+    forget: () => answers.clear(),
+    snapshot: () =>
+      Promise.all([...answers].map(async ([key, value]) => [key, await value] as const)),
+    seed(entries: readonly (readonly [string, T])[]) {
+      for (const [key, value] of entries) answers.set(key, Promise.resolve(value));
+    },
+  });
 }
 
 // Admission precedes parsing the tool name. Hold only reader results, never an authorized
@@ -71,4 +78,30 @@ export function withPlayCalls<E extends { readonly RUNTIME_SIGNING_SECRET?: stri
       }
     });
   };
+}
+
+// Only resolved reader values cross the internal RPC. Each operation still checks its own
+// grant, including on a replay. Never carry promises, HTTP responses or a live cache.
+export async function playAdmission() {
+  const checks = admissionChecks();
+  if (!checks) throw new Error("Missing play exchange");
+  return {
+    token: await checks.token.snapshot(),
+    caller: await checks.caller.snapshot(),
+  };
+}
+
+export async function withPlayAdmission<T>(
+  values: Awaited<ReturnType<typeof playAdmission>>,
+  work: () => Promise<T>,
+) {
+  const checks = new PlayChecks();
+  checks.token.seed(values.token);
+  checks.caller.seed(values.caller);
+  const call: { checks?: PlayChecks } = { checks };
+  try {
+    return await exchange.run(call, () => playRoute(work));
+  } finally {
+    delete call.checks;
+  }
 }
