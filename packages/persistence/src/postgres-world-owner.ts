@@ -8,12 +8,14 @@ import type {
   TimelineClockPolicy,
 } from "@clockgrove/application";
 import {
+  AuthorizationRefusedError,
   CLOCK_POLICY_CHANGED,
   decodeTimelineClockPolicy,
   decodeVisitorTransition,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   type VisitorLooker,
+  visitorCommandGrant,
   visitorView,
 } from "@clockgrove/application";
 import {
@@ -31,20 +33,39 @@ import {
   type PackFacts,
   type PackIdentity,
 } from "./postgres-pack-content.js";
-import { readPartitionCognition } from "./postgres-partition-cognition.js";
+import {
+  decodePartitionCognitionRow,
+  readPartitionCognition,
+} from "./postgres-partition-cognition.js";
 import { rememberRows } from "./postgres-place-glance.js";
 import {
   DUE_ORDER,
+  decodeContinuationRow,
+  decodePendingScheduleRow,
   readContinuation,
   readPendingSchedules,
+  SCHEDULE_COLUMNS,
   STANDING_DUE,
 } from "./postgres-schedules.js";
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
-import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
-import { authorizeReader, visitorBrought, withdrawnThings } from "./postgres-visitors.js";
+import {
+  authorizedRead,
+  installAuthorization,
+  withClientTransaction,
+} from "./postgres-transaction.js";
+import { decodeQuestions } from "./postgres-undo.js";
+import {
+  assertReader,
+  authorizeReader,
+  decodeBrought,
+  visitorBrought,
+  withdrawnThings,
+} from "./postgres-visitors.js";
+import { decodeWaitedActs, waitedActsSql } from "./postgres-waiting-acts.js";
 import type { ActInstallation } from "./postgres-world-act.js";
 import {
+  CLOCK_POLICY_COLUMNS,
   clockPolicyOf,
   decodeLockedPartitionState,
   readTimelineClockPolicy,
@@ -434,6 +455,141 @@ export class PostgreSqlWorldOwnerReader {
       return this.route(authorization, await this.homeScope(authorization, scope), requireLive);
     const { partitionId, spaceId, streamId, routingEpoch } = base;
     return { partitionId, spaceId, streamId, routingEpoch };
+  }
+
+  /** One live-place snapshot. A stale glance is discarded in full and the loading
+   * form repeats every mutable read under the same membership lock as its rows. */
+  async lookSnapshot(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    member: Pick<VisitorLooker, "worldMembershipId" | "personaId">,
+    watching: boolean,
+    load: boolean,
+    onPack: (held: boolean) => void,
+  ) {
+    assertReader(authorization, scope);
+    const physical = load
+      ? `
+      state.document_version AS "documentVersion", state.document,
+      clockgrove.read_partition_rows(state.tenant_id,state.timeline_id,state.partition_id) AS rows,
+      state.document_hash AS "documentHash", state.state_hash AS "stateHash",
+      state.simulation_time::text AS "simulationTime",
+      (SELECT coalesce(jsonb_agg(pending),'[]') FROM (
+        SELECT ${SCHEDULE_COLUMNS} FROM clockgrove.partition_schedules schedule
+        WHERE tenant_id=head.tenant_id AND timeline_id=head.timeline_id AND partition_id=head.partition_id
+          AND status='pending' ORDER BY ${DUE_ORDER}
+      ) pending) AS schedules,
+      (SELECT jsonb_build_object('document_version',document_version,'document',document,'cognition_hash',cognition_hash)
+        FROM clockgrove.partition_cognition
+        WHERE tenant_id=head.tenant_id AND timeline_id=head.timeline_id AND partition_id=head.partition_id) AS cognition,
+    `
+      : "";
+    const { rows } = await authorizedRead(
+      this.client,
+      authorization,
+      `
+      SELECT head.partition_id, head.space_id, stream.stream_id, head.routing_epoch::text AS routing_epoch,
+        state.clock_owner_generation::text AS generation, state.revision::text AS revision,
+        state.covered_head_sequence::text AS "coveredHeadSequence",
+        installation.content_hash AS "packContentHash", installation.pack_id AS "packId",
+        installation.pack_version AS "packVersion", installation.shop_quote_salt,
+        (SELECT coalesce(jsonb_agg(muted_id),'[]') FROM clockgrove.my_player_mutes(head.tenant_id,head.world_id)) AS muted,
+        (SELECT to_jsonb(asked) FROM clockgrove.asked_undo(head.world_id,$3,$4) asked) AS undo,
+        (SELECT to_jsonb(asked) FROM clockgrove.asked_restart(head.world_id,$3,$4) asked) AS restart,
+        ${
+          watching
+            ? "'[]'::jsonb"
+            : `(SELECT coalesce(jsonb_agg(waited),'[]') FROM (
+          ${waitedActsSql("head.tenant_id", "$6", "encode(command_bytes,'base64') AS encoded_bytes")}
+        ) waited)`
+        } AS waited,
+        ${physical}
+        state.continuation, state.continuation_hash, state.continuation_command_id,
+        ${CLOCK_POLICY_COLUMNS},
+        clockgrove.visitor_authorized($1,$2,$3,head.partition_id,$4,$5,$6,NULL,NULL,$7) AS allowed,
+        (SELECT coalesce(jsonb_agg(jsonb_build_object('objectId',payload->>'objectId',
+          'mediaId',payload->>'mediaId','mediaKind',payload->>'mediaKind','personaId',payload->>'personaId')
+          ORDER BY partition_sequence),'[]')
+         FROM clockgrove.journal_events events
+         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
+           AND space_id=$4 AND event_type='visitor.brought' AND partition_sequence<=state.covered_head_sequence
+           AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
+             WHERE gone.tenant_id=$1 AND gone.timeline_id=$3 AND gone.partition_id=head.partition_id
+             AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
+           AND NOT EXISTS (SELECT FROM clockgrove.events gone WHERE gone.tenant_id=$1 AND gone.world_id=$2
+             AND gone.timeline_id=$3 AND gone.event_type='visitor.withdrawn'
+             AND gone.payload->>'objectId'=events.payload->>'objectId')) AS brought
+      ${ROUTE_FROM}
+      JOIN clockgrove_birth.pack_installations installation USING (tenant_id,world_id)
+      LEFT JOIN clockgrove_birth.world_birth_states birth USING (tenant_id,world_id,timeline_id)
+      WHERE head.tenant_id=caller.tenant AND head.tenant_id=$1 AND head.world_id=$2
+        AND head.timeline_id=$3 AND head.space_id=$4 AND timeline.kind<>'branch'`,
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        scope.spaceId,
+        member.worldMembershipId,
+        member.personaId,
+        watching ? "runtime:world-observe" : visitorCommandGrant("visitor.join"),
+      ],
+    );
+    if (!rows.length) return undefined;
+    if (rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
+    const row = record(rows[0], "place look");
+    if (row.allowed !== true)
+      throw new AuthorizationRefusedError("You do not have permission to visit this world.");
+    const route = routeOf(row);
+    const ownerGeneration = BigInt(text(row, "generation"));
+    const clockPolicy = clockPolicyOf(row);
+    const pack = {
+      packId: text(row, "packId"),
+      packVersion: text(row, "packVersion"),
+      contentHash: text(row, "packContentHash"),
+      ...(row.shop_quote_salt != null && { shopQuoteSalt: text(row, "shop_quote_salt") }),
+    };
+    onPack(heldContent(pack.contentHash) !== undefined);
+    const content = await contentFor(this.client, scope.tenantId, pack, authorization);
+    let stored: HydratedWorldOwner | undefined;
+    if (load) {
+      if (!Array.isArray(row.schedules)) throw new TypeError("Missing place schedules");
+      stored = {
+        ...route,
+        ...decodeLockedPartitionState(
+          row,
+          row.schedules.map(decodePendingScheduleRow),
+          decodeContinuationRow(row),
+          row.cognition == null ? undefined : decodePartitionCognitionRow(row.cognition),
+        ),
+        clockPolicy,
+      };
+      rememberRows(scope, stored, {
+        ownerGeneration,
+        document: row.document,
+        rows: row.rows,
+        stateHash: text(row, "stateHash"),
+        documentHash: text(row, "documentHash"),
+      });
+    }
+    if (!Array.isArray(row.muted) || !row.muted.every((id) => typeof id === "string"))
+      throw new TypeError("Missing listener mutes");
+    if (!Array.isArray(row.waited)) throw new TypeError("Missing waited acts");
+    if (!Array.isArray(row.brought)) throw new TypeError("Missing brought things");
+    return {
+      requests: {
+        muted: new Set<string>(row.muted),
+        questions: decodeQuestions(row.undo, row.restart),
+        waited: decodeWaitedActs(row.waited),
+      },
+      ...route,
+      ownerGeneration,
+      clockPolicy,
+      stored,
+      brought: decodeBrought(row.brought),
+      revision: BigInt(text(row, "revision")),
+      headSequence: BigInt(text(row, "coveredHeadSequence")),
+      ...selectedContent(scope.worldId, pack, content, ["policies", "spaces"], true),
+    };
   }
 
   /**

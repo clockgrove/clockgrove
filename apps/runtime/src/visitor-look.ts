@@ -25,7 +25,10 @@ export async function visibleLook<T extends Look>(
   const { state, sight, view } = look;
   const commons = state.commons;
   if (!context || !commons || (!commons.rooms.length && !commons.objects.length)) return look;
-  const visible = visibleCommons(commons, await mutedPlayers(look.client, context));
+  const visible = visibleCommons(
+    commons,
+    look.requests?.muted ?? (await mutedPlayers(look.client, context)),
+  );
   if (visible === commons) return look;
   const room = visible.rooms.find((item) => item.spaceId === view.spaceId);
   const filtered = { ...state, commons: visible };

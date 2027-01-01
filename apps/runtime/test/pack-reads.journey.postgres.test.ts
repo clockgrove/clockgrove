@@ -71,9 +71,10 @@ it.each([false, true])(
               .filter(({ statement }) =>
                 /pack_artifact_resources|authoring_declarations/u.test(statement),
               )
-              .map(({ statement }) =>
-                statement.includes("pack_artifact_resources") ? "resources" : "facts",
-              );
+              .map(({ statement }) => [
+                statement.includes("pack_artifact_resources"),
+                statement.includes("authoring_declarations"),
+              ]);
           const warm = async (token: string, room: string) => {
             const start = trips.length;
             expect((await look(token)).id).toBe(room);
@@ -148,7 +149,7 @@ it.each([false, true])(
             expect((await look(town.token)).name).toBe(`Hall ${n}`);
             await expect.poll(() => looks.length).toBe(before + 1);
             expect(looks[before]).toMatchObject({ packInMemory: !cold, placeInMemory: false });
-            expect(reads().sort()).toEqual(cold ? ["facts", "resources"] : []);
+            expect(reads()).toEqual(cold ? [[true, true]] : []);
           };
           for (let n = 1; n <= 7; n++) await edition(n, true);
           trips.length = 0;
@@ -158,7 +159,7 @@ it.each([false, true])(
           await edition(1, false);
           trips.length = 0;
           expect((await look(own.token)).name).toBe("Lighthouse hall");
-          expect(reads().sort()).toEqual(["facts", "resources"]);
+          expect(reads()).toEqual([[true, true]]);
         } finally {
           await running.close();
         }

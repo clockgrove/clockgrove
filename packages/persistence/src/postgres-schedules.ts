@@ -45,7 +45,7 @@ export const STANDING_DUE = `(SELECT min((due->>1)::bigint)
  WHERE body.tenant_id = state.tenant_id AND body.timeline_id = state.timeline_id
  AND body.partition_id = state.partition_id AND body.collection = 'visitor')`;
 
-const SCHEDULE_COLUMNS = `schedule_id, idempotency_key, owner_partition_id, due_at::text AS due_at,
+export const SCHEDULE_COLUMNS = `schedule_id, idempotency_key, owner_partition_id, due_at::text AS due_at,
   priority::text AS priority, tie_break_key, kind, payload_version, catch_up_class, supersedes, item,
   item_hash`;
 
