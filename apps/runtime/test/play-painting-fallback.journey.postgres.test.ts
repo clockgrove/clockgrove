@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 20
-// test-claim: A living painting that fails verification delivers a drawing in the same response.
+// test-claim: A living painting that fails verification delivers a drawing with its AI disclosure in the same response.
 import { expect, it } from "vitest";
 import { lighthouseWorld } from "./lighthouse-world.js";
 import { art, recordedFactory } from "./recorded-factory.js";
@@ -13,6 +13,14 @@ it("returns the drawing in the answer when the painting reader disagrees", async
       JSON.stringify({ light: "daylight", pieces: [{ kind: "place", words: "Wrong room" }] }),
     ],
   });
+  const sign = "pieces/sign-hall.svg";
+  const files: Record<string, string> = factory.mediaFactory.files;
+  const svg = Buffer.from(files[sign]!, "base64").toString();
+  const mark = `<metadata><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+    <rdf:Description xmlns:art="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"
+      art:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"/>
+    </rdf:RDF></metadata>`;
+  files[sign] = Buffer.from(svg.replace("</svg>", mark + "</svg>")).toString("base64");
   await lighthouseWorld(
     "",
     async ({ tool, answers, sql }) => {
@@ -31,7 +39,12 @@ it("returns the drawing in the answer when the painting reader disagrees", async
           type: "text",
           text: expect.stringMatching(/^Picture description: You are in Lighthouse hall/),
         },
-        { type: "image", mimeType: "image/png", data: expect.stringMatching(/^iVBOR/) },
+        {
+          type: "image",
+          mimeType: "image/png",
+          data: expect.stringMatching(/^iVBOR/),
+          _meta: { madeBy: "ai", digitalSourceType: "compositeWithTrainedAlgorithmicMedia" },
+        },
       ]);
       await tool("play_look", { token, turnMedia: "painting", presents: "pictures" });
       expect(inputs.filter((job) => job.making)).toHaveLength(2);

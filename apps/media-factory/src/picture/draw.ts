@@ -20,6 +20,22 @@ const xmlText = (value: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&apos;");
 
+/** Internal render inputs. Keep source files out of serialized answers. */
+export const embedded = Symbol("embedded");
+export interface Drawing {
+  readonly svg: string;
+  readonly [embedded]?: ReadonlySet<Piece> | undefined;
+}
+
+export interface DrawnFrame extends Drawing {
+  readonly alt: string;
+}
+
+export function drawing(build: (used: Set<Piece>) => string): Drawing {
+  const used = new Set<Piece>();
+  return { svg: build(used), [embedded]: used };
+}
+
 export function base64(bytes: Uint8Array): string {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
@@ -56,6 +72,7 @@ function styled(
   captionChanges: boolean,
   scene?: PaintingScene,
   backdropOnly = false,
+  used?: Set<Piece>,
 ): string | undefined {
   const here = look.places.get(view.place);
   if (here === undefined) return undefined;
@@ -70,6 +87,7 @@ function styled(
   const piece = (key: string) => {
     const found = look.pieces.get(key);
     if (found === undefined) throw new Error(`The look file has no piece ${key}`);
+    used?.add(found);
     return found;
   };
   const body: string[] = [];
@@ -490,8 +508,16 @@ export function plainMap(view: View, sceneOnly = false, scene?: PaintingScene): 
 }
 
 /** The picture for a record: the world's look when it shows this place, else the plain map. */
-export function draw(view: View, look: Look | undefined, captionChanges = false): string {
-  return (look === undefined ? undefined : styled(view, look, captionChanges)) ?? plainMap(view);
+export function draw(
+  view: View,
+  look: Look | undefined,
+  captionChanges = false,
+  used?: Set<Piece>,
+): string {
+  return (
+    (look === undefined ? undefined : styled(view, look, captionChanges, undefined, false, used)) ??
+    plainMap(view)
+  );
 }
 
 /** Reconstitute only the sorted layout inputs. No visitor, history or inventory row. */
@@ -531,7 +557,12 @@ export interface Thread {
 }
 
 /** One narrow roll, so the source stays at reading size even with a full page of entries. */
-export function drawBoard(title: string, threads: readonly Thread[], revealed?: string): string {
+export function drawBoard(
+  title: string,
+  threads: readonly Thread[],
+  revealed?: string,
+  used?: Set<Piece>,
+): string {
   const body = [label(16, 30, title, "start", 22)];
   const images = new Map<Piece, string>();
   let y = 48;
@@ -570,6 +601,7 @@ export function drawBoard(title: string, threads: readonly Thread[], revealed?: 
         if (!id) {
           id = `pin${images.size}`;
           images.set(piece, id);
+          used?.add(piece);
           body.push(
             `<defs><image id="${id}" width="60" height="32" href="data:${piece.type};base64,${base64(piece.bytes)}"/></defs>`,
           );

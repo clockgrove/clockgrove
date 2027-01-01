@@ -185,6 +185,13 @@ each piece. A selected place fact named `light` supplies the light through
 its required caption, even if the reader reports dark or cannot tell the
 category. Otherwise the category must match. A mismatch uses the drawing.
 
+When a look gives things, people or exit signs different artwork, the
+factory adds anonymous numbered samples below the painting for the same
+reading. The reader reports the sample at each name independently of the
+words. Identical rendered samples share a number. A missing or wrong match
+uses the drawing, as does an uncertain reading. Qualification includes
+two shapes with their names exchanged.
+
 Optional `backdropLettering` maps a backdrop key in `pieces` to a nonempty
 list of signs already painted there. Preserve those signs where visible.
 Only the selected backdrop's strings are exempt from piece counting.
@@ -222,6 +229,8 @@ the layout, a name over 64 characters, over 8192 bytes of painter text or over
 Use `play_media` with either or both booleans `pictures` and `sound` to change the player's defaults for `play_look` and `play_act`. Both start off. The world stores each player's switches separately per timeline. An explicit `turnMedia` overrides one turn. On the turn route, `turnMedia: "choices"` reads the pair or updates the supplied switches, and `"preferred"` renders with those choices. Permissions and `presents` still apply.
 
 In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. The world returns checked art inline with its description or explains what is missing. A slow paid job can finish after the words arrive. A strip stays with its player. The town keeps a verified painting for everyone who perceives the same scene, even across private worlds and timelines. A scene showing another visitor, a brought or made thing or a personal find stays with the viewer in that world. The world checks permission before lookup and delivery. The inventory band is drawn separately for each look. No image or speech model is sent a player's name, whether that player is there or not: paintings, comics and radio plays call them "visitor", or "visitor 1", "visitor 2". Captions and transcripts keep names.
+
+When a drawing uses AI-made pieces, its image block carries `_meta: { madeBy: "ai", digitalSourceType: "compositeWithTrainedAlgorithmicMedia" }` on the turn route and in play tool results. This applies separately to each strip panel, fallback drawing, notebook board and inventory band. Plain drawings omit the field. Clients choose how to display the disclosure.
 
 For living turns the world checks the author’s `picture/scenes/` paintings first, including personal finds. The picture grant still applies. A matching scene returns inline with the inventory description, without a shelf entry or a charge. Local startup verifies file pairs. The deploy plan reports outdated and unlisted scenes. Deployment publishes only current pairs and selects their immutable manifest by digest so rollback selects the previous artwork.
 
