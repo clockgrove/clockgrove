@@ -136,7 +136,7 @@ it("lists the sky and reports a change through a night of rain", async () => {
   ]);
   const view = buildView(after, before)!;
   expect(view.since?.states).toContain("Chart gallery: Rain falls here.");
-  expect(altText(view)).toContain("You are in Chart gallery, under the stars.");
+  expect(altText(view)).toContain("You are in Chart gallery. Under the stars.");
   const commands = livingCommands(new Map(), async () => {
     throw Error("unexpected walkthrough");
   });
@@ -277,7 +277,7 @@ it("keeps daylight out of a dark hall lit by a flame", async () => {
     },
     hall,
   );
-  expect(altText(buildView(lit)!)).toContain("You are in Lighthouse hall, by the light of Larder.");
+  expect(altText(buildView(lit)!)).toContain("You are in Lighthouse hall. By the light of Larder.");
   expect(lit.light).toBe("illuminated");
   expect(lit.lightWords).toBeUndefined();
   expect(lit.visibleFacts?.filter((f) => f.fact === "light") ?? []).toEqual([]);

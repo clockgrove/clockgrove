@@ -45,7 +45,7 @@ export function stancesOnMessage(
   const ended = states.flatMap((node) => (decodeCanonicalNode(node) as StancesState).ended);
   return {
     get reading() {
-      return stanceReading(installed, actorId, text);
+      return stanceReading(installed, actorId);
     },
     heard: hearSubjects(installed, actorId, text),
     guarded: guardedSubjects(installed, { ended }, actorId),

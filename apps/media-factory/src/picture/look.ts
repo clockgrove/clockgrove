@@ -73,6 +73,7 @@ export interface LookRadio {
 export interface Look {
   readonly backdropLettering?: Readonly<Record<string, readonly string[]>>;
   readonly backdropLight?: Readonly<Record<string, string>>;
+  readonly captionColours?: { readonly ground: string; readonly ink: string };
   readonly captions?: boolean;
   readonly facts?: readonly string[];
   readonly families?: Readonly<Record<string, string>>;
@@ -242,6 +243,7 @@ export async function parseLook(
     "sign",
     "places",
     "slots",
+    "captionColours",
     "captions",
     "facts",
     "families",
@@ -254,12 +256,16 @@ export async function parseLook(
   ]);
   const rules = pictureRules.safeParse(root);
   if (!rules.success) {
-    const field = rules.error.issues[0]?.path[0];
+    const issue = rules.error.issues[0];
+    const field = issue?.path[0];
+    if (field === "captionColours" && issue?.code === "custom")
+      throw new LookError(`look.json captionColours: ${issue.message}`);
     const path =
       typeof field === "string" && Object.hasOwn(pictureRules.shape, field) ? field : "rules";
     throw new LookError(`look.json ${path}: invalid picture rule`);
   }
-  const { captions, facts, families, spots, backdropLettering, backdropLight } = rules.data;
+  const { captionColours, captions, facts, families, spots, backdropLettering, backdropLight } =
+    rules.data;
   const kind = root.kind;
   if (kind !== "board" && kind !== "map" && kind !== "card")
     fail("kind", "must be board, map or card");
@@ -335,6 +341,7 @@ export async function parseLook(
   const slotSource = object(root.slots, "slots");
   exact(slotSource, "slots", ["you", "things", "people", "carried"]);
   return {
+    ...(captionColours && { captionColours }),
     ...(captions !== undefined && { captions }),
     facts,
     ...(families && { families }),

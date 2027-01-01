@@ -48,15 +48,16 @@ export async function growersModel(
   answer: (asked: string, prompt: string) => object | Promise<object>,
   finished: (stop: () => void) => void,
   verdict?: Verdicts,
+  decision?: (body: string) => Response | undefined,
 ) {
   const model = { turns: 0, judged: 0, origin: "" };
   const gateway = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
-    // Only a grower's own words and the judge of them are stubbed; any other judgement asked beside
-    // the turn goes unanswered.
     const judged =
-      request.url === "/v4/ai/decision-model" ? judgeResponse(body, verdict) : undefined;
+      request.url === "/v4/ai/decision-model"
+        ? (decision?.(body) ?? judgeResponse(body, verdict))
+        : undefined;
     if (judged !== undefined) {
       model.judged += 1;
       response.writeHead(200, { "content-type": "application/json" });

@@ -51,7 +51,7 @@ it("draws arrivals, departures, taking, lighting and movement between dark place
       await carry("pickup");
       expect(await picture()).toContain("no longer in view: Lamp");
       await carry("drop");
-      expect(await picture()).toContain("now in view: Lamp");
+      expect(await picture()).toContain("Now in view: Lamp.");
       await tool("play_act", { token: bo.token, action: { kind: "unfasten", target: "north" } });
       await tool("play_act", { token: bo.token, action: { kind: "go", exit: "north" } });
       expect(await picture()).toContain("Since your last look: left: Bo.");
@@ -62,7 +62,7 @@ it("draws arrivals, departures, taking, lighting and movement between dark place
       const go = (exit: string) => ({ kind: "go", exit });
       const gallery = await picture(go("north"));
       expect(gallery).toContain("you came from Lighthouse hall");
-      expect(gallery).toContain("You are in Chart gallery, by the light of Lamp.");
+      expect(gallery).toContain("You are in Chart gallery. By the light of Lamp.");
       await tool("play_act", { token, action: go("up") });
       const out = await tool("play_act", { token, action: { kind: "extinguish", target } });
       expect(out.look.light).toBe("dark");
