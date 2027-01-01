@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 44
+// test-seconds: 65
 // test-claim: Typed acts, exact phrases and unmatched words add only the model statements and any standalone ask save to a chosen act or look.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -14,11 +14,15 @@ import { act } from "./guest-word-case.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
-it.each(["one", "many", "turns"])("counts all SQL for typed acts in %s", async (mode) => {
+it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s", async (mode) => {
   const work = await mkdtemp(join(tmpdir(), "typed-"));
   try {
     const worker = bundleLocalWorker(work);
     const trips: RoundTrip[] = [];
+    let during: (() => Promise<void>) | undefined;
+    const intervening = Promise.withResolvers<void>();
+    const write = "clockgrove.commit_place_batch(";
+    let resume: (() => void) | undefined;
     const go = "Walk through the north door.";
     const say = "Good evening everyone!";
     const examine = "What is that desk made of?";
@@ -27,7 +31,23 @@ it.each(["one", "many", "turns"])("counts all SQL for typed acts in %s", async (
         ...source,
         withLoopbackTransport(operation, options) {
           return source.withLoopbackTransport(async (port) => {
-            const proxy = await distantDatabase(port, { delayMs: 0, sent: wire(trips) });
+            const proxy = await distantDatabase(port, {
+              delayMs: 0,
+              sent: wire(trips, () => {
+                if (resume && trips.at(-1)?.statement.includes(write)) {
+                  resume();
+                  resume = undefined;
+                }
+              }),
+              beforeReply(send) {
+                if (during && trips.at(-1)?.statement.includes("finish_referee_call")) {
+                  const speak = during;
+                  during = undefined;
+                  resume = send;
+                  intervening.resolve(speak().finally(() => resume?.()));
+                } else send();
+              },
+            });
             try {
               return await operation(proxy.port);
             } finally {
@@ -57,7 +77,8 @@ it.each(["one", "many", "turns"])("counts all SQL for typed acts in %s", async (
           },
         }),
         steadyWeather: true,
-        policy: {
+        policy: ({ spaces }) => ({
+          ...(mode === "dark" && { spaces: spaces.map((room) => ({ ...room, dark: true })) }),
           actLengths: { move: 0, care: 0 },
           playerNeeds: {},
           ...(mode === "turns" && {
@@ -88,7 +109,7 @@ it.each(["one", "many", "turns"])("counts all SQL for typed acts in %s", async (
               },
             ],
           }),
-        },
+        }),
       });
       try {
         const { token } = (await call("play_join")).value;
@@ -108,6 +129,44 @@ it.each(["one", "many", "turns"])("counts all SQL for typed acts in %s", async (
           "SELECT * FROM clockgrove.claim_referee_usage($1,$2,$3,$4,$5,$6,$7)",
           "SELECT clockgrove.finish_referee_call($1,$2,$3,$4,$5)",
         ];
+        if (mode === "dark") {
+          const ada = (await call("play_join", { name: "Ada" })).value;
+          const speak = async () => {
+            const { value } = await call("play_act", {
+              token: ada.token,
+              action: { kind: "say", text: "Over here." },
+            });
+            expect(value.outcome.status).toBe("committed");
+          };
+          await speak();
+          await measure();
+          const action = { kind: "say", text: say };
+          await measure({ action });
+          await speak();
+          const named = await measure({ action });
+          await speak();
+          const typed = () =>
+            measure({ words: say }, { status: "committed", ruling: { act: { kind: "say" } } });
+          compare("changed before asking", await typed(), [...named, ...model]);
+          // Hold the settlement reply until Ada sends her write. Her post-act
+          // look can overlap ours, so inspect the recheck between the writes.
+          during = speak;
+          await Promise.all([typed(), intervening.promise]);
+          expect(resume).toBeUndefined();
+          const writes = trips.flatMap(({ statement }, i) =>
+            statement.includes(write) ? [i] : [],
+          );
+          expect(writes).toHaveLength(2);
+          const between = trips.slice(writes[0]! + 1, writes[1]).map(({ statement }) => statement);
+          expect(
+            between.filter((sql) =>
+              /SELECT event_id, partition_sequence::text AS sequence|SELECT event_bytes AS bytes FROM clockgrove.events/u.test(
+                sql,
+              ),
+            ),
+          ).toEqual([]);
+          return;
+        }
         // Load membership and placement before both sides, including after cross-place arrival.
         await measure({ action: { kind: "say", text: "Hello." } });
         const look = await measure();

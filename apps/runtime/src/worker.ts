@@ -1272,6 +1272,7 @@ export class RuntimeWorker {
           await this.screening(request, input.scope, identified.principalId, decoded),
         ));
       if (prepared.installation) input = { ...input, installation: prepared.installation };
+      if (prepared.introductions) input = { ...input, introductions: prepared.introductions };
       if (prepared.passed) input = { ...input, passed: prepared.passed };
       if (prepared.resumeWords) input = { ...input, resumeWords: prepared.resumeWords };
       // A preview must never enter the receipt replay path, which can finish a turn.

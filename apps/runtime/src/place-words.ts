@@ -17,16 +17,8 @@ import {
   saveAsk,
 } from "@clockgrove/persistence";
 import { recognisesVisitorsAt } from "./scene-perceptions.js";
-import type { Look, SightedRead } from "./visitor-looks/family.js";
-import { introductionsAt } from "./visitor-looks/people.js";
+import type { Look } from "./visitor-looks/family.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
-
-class DarkRoster {
-  constructor(
-    readonly here: string,
-    readonly read: () => Promise<ReadonlySet<string>>,
-  ) {}
-}
 
 class RepeatedAsk {
   constructor(readonly stored: unknown) {}
@@ -44,7 +36,7 @@ export function placeWords(
   model: ReturnType<typeof refereeModel>,
   words: { around: VisitorSurroundings },
   resources: Look["resources"],
-  history: Pick<SightedRead, "reader" | "context">,
+  introductions: readonly string[] | undefined,
   saveWithAct: (ask: PendingAsk) => void,
   resume?: import("@clockgrove/persistence").PendingWords,
 ): WorldCommandJournal {
@@ -60,12 +52,12 @@ export function placeWords(
           }
         : undefined;
       let askedAt: bigint | undefined;
-      let known: { head: bigint; here: string; names: ReadonlySet<string> } | undefined;
+      const known = new Set(introductions);
       for (;;) {
         const result = await place.readWords(request, act, (locked, players, claim, head) => {
           words.around = {
             ...words.around,
-            peopleAt(state, here, lit, policy) {
+            peopleAt(state, here, lit) {
               const beside = (locked.players ?? []).filter(
                 (body) =>
                   body.spaceId === here &&
@@ -75,24 +67,9 @@ export function placeWords(
               if (!beside.length) return [];
               if (lit && !recognisesVisitorsAt(state, resources, here, visitor.personaId, "sight"))
                 return [];
-              if (!lit && (known?.head !== head || known.here !== here)) {
-                throw new DarkRoster(here, () =>
-                  introductionsAt(
-                    {
-                      client,
-                      visitor,
-                      authorization: request.authorization,
-                      head,
-                      resources,
-                      state,
-                      sight: { policy },
-                    },
-                    history,
-                  ),
-                );
-              }
+              // Introductions belong to the visit. Presence and cover can change during inference.
               return beside.flatMap((body) =>
-                lit || known?.names.has(body.personaId)
+                lit || known.has(body.personaId)
                   ? [
                       {
                         id: body.personaId,
@@ -111,15 +88,10 @@ export function placeWords(
               }),
             };
           } catch (error) {
-            if (error instanceof DarkRoster) return { dark: error, head };
             if (!(error instanceof RefereePrepared) || decision) throw error;
             return { error, players, claim, head };
           }
         });
-        if (result.dark) {
-          known = { head: result.head, here: result.dark.here, names: await result.dark.read() };
-          continue;
-        }
         if (result.append) {
           const { append } = result;
           const chosen = (append.stableResult as { chosen?: unknown })?.chosen;

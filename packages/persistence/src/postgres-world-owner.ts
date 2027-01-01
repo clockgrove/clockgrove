@@ -112,6 +112,7 @@ export interface HydratedWorldOwner extends LockedPartitionState {
 
 /** A space's canonical placement: what routing a command needs, without its state document. */
 export interface WordContext {
+  readonly introductions?: readonly string[];
   readonly revision: string;
   readonly installation: ActInstallation;
   readonly passed: Awaited<ReturnType<typeof import("./postgres-visitors.js").passedMedia>>;
@@ -466,6 +467,9 @@ export class PostgreSqlWorldOwnerReader {
     scope: RuntimeAuthorizationScope,
     requireLive = false,
     forWords?: false | ((context: WordContext) => void),
+    known?: Pick<RecognitionHint, "partition" | "pack" | "sequence"> & {
+      names: ReadonlySet<string>;
+    },
   ): Promise<WorldOwnerRoute> {
     const stored = await withClientTransaction(
       this.client,
@@ -477,6 +481,19 @@ export class PostgreSqlWorldOwnerReader {
                   forWords === undefined
                     ? ""
                     : `,
+                CASE WHEN $6::text=head.partition_id AND $7::text=installation.content_hash
+                    AND $8::bigint <= state.covered_head_sequence
+                  THEN $8::bigint = state.covered_head_sequence OR (
+                    NOT EXISTS (SELECT FROM clockgrove.taken_back
+                      WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=head.partition_id
+                        AND through_sequence>$8)
+                    AND NOT EXISTS (SELECT FROM clockgrove.journal_events events
+                      WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
+                        AND space_id=$4 AND event_type='VisitorTransition'
+                        AND partition_sequence>$8 AND partition_sequence<=state.covered_head_sequence
+                        AND principal_id=clockgrove.runtime_principal_id()
+                        AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives'))
+                  ) END AS same_visit,
                 CASE WHEN $5 THEN state.revision::text END AS words_revision,
                 CASE WHEN $5 AND NOT EXISTS (SELECT FROM clockgrove.world_mode($1,$2,$3,$4) WHERE mode IN ('read_only','paused')) THEN jsonb_build_object(
                   'packId',installation.pack_id,'packVersion',installation.pack_version,
@@ -493,7 +510,14 @@ export class PostgreSqlWorldOwnerReader {
             scope.worldId,
             scope.timelineId,
             scope.spaceId,
-            ...(forWords === undefined ? [] : [!!forWords]),
+            ...(forWords === undefined
+              ? []
+              : [
+                  !!forWords,
+                  known?.partition ?? null,
+                  known?.pack ?? null,
+                  known?.sequence ?? null,
+                ]),
           ],
         );
         if (result.rows.length === 0) return undefined;
@@ -502,6 +526,7 @@ export class PostgreSqlWorldOwnerReader {
         if (forWords && row.installation)
           forWords({
             revision: text(row, "words_revision"),
+            ...(known && row.same_visit === true && { introductions: [...known.names] }),
             installation: {
               ...(row.installation as ActInstallation),
               tenantId: scope.tenantId,

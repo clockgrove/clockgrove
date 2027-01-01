@@ -219,7 +219,7 @@ import {
 import { type SpaceAdmissionGrant, spaceAdmission } from "./usage-admission.js";
 import { choices } from "./visitor-looks/choices.js";
 import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
-import { recognitionHint } from "./visitor-looks/people.js";
+import { recognitionHint, wordIntroductions } from "./visitor-looks/people.js";
 import {
   glancedThings,
   lookFields,
@@ -244,6 +244,7 @@ export type { VisitorLook } from "./visitor-looks/family.js";
 
 export interface WorldCommandInput {
   readonly freshWords?: true;
+  readonly introductions?: readonly string[];
   readonly passed?: VisitorSurroundings["passed"];
   readonly resumeWords?: import("@clockgrove/persistence").PendingWords;
   readonly ask?: import("@clockgrove/persistence").PendingAsk;
@@ -504,6 +505,7 @@ export function authorizeVisitorReceipt(
 }
 
 export interface PreparedBuiltCommand {
+  readonly introductions?: readonly string[];
   readonly passed?: VisitorSurroundings["passed"];
   readonly resumeWords?: import("@clockgrove/persistence").PendingWords;
   readonly installation?: ActInstallation;
@@ -1075,7 +1077,15 @@ export class PostgreSqlCommandOwner {
     )
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
-    const route = await this.reader.route(authorization, scope, false, forWords);
+    const route = await this.reader.route(
+      authorization,
+      scope,
+      false,
+      forWords,
+      forWords
+        ? wordIntroductions(scope, { worldMembershipId, personaId }, authorization.principalId)
+        : undefined,
+    );
     const partitionId = route.partitionId;
     const sequence =
       history && "save" in history && history.save.outcome.status === "refused"
@@ -2751,7 +2761,7 @@ export class PostgreSqlCommandOwner {
             this.model,
             words,
             (await readContent()).installed,
-            { reader: this.reader, context },
+            input.introductions,
             (ask) => {
               choice = ask;
             },

@@ -68,12 +68,7 @@ export interface ListedInvitations {
 
 /** What a visitor's look names beyond the locked state: read before the lock, so only named. */
 export interface VisitorSurroundings {
-  readonly peopleAt?: (
-    state: WorldState,
-    here: SpaceId,
-    lit: boolean,
-    policy: VisitorMap,
-  ) => readonly Named[];
+  readonly peopleAt?: (state: WorldState, here: SpaceId, lit: boolean) => readonly Named[];
   /** The other visitors in the room. */
   readonly people: readonly Named[];
   /** The residents who talk with this visitor. */
@@ -243,7 +238,7 @@ export function visitorScene(
     ...surroundings,
     people: surroundings.peopleAt
       ? spaceId
-        ? surroundings.peopleAt(state, spaceId, lit, policy)
+        ? surroundings.peopleAt(state, spaceId, lit)
         : []
       : surroundings.people,
     residents: !surroundings.peopleAt

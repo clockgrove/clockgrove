@@ -56,6 +56,7 @@ it("names only introduced players in a dark look", async ({ onTestFinished }) =>
     expect(view.owners).toMatchObject([{ id: handle, whose: "Ada" }]);
     expect(view.leader).toEqual(leader);
   }
+  await act(ada.token, { kind: "say", text: "Still here." });
   const whispered = await play("play_act", { token: bo.token, words });
   expect(whispered.outcome, JSON.stringify(whispered.outcome)).toMatchObject({
     status: "committed",
