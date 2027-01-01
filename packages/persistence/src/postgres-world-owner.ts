@@ -786,7 +786,7 @@ export class PostgreSqlWorldOwnerReader {
       installation.principalId === authorization.principalId
     ) {
       const { packId, packVersion, contentHash, shopQuoteSalt } = installation;
-      const content = await heldContent(contentHash);
+      const content = heldContent(contentHash);
       if (content)
         return selectedContent(
           scope.worldId,

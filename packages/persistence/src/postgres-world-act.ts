@@ -156,7 +156,7 @@ export async function askForWorldAct<TResult>(
   const kinds = question.resourceKinds;
   let resources: readonly WorldActResource[] | undefined;
   if (installation && kinds) {
-    const content = await heldContent(installation.contentHash);
+    const content = heldContent(installation.contentHash);
     resources = content
       ? content.resources
           .filter((r) => !kinds.length || kinds.includes(r.kind))

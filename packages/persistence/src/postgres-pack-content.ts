@@ -11,10 +11,10 @@ interface PackContent {
 }
 
 // Decision: eight complete packs per isolate leaves room for several worlds and their updates.
-// Map insertion order is FIFO. Hits never promote a pack. Share concurrent misses, but keep
-// only the content after loading (no client, authorization, installation or request promise).
+// Map insertion order is FIFO. Hits never promote a pack. Only publish completed reads. A cancelled
+// Worker request can leave its socket promise pending forever.
 const PACK_LIMIT = 8;
-const packs = new Map<string, PackContent | Promise<PackContent>>();
+const packs = new Map<string, PackContent>();
 
 /** For a fresh identity from act preparation, which ran in its own transaction. */
 export function heldContent(hash: string) {
@@ -27,17 +27,13 @@ export async function contentFor(client: PostgreSqlClient, tenantId: string, pac
   const hash = pack.contentHash;
   const held = packs.get(hash);
   if (held) return held;
-  const loading = loadContent(client, tenantId, pack);
+  const content = await loadContent(client, tenantId, pack);
+  // Another request may have filled the slot while this one read from its own connection.
+  const existing = packs.get(hash);
+  if (existing) return existing;
   if (packs.size === PACK_LIMIT) packs.delete(packs.keys().next().value!);
-  packs.set(hash, loading);
-  try {
-    const content = await loading;
-    if (packs.get(hash) === loading) packs.set(hash, content);
-    return content;
-  } catch (error) {
-    if (packs.get(hash) === loading) packs.delete(hash);
-    throw error;
-  }
+  packs.set(hash, content);
+  return content;
 }
 
 async function loadContent(
