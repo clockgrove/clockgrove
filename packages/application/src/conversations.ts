@@ -301,11 +301,6 @@ export interface ConversationStore {
     holder: string,
     capabilityRevision: number,
   ): Promise<TurnFiber | undefined>;
-  /** Assembles the turn's context (the session revision it reads) and checkpoints `context_ready`. */
-  assembleTurn(
-    participant: ConversationParticipant,
-    fiber: TurnFiber,
-  ): Promise<TurnFiber | undefined>;
   /** The actor a session addresses: the owner its turns route to. */
   actorOf(
     participant: ConversationParticipant,

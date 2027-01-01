@@ -176,8 +176,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
         });
         expect(admissions).toBe(3);
         let fiber = (await store.claimTurn(participant, accepted.fiber!, "preview-stop-proof", 1))!;
-        fiber = (await store.assembleTurn(participant, fiber))!;
-        fiber = (await store.advanceTurn(participant, fiber, "model_running"))!;
         fiber = (await store.answerTurn(participant, fiber, {
           text: "Inspect the pinned capture.",
           command: {

@@ -2,7 +2,7 @@ import type { Narrator } from "@clockgrove/contracts";
 import { isCharacter } from "@clockgrove/domain";
 import { nameReading } from "@clockgrove/kernel";
 import { narratorOf } from "../../visitors.js";
-import type { LookFamily } from "../family.js";
+import type { Look, LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -28,23 +28,26 @@ export const speechLookFamily: LookFamily<"speech"> = {
     {
       order: 20,
       playOnly: true,
-      show({ view, state }) {
-        const residents = view.entities.flatMap(({ id, name, ...item }) => {
-          const actor = state.entities.find((entity) => String(entity.objectId) === id);
-          if (!isCharacter(actor)) return [];
-          // Those that converse in their own voice, as `addressed` admits them to a talk.
-          const talks =
-            actor.conversationMode === "interpreted" || actor.conversationMode === "cognitive";
-          return {
-            id,
-            name,
-            ...nameReading(item),
-            kind: "inhabitant" as const,
-            ...(!talks && { silent: true as const }),
-          };
-        });
-        return residents.length > 0 ? { residents } : {};
-      },
+      show: speakers,
+      targets: speakers,
     },
   ],
 };
+
+async function speakers({ view, state }: Look) {
+  const residents = view.entities.flatMap(({ id, name, ...item }) => {
+    const actor = state.entities.find((entity) => String(entity.objectId) === id);
+    if (!isCharacter(actor)) return [];
+    // Those that converse in their own voice, as `addressed` admits them to a talk.
+    const talks =
+      actor.conversationMode === "interpreted" || actor.conversationMode === "cognitive";
+    return {
+      id,
+      name,
+      ...nameReading(item),
+      kind: "inhabitant" as const,
+      ...(!talks && { silent: true as const }),
+    };
+  });
+  return residents.length > 0 ? { residents } : {};
+}

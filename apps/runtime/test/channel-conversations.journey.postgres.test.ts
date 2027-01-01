@@ -287,7 +287,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           actorId: "fixture.keeper",
           ...fields,
         });
-      await agent({ op: "fault", phase: "hold:context_ready" });
+      await agent({ op: "fault", phase: "hold:model_running" });
       const heldInput = {
         sessionId: session.sessionId,
         messageId: "held",
@@ -305,7 +305,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
                 })
               ).body,
           )
-          .toMatchObject({ phase: "context_ready" });
+          .toMatchObject({ phase: "model_running" });
         expect(
           await post("/v1/runtime/talk", {
             ...heldInput,

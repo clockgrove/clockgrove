@@ -2283,8 +2283,6 @@
           "phase": {
             "enum": [
               "accepted",
-              "context_pending",
-              "context_ready",
               "model_running",
               "proposal_validating",
               "tool_waiting",
