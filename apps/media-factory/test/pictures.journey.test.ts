@@ -267,7 +267,9 @@ describe("pictures of what a visitor perceives", () => {
       });
       const made = createPictures(undefined).picture(turn);
       if (typeof made === "string") throw new Error(made);
-      expect(made.alt.split(".")[0]).toBe(`You are in Lighthouse hall, ${words}`);
+      expect(made.alt).toContain(
+        `You are in Lighthouse hall. ${words[0]!.toUpperCase()}${words.slice(1)}.`,
+      );
       const scene = paintingScene(turn)!;
       expect(scene.light).toBe("illuminated");
       const { prompt } = await paintRequest(scene, undefined);
@@ -308,7 +310,7 @@ describe("pictures of what a visitor perceives", () => {
       "Etta: They are soaked.",
       "no longer visible at Lighthouse hall: There is deep water.",
     ]);
-    expect(picture.alt).toContain("You are in Lighthouse hall, under a pale sky.");
+    expect(picture.alt).toContain("You are in Lighthouse hall. Under a pale sky.");
     expect(picture.svg).toContain("Etta: They are soaked.");
     const scene = paintingScene(turn)!;
     expect(scene.people).toEqual([
@@ -365,7 +367,7 @@ describe("pictures of what a visitor perceives", () => {
   });
 });
 
-const INK_HALL_SHA256 = "65ce3cb7557388aeb8b4b085a05fcb5fa261b8c4df4a04bd4511d93dc1c6f484";
+const INK_HALL_SHA256 = "40a1e9aab8cb136a867afeff96eb9f7bba7aa7fdb3a77b007884730b1cfde348";
 
 /** Ada in the hall after Bo took the hammer: the two neighbours, the hall, Bo, Ada, 7 things. */
 const ADA_IN_THE_HALL: Seen[] = [
@@ -377,7 +379,6 @@ const ADA_IN_THE_HALL: Seen[] = [
   ["text", "Oil"],
   ["place.daylight", 320, 270],
   ["sign.hall", 320, 215],
-  ["text", "Hall"],
   ["person.visitor", 336, 294],
   ["you", 304, 294],
   ["thing", 240, 250],
@@ -387,6 +388,7 @@ const ADA_IN_THE_HALL: Seen[] = [
   ["thing", 368, 250],
   ["thing", 400, 250],
   ["thing", 240, 290],
+  ["text", "Hall"],
 ];
 async function lookWith(radio: unknown) {
   const dir = styleDir("ink");

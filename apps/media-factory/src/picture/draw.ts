@@ -1,6 +1,6 @@
 // Draws the record as SVG. The bytes depend only on the record and the look file's pieces, so the
 // same record always gives the same picture (docs/adr/2026-12-23-media-factory-svg-pictures.md).
-import { visibleLines } from "@clockgrove/client";
+import { captionChangesText, captionSentence, visibleLines } from "@clockgrove/client";
 import {
   CLOSE_UP_SHARE,
   type PaintingScene,
@@ -50,8 +50,15 @@ export function svg(width: number, height: number, body: readonly string[]): str
   ].join("\n");
 }
 
-export function label(x: number, y: number, words: string, anchor = "middle", size = 14): string {
-  return `<text x="${x}" y="${y}" font-family="sans-serif" font-size="${size}" text-anchor="${anchor}" fill="#000000">${xmlText(words)}</text>`;
+export function label(
+  x: number,
+  y: number,
+  words: string,
+  anchor = "middle",
+  size = 14,
+  ink = "#000000",
+): string {
+  return `<text x="${x}" y="${y}" font-family="sans-serif" font-size="${size}" text-anchor="${anchor}" fill="${ink}">${xmlText(words)}</text>`;
 }
 
 function stateLines(view: View, scene?: PaintingScene): string[] {
@@ -102,13 +109,21 @@ function styled(
   };
   // Without a strip the canvas cannot grow, so keep annotations over the artwork.
   const overlay: string[] | undefined = !scene && look.captions === false ? [] : undefined;
+  const { ground, ink } = look.captionColours ?? { ground: "#ffffff", ink: "#000000" };
+  const stripAnnotations: string[] = [];
   let bottomLabel = height;
   const annotation = (x: number, y: number, words: string, anchor = "middle") => {
     if (overlay) {
       overlay.push(label(x, Math.min(y, height - EDGE), words, anchor));
       return;
     }
-    body.push(label(x, y, words, anchor));
+    // Keep the whole glyph on one ground, including the descenders.
+    if (!scene && y > height - 4) {
+      y = Math.max(y, height + EDGE);
+      stripAnnotations.push(label(x, y, words, anchor, 14, ink));
+    } else {
+      body.push(label(x, y, words, anchor));
+    }
     bottomLabel = Math.max(bottomLabel, y + EDGE);
   };
   const place = (name: string, at: Point, key: string) => {
@@ -117,7 +132,8 @@ function styled(
     body.push(image(piece(key), at, look.tile));
     if (backdropOnly) return;
     body.push(image(piece(entry.sign), [at[0], at[1] - (look.tile[1] >> 1)], look.sign));
-    if (!scene) annotation(at[0], at[1] + (look.tile[1] >> 1) + 16, entry.short);
+    if (!scene && !overlay && name !== view.place)
+      annotation(at[0], at[1] + (look.tile[1] >> 1) + 16, entry.short);
   };
   const at = centre(here.at);
   if (look.kind !== "card") {
@@ -327,27 +343,71 @@ function styled(
           !view.visibleFacts?.some((s) => s.subject === entry.id && s.fact === "lit"),
       )
       .map(seen),
-    ...(captions.length ? [`Since your last look: ${captions.join(", ")}`] : []),
   ];
-  if (scene && details.length) {
+  if (scene) {
     // Painting references retain their full caption layout and recipe.
+    if (!details.length) return svg(width, bottomLabel, body);
     const lines = lined(details.join(" "), width - 2 * EDGE, 14);
     body.push(...block(lines, EDGE, height, "start"));
     return svg(width, height + blockHeight(lines), body);
   }
-  if (details.length > 0) {
-    // #3495: at least 11pt across a 390pt screen. Keep the original minimum on small cards.
-    const size = Math.max(14, Math.ceil((width * 11) / 390));
-    const lines = wrap(details.join(" "), width - 2 * EDGE, size);
-    // Leave a third of an em between lines and below the last baseline for descenders.
-    const gap = Math.ceil(size / 3);
-    for (const line of lines) {
+  const sentences = details.map(captionSentence);
+  if (captions.length) sentences.push(captionChangesText(captions));
+  // #3588: 11pt across a 390pt screen, retaining the minimum for small cards.
+  const size = Math.max(14, Math.ceil((width * 11) / 390));
+  const gap = Math.ceil(size / 3);
+  const labels = [];
+  for (const paragraph of [here.short, sentences.join(" ")]) {
+    for (const { text, length } of captionLines(paragraph, width - 2 * EDGE, size)) {
       bottomLabel += size + gap;
-      body.push(label(EDGE, bottomLabel, line, "start", size));
+      labels.push(
+        `<text x="${EDGE}" y="${bottomLabel}" font-family="monospace" font-size="${size}" textLength="${length}" lengthAdjust="spacingAndGlyphs" fill="${ink}">${xmlText(text)}</text>`,
+      );
     }
-    return svg(width, bottomLabel + Math.max(EDGE, gap), body);
   }
-  return svg(width, bottomLabel, body);
+  const total = bottomLabel + Math.max(EDGE, gap);
+  body.push(
+    `<rect y="${height}" width="${width}" height="${total - height}" fill="${ground}"/>`,
+    ...stripAnnotations,
+    ...labels,
+  );
+  return svg(width, total, body);
+}
+
+// A fixed pitch just above the usual 0.60em leaves room in rasterizers that
+// ignore textLength. Reserve two cells for full-width Latin, non-Latin and emoji clusters.
+function captionLines(words: string, width: number, size: number) {
+  const pitch = size * 0.625;
+  const room = Math.floor(width / pitch);
+  const lines: { text: string; length: number }[] = [];
+  const segments = new Intl.Segmenter("en", { granularity: "grapheme" });
+  let text = "";
+  let cells = 0;
+  const flush = () => {
+    if (text) lines.push({ text, length: cells * pitch });
+    text = "";
+    cells = 0;
+  };
+  for (const word of words.split(/\s+/u)) {
+    if (!word) continue;
+    const letters = Array.from(segments.segment(word), ({ segment }) => ({
+      segment,
+      width: /^(?![Ａ-Ｚａ-ｚ])[\p{Script=Latin}\x20-\x7e]\p{M}*$/u.test(segment) ? 1 : 2,
+    }));
+    const count = letters.reduce((sum, letter) => sum + letter.width, 0);
+    if (text && cells + 1 + count > room) flush();
+    if (text) {
+      text += " ";
+      cells++;
+    }
+    for (const letter of letters) {
+      if (cells + letter.width > room) flush();
+      text += letter.segment;
+      cells += letter.width;
+    }
+  }
+  flush();
+  return lines;
 }
 
 const WIDTH = 640;

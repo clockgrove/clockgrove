@@ -133,7 +133,7 @@ it("tells a thing moved between holders as a change, and a group's shared handle
   expect(some([tool], [tool, stowed])).toBe("now held by Chest: Tools.");
   expect(some([tool, stowed], [tool])).toBe("no longer held by Chest: Tools.");
   expect(some([tool, stowed], [tool, boxed])).toBe(
-    "now held by Box: Tools, no longer held by Chest: Tools.",
+    "now held by Box: Tools. No longer held by Chest: Tools.",
   );
   expect(some([stowed], [boxed])).toBe("now held by Box: Tools.");
   expect(some([stowed], [tool, stowed])).toBe("now lying loose: Tools.");
@@ -146,7 +146,7 @@ it("tells a thing moved between holders as a change, and a group's shared handle
   // The visitor's own hands say it already, but not which holder.
   expect(some([tool, stowed], [stowed], [], inHand)).toBe("you took Tools.");
   expect(some([tool], [tool, stowed], inHand)).toBe(
-    "you put down Tools, now held by Chest: Tools.",
+    "you put down Tools. Now held by Chest: Tools.",
   );
   // The Chest was only found now: Tools may have been in it all along.
   expect(since([tool], [chest, tool, stowed])).toBe("now in view: Chest.");
