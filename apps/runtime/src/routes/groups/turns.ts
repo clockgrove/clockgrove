@@ -8,6 +8,7 @@ import {
   record,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { guestTurns } from "../../guest-tools/turn-content.js";
 import { placeRead } from "../../play-metrics.js";
 import { comicPlayers, story } from "../../turn-art.js";
 import {
@@ -17,7 +18,6 @@ import {
   type TurnLook,
 } from "../../turn-choices.js";
 import type { TurnChoices } from "../../turn-radio.js";
-import { guestTurns } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
 import type { RuntimeScope } from "../../types.js";
 import { assertWorldCommandContext, type PostgreSqlCommandOwner } from "../../world-commands.js";

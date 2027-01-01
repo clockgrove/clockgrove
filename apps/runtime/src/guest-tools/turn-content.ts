@@ -1,7 +1,22 @@
-import { turnSnapshot } from "../turn-radio.js";
+import { type TurnChoices, type TurnSnapshot, turnSnapshot } from "../turn-radio.js";
+import type { JoinedTurn } from "../visitor-turn.js";
 import type { ShownFile } from "./opened-file.js";
 import { type Fields, message } from "./schema.js";
 import type { SharedPlay } from "./shared-play.js";
+
+type Presentation = TurnChoices & {
+  previous?: import("../turn-choices.js").SavedLook | null;
+  turn?: JoinedTurn | undefined;
+};
+
+/** Only the in-process MCP adapter may attach a turn to a reauthorized request. */
+export interface GuestTurn extends TurnSnapshot {
+  replay?: boolean;
+  choices?: Presentation;
+}
+/** A fresh, private look carries preferences only as far as the same answer's presentation. */
+export const answerChoices = new WeakMap<object, Presentation>();
+export const guestTurns = new WeakMap<Request, GuestTurn>();
 
 type Block = ShownFile | { type: "text"; text: string };
 
@@ -48,7 +63,9 @@ export async function visitorTurn(
   const missing = { content: [UNAVAILABLE] };
   if (result.unobserved !== undefined) return missing;
   try {
-    const snapshot = clip ? undefined : turnSnapshot(result);
+    const snapshot: GuestTurn | undefined = clip ? undefined : turnSnapshot(result);
+    const choices = answerChoices.get(result);
+    if (snapshot && choices) snapshot.choices = choices;
     if (snapshot && !fresh) snapshot.replay = true;
     if (!clip && !snapshot && turnMedia !== "available") return missing;
     const response = await shared.send(

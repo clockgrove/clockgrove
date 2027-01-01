@@ -1,36 +1,22 @@
 import { turnNarrator } from "@clockgrove/contracts/client";
 import { isActSentence } from "./guest-tools/outcomes.js";
 import { type Fields, list, message } from "./guest-tools/schema.js";
-import type { JoinedTurn } from "./visitor-turn.js";
 export type TurnChoices = { pictures: boolean; sound: boolean };
-export type Presentation = TurnChoices & {
-  previous?: import("./turn-choices.js").SavedLook | null;
-  turn?: JoinedTurn | undefined;
-};
 
-/** Only the in-process MCP adapter may attach a turn to a reauthorized request. */
-export interface GuestTurn {
-  replay?: boolean;
-  choices?: Presentation;
+/** The factory's shared-space record, projected from the exact answer, including keyed replays. */
+export interface TurnSnapshot {
   view: object;
   radio: object;
   sourceEvents: string[];
 }
-/** A fresh, private look carries preferences only as far as the same answer's presentation. */
-export const answerChoices = new WeakMap<object, Presentation>();
-export const guestTurns = new WeakMap<Request, GuestTurn>();
-
-/** The factory's shared-space record, projected from the exact answer, including keyed replays. */
-export function turnSnapshot(result: Fields): GuestTurn | undefined {
+export function turnSnapshot(result: Fields): TurnSnapshot | undefined {
   const look = message(result.look);
   if (!look) return;
   const place = message(look.place);
   const radio = radioRecord(look, result);
-  const choices = answerChoices.get(result);
   const residents = list(look.residents);
   const ids = new Set(residents.map(({ id }) => id));
   return {
-    ...(choices && { choices }),
     view: {
       living: true,
       moves: look.moves,

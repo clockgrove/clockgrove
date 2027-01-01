@@ -38,7 +38,6 @@ import {
   historyRequests,
 } from "../player-history.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
-import { type GuestTurn, guestTurns } from "../turn-radio.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, ClaimCheckFailed, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { continueCatchUp } from "./catch-up.js";
@@ -95,7 +94,7 @@ import {
   ticket,
   turnMedia,
 } from "./schema.js";
-import { visitorTurn } from "./turn-content.js";
+import { type GuestTurn, guestTurns, visitorTurn } from "./turn-content.js";
 
 const lookFields = inOrder(namedParts((family) => family.look?.fields));
 

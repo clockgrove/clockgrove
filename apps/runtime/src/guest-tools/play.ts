@@ -4,14 +4,13 @@
 import type { LivingInputs } from "@clockgrove/contracts/client";
 import { PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
 import type { deletionReceipt } from "../player-history.js";
-import { answerChoices } from "../turn-radio.js";
 import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
 import { playedActs } from "./played-acts.js";
-
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, list, message, text } from "./schema.js";
 import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
+import { answerChoices } from "./turn-content.js";
 
 const WORLD_ROUTE = "/v1/runtime/visitors/world";
 
