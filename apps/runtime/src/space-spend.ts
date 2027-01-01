@@ -76,8 +76,8 @@ export async function holdSpaceCall(caller: SpaceCaller): Promise<AdmissionAnswe
     );
   let row: Record<string, unknown> | undefined;
   try {
-    const answered = await connect((client) =>
-      authorizedRead(
+    await connect(async (client) => {
+      const answered = await authorizedRead(
         client,
         authorization,
         "SELECT * FROM clockgrove.admit_space_usage(caller.tenant,$1,$2,$3,$4,$5,$6,$7)",
@@ -90,9 +90,9 @@ export async function holdSpaceCall(caller: SpaceCaller): Promise<AdmissionAnswe
           caller.calls?.least ?? 1,
           caller.calls?.most ?? 1,
         ],
-      ),
-    );
-    row = answered.rows[0] as Record<string, unknown>;
+      );
+      row = answered.rows[0] as Record<string, unknown>;
+    });
   } catch {
     row = undefined;
   }
