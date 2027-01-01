@@ -87,7 +87,10 @@ export async function handleAdmittedWorldMcpRequest(
         body instanceof Response ? WORLD_MCP_MAX_REQUEST_BYTES : body.byteLength,
       );
     if (body instanceof Response) return body;
-    if (playOnly && play) {
+    // An operator taking a turn has already passed the same admission as a player.
+    // Dispatch only the player tools here, without opening the operator directory.
+    const checks = admissionChecks();
+    if (play && (playOnly || (checks?.placeTurn && checks.door?.play))) {
       const sent = body.sent;
       const features = await play.discover(body.text);
       return await answerStatelessMcp(

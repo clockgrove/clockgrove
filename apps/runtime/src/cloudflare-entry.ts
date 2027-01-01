@@ -3010,6 +3010,7 @@ async function doorRequest(
       )
         return;
       act = call.params.name === "play_act";
+      checks.placeTurn = act || call.params.name === "play_look";
     }
     if (token === "world") return { bytes, act };
     const { scope, subject } = await playDestinationToken(

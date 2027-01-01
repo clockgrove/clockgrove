@@ -40,6 +40,7 @@ class PlayChecks {
   app?: { token: string; act: boolean; member: boolean };
   request?: Request;
   prefix?: Uint8Array;
+  placeTurn?: boolean;
   visiting?: "act" | "read";
   act?: { token: string; action?: Record<string, unknown> };
   history?: { id: string; summary: Record<string, unknown> };

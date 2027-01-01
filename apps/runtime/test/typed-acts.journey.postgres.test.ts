@@ -393,9 +393,12 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
             );
         }
         if (mode === "one") {
-          const { invitation } = (await call("play_invite", { token, kind: "watch" })).value;
+          const host = (await call("play_start", { time: "play" })).value;
+          const { invitation } = (await call("play_invite", { token: host.token, kind: "watch" }))
+            .value;
           const watcher = (await call("play_join", { invitation })).value;
           expect(watcher.as).toBe("watch");
+          await call("play_look", { token: watcher.token });
           executions.length = 0;
           const { value } = await call("play_look", { token: watcher.token });
           await app({ token: watcher.token }, value.look.place.id);
