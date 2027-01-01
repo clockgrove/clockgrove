@@ -1,3 +1,19 @@
+CREATE OR REPLACE FUNCTION clockgrove.lock_visitor_admission(t text,w text,person text) RETURNS void
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+DECLARE town text;
+BEGIN
+  -- A private admission joins the town's retirement fence before taking
+  -- local moderation locks or inserting membership foreign keys.
+  SELECT k.town_world_id INTO town FROM clockgrove_birth.kept_worlds k
+    WHERE (k.tenant_id,k.world_id)=(t,w);
+  IF town IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended(jsonb_build_array(t,town,p)::text,3395))
+      FROM unnest(clockgrove.visitor_principals(t,town,person)) p ORDER BY p COLLATE "C";
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(jsonb_build_array(t,w,p)::text,3395))
+    FROM unnest(clockgrove.visitor_principals(t,w,person)) p ORDER BY p COLLATE "C";
+END $$;
+
 -- The caller authorizes one player in the town. Neither the list of worlds
 -- nor the player's other identity is supplied by the requester.
 CREATE OR REPLACE FUNCTION clockgrove.retire_player_journal(t text, w text, p text) RETURNS boolean
@@ -32,12 +48,6 @@ BEGIN
   PERFORM clockgrove.lock_visitor_admission(t,town,player);
   subjects := clockgrove.visitor_principals(t,town,player);
 
-  -- Wait for any private birth already inserting a membership. Its FK
-  -- lock lasts until the kept world becomes visible to the next query.
-  PERFORM FROM clockgrove.tenant_principals identity_row
-    WHERE identity_row.tenant_id=t AND identity_row.principal_id=ANY(subjects)
-    ORDER BY identity_row.principal_id FOR UPDATE;
-
   -- Private birth only permits a town as parent. Include former players
   -- and watchers even when no current membership would identify them.
   FOR child IN
@@ -49,8 +59,6 @@ BEGIN
     IF NOT child.encrypted_player_journal THEN
       RAISE EXCEPTION 'A private world predates player erasure. Its owner can recreate it to support erasure.';
     END IF;
-    PERFORM clockgrove.lock_visitor_admission(t,child.world_id,person)
-      FROM unnest(subjects) person ORDER BY person COLLATE "C";
     family := array_append(family,child.world_id);
   END LOOP;
 

@@ -55,12 +55,6 @@ BEGIN
   PERFORM clockgrove.lock_visitor_admission(t,town,player);
   subjects := clockgrove.visitor_principals(t,town,player);
 
-  -- Wait for any private birth already inserting a membership. Its FK
-  -- lock lasts until the kept world becomes visible to the next query.
-  PERFORM FROM clockgrove.tenant_principals identity_row
-    WHERE identity_row.tenant_id=t AND identity_row.principal_id=ANY(subjects)
-    ORDER BY identity_row.principal_id FOR UPDATE;
-
   -- Private birth only permits a town as parent. Include former players
   -- and watchers even when no current membership would identify them.
   FOR child IN
@@ -72,8 +66,6 @@ BEGIN
     IF NOT child.encrypted_player_journal THEN
       RAISE EXCEPTION 'A private world predates player erasure. Its owner can recreate it to support erasure.';
     END IF;
-    PERFORM clockgrove.lock_visitor_admission(t,child.world_id,person)
-      FROM unnest(subjects) person ORDER BY person COLLATE "C";
     family := array_append(family,child.world_id);
   END LOOP;
 

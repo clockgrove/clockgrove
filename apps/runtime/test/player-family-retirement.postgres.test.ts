@@ -103,10 +103,38 @@ it("retires both sides of the town claim in owned and shared worlds even after a
             .toBe("t");
         });
         await expect(interrupted).rejects.toThrow("interrupted");
+        expect(await state()).toBe(initial);
+
+        // Pause private admission between the BEFORE trigger's lock and
+        // the principal FK. Retirement must wait without blocking that FK.
+        let retiring!: ReturnType<typeof admin.query>;
+        await withClientTransaction(claimant, {}, async () => {
+          await claimant.query(
+            "SELECT clockgrove.lock_visitor_admission('tenant-j-a','shared','guest:one')",
+          );
+          retiring = admin.query(retire("principal-j-a"));
+          await expect
+            .poll(() => db.truth(`SELECT ${writer}=ANY(pg_blocking_pids(${eraser}))`))
+            .toBe("t");
+          await claimant.query(`SELECT FROM clockgrove.tenant_principals
+            WHERE tenant_id='tenant-j-a' AND principal_id='guest:one' FOR KEY SHARE NOWAIT`);
+          await claimant.query(`INSERT INTO clockgrove.world_memberships
+            (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+            SELECT tenant_id,world_id,timeline_id,'joining',principal_id,'joining',persona_id,roles,grants,privacy_ceiling,now()
+            FROM clockgrove.world_memberships WHERE space_id='visitor'`);
+        });
+        expect((await retiring).rows).toEqual([{ deferred: true }]);
       });
-      expect(await state()).toBe(initial);
+      expect(await state()).toBe("elsewhere,friend,outside\nelsewhere,friend,outside\nheld/true");
       for (const id of ["guest:one", "principal-j-a"]) {
-        expect((await admin.query(retire(id))).rows).toEqual([{ deferred: true }]);
+        await withClientTransaction(admin, {}, async () => {
+          expect((await admin.query(retire(id))).rows).toEqual([{ deferred: true }]);
+          // On retry only the account and guest need admission locks.
+          const locks = await admin.query(
+            "SELECT count(*)::int AS locks FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'",
+          );
+          expect(locks.rows).toEqual([{ locks: 2 }]);
+        });
         expect(await state()).toBe("elsewhere,friend,outside\nelsewhere,friend,outside\nheld/true");
       }
     });
