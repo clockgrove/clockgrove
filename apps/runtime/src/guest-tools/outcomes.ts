@@ -194,7 +194,7 @@ export function actOperands(action: Fields | undefined): Fields | undefined {
 /** Only the world's act sentence or a listen, never the player's speech or writing. */
 export function actCaption(outcome: Fields) {
   if (outcome.status !== "committed" || typeof outcome.text !== "string") return;
-  if (receipts.get(outcome)?.caption) return outcome.text;
+  return receipts.get(outcome)?.caption ? outcome.text : undefined;
 }
 
 /** Retain only the player-facing result of an immediate or queued act. */
