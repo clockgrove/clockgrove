@@ -1,7 +1,7 @@
 import { buildView, decodeAnswer, decodeSeen, describeBand } from "@clockgrove/client";
 import { pictureSelector, pictureStates } from "@clockgrove/contracts";
-import { base64, label, svg, wrap } from "./draw.js";
-import type { Look } from "./look.js";
+import { base64, embedded, label, svg, wrap } from "./draw.js";
+import type { Look, Piece } from "./look.js";
 
 /** One labelled token per carried thing, light reading and change summary. */
 export function drawBand(answer: unknown, before: unknown, seen: unknown, look?: Look) {
@@ -22,6 +22,7 @@ export function drawBand(answer: unknown, before: unknown, seen: unknown, look?:
   }
   const width = 640;
   const x = look ? 60 : 16;
+  const used = new Set<Piece>();
   const body: string[] = [];
   let top = 8;
   const select = pictureSelector(new Set(look?.pieces.keys()));
@@ -39,15 +40,17 @@ export function drawBand(answer: unknown, before: unknown, seen: unknown, look?:
           )
         : key,
     );
-    if (piece)
+    if (piece) {
+      used.add(piece);
       body.push(
         `<image x="12" y="${top + 4}" width="36" height="36" href="data:${piece.type};base64,${base64(piece.bytes)}"/>`,
       );
+    }
     const lines = wrap(words, width - x - 16, 18);
     for (const [index, line] of lines.entries()) {
       body.push(label(x, top + 28 + 24 * index, line, "start", 18));
     }
     top += 44 + 24 * (lines.length - 1);
   }
-  return { svg: svg(width, top + 8, body), alt: band.alt };
+  return { [embedded]: used, svg: svg(width, top + 8, body), alt: band.alt };
 }

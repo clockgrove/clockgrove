@@ -1,5 +1,5 @@
 import { decodeNotebookPage, type NotebookEntry, type NotebookPage } from "@clockgrove/client";
-import { drawBoard, type Thread } from "./draw.js";
+import { type DrawnFrame, drawBoard, drawing, type Thread } from "./draw.js";
 import type { Look } from "./look.js";
 
 // A reported source belongs to the speaker. Never use the subjects of a telling to stage it.
@@ -31,7 +31,10 @@ function thread(entry: NotebookEntry, look: Look | undefined): Thread {
 }
 
 /** One read, with at most the words already released to this player by play_games. */
-export function notebookBoard(body: Record<string, unknown>, look: Look | undefined) {
+export function notebookBoard(
+  body: Record<string, unknown>,
+  look: Look | undefined,
+): DrawnFrame | undefined {
   if (Object.keys(body).some((key) => key !== "notebook" && key !== "revealed")) return;
   const { revealed } = body;
   if (revealed !== undefined && typeof revealed !== "string") return;
@@ -50,5 +53,5 @@ export function notebookBoard(body: Record<string, unknown>, look: Look | undefi
     ),
   ];
   if (revealed) alt.push("What really happened", revealed);
-  return { svg: drawBoard(title, threads, revealed), alt: alt.join("\n") };
+  return { ...drawing((used) => drawBoard(title, threads, revealed, used)), alt: alt.join("\n") };
 }
