@@ -99,21 +99,33 @@ export class PostgreSqlOwnerPlacements {
   }
 
   /**
-   * Records an owner's own measurement. An object that lost its seat records nothing: it is refused
+   * Shares today's measurement within a tenant and data center. A displaced owner is refused
    * with `OwnerSeatTakenError`, by which it learns that it was replaced. An object stays in
    * its data center, so one that couldn't be asked for leaves the one already known.
    */
   measured(
     authorization: RuntimeAuthorizationContext,
     owner: PlacedOwner,
-    measurement: OwnerMeasurement,
-  ): Promise<void> {
+    colo: string | null,
+    measure: (client: PostgreSqlClient) => Promise<number>,
+  ): Promise<number> {
     return withClientTransaction(this.client, { authorization }, async () => {
+      const known = await this.client.query(
+        `SELECT round_trip_ms, measured_at::text AS measured_at
+           FROM clockgrove.owner_placements
+          WHERE tenant_id = $1 AND colo = $2
+            AND measured_at >= date_trunc('day', statement_timestamp(), 'UTC')
+          ORDER BY measured_at DESC LIMIT 1`,
+        [owner.scope.tenantId, colo],
+      );
+      const sample = known.rows.length ? record(known.rows[0], "owner distance") : undefined;
+      const roundTripMs = sample ? Number(sample.round_trip_ms) : await measure(this.client);
       const { rows } = await this.client.query(
         `INSERT INTO clockgrove.owner_placements AS placed
              (tenant_id, world_id, timeline_id, route_name, kind, subject_id, colo, round_trip_ms,
               measured_at)
-           SELECT $1, $2, $3, $4, $5, $6, $8, $9, statement_timestamp() WHERE $7::uuid IS NULL
+           SELECT $1, $2, $3, $4, $5, $6, $8, $9, coalesce($10::timestamptz, statement_timestamp())
+            WHERE $7::uuid IS NULL
               OR EXISTS (SELECT 1 FROM clockgrove.owner_placements
                           WHERE tenant_id = $1 AND route_name = $4)
            ON CONFLICT (tenant_id, route_name) DO UPDATE
@@ -121,13 +133,14 @@ export class PostgreSqlOwnerPlacements {
                  measured_at = excluded.measured_at
              WHERE placed.seat IS NOT DISTINCT FROM $7::uuid
            RETURNING route_name`,
-        [...this.identity(owner), owner.seat, measurement.colo, measurement.roundTripMs],
+        [...this.identity(owner), owner.seat, colo, roundTripMs, sample?.measured_at ?? null],
       );
       if (rows.length === 0)
         throw new OwnerSeatTakenError(
           owner.route,
           await readOwnerSeat(this.client, owner.scope.tenantId, owner.route),
         );
+      return roundTripMs;
     });
   }
 

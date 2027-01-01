@@ -36,7 +36,6 @@ import {
   soundReceipt,
   speechReceipt,
   VISITOR_ANSWER,
-  VISITOR_BRING,
   VISITOR_BROUGHT,
   VISITOR_COMMONS,
   VISITOR_DECISION,
@@ -55,7 +54,6 @@ import {
   VISITOR_TEAR,
   VISITOR_TRANSITION,
   VISITOR_USE,
-  VISITOR_WITHDRAW,
   VISITOR_WRITE,
   type VisitorOffer,
   type VisitorRefereePayload,
@@ -257,7 +255,6 @@ import {
   SENSITIVE_TEXT_STATUS,
   screenSensitiveText,
   sensitiveTextRefusal,
-  stringLeaves,
 } from "./sensitive-text.js";
 import type {
   IdentifiedRuntimeRequest,
@@ -266,6 +263,7 @@ import type {
 } from "./trusted-composition.js";
 import type { RuntimeInstanceId, RuntimeScope } from "./types.js";
 import type { ClientViewInput } from "./view-trace.js";
+import { visitorText } from "./visitor-text.js";
 import { VISITOR_DENIED } from "./visitors.js";
 import {
   type ActScreening,
@@ -424,6 +422,7 @@ export interface RuntimeOwnerBindings extends RouteBindings {
       context: TrustedContext,
       placed?: boolean,
     ): Promise<WorldCommandResult>;
+    loadJoin?(input: WorldCommandInput, context: TrustedContext): Promise<void>;
     previewVisitor?(
       input: WorldCommandInput,
       context: TrustedContext,
@@ -883,27 +882,16 @@ export class RuntimeWorker {
           // The attribution's causal IDs are the caller's own too, and the journal keeps them.
           const { causalRootActionId, immediateCauseId } = input.command.attribution;
           const causes = [causalRootActionId, ...(immediateCauseId ? [immediateCauseId] : [])];
-          // A bring or a withdrawal names its item by a random id, which is no text of the caller's.
-          const leaves =
-            input.command.type === VISITOR_BRING || input.command.type === VISITOR_WITHDRAW
-              ? []
-              : stringLeaves(input.command.payload);
-          const texts = [
-            ...leaves,
-            ...stringLeaves(input.command.context),
-            input.command.commandId,
-            ...causes,
-          ];
+          const leaves = visitorText(input.command);
+          const { correlationId, requestId } = input.command.context;
+          const ids = [correlationId, requestId, input.command.commandId, ...causes];
+          const texts = [...leaves, ...ids];
           // The caller's IDs are kept out of the request log unless they are generated ones.
           note.callerIds = true;
           // A referee attempt and a sense are answered to their sender alone; other text is heard.
           // Metadata is judged unless it is a generated ID, and is always heard: the command ID
           // names the events, and the cause of a sound, that others are delivered.
-          const metadata = [
-            ...stringLeaves(input.command.context).filter((leaf) => !CONTEXT_KEYS.has(leaf)),
-            input.command.commandId,
-            ...causes,
-          ].filter((id) => !generatedId(id));
+          const metadata = ids.filter((id) => !generatedId(id));
           publicIds = metadata.length > 0;
           if (senderOnlyVisitorCommand(input.command.type)) {
             seen = leaves;
@@ -1513,14 +1501,22 @@ export class RuntimeWorker {
       }
       if (heard !== undefined) {
         resume = personalDetails?.defer?.();
-        const held = await this.personalDetails(
-          heard,
-          input.scope,
-          context,
-          note,
-          request,
-          judgement && { prepared: judgement },
-        );
+        const [decision, load] = await Promise.allSettled([
+          this.personalDetails(
+            heard,
+            input.scope,
+            context,
+            note,
+            request,
+            judgement && { prepared: judgement },
+          ),
+          command.type === VISITOR_JOIN && judgement && !options.preview
+            ? bindings.loadJoin?.(input, context)
+            : undefined,
+        ]);
+        if (decision.status === "rejected") throw decision.reason;
+        const held = decision.value;
+        if (held === undefined && load.status === "rejected") throw load.reason;
         if (held !== undefined) {
           if (held.status === 503 && residentOnly) note.dropped = true;
           return await refuseBeforeSubmit(held);
@@ -2410,9 +2406,6 @@ function soundTo({ action }: VisitorOffer["payload"]): SoundTo {
   const { kind } = action as { kind: Parameters<typeof soundCue>[0] };
   return { type: VISITOR_SOUND, fields: { action }, cue: soundCue(kind) };
 }
-
-/** A command context's own field names, which its string leaves include. */
-const CONTEXT_KEYS: ReadonlySet<string> = new Set(["version", "correlationId", "requestId"]);
 
 /** A visitor command whose answer only its sender sees: a referee attempt or a sense. */
 function senderOnlyVisitorCommand(type: string): boolean {

@@ -633,11 +633,17 @@ function personalDetailsPort<
         0,
       ),
     defer: () => {
-      if (inPlaceSession()) {
+      const joining = admissionChecks()?.joined;
+      if (joining || inPlaceSession()) {
         heard = {};
         return () => {
           const settlement = heard?.settlement;
           heard = undefined;
+          const answered = admissionChecks()?.joinAnswered;
+          if (answered && settlement) {
+            afterAnswer(() => answered.then(settlement));
+            return;
+          }
           return settlement?.();
         };
       }
@@ -3864,9 +3870,37 @@ function defaultRuntimeComposition(
       linkIdentity: (issuer, subject, principalId, linkedBy) =>
         management((reader) => reader.linkIdentity(issuer, subject, principalId, linkedBy)),
       admitGuest: (issuer, subject, scope) =>
-        runtimeMembership(env, (client) =>
-          new PostgreSqlGuestAdmission(client).admitGuest(issuer, subject, scope),
-        ),
+        runtimeMembership(env, (client) => {
+          const guest = new PostgreSqlGuestAdmission(client);
+          const checks = admissionChecks();
+          const town = checks?.town;
+          if (
+            !scope.privateEntry ||
+            scope.activityOnly ||
+            !checks?.entering ||
+            checks.guestBytes === undefined ||
+            !town ||
+            town.tenantId !== scope.tenantId ||
+            town.worldId !== scope.worldId ||
+            town.timelineId !== scope.timelineId ||
+            // The cold pack's row policies need tenant membership committed before the read.
+            (checks.entering === "start" && !hasTownPack(town))
+          )
+            return guest.admitGuest(issuer, subject, scope);
+          const target = {
+            scope: town,
+            activity: null,
+            entry: "warm",
+            play: { work: worldMcpBodyWork(checks.guestBytes), commandId: crypto.randomUUID() },
+          } satisfies CallerTarget;
+          return guest.admitGuest(issuer, subject, scope, {
+            target,
+            install(caller) {
+              checks.entry = { issuer, subject, target };
+              checks.install(caller);
+            },
+          });
+        }),
     };
   } catch (error) {
     // Invalid configuration leaves no identity links, so every token is refused: say why.
@@ -4138,6 +4172,8 @@ export function answerPlaceTurn(
   changes: NonNullable<GuestToolContext["changes"]>,
   consume: <T>(read: () => Promise<T>) => Promise<T>,
   currentRevision: (scope: RuntimeScope) => bigint | undefined,
+  answered: Promise<void> | undefined,
+  loadJoin: (input: WorldCommandInput, context: TrustedContext) => Promise<void>,
 ) {
   // The serving address builds play URLs. Only the configured origin identifies the guest issuer.
   const run = () =>
@@ -4156,6 +4192,7 @@ export function answerPlaceTurn(
           home: turn.home,
           consume,
           currentRevision,
+          loadJoin,
           words: typeof args.words === "string" || attempt,
           ...(typeof confirm === "string" && { confirm }),
         });
@@ -4173,6 +4210,7 @@ export function answerPlaceTurn(
           if (!personaId) throw new WorldOwnerUnavailableError();
           const checks = admissionChecks()!;
           checks.joined = true;
+          checks.joinAnswered = answered;
           try {
             const result = await joinGuest(
               player.shared,
@@ -4238,6 +4276,7 @@ function runtimeWorker(
     looks: import("./kept-looks.js").KeptLooks;
     words: boolean;
     currentRevision: (scope: RuntimeScope) => bigint | undefined;
+    loadJoin: (input: WorldCommandInput, context: TrustedContext) => Promise<void>;
     confirm?: string;
     home: RuntimeScope;
     consume: <T>(read: () => Promise<T>) => Promise<T>;
@@ -4921,6 +4960,7 @@ function runtimeWorker(
           storeLivingReport(client, context, input),
         ),
       worldCommands: {
+        ...(visit && { loadJoin: visit.loadJoin }),
         claimOpening: (scope, context, premise) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             claimGuestOpening(client, worldAuthorization(context), scope, premise),

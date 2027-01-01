@@ -5028,9 +5028,13 @@ export class PostgreSqlCommandOwner {
       },
       // A game's ending may stop a private world, never a town.
       mayStop: async () => {
-        const kept = () =>
-          new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId, []);
-        return (await (place?.remember(`kept:${scope.worldId}`, kept) ?? kept())) !== null;
+        const kept = async () =>
+          (await new PostgreSqlKeptWorldStore(this.client).unattended(
+            authorization,
+            scope.worldId,
+            [],
+          )) !== null;
+        return place?.remember(`kept:${scope.worldId}`, kept) ?? kept();
       },
       wallTime: () => BigInt(now()),
     };
