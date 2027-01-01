@@ -86,6 +86,7 @@ import {
   assertReader,
   authorizeReader,
   decodeBrought,
+  decodeEarlierPlaces,
   decodeHeard,
   passedMediaSql,
   presentPersonas,
@@ -150,6 +151,51 @@ export interface ClockOwnerState extends WorldOwnerRoute {
   /** When requested, the partition head whose rule pass still needs recovery. */
   readonly unsettledRuleHead?: bigint;
   readonly nextDueAt: bigint | null;
+}
+
+// An arrival is recorded by the receiving owner, under the player's identity
+// there. Match that membership only outside the caller's own partition.
+function undoneSql(partition: string, persona: string, membership: string) {
+  return `SELECT DISTINCT ON (memory.room, memory.passage) memory.room,
+                e.payload, e.payload_hash AS "payloadHash"
+           FROM clockgrove.taken_back g
+           JOIN clockgrove.journal_events e USING (tenant_id, timeline_id, partition_id)
+           CROSS JOIN LATERAL (
+             SELECT view->>'spaceId' AS room, NULL::jsonb AS passage
+               FROM jsonb_array_elements(e.payload->'places') AS view
+             UNION ALL
+             SELECT NULL, jsonb_build_array(e.payload->'fromSpaceId', e.payload->'exit', e.payload->'spaceId')
+              WHERE e.payload->>'kind'='moved'
+                AND (e.payload->>'crossing' IS NULL OR e.payload->>'crossing'='arrives')
+           ) memory
+          WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
+            AND e.partition_sequence > g.after_sequence AND e.partition_sequence <= g.through_sequence
+            AND e.event_type='VisitorTransition'
+            AND e.attribution->>'principalId'=clockgrove.runtime_principal_id()
+            AND CASE WHEN e.partition_id=${partition} THEN
+                  e.attribution->>'personaId'=${persona} AND e.attribution->>'worldMembershipId'=${membership}
+                ELSE (e.attribution->>'personaId', e.attribution->>'worldMembershipId') IN (
+                  SELECT persona_id, membership_id
+                    FROM clockgrove.player_memberships($1,$2,$3,clockgrove.runtime_principal_id())
+                ) END
+          ORDER BY memory.room, memory.passage, e.journal_position DESC`;
+}
+
+function decodeUndone(rows: readonly unknown[]) {
+  const visits = rows.map((row) => ({
+    room: record(row, "undone visit").room,
+    visit: decodeVisitorTransition(row),
+  }));
+  return {
+    places: visits.flatMap(
+      ({ room, visit }) => visit.places?.filter((place) => place.spaceId === room) ?? [],
+    ),
+    crossings: visits.flatMap(({ room, visit }) =>
+      room === null && visit.kind === "moved"
+        ? [{ fromSpaceId: visit.fromSpaceId, exit: visit.exit, spaceId: visit.spaceId }]
+        : [],
+    ),
+  };
 }
 
 const PHYSICAL_SNAPSHOT = `
@@ -242,55 +288,15 @@ export class PostgreSqlWorldOwnerReader {
   ) {
     return withClientTransaction(this.client, { authorization }, async () => {
       await authorizeReader(this.client, authorization, scope);
-      // An arrival is recorded by the receiving owner, under the player's identity
-      // there. Match that membership only outside the caller's own partition.
-      const { rows } = await this.client.query(
-        `SELECT DISTINCT ON (memory.room, memory.passage) memory.room,
-                e.payload, e.payload_hash AS "payloadHash"
-           FROM clockgrove.taken_back g
-           JOIN clockgrove.journal_events e USING (tenant_id, timeline_id, partition_id)
-           CROSS JOIN LATERAL (
-             SELECT view->>'spaceId' AS room, NULL::jsonb AS passage
-               FROM jsonb_array_elements(e.payload->'places') AS view
-             UNION ALL
-             SELECT NULL, jsonb_build_array(e.payload->'fromSpaceId', e.payload->'exit', e.payload->'spaceId')
-              WHERE e.payload->>'kind'='moved'
-                AND (e.payload->>'crossing' IS NULL OR e.payload->>'crossing'='arrives')
-           ) memory
-          WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
-            AND e.partition_sequence > g.after_sequence AND e.partition_sequence <= g.through_sequence
-            AND e.event_type='VisitorTransition'
-            AND e.attribution->>'principalId'=clockgrove.runtime_principal_id()
-            AND CASE WHEN e.partition_id=$4 THEN
-                  e.attribution->>'personaId'=$5 AND e.attribution->>'worldMembershipId'=$6
-                ELSE (e.attribution->>'personaId', e.attribution->>'worldMembershipId') IN (
-                  SELECT persona_id, membership_id
-                    FROM clockgrove.player_memberships($1,$2,$3,clockgrove.runtime_principal_id())
-                ) END
-          ORDER BY memory.room, memory.passage, e.journal_position DESC`,
-        [
-          scope.tenantId,
-          scope.worldId,
-          scope.timelineId,
-          scope.partitionId,
-          scope.personaId,
-          scope.worldMembershipId,
-        ],
-      );
-      const visits = rows.map((row) => ({
-        room: record(row, "undone visit").room,
-        visit: decodeVisitorTransition(row),
-      }));
-      return {
-        places: visits.flatMap(
-          ({ room, visit }) => visit.places?.filter((place) => place.spaceId === room) ?? [],
-        ),
-        crossings: visits.flatMap(({ room, visit }) =>
-          room === null && visit.kind === "moved"
-            ? [{ fromSpaceId: visit.fromSpaceId, exit: visit.exit, spaceId: visit.spaceId }]
-            : [],
-        ),
-      };
+      const { rows } = await this.client.query(undoneSql("$4", "$5", "$6"), [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        scope.partitionId,
+        scope.personaId,
+        scope.worldMembershipId,
+      ]);
+      return decodeUndone(rows);
     });
   }
 
@@ -709,10 +715,19 @@ export class PostgreSqlWorldOwnerReader {
     known?: { pack: string; dark?: readonly string[]; shops: boolean },
     recognition?: RecognitionHint,
     delivery?: LookDelivery,
+    question?: "visitorMap" | "visitorHint",
   ) {
     assertReader(authorization, scope);
     const player = visitorKey({ ...member, principalId: authorization.principalId });
-    const physical = load ? PHYSICAL_SNAPSHOT : "";
+    const evidence =
+      question === "visitorMap" && !watching
+        ? `ARRAY(SELECT to_jsonb(prior) FROM clockgrove.earlier_map($1,$2,$3,head.partition_id,$4,$5,$6) prior) AS earlier,`
+        : question === "visitorHint"
+          ? `coalesce((SELECT guest_assists FROM clockgrove.member_feed_cursors
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()),true) AS assists,
+        ARRAY(SELECT to_jsonb(prior) FROM (${undoneSql("head.partition_id", "$6", "$5")}) prior) AS undone,`
+          : "";
+    const physical = evidence + (load ? PHYSICAL_SNAPSHOT : "");
     const { rows } = await authorizedRead(
       this.client,
       authorization,
@@ -919,6 +934,20 @@ export class PostgreSqlWorldOwnerReader {
     const continuation = decodeContinuationRow(row);
     const passed = forWords ? decodeUploads(row.uploads) : undefined;
     return {
+      viewFor: (watch: Pick<VisitorLooker, "watchesFrom">) =>
+        stored && {
+          ...visitorView(
+            stored.document.state,
+            { ...watch, ...member, principalId: authorization.principalId },
+            brought,
+          ),
+          brought,
+        },
+      earlier: Array.isArray(row.earlier) ? decodeEarlierPlaces(row.earlier) : undefined,
+      hint:
+        question === "visitorHint" && Array.isArray(row.undone)
+          ? { assists: row.assists === true, undone: decodeUndone(row.undone) }
+          : undefined,
       passed,
       recorded: row.recorded === true || row.saved === true,
       saved: row.saved === true,

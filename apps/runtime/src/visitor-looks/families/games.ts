@@ -256,11 +256,13 @@ export const gamesLookFamily: LookFamily<"games"> = {
   ],
   reads: {
     async visitorHint(read, requested, gameId, backTo, model, preview) {
-      const enabled = await withClientTransaction(
-        read.client,
-        { authorization: read.authorization, begin: "BEGIN READ ONLY" },
-        () => playerAssists(read.client, read.scope),
-      );
+      const enabled =
+        read.hint?.assists ??
+        (await withClientTransaction(
+          read.client,
+          { authorization: read.authorization, begin: "BEGIN READ ONLY" },
+          () => playerAssists(read.client, read.scope),
+        ));
       if (!enabled) return { ok: false as const, ...assistsOff };
       if (backTo !== undefined) {
         const reply = await wayBack(read, backTo);

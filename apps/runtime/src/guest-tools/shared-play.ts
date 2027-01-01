@@ -74,6 +74,7 @@ import {
   atPlace,
   defineGuestTool,
   type GuestToolContext,
+  joinsCurrentWorld,
   type PlayAnswer,
   type PlayVisit,
   placeTools,
@@ -1452,7 +1453,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         // This tool always authorizes its read and must not spend its wait in a catch-up retry.
         name !== "play_view_perceptions" &&
         !(name === "play_start" && checks && !context.member && !given.operation) &&
-        !(name === "play_join" && given.invitation !== undefined)
+        !(name === "play_join" && given.invitation !== undefined) &&
+        // The join admits the guest before the place verifies the current membership.
+        !(context.visit && checks && joinsCurrentWorld(name, given))
       ) {
         try {
           const scope = await context.shared.authorizedScope(given.token);

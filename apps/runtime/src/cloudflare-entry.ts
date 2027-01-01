@@ -216,6 +216,7 @@ import {
   answerPlay,
   atPlace,
   type GuestToolContext,
+  joinsCurrentWorld,
   type PlayVisit,
 } from "./guest-tools/registry.js";
 import { join as joinGuest } from "./guest-tools/shared-join.js";
@@ -3029,7 +3030,9 @@ async function doorRequest(
         checks.entering = call.params.name === "play_start" ? "start" : "join";
       if (
         call?.method !== "tools/call" ||
-        (!checks.entering && !atPlace(call.params?.name)) ||
+        (!checks.entering &&
+          !atPlace(call.params?.name) &&
+          !joinsCurrentWorld(call.params?.name, call.params?.arguments)) ||
         typeof token !== "string"
       )
         return;
