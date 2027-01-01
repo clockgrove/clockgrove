@@ -363,15 +363,26 @@ async function publish(output, scratch) {
     if (name === generator)
       toolchain ??= await publishedArchive(tools, manifestOf(file).dependencies[tools], scratch);
     await verify(file, name, version, toolchain, media);
-    assert.ok(
-      isNewRelease(version, await publishedVersions(name)),
-      `${name}@${version} is not new`,
-    );
+    const versions = await publishedVersions(name);
+    const resume = version === "1.0.0" && latestRelease(versions) === version;
+    if (resume) {
+      // A rerun downloads the original artifacts. Keep verified partners for later checks.
+      const hash = createHash("sha512")
+        .update(await readFile(file))
+        .digest("base64");
+      assert.equal(
+        versions[version]?.dist?.integrity,
+        `sha512-${hash}`,
+        `${name}@${version} integrity mismatch`,
+      );
+    } else {
+      assert.ok(isNewRelease(version, versions), `${name}@${version} is not new`);
+    }
     if (name === client)
       execFileSync(process.execPath, ["packages/client/release/check.mjs", file], {
         stdio: "inherit",
       });
-    npmPublish(file, false);
+    if (!resume) npmPublish(file, false);
     if (name === factory) media = file;
     if (name === tools) toolchain = file;
   }

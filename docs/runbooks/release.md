@@ -55,8 +55,13 @@ Pushes always use `auto`. The build checks all four packages against npm before 
   components to zero. Compatibility shims are unnecessary.
 - After launch, a push or an unclassified dispatch fails before staging. Dispatch with
   the reviewed choice to release. Unknown choices and a partially completed launch
-  also fail closed. If publication stops mid-launch, reconcile the published versions
-  against that run's verified artifacts before releasing again.
+  also block new builds.
+
+If publication stops during the 1.0.0 launch, re-run the failed **publish** job in
+the original workflow run. It downloads the same release tarballs and skips a
+package only if npm's latest stable version is 1.0.0 and its SHA-512 integrity
+matches the verified archive. A mismatch stops the job. Remaining archives
+publish in the original order with provenance.
 
 The build and publish jobs proceed as follows.
 
