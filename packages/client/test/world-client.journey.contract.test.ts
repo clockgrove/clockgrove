@@ -254,6 +254,31 @@ it("keeps a newer refusal with its reason on visitor and living answers", async 
   });
 });
 
+it("previews again when the world moved on, and stops after three tries", async () => {
+  const state = () =>
+    Response.json({
+      command: {
+        version: 1,
+        ...scope,
+        worldMembershipId: "membership-1",
+        personaId: "persona-1",
+        partitionRevision: "3",
+        routingEpoch: "1",
+        authorityEpoch: "1",
+      },
+    });
+  const moved = () => Response.json({ error: "world_command_conflict" }, { status: 409 });
+  const ask = (client: WorldClient) =>
+    client.previewVisitor({ scope, credential: observer }, { kind: "move", exit: "north" });
+  const settled = world(state(), moved(), state(), Response.json({ status: "accepted" }));
+  expect(await ask(settled.client)).toEqual({ status: "accepted" });
+  const restless = world(state(), moved(), state(), moved(), state(), moved());
+  expect(await ask(restless.client)).toEqual({
+    status: "failed",
+    refused: "world_command_conflict",
+  });
+});
+
 it("a visitor's speech held for personal details returns its tickets and resends with one", async () => {
   const challenge = {
     outcome: "refused",

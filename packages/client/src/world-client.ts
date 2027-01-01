@@ -1386,13 +1386,12 @@ export class WorldClient {
     options?: TraceOptions,
   ): Traced<VisitorPreview> {
     return traceCall<VisitorPreview>(options, async (trace) => {
-      const { request, answer } = await this.askVisitor(
-        access,
-        action,
-        "/v1/runtime/visitors/preview",
-        trace,
-        signal,
-      );
+      const ask = () =>
+        this.askVisitor(access, action, "/v1/runtime/visitors/preview", trace, signal);
+      let { request, answer } = await ask();
+      // The world moved on between its state and the question. A preview changes nothing: ask anew.
+      for (let again = 0; again < 2 && answer.refused === "world_command_conflict"; again += 1)
+        ({ request, answer } = await ask());
       const result =
         request && answer.status === 200 ? tryDecode(decodeVisitorPreview, answer.body) : undefined;
       this.measureOutcome(answer.status, result?.status === "accepted");
