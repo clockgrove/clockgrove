@@ -1,11 +1,18 @@
 name: Client release
 
-# Every push to main publishes whichever of the three public packages changed, at the next version.
+# Pushes can release 0.x only. Stable releases require a manual choice.
 # The npm-release environment names the trusted publisher. Runbook: docs/runbooks/release.md.
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Release classification for all affected packages
+        type: choice
+        required: true
+        default: auto
+        options: [auto, '1.0.0', major, minor, patch]
 
 concurrency:
   group: client-release
@@ -33,7 +40,9 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Stage changed npm packages at their next versions
         id: pack
-        run: node scripts/ci/npm-release.mjs build "$RUNNER_TEMP/release"
+        env:
+          RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.release || 'auto' }}
+        run: node scripts/ci/npm-release.mjs build "$RUNNER_TEMP/release" "$RELEASE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ steps.pack.outputs.ready == 'true' }}
         with:
