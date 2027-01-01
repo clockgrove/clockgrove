@@ -588,8 +588,12 @@ from the command ID and the words, so the same ID with other words is `command_i
 answers are recorded as word numbers alone.
 
 Words that fit nothing are refused with `no-effect` and up to four acts open now.
-Joining and withdrawing media are not on the list; [leaving](#leaving) is. A list too long for
-one question refuses as unavailable. An act picked in one room is refused with `scene-changed`
+Joining and withdrawing media are not on the list; [leaving](#leaving) is. A long list is asked in order, one closed choice per page including none.
+If several pages nominate an act, the referee chooses again among just those nominees
+in the same order. No nominees means no effect. An unaskable page or a comparison
+that cannot reduce the list makes the referee unavailable. Follow-up questions about
+the chosen act share one call when they fit. A long list of targets or words uses
+the same page and comparison rule, keeping the original labels. An act picked in one room is refused with `scene-changed`
 if the player has moved to another before it runs, as is a new invitation list once the room's
 invitations have changed.
 
@@ -618,7 +622,7 @@ command before reserving spend and calling the model.
 Each model reply settles its reserve, records operator evidence and saves the answer
 in one statement. If a visitor loses access during hint screening, the call still
 counts toward usage and costs, but the hint is neither saved nor shown.
-A choice awaiting operands stays on the pending receipt until
+A choice awaiting further pages, comparison or operands stays on the pending receipt until
 the complete ruling is ready. A keyed retry restores the command envelope from
 the matching request without keeping the player’s words in the key store.
 Settlement takes the locks again and writes the decision with private evidence

@@ -55,7 +55,45 @@ const rosters = new WeakMap<Look, ReturnType<typeof presentVisitors>>();
 // Keep enough starts for a small group to take turns, bounding retained world images.
 // An eviction only costs a reconstruction from a snapshot or the partition origin.
 const recentPlayers = 8;
-const remembered = new Map<string, { start: SceneFeedStart; names: ReadonlySet<string> }>();
+function playerKey(
+  {
+    tenantId,
+    worldId,
+    timelineId,
+    spaceId,
+  }: Pick<Look["visitor"], "tenantId" | "worldId" | "timelineId" | "spaceId">,
+  { worldMembershipId, personaId }: Pick<Look["visitor"], "worldMembershipId" | "personaId">,
+  principalId: string,
+) {
+  return JSON.stringify([
+    tenantId,
+    worldId,
+    timelineId,
+    spaceId,
+    worldMembershipId,
+    personaId,
+    principalId,
+  ]);
+}
+
+const remembered = new Map<
+  string,
+  {
+    start: SceneFeedStart;
+    names: ReadonlySet<string>;
+    partition: string;
+    pack: string;
+    entry: string;
+    undone: string | null;
+  }
+>();
+
+export function recognitionHint(...player: Parameters<typeof playerKey>) {
+  const previous = remembered.get(playerKey(...player));
+  if (!previous) return undefined;
+  const { partition, pack, entry, undone, start } = previous;
+  return { partition, pack, entry, undone, sequence: start.sequence.toString() };
+}
 
 /** Reuse the scene's actual recipients and detail at each event, without consuming their feed. */
 export async function recognisedLook<T extends Look>(
@@ -76,23 +114,19 @@ export async function recognisedLook<T extends Look>(
       ? look.requests.visit
       : await recognitionVisit(client, authorization, visitor, head);
     if (visit && visit.after <= head) {
-      const { tenantId, worldId, timelineId, spaceId, partitionId, worldMembershipId, personaId } =
-        visitor;
-      const key = JSON.stringify([
-        tenantId,
-        worldId,
-        timelineId,
-        spaceId,
-        partitionId,
-        worldMembershipId,
-        personaId,
-        authorization.principalId,
-        look.resources.contentHash,
-        visit.entry,
-        visit.undone,
-      ]);
+      const { tenantId, worldId, timelineId, spaceId, partitionId } = visitor;
+      const key = playerKey(visitor, visitor, authorization.principalId);
       const previous = remembered.get(key);
-      const cached = previous && previous.start.sequence <= head ? previous : undefined;
+      const pack = look.resources.contentHash;
+      const cached =
+        previous &&
+        previous.partition === partitionId &&
+        previous.pack === pack &&
+        previous.entry === visit.entry &&
+        previous.undone === visit.undone &&
+        previous.start.sequence <= head
+          ? previous
+          : undefined;
       if (cached) {
         for (const name of cached.names) introductions.add(name);
       }
@@ -124,6 +158,11 @@ export async function recognisedLook<T extends Look>(
             cues: [],
             guestEvidence: {
               lookResources: look.resources,
+              ...(cached &&
+                look.requests?.replay?.from === cached.start.sequence && {
+                  replay: look.requests.replay,
+                  muted: look.requests.muted,
+                }),
               ...(!stored && {
                 glance: {
                   partitionId,
@@ -162,7 +201,14 @@ export async function recognisedLook<T extends Look>(
           result.frames.length === 0
         ) {
           remembered.delete(key);
-          remembered.set(key, { start: result.start, names: introductions });
+          remembered.set(key, {
+            partition: partitionId,
+            pack,
+            entry: visit.entry,
+            undone: visit.undone,
+            start: result.start,
+            names: introductions,
+          });
           if (remembered.size > recentPlayers) remembered.delete(remembered.keys().next().value!);
         }
       }

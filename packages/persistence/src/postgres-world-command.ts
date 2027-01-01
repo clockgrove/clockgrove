@@ -1999,17 +1999,30 @@ async function readDeedEvidence(
       holders,
     ],
   );
+  return decodeDeeds(result.rows);
+}
+
+/** The live look reads the same evidence as a resident answer in its snapshot statement. */
+export function decodeShopDeeds(rows: unknown) {
+  if (!Array.isArray(rows)) throw new TypeError("Missing shop evidence");
+  const deeds = decodeDeeds(rows);
+  if (deeds === "malformed-row") throw new TypeError("Invalid resident evidence");
+  return deeds;
+}
+
+function decodeDeeds(rows: readonly unknown[]) {
   try {
     const beliefs = [];
     const relationships = [];
-    for (const value of result.rows) {
+    for (const value of rows) {
       const row = record(value, "deed evidence");
       if (row.kind === "belief") beliefs.push(decodeBeliefRevised(row.payload));
       else relationships.push(decodeRelationshipRevised(row.payload));
     }
     return { beliefs, relationships };
   } catch (error) {
-    if (error instanceof ContractDecodeError || error instanceof TypeError) return "malformed-row";
+    if (error instanceof ContractDecodeError || error instanceof TypeError)
+      return "malformed-row" as const;
     throw error;
   }
 }

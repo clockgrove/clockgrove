@@ -70,6 +70,10 @@ export async function readPartyMemberships(
     ORDER BY person COLLATE "C", space_id COLLATE "C"`,
     [tenantId, worldId, timelineId, [...new Set(people)].sort()],
   );
+  return decodeParty(rows);
+}
+
+export function decodeParty(rows: readonly unknown[]) {
   const result = new Map<string, ElsewhereInWorld["memberships"][number][]>();
   for (const value of rows) {
     const row = record(value, "membership");
@@ -254,8 +258,16 @@ export async function readPlayersElsewhere(
   { tenantId, worldId, timelineId, partitionId }: WorldPartitionScope,
   person: string,
 ): Promise<PlayersElsewhere> {
-  const { rows } = await client.query(
-    `WITH placed AS (
+  const { rows } = await client.query(playersElsewhereSql("$4"), [
+    tenantId,
+    worldId,
+    timelineId,
+    partitionId,
+  ]);
+  return decodePlayersElsewhere(rows, person);
+}
+
+export const playersElsewhereSql = (partition: string) => `WITH placed AS (
        SELECT DISTINCT ON (event.principal_id) event.principal_id, body.partition_id, event.event_id,
               home.space_id, body.value, event.payload->>'crossing' = 'departs' AS leaving,
               -- An undo that took the departure back does not begin the stay again.
@@ -273,9 +285,9 @@ export async function readPlayersElsewhere(
         ORDER BY event.principal_id, event.journal_position DESC)
      SELECT principal_id, space_id, value, ended, coalesce(leaving, false) AS leaving,
             clockgrove.visitor_authorized($1,$2,$3,partition_id,space_id,NULL,NULL,NULL,event_id) AS admitted
-       FROM placed WHERE partition_id <> $4 OR leaving`,
-    [tenantId, worldId, timelineId, partitionId],
-  );
+       FROM placed WHERE partition_id <> ${partition} OR leaving`;
+
+export function decodePlayersElsewhere(rows: readonly unknown[], person: string): PlayersElsewhere {
   let players = 0;
   let theirs: Omit<PlayersElsewhere, "players"> = { present: false };
   for (const value of rows) {

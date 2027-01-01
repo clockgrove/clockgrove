@@ -37,6 +37,29 @@ import {
   visitRights,
 } from "./postgres-visitors.js";
 
+function inPlay(body: VisitorBody) {
+  return (isPlaced(body) || body.steppedOut) && !body.needs?.diedBy;
+}
+
+function listeners(placed: readonly (VisitorBody & { readonly spaceId: SpaceId })[]) {
+  return placed
+    .map(({ principalId, worldMembershipId, personaId, spaceId }) => ({
+      principalId,
+      worldMembershipId,
+      personaId,
+      spaceId,
+    }))
+    .sort(compareListeners);
+}
+
+export function lookRoster(
+  visitors: WorldVisitors,
+  admitted: ReadonlySet<string>,
+): Required<Pick<LockedPartitionState, "players" | "visitorListeners">> {
+  const able = visitors.all().filter((body) => admitted.has(body.placedBy));
+  return { players: able.filter(inPlay), visitorListeners: listeners(able.filter(isPlaced)) };
+}
+
 type Holdings = NonNullable<LockedPartitionState["holdings"]>;
 type Brought = NonNullable<LockedPartitionState["brought"]>[number];
 type Route = WorldPartitionScope & { readonly spaceId: SpaceId };
@@ -148,9 +171,7 @@ export class PlaceVisitors {
 
   /** Whoever is in play or only stepped out. The dead take no room and nobody waits for their yes. */
   #players() {
-    return this.world.visitors
-      .all()
-      .filter((body) => (isPlaced(body) || body.steppedOut) && !body.needs?.diedBy);
+    return this.world.visitors.all().filter(inPlay);
   }
 
   /** Every visitor who has a place now: one who left the world hears nothing and takes no room. */
@@ -229,15 +250,7 @@ export class PlaceVisitors {
   }
 
   #listeners(): NonNullable<LockedPartitionState["visitorListeners"]> {
-    return this.#placed()
-      .filter((body) => this.#authorized.get(visitorKey(body)))
-      .map(({ principalId, worldMembershipId, personaId, spaceId }) => ({
-        principalId,
-        worldMembershipId,
-        personaId,
-        spaceId,
-      }))
-      .sort(compareListeners);
+    return listeners(this.#placed().filter((body) => this.#authorized.get(visitorKey(body))));
   }
 
   readonly #right = (body: VisitorBody): ReachedVisitor => ({

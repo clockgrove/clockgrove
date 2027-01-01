@@ -61,6 +61,7 @@ import {
   withReceipt,
 } from "./outcomes.js";
 import { withPassage } from "./passage.js";
+import { lookForPlay } from "./play.js";
 import { definePlayedAct, keepRun, type Run, sequenceSteps } from "./played-acts.js";
 import { resolveNames } from "./recipient.js";
 import {
@@ -407,8 +408,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     placeId?: string,
     includeEffect: (id: unknown) => boolean = () => true,
     receipt?: typeof deletionReceipt,
+    onWorld?: PrivateRead["onWorld"],
   ): Promise<SharedLook> {
-    const internal: PrivateRead = {};
+    const internal: PrivateRead = onWorld ? { onWorld } : {};
     const looked = await observe(
       "/v1/runtime/visitors/look",
       token,
@@ -767,7 +769,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const consumes = entering || outcome.status === "committed" || outcome.status === "waited";
       // Leave effects for the next feed read. A retried command already has its own cue.
       const current = receiptId(committed);
-      const look = await lookAt(token, scope, undefined, (id) => consumes && id !== current);
+      const unmatched = isWordsCommand(type) && outcome.code === "no-effect" && !outcome.ruling;
+      const includeEffect = (id: unknown) => consumes && id !== current;
+      const look = unmatched
+        ? await lookForPlay({ lookAt }, token, scope, undefined, includeEffect)
+        : await lookAt(token, scope, undefined, includeEffect);
       if (entering) {
         const report = await command.report?.(observe, token, scope, payload);
         const { opening, ...unread } = await perceptions(
@@ -779,7 +785,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         );
         return { ...(opening !== undefined && { opening }), ...report, outcome, look, ...unread };
       }
-      if (isWordsCommand(type) && outcome.code === "no-effect" && !outcome.ruling)
+      if (unmatched)
         return {
           outcome,
           look,

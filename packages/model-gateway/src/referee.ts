@@ -5,7 +5,7 @@ import {
   PPLX_DECIDER_PRICE_CEILING,
   routeCostCeilingMicrousd,
 } from "./aliases.js";
-import { decisionAlias } from "./decision.js";
+import { type DecisionQuestion, decisionAlias } from "./decision.js";
 import { inputTokenBound } from "./gateway.js";
 import type { ModelGateway, StructuredModelRequest } from "./port.js";
 
@@ -103,12 +103,12 @@ export function privateRefereeAlias(
     ...options,
     model: PPLX_DECIDER_MODEL,
     priceUsdPerMTok: PPLX_DECIDER_PRICE_CEILING,
-    maxInputBytes: REFEREE_INPUT_BYTES,
+    ...REFEREE_LIMITS,
   });
 }
 
-/** The private referee's largest decision, in UTF-8 bytes of state and question. */
-const REFEREE_INPUT_BYTES = 32_768;
+// Private referee input budget in UTF-8 bytes and Perplexity Choice's ceiling (#3486).
+const REFEREE_LIMITS = { maxInputBytes: 32_768, maxOptions: 255 };
 
 /** Description lengths tried, longest first, until a decision fits; 0 leaves descriptions out. */
 const DESCRIPTION_LIMITS = [undefined, 1024, 512, 256, 128, 64, 0] as const;
@@ -172,22 +172,31 @@ const senses = {
   listen: "Listen to",
 } as const;
 
-/**
- * A private game's referee menu as one bounded choice. Marks selecting operands include the offer index.
- * The model picks a label; `proposal` maps it back, undefined for a label the menu never offered.
- * Undefined for a menu too large for `maxBytes` with ids and names alone: no model is asked.
- */
+// Player pseudonyms can expand the input. Fit the exact strings sent to the provider.
+type RefereeInput = {
+  json(state: string): string;
+  mask(option: string): string;
+  /** Structured routes include their message wrapper and answer schema. */
+  inputBytes?(state: string, question: Extract<DecisionQuestion, { type: "choice" }>): number;
+};
+
+type RefereeMenu = {
+  readonly action: string;
+  readonly tool?: string;
+  readonly target?: string;
+  readonly conditions: readonly unknown[];
+  readonly scene?: RefereeScene;
+  readonly offers: readonly (MenuOffer & { readonly tool?: string; readonly target?: string })[];
+};
+
+/** One closed question. A larger menu needs visitorRefereePages. */
 export function visitorRefereeDecision(
-  menu: {
-    readonly action: string;
-    readonly tool?: string;
-    readonly target?: string;
-    readonly conditions: readonly unknown[];
-    readonly scene?: RefereeScene;
-    readonly offers: readonly (MenuOffer & { readonly tool?: string; readonly target?: string })[];
-  },
-  maxBytes = REFEREE_INPUT_BYTES,
+  menu: RefereeMenu,
+  maxBytes = REFEREE_LIMITS.maxInputBytes,
+  maxOptions = REFEREE_LIMITS.maxOptions,
+  input?: RefereeInput,
 ) {
+  if (menu.offers.length + 1 > maxOptions) return undefined;
   const { action, tool, target, conditions, scene, offers } = menu;
   const names = new Map(
     [...(scene?.things ?? []), ...(scene?.people ?? []), ...(scene?.others ?? [])].map(
@@ -197,7 +206,14 @@ export function visitorRefereeDecision(
   /** Short names for the scene's ids, which a `terse` question uses and its state explains. */
   const refs = new Map([...names.keys()].map((id, index) => [id, `#${index + 1}`]));
   const ways = new Map((scene?.exits ?? []).map((exit) => [exit.name, exit.description]));
-  const proposals = new Map<string, MenuProposal>([["none", { kind: "none" }]]);
+  const choices = new Map<string, RefereeMenu["offers"][number]>();
+  function proposal(label: string): MenuProposal | undefined {
+    if (label === "none") return { kind: "none" };
+    const selected = choices.get(label);
+    if (!selected || selected.kind === "act" || selected.kind === "examine") return selected;
+    const { tool: _tool, target: _target, ...effect } = selected;
+    return effect;
+  }
   /**
    * The question with ways out described within `limit`. `bare` leaves names to the state; `terse`
    * also says what each kind of act does once, in the instructions, and names ids by their refs.
@@ -227,7 +243,7 @@ export function visitorRefereeDecision(
     offers.forEach((offer, index) => {
       if (offer.kind === "act" || offer.kind === "examine") {
         const label = `${offer.kind}_${index}`;
-        proposals.set(label, offer);
+        choices.set(label, offer);
         if (offer.kind === "examine") {
           const { sense, objectId } = offer;
           if (form === "terse") {
@@ -267,8 +283,7 @@ export function visitorRefereeDecision(
           ? `mark_${offer.grade}${selected ? `_${index}` : ""}`
           : `found_${index}`;
       if (Object.hasOwn(options, label)) return;
-      const { tool: _tool, target: _target, ...proposal } = offer;
-      proposals.set(label, proposal);
+      choices.set(label, offer);
       options[label] =
         offer.kind === "mark"
           ? `Grade ${offer.grade} mark${selected ? ` with ${offer.toolId} on ${offer.targetId}` : ""}. ${guidance.mark}`
@@ -329,12 +344,81 @@ export function visitorRefereeDecision(
     [0, "terse"] as const,
   ];
   for (const [limit, form] of steps) {
-    const state = stateOf(limit, form);
+    const raw = stateOf(limit, form);
+    const state = input ? input.json(raw) : raw;
     const question = questionOf(limit, form);
-    if (encoder.encode(state + JSON.stringify(question)).length <= maxBytes)
-      return { state, question, proposal: (label: string) => proposals.get(label) };
+    if (input) {
+      for (const [key, value] of Object.entries(question.options))
+        question.options[key] = input.mask(value);
+    }
+    const bytes =
+      input?.inputBytes?.(state, question) ??
+      encoder.encode(state + JSON.stringify({ q: question })).length;
+    if (bytes <= maxBytes)
+      return { state, question, choice: (label: string) => choices.get(label), proposal };
   }
   return undefined;
+}
+
+/** Each page keeps its original offers, including descriptions for a later comparison. */
+export function* visitorRefereePages(
+  menu: RefereeMenu,
+  {
+    maxOptions = Number.MAX_SAFE_INTEGER,
+    maxInputBytes,
+  }: { readonly maxOptions?: number; readonly maxInputBytes: number } = REFEREE_LIMITS,
+  input?: RefereeInput,
+) {
+  // Reserve one option for none. If shared context alone is too large, keep the
+  // names referenced by this page's operands and its discovery conditions.
+  if (!Number.isSafeInteger(maxOptions) || maxOptions < 2)
+    throw new RangeError("Invalid choice limit");
+  const { offers, scene } = menu;
+  let offset = 0;
+  do {
+    let count = Math.min(maxOptions - 1, offers.length - offset);
+    for (;;) {
+      const page = { ...menu, offers: offers.slice(offset, offset + count) };
+      let decision = visitorRefereeDecision(page, maxInputBytes, maxOptions, input);
+      if (!decision && scene) {
+        const ids = new Set(
+          page.offers.flatMap((offer) => Object.values(offer.kind === "act" ? offer.act : offer)),
+        );
+        const relevant = ({ id }: { id: string }) => ids.has(id);
+        decision = visitorRefereeDecision(
+          {
+            ...page,
+            conditions: menu.conditions.filter(
+              (condition) =>
+                !condition ||
+                typeof condition !== "object" ||
+                !("thing" in condition) ||
+                ids.has(condition.thing),
+            ),
+            scene: {
+              ...scene,
+              things: scene.things.filter(relevant),
+              people: scene.people.filter(relevant),
+              ...(scene.others && { others: scene.others.filter(relevant) }),
+            },
+          },
+          maxInputBytes,
+          maxOptions,
+          input,
+        );
+      }
+      if (decision) {
+        yield { ...decision, partial: count < offers.length, more: offset + count < offers.length };
+        offset += count;
+        break;
+      }
+      if (count <= 1) {
+        yield undefined;
+        return;
+      }
+      count = Math.floor(count / 2);
+    }
+  } while (offset < offers.length);
 }
 
 export interface VisitorRefereeRequest {

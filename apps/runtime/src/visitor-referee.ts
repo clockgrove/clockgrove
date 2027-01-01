@@ -24,6 +24,7 @@ import {
   routeCostCeilingMicrousd,
   type VisitorRefereeRequest,
   visitorRefereeDecision,
+  visitorRefereePages,
   z,
 } from "@clockgrove/model-gateway";
 import {
@@ -65,9 +66,12 @@ interface Asked {
   readonly attribution: ModelAttribution;
   readonly state: string;
   readonly questions: Readonly<Record<string, Choice>>;
+  /** A recorded act or operand may be absent from this page. */
+  readonly partial?: boolean;
   /** What each label of the question `q` proposes, when it picks from the list. */
-  readonly proposal?: NonNullable<ReturnType<typeof visitorRefereeDecision>>["proposal"];
+  readonly proposal?: MenuDecision["proposal"];
 }
+type MenuDecision = NonNullable<ReturnType<typeof visitorRefereeDecision>>;
 type Choice = Extract<DecisionQuestion, { type: "choice" }>;
 type CallRecord = DecisionCallRecord | ModelCallRecord;
 type Labels =
@@ -85,6 +89,9 @@ interface WordsCall {
 }
 
 export interface WordsModel {
+  operandBytes?(state: string, questions: Asked["questions"]): number;
+  inputBytes?(state: string, question: Choice): number;
+  readonly limits?: Pick<DecisionAliasDefinition, "maxInputBytes" | "maxOptions">;
   readonly usageSecret?: string;
   /** The name its calls are recorded under. */
   readonly alias: string;
@@ -105,14 +112,27 @@ export function decisionWords(
 ): WordsModel {
   return {
     alias: alias.alias,
+    limits: alias,
     plan(asked) {
-      const { action: _action, proposal: _proposal, questions, state, ...call } = asked;
+      const {
+        action: _action,
+        proposal: _proposal,
+        partial: _partial,
+        questions,
+        state,
+        ...call
+      } = asked;
       const [[first, question], ...rest] = Object.entries(questions) as [
         [string, Choice],
         ...[string, Choice][],
       ];
       const further = Object.fromEntries(rest);
       if (octets(state) + octets(JSON.stringify(questions)) > alias.maxInputBytes) return undefined;
+      if (
+        alias.maxOptions !== undefined &&
+        Object.values(questions).some((q) => Object.keys(q.options).length > alias.maxOptions!)
+      )
+        return undefined;
       const adapter = adapterFor(asked);
       if (!adapter || "code" in adapter) return adapter;
       // The provider is sent no more bytes than these and answers in no more tokens, and a token
@@ -196,16 +216,28 @@ const CLOSED_QUESTIONS =
 
 /** The same questions for a world whose gateway holds no decision to a limit: its actors' model. */
 export function structuredWords(gateway: ModelGateway, alias: ModelAliasDefinition): WordsModel {
+  const prompt = (state: string, questions: Asked["questions"]) => ({
+    system: CLOSED_QUESTIONS,
+    messages: [{ role: "user" as const, text: JSON.stringify({ state, questions }) }],
+  });
+  const menuSchema = z.toJSONSchema(wordsAnswer(["q"]));
   return {
     alias: alias.alias,
+    // inputTokenBound charges at most one token per byte, including the schema.
+    limits: { maxInputBytes: alias.maxInputTokens },
+    operandBytes: (state, questions) =>
+      inputTokenBound(
+        prompt(state, questions),
+        z.toJSONSchema(wordsAnswer(Object.keys(questions))),
+      ),
+    inputBytes: (state, q) => inputTokenBound(prompt(state, { q }), menuSchema),
     plan({ callId, attribution, state, questions }) {
       const primary = alias.routes[0];
       const request = {
         alias: alias.alias,
         callId,
         attribution,
-        system: CLOSED_QUESTIONS,
-        messages: [{ role: "user" as const, text: JSON.stringify({ state, questions }) }],
+        ...prompt(state, questions),
         schema: wordsAnswer(Object.keys(questions)),
         spendFor: "referee" as const,
         admitFallback: async () => false,
@@ -303,14 +335,10 @@ const attributionOf = (request: VisitorRefereeRequest): ModelAttribution => ({
   audience: { kind: "space", id: request.spaceId },
 });
 
-/**
- * A player's words and every act open to them as one closed choice, in a single decision.
- * The act picked comes back as its place in the list, so nothing the model says reaches a command.
- */
-export function listQuestion(request: WordsRequest) {
-  const { menu, offers = [], conditions = [], action, callId } = request;
+function listMenu(request: WordsRequest) {
+  const { menu, offers = [], conditions = [], action } = request;
   const { acts, ...scene } = menu;
-  const decision = visitorRefereeDecision({
+  return {
     action,
     conditions,
     scene,
@@ -334,8 +362,18 @@ export function listQuestion(request: WordsRequest) {
         offer: index,
       })),
     ],
-  });
+  };
+}
+
+/** A single question for scoring recorded attempts against one model call. */
+export function listQuestion(request: WordsRequest) {
+  const decision = visitorRefereeDecision(listMenu(request));
   if (!decision) return undefined;
+  return asQuestion(request, decision, request.callId);
+}
+
+function asQuestion(request: WordsRequest, decision: MenuDecision, callId: string) {
+  const { action } = request;
   const { state, question, proposal } = decision;
   return {
     action,
@@ -367,6 +405,72 @@ function refusal(code: string, cause?: string): Refusal {
   return UNAVAILABLE;
 }
 
+/** Preserve original operand labels so operandsOf can resolve even a late page's answer. */
+async function answerOperands(
+  model: WordsModel,
+  state: string,
+  questions: Asked["questions"],
+  ask: (batch: Asked["questions"], partial: boolean) => Promise<Labels | Refusal>,
+): Promise<Labels | Refusal> {
+  const { maxOptions = Infinity, maxInputBytes = Infinity } = model.limits ?? {};
+  const fits = (batch: Asked["questions"]) =>
+    Object.values(batch).every((q) => Object.keys(q.options).length <= maxOptions) &&
+    (model.operandBytes?.(state, batch) ?? octets(state) + octets(JSON.stringify(batch))) <=
+      maxInputBytes;
+  if (fits(questions)) return ask(questions, false);
+
+  const entries = Object.entries(questions);
+  if (entries.length > 1) {
+    const middle = Math.floor(entries.length / 2);
+    const left = await answerOperands(
+      model,
+      state,
+      Object.fromEntries(entries.slice(0, middle)),
+      ask,
+    );
+    if ("ok" in left || left.status === "failed") return left;
+    const right = await answerOperands(
+      model,
+      state,
+      Object.fromEntries(entries.slice(middle)),
+      ask,
+    );
+    if ("ok" in right || right.status === "failed") return right;
+    return { ...right, labels: { ...left.labels, ...right.labels } };
+  }
+
+  const [name, question] = entries[0]!;
+  const { none, ...options } = question.options;
+  if (none === undefined) return UNAVAILABLE;
+  let candidates = Object.entries(options);
+  while (candidates.length) {
+    const winners: typeof candidates = [];
+    let last: Extract<Labels, { status: "completed" }> | undefined;
+    for (let offset = 0; offset < candidates.length; ) {
+      let count = Math.min(maxOptions - 1, candidates.length - offset);
+      const page = () => ({
+        [name]: {
+          ...question,
+          options: { none, ...Object.fromEntries(candidates.slice(offset, offset + count)) },
+        },
+      });
+      while (count > 0 && !fits(page())) count = Math.floor(count / 2);
+      if (count < 1) return UNAVAILABLE;
+      const answer = await ask(page(), true);
+      if ("ok" in answer || answer.status === "failed") return answer;
+      last = answer;
+      const label = answer.labels[name]!;
+      if (label !== "none") winners.push([label, options[label]!]);
+      offset += count;
+    }
+    if (last && winners.length <= 1)
+      return { ...last, labels: { [name]: winners[0]?.[0] ?? "none" } };
+    if (winners.length >= candidates.length) return UNAVAILABLE;
+    candidates = winners;
+  }
+  return UNAVAILABLE;
+}
+
 /** Asks for the act, then for what that act still takes from the words, each call admitted first. */
 async function answerWords(
   model: WordsModel,
@@ -376,28 +480,9 @@ async function answerWords(
   signal?: AbortSignal,
 ): Promise<RefereeAnswer> {
   const { action, callId, menu } = request;
-  async function ask(asked: Asked | undefined): Promise<Labels | Refusal> {
-    const call =
-      asked &&
-      model.plan({
-        ...asked,
-        state: json(asked.state),
-        questions: Object.fromEntries(
-          Object.entries(asked.questions).map(([name, q]) => [
-            name,
-            {
-              ...q,
-              options: Object.fromEntries(
-                Object.entries(q.options).map(([key, value]) => [
-                  key,
-                  value === null ? null : mask(value),
-                ]),
-              ),
-            },
-          ]),
-        ),
-      });
-    if (!asked || !call) return UNAVAILABLE;
+  async function ask(asked: Asked): Promise<Labels | Refusal> {
+    const call = model.plan(asked);
+    if (!call) return UNAVAILABLE;
     if ("code" in call) return { ok: false, ...call };
     const result = await runRefereeCall(
       visit,
@@ -418,51 +503,123 @@ async function answerWords(
       ? { status: "failed", code: "invalid_output", record: answer.record }
       : answer;
   }
-  const asked = listQuestion(request);
-  const listed = await ask(asked);
-  if ("ok" in listed) return listed;
-  if (listed.status === "failed") return { ok: true, reply: listed };
-  const picked = asked!.proposal(listed.labels.q!)!;
-  const { record } = listed;
-  const completed = (proposal: object, operandsRecord?: CallRecord): RefereeAnswer => ({
-    ok: true,
-    reply: {
-      status: "completed",
-      record,
-      value: { proposal },
-      ...(operandsRecord && { operandsRecord }),
-    },
-  });
-  if (picked.kind !== "act") return completed(picked);
-  if (!("offer" in picked)) return completed(picked.act);
-  const index = Number(picked.offer);
-  const offer = menu.acts[index]!;
-  if (!offer.asks) return completed({ kind: "act", offer: index });
-  // Keep the original word numbers and offsets even for a multiword name or hyphenated id.
-  const spans: { from: number; to: number; label: string }[] = [];
-  mask(action, (from, to, label) => spans.push({ from, to, label }));
-  if (visit.finish && visit.receipt) {
+  async function saveChoice(answer: RefereeAnswer) {
+    if (!visit.finish || !visit.receipt) return;
     const finish = visit.finish;
     delete visit.finish;
-    await finish({
-      ...visit.receipt,
-      kind: "choice",
-      answer: completed({ kind: "act", offer: index }),
-    }).catch((cause) => {
+    await finish({ ...visit.receipt, kind: "choice", answer }).catch((cause) => {
       throw new ChoiceWriteFailed("Could not save referee choice", { cause });
     });
   }
-  const found = await ask({
+
+  function completed(
+    record: CallRecord,
+    proposal: object,
+    operandsRecord?: CallRecord,
+  ): RefereeAnswer {
+    return {
+      ok: true,
+      reply: {
+        status: "completed",
+        record,
+        value: { proposal },
+        ...(operandsRecord && { operandsRecord }),
+      },
+    };
+  }
+
+  const list = listMenu(request);
+  type Offer = NonNullable<ReturnType<MenuDecision["choice"]>>;
+  let offers: readonly Offer[] = list.offers;
+  let firstRecord: CallRecord | undefined;
+  let calls = 0;
+  let picked: ReturnType<MenuDecision["proposal"]>;
+  for (;;) {
+    const winners: Offer[] = [];
+    for (const page of visitorRefereePages({ ...list, offers }, model.limits, {
+      mask,
+      json,
+      ...(model.inputBytes && { inputBytes: model.inputBytes }),
+    })) {
+      if (!page) return UNAVAILABLE;
+      calls++;
+      const id = calls === 1 ? callId : `${callId}:menu:${calls}`;
+      const listed = await ask({ ...asQuestion(request, page, id), partial: page.partial });
+      if ("ok" in listed) return listed;
+      // The application verifies the attempt against its original call ID.
+      firstRecord ??= listed.record;
+      if (listed.status === "failed")
+        return { ok: true, reply: { ...listed, record: firstRecord } };
+      const label = listed.labels.q!;
+      const proposal = page.proposal(label)!;
+      const winner = page.choice(label);
+      if (winner) {
+        winners.push(winner);
+        picked = proposal;
+      }
+      // Only the last call can settle with the final answer. Earlier replies
+      // leave a pending receipt, just like an act still waiting for operands.
+      if (page.more || winners.length > 1) {
+        const pending =
+          proposal.kind === "act" && "offer" in proposal
+            ? { kind: "act", offer: proposal.offer }
+            : proposal;
+        await saveChoice(completed(listed.record, pending));
+      }
+    }
+    if (!winners.length) picked = { kind: "none" };
+    if (winners.length <= 1) break;
+    if (winners.length >= offers.length) return UNAVAILABLE;
+    offers = winners;
+  }
+  if (!firstRecord || !picked) return UNAVAILABLE;
+  const record = firstRecord;
+  if (picked.kind !== "act") return completed(record, picked);
+  if (!("offer" in picked)) return completed(record, picked.act);
+  const index = Number(picked.offer);
+  const offer = menu.acts[index]!;
+  if (!offer.asks) return completed(record, { kind: "act", offer: index });
+  // Keep the original word numbers and offsets even for a multiword name or hyphenated id.
+  const spans: { from: number; to: number; label: string }[] = [];
+  mask(action, (from, to, label) => spans.push({ from, to, label }));
+  const pending = completed(record, { kind: "act", offer: index });
+  const state = json(JSON.stringify({ action, act: offer.says }));
+  const questions = operandQuestions(
+    offer,
     action,
-    callId: `${callId}:operands`,
-    attribution: attributionOf(request),
-    state: JSON.stringify({ action, act: offer.says }),
-    questions: operandQuestions(
-      offer,
-      action,
-      (word, from, to) => spans.find((span) => span.from < to && span.to > from)?.label ?? word,
+    (word, from, to) => spans.find((span) => span.from < to && span.to > from)?.label ?? word,
+  );
+  let operandCalls = 0;
+  const found = await answerOperands(
+    model,
+    state,
+    Object.fromEntries(
+      Object.entries(questions).map(([name, q]) => [
+        name,
+        {
+          ...q,
+          options: Object.fromEntries(
+            Object.entries(q.options).map(([key, value]) => [
+              key,
+              value === null ? null : mask(value),
+            ]),
+          ),
+        },
+      ]),
     ),
-  });
+    async (batch, partial) => {
+      await saveChoice(pending);
+      operandCalls++;
+      return ask({
+        action,
+        callId: operandCalls === 1 ? `${callId}:operands` : `${callId}:operands:${operandCalls}`,
+        attribution: attributionOf(request),
+        state,
+        questions: batch,
+        partial,
+      });
+    },
+  );
   if ("ok" in found) return { ...found, pickedOffer: index };
   if (found.status === "failed")
     return {
@@ -476,7 +633,7 @@ async function answerWords(
       },
     };
   const operands = operandsOf(offer, action, found.labels);
-  return completed({ kind: "act", offer: index, operands }, found.record);
+  return completed(record, { kind: "act", offer: index, operands }, found.record);
 }
 
 function strikeCall(model: RefereeModel | undefined, request: VisitorRefereeRequest) {

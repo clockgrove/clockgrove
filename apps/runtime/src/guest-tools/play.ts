@@ -10,9 +10,45 @@ import { playedActs } from "./played-acts.js";
 
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, list, message, text } from "./schema.js";
-import { defineSharedTool, type SharedPlay, SharedRefusal } from "./shared-play.js";
+import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
 
 const WORLD_ROUTE = "/v1/runtime/visitors/world";
+
+const lookWorlds = new WeakMap<
+  object,
+  {
+    caller: SharedPlay["lookAt"];
+    token: string;
+    scope: Fields;
+    world: Fields;
+  }
+>();
+
+/** Keep the menu private to the caller and the exact look that supplied it. */
+export async function lookForPlay(
+  shared: Pick<SharedPlay, "lookAt">,
+  token: string,
+  scope: Fields,
+  placeId?: string,
+  includeEffect?: (id: unknown) => boolean,
+) {
+  let world: Fields | undefined;
+  const look = await shared.lookAt(token, scope, placeId, includeEffect, undefined, (value) => {
+    world = value;
+  });
+  if (world)
+    lookWorlds.set(look, { caller: shared.lookAt, token, scope: sharedScope(scope), world });
+  return look;
+}
+
+function takeWorld(shared: SharedPlay, look: Fields, token: string, scope: Fields) {
+  const read = lookWorlds.get(look);
+  lookWorlds.delete(look);
+  if (read?.caller !== shared.lookAt || read.token !== token) return;
+  if (Object.entries(sharedScope(scope)).every(([key, value]) => read.scope[key] === value))
+    return read.world;
+  return undefined;
+}
 
 const CATCHING_UP = "world_catching_up";
 /** What stands in for what could not be read, when the world gave no refusal. */
@@ -78,11 +114,14 @@ export async function tell(
   const seen = message(result.look);
   try {
     const scope = await shared.authorizedScope(token);
-    const world = await shared.observe(WORLD_ROUTE, token, scope, {}, receipt);
+    const world =
+      (fresh && seen ? takeWorld(shared, seen, token, scope) : undefined) ??
+      (await shared.observe(WORLD_ROUTE, token, scope, {}, receipt));
     // A look would wait as long again.
     const catchingUp = message(result.unobserved)?.error === CATCHING_UP;
+    const stopped = fresh && (seen?.mode === "paused" || seen?.mode === "read_only");
     const offered =
-      catchingUp || world.assists === false
+      stopped || catchingUp || world.assists === false
         ? []
         : await openActs(shared, token, scope, world, fresh ? seen : undefined, receipt);
     const act = offered.filter(({ kind }) => kind === "wait");
@@ -143,7 +182,7 @@ export async function tell(
         ...(refused.length && { refused }),
         ...(offered.length && Array.isArray(world.needs) && { needs: world.needs }),
         ...(inputs.length && { inputs }),
-        undo: world.undo === true,
+        undo: !stopped && world.undo === true,
       },
     };
   } catch (error) {

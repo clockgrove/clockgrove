@@ -76,6 +76,7 @@ import {
   type VisitorSurroundings,
   type VisitorView,
   visitorCommandGrant,
+  visitorKey,
   visitorStanding,
   type WorldBehaviorPack,
   type WorldCommandJournal,
@@ -218,6 +219,7 @@ import {
 import { type SpaceAdmissionGrant, spaceAdmission } from "./usage-admission.js";
 import { choices } from "./visitor-looks/choices.js";
 import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
+import { recognitionHint } from "./visitor-looks/people.js";
 import {
   glancedThings,
   lookFields,
@@ -1111,6 +1113,17 @@ export class PostgreSqlCommandOwner {
    */
   async visitorWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
     const read = await this.visitorRead(scope, context, "look");
+    return this.projectWorld(scope, context, read, () => this.visitorSight(read));
+  }
+
+  private async projectWorld(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
+    getSight: () => Promise<ReturnType<typeof sightOf>>,
+    requests?: Parameters<typeof lookFields>[0]["requests"],
+  ) {
+    const fresh = requests?.world;
     const { authorization, state, installed, visitor, watching, resources } = read;
     const { principalId } = authorization;
     const self = { ...visitor, principalId };
@@ -1131,19 +1144,28 @@ export class PostgreSqlCommandOwner {
             room,
           )
         : undefined;
-    const { policy, undo, restore, assists } = await withClientTransaction(
-      this.client,
-      { authorization, begin: "BEGIN READ ONLY" },
-      async () => {
-        const policy = await readTimelineClockPolicy(this.client, visitor);
-        return {
-          policy,
-          assists: await playerAssists(this.client, scope),
-          undo: await mayUndo(this.client, visitor, policy),
-          restore: !!targets?.size && (await mayRestore(this.client, visitor, context.roles)),
-        };
-      },
-    );
+    const { policy, undo, restore, assists } =
+      fresh && state.clockPolicy
+        ? {
+            policy: state.clockPolicy,
+            undo: fresh.undo,
+            assists: fresh.assists,
+            restore:
+              !!targets?.size && (fresh.restore ?? context.roles.some((role) => role === "owner")),
+          }
+        : await withClientTransaction(
+            this.client,
+            { authorization, begin: "BEGIN READ ONLY" },
+            async () => {
+              const policy = await readTimelineClockPolicy(this.client, visitor);
+              return {
+                policy,
+                assists: await playerAssists(this.client, scope),
+                undo: await mayUndo(this.client, visitor, policy),
+                restore: !!targets?.size && (await mayRestore(this.client, visitor, context.roles)),
+              };
+            },
+          );
 
     const steppedOut = body?.steppedOut?.mode === "out";
     // Match standsNow under the undo lock, including someone taking back their death.
@@ -1162,31 +1184,58 @@ export class PostgreSqlCommandOwner {
       timed: policy.time === "play",
       visitors: () => {
         const placed = visitorsOf(current).all();
-        here ??= visitorsWhoMay(this.client, authorization, visitor, placed).then((able) =>
+        here ??= (
+          fresh
+            ? Promise.resolve(placed.filter((body) => fresh.admitted.has(body.placedBy)))
+            : visitorsWhoMay(this.client, authorization, visitor, placed)
+        ).then((able) =>
           able.flatMap(({ spaceId, ...who }) => (spaceId ? [{ ...who, spaceId }] : [])),
         );
         return here;
       },
     };
     const acts = watching ? [] : await openActs(world);
-    const judged =
-      !assists || watching || !present || steppedOut || body?.needs?.diedBy
-        ? undefined
-        : await choices(
-            {
-              ...read,
-              client: this.client,
-              scope,
-              context,
-              head: state.coveredHeadSequence,
-              stored: state,
-              state: stored,
-              sight: await this.visitorSight(read),
-              person: (id) => publicVisitor(stored, id),
-            },
-            acts,
-            restore && targets ? [...targets.keys()] : [],
-          );
+    const sight =
+      assists && !watching && present && !steppedOut && !body?.needs?.diedBy
+        ? await getSight()
+        : undefined;
+    const judged = !sight
+      ? undefined
+      : await choices(
+          {
+            ...read,
+            client: this.client,
+            scope,
+            context,
+            head: state.coveredHeadSequence,
+            ...(requests && { requests }),
+            stored:
+              fresh && requests
+                ? {
+                    ...state,
+                    ...fresh.roster(visitors),
+                    visitorAnchor: standingIn(body),
+                    visitorSenses: sensesOf(visitors, self),
+                    holdings: { possessions: sight.possessions, presentPersonas: [] },
+                    brought: sight.brought,
+                    visitorRoles: Object.fromEntries(
+                      visitors.all().flatMap((body) => {
+                        const roles = fresh.roles.get(body.placedBy);
+                        return roles ? [[visitorKey(body), roles]] : [];
+                      }),
+                    ),
+                    ...(fresh.shared && { sharedWorld: true as const }),
+                    ...(fresh.elsewhere && { elsewhere: fresh.elsewhere }),
+                    deals: requests.shopDeeds,
+                  }
+                : state,
+            state: stored,
+            sight,
+            person: (id) => publicVisitor(stored, id),
+          },
+          acts,
+          restore && targets ? [...targets.keys()] : [],
+        );
     return {
       version: 1,
       ...scope,
@@ -1301,20 +1350,44 @@ export class PostgreSqlCommandOwner {
     }) => T | undefined,
     /** Only a words menu needs the caller's passed media. */
     onUploads?: (items: readonly { item: string; kind: "photo" | "sound" }[]) => void,
+    onWorld?: (world: Awaited<ReturnType<PostgreSqlCommandOwner["visitorWorld"]>>) => void,
+    onLeader?: (leader: import("./private-worlds.js").Leader | null) => void,
   ): Promise<VisitorLook | T> {
     if (kept) {
       const forWords = !!onUploads;
       // Skip the probe on a cold owner. Only a failed fence warrants a second snapshot.
-      const first = await this.glancedLook(scope, context, kept, !kept.holds(scope), forWords);
+      const first = await this.glancedLook(
+        scope,
+        context,
+        kept,
+        !kept.holds(scope),
+        forWords,
+        !!onWorld,
+      );
       const glanced =
-        first === "stale" ? await this.glancedLook(scope, context, kept, true, forWords) : first;
+        first === "stale"
+          ? await this.glancedLook(scope, context, kept, true, forWords, !!onWorld)
+          : first;
       if (glanced === "stale") throw new Error("Missing loaded place");
       KeptLooks.used(!!glanced && !glanced.loaded);
       if (glanced) {
         const pending = defer?.(glanced.readiness);
         if (pending !== undefined) return pending;
         if (glanced.passed) onUploads?.(glanced.passed);
-        return this.projectLook(glanced.read, context, glanced.sight, play, onSeen);
+        const { read, sight, whole } = glanced;
+        onLeader?.(read.requests.leader);
+        if (onWorld && whole) {
+          onWorld(
+            await this.projectWorld(
+              scope,
+              context,
+              { ...read, state: whole },
+              async () => sight,
+              read.requests,
+            ),
+          );
+        }
+        return this.projectLook(read, context, sight, play, onSeen);
       }
     }
     // A branch or an unmaterialized route still needs the lineage-aware reader.
@@ -1330,6 +1403,7 @@ export class PostgreSqlCommandOwner {
     kept: KeptLooks,
     load: boolean,
     forWords: boolean,
+    withWorld: boolean,
   ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
@@ -1345,11 +1419,16 @@ export class PostgreSqlCommandOwner {
         load,
         KeptLooks.pack,
         forWords,
+        withWorld,
+        kept.known,
+        watching
+          ? undefined
+          : recognitionHint(scope, { worldMembershipId, personaId }, authorization.principalId),
       );
     const head = await snapshot();
     if (!head) return undefined;
     const { installed: resources, facts } = head;
-    const { installed, named } = KeptLooks.forGlance(resources, facts);
+    const { installed, named } = kept.forGlance(resources, facts);
     const { partitionId } = head;
     const visitor = {
       ...scope,
@@ -1364,9 +1443,11 @@ export class PostgreSqlCommandOwner {
       const view = kept.loaded(scope, state, head.brought, self);
       return {
         loaded: true,
+        whole: state,
         passed: head.passed,
         readiness: head.readiness,
         read: {
+          installed,
           requests: head.requests,
           authorization,
           reader: this.reader,
@@ -1431,14 +1512,17 @@ export class PostgreSqlCommandOwner {
           possessions: glance.view.possessions.filter((item) => !withdrawn.has(item.objectId)),
         }
       : glance.view;
+    const whole = withWorld ? kept.whole(current, glance) : undefined;
     return {
       loaded: false,
+      whole,
       passed: current.passed,
       readiness: current.readiness,
       read: {
         authorization,
         reader: this.reader,
         requests,
+        installed,
         playerNames: glance.playerNames,
         state: { document: { state }, coveredHeadSequence: headSequence, clockPolicy },
         resources,

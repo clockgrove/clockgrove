@@ -83,10 +83,17 @@ type ChangeAnswer =
   | { status: "confirm"; confirmation: string }
   | { status: "waiting" | "agreed" | "given-up" | "refused" };
 
-interface Leader {
+export interface Leader {
   id: string;
   name: string;
   self: boolean;
+}
+
+/** A person without a chosen name answers to their guest name. */
+export function displayLeader(leader: Leader | undefined) {
+  if (leader && leader.name === leader.id)
+    return { ...leader, name: guestLabel(leader.id) ?? "A visitor" };
+  return leader;
 }
 
 export interface PrivateWorldsPort {
@@ -270,11 +277,7 @@ export function privateWorldsPort(
               scope.worldId,
               scope.timelineId,
             ]);
-            const leader = rows[0] as Leader | undefined;
-            // Someone who chose no name is stored without one, and answers to their guest name.
-            if (leader && leader.name === leader.id)
-              return { ...leader, name: guestLabel(leader.id) ?? "A visitor" };
-            return leader;
+            return displayLeader(rows[0] as Leader | undefined);
           },
         ),
       ),

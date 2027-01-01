@@ -315,6 +315,7 @@ import { PlacePacer } from "./place-pace.js";
 import { bindPlayMetrics, countPlay, measuredOwner } from "./play-metrics.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
+import type { Leader } from "./private-worlds.js";
 import { seedProvisioningBirth } from "./provisioning-birth.js";
 import {
   observePlacement,
@@ -3574,13 +3575,26 @@ export class SpaceDO extends OwnerAdapter {
     spanId = currentTrace()?.spanId,
     remember = false,
     measure = false,
-  ): Promise<WorldCommandRpcReply<{ rested: true } | { look: VisitorLook; rested: false }>> {
+    includeWorld = false,
+  ): Promise<
+    WorldCommandRpcReply<
+      | { rested: true }
+      | {
+          look: VisitorLook;
+          rested: false;
+          world?: Awaited<ReturnType<PostgreSqlCommandOwner["visitorWorld"]>>;
+          leader?: Leader | null;
+        }
+    >
+  > {
     return measuredOwner(measure, () =>
       withTrace({ traceId, spanId }, () =>
         worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
           const grant = isWorldWatcher(context) ? "runtime:world-observe" : undefined;
           await this.assertCommandRoute("space", scope, context, grant);
           const through = this.now();
+          let world: Awaited<ReturnType<PostgreSqlCommandOwner["visitorWorld"]>> | undefined;
+          let leader: Leader | null | undefined;
           const read = (checkDeadline: boolean) =>
             this.withOwner((owner) =>
               owner.look<"due" | "rested">(
@@ -3598,6 +3612,15 @@ export class SpaceDO extends OwnerAdapter {
                   if (this.mayHaveRested) return "rested";
                   return undefined;
                 },
+                undefined,
+                includeWorld
+                  ? (value) => {
+                      world = value;
+                    }
+                  : undefined,
+                (value) => {
+                  leader = value;
+                },
               ),
             );
           let look = await read(true);
@@ -3607,7 +3630,12 @@ export class SpaceDO extends OwnerAdapter {
           }
           if (look === "due" || look === "rested") return { rested: true as const };
           countPlay("looks");
-          return { look, rested: false as const };
+          return {
+            look,
+            rested: false as const,
+            ...(world && { world }),
+            ...(leader !== undefined && { leader }),
+          };
         }),
       ),
     );

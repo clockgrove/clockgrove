@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 15
 // test-reason: Observe PostgreSQL frontend statements from the running Worker.
-// test-claim: Looks, acts and typed words share pack reads across places and worlds until a hash changes or leaves the FIFO. Typed menus read eligible media once at admission.
+// test-claim: Looks, acts and typed words share pack reads across places and worlds until a hash changes or leaves the FIFO. Fresh looks supply assisted choices in the place statement. Typed menus read eligible media once at admission.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +78,11 @@ it.each([false, true])(
           const warm = async (token: string, room: string) => {
             const start = trips.length;
             expect((await look(token)).id).toBe(room);
+            const joined = trips
+              .slice(start)
+              .filter(({ statement }) => statement.includes("clockgrove.may_undo("));
+            expect(joined).toHaveLength(1);
+            expect(joined[0]?.statement).toContain("look_hearing");
             expect(
               trips
                 .slice(start)
