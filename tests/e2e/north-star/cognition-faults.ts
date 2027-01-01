@@ -59,7 +59,16 @@ export async function withNorthStarObservers<T>(
     },
     submit: async (...args) => {
       const result = await owner.submit(...args);
-      if (result.status === 200) await checkpoint(false);
+      if (active && result.status === 200) {
+        // A rule can commit before either socket reads the act. Sample the revision
+        // after those passes so a coalesced scene cannot overtake the checkpoint.
+        const rules = await owner.request(
+          `/scene/rule-passes?${new URLSearchParams(owner.scope)}`,
+          null,
+        );
+        expect(rules.body).toEqual({ settled: true });
+        await checkpoint(false);
+      }
       return result;
     },
     request: async (...args) => {
