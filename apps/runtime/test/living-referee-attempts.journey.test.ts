@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 4
 // test-claim: All 63 attempts reach living Bellwater's referee question in three languages.
-//   Score the chosen act and stop before a call could exceed the run's allowance.
+//   Score the chosen act and stop before a call could exceed the run's allowance. Accept a cold reply and bound silence.
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -10,7 +10,7 @@ import {
   InMemoryModelBudget,
   privateRefereeAlias,
 } from "@clockgrove/model-gateway";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { decisionWords, listQuestion } from "../src/visitor-referee.js";
 import { prepare } from "./living-attempts.js";
 
@@ -91,6 +91,46 @@ async function run(questions: Question[], adapter: DecisionAdapter, limit = allo
     microusd: budget.spentMicrousd(scope),
   };
 }
+
+it("uses a cold answer after 9 s and times out a silent words provider at 12 s", async () => {
+  const questions = await Promise.all(attempts.slice(0, 2).map(question));
+  const coldStarted = Promise.withResolvers<void>();
+  const silentStarted = Promise.withResolvers<AbortSignal>();
+  let calls = 0;
+  const adapter: DecisionAdapter = {
+    scripted: true,
+    async decide({ state, signal }) {
+      calls++;
+      if (JSON.parse(state).action === attempts[1]!.text) {
+        silentStarted.resolve(signal);
+        return new Promise<never>(() => {});
+      }
+      coldStarted.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 9_000));
+      return {
+        answer: { type: "choice", label: questions[0]!.expected, confidence: null },
+        inputTokens: 100,
+        outputTokens: 10,
+        reportedCostUsd: 0.00002,
+        responseModel: "scripted",
+      };
+    },
+  };
+  vi.useFakeTimers();
+  try {
+    const report = run(questions, adapter);
+    await coldStarted.promise;
+    const silent = await silentStarted.promise;
+    await vi.advanceTimersByTimeAsync(11_999);
+    expect(silent.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(silent.aborted).toBe(true);
+    expect(await report).toMatchObject({ overall: "1/2", failures: ["timeout"] });
+    expect(calls).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it(
   "scores living visitor choices in English, Spanish and German under one spending cap",

@@ -215,6 +215,7 @@ Explain refusals. Retain failure receipts/nullable costs.
 `visitorRefereePages(menu, alias)` partitions in order under the alias's `maxOptions`
 and `maxInputBytes`. It shortens descriptions before splitting for size and yields
 `undefined` if one offer cannot fit. `privateRefereeAlias()` supplies the default limits.
+It allows 12 s per decision so the provider can wake after a quiet spell.
 
 `planVisitorRefereeCall(gateway,alias,request)` returns `undefined` on missing primary, alias mismatch
 or oversize. Before one `send(signal?)`, commit primary
