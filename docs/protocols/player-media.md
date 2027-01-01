@@ -150,9 +150,12 @@ In looks without any combined pieces, try scopes first, choosing the first
 lexical match before a bare key within each scope.
 
 By default, the caption strip letters only facts left out of the drawn pieces,
-including facts for tokens that did not fit. Its text scales to at least 11 points
-when the picture is 390 points wide. Set `"captions": false` in `look.json` to
-omit the strip, including light and changes, and keep the look's original height.
+including facts for tokens that did not fit. Both the place heading and the
+sentences scale to at least 11 points when the picture is 390 points wide.
+The default is black on white. In `look.json`, set
+`"captionColours": {"ground": "#fff4da", "ink": "#242020"}` to choose two
+six-digit sRGB colours with at least 4.5:1 contrast. Set `"captions": false`
+to omit the strip and place labels and keep the look's original height.
 The description, painting request, painter's layout and reader check still
 include every selected reading.
 

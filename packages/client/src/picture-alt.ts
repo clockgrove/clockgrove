@@ -36,19 +36,41 @@ export function placeSentence(place: string, view: Pick<View, "light" | "lightWo
   return `You are in ${place}${words ? `, ${words}` : ""}.`;
 }
 
+/** Finish one observer fact before joining it to the next. */
+export function captionSentence(words: string): string {
+  const text = words.trim().replace(/^[“‘"'(]*\p{Ll}/u, (start) => start.toUpperCase());
+  const terminal = /[.!?…。！？]+(?=["'”’»]*$)/u;
+  return terminal.test(text)
+    ? text.replace(terminal, (marks) => marks[0]!)
+    : text.replace(/[,;:]+$/u, "") + ".";
+}
+
+export function captionChangesText(updates: readonly string[]): string {
+  return updates
+    .map((words, i) => captionSentence(i ? words : `Since your last look: ${words}`))
+    .join(" ");
+}
+
 export function altText(view: View): string {
   const sentences = [
-    placeSentence(view.place, view),
-    `Ways out: ${list(
-      view.ways.map(({ exit, to }) => (to === undefined ? exit : `${exit} to ${to}`)),
-      "none you can see",
-    )}.`,
-    `Here: ${list(view.things.map(seen), "nothing you can see")}.`,
-    `You carry: ${list(view.carried.map(seen), "nothing")}.`,
-    `With you: ${list(view.people.map(person), "no one")}.`,
-    ...visibleLines(view),
+    ...(view.lightWords
+      ? [captionSentence(`You are in ${view.place}`), captionSentence(view.lightWords)]
+      : [captionSentence(placeSentence(view.place, view))]),
+    captionSentence(
+      `Ways out: ${list(
+        view.ways.map(({ exit, to }) => (to === undefined ? exit : `${exit} to ${to}`)),
+        "none you can see",
+      )}`,
+    ),
+    captionSentence(`Here: ${list(view.things.map(seen), "nothing you can see")}`),
+    captionSentence(`You carry: ${list(view.carried.map(seen), "nothing")}`),
+    captionSentence(`With you: ${list(view.people.map(person), "no one")}`),
+    ...visibleLines(view).map(captionSentence),
   ];
-  if (view.since !== undefined) sentences.push(`Since your last look: ${changes(view)}.`);
+  if (view.since !== undefined) {
+    const updates = changesIn(view.since, view.light, view.lightWords);
+    sentences.push(captionChangesText(updates.length ? updates : ["nothing changed"]));
+  }
   return sentences.join(" ");
 }
 
