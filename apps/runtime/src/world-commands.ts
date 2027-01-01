@@ -1278,13 +1278,18 @@ export class PostgreSqlCommandOwner {
   }
 
   /** With `kept`, the space owner's memory, a look reads the things in view rather than every row. */
-  async look(
+  async look<T = never>(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     kept?: KeptLooks,
     play = true,
     onSeen?: (partitionId: string, through: bigint) => Promise<void>,
-  ): Promise<VisitorLook> {
+    /** Decide whether time must advance before projecting or acknowledging a look. */
+    defer?: (readiness: {
+      unattended: boolean | null;
+      sealedDeadline: bigint | undefined;
+    }) => T | undefined,
+  ): Promise<VisitorLook | T> {
     if (kept) {
       // Skip the probe on a cold owner. Only a failed fence warrants a second snapshot.
       const first = await this.glancedLook(scope, context, kept, !kept.holds(scope));
@@ -1292,7 +1297,11 @@ export class PostgreSqlCommandOwner {
         first === "stale" ? await this.glancedLook(scope, context, kept, true) : first;
       if (glanced === "stale") throw new Error("Missing loaded place");
       KeptLooks.used(!!glanced && !glanced.loaded);
-      if (glanced) return this.projectLook(glanced.read, context, glanced.sight, play, onSeen);
+      if (glanced) {
+        const pending = defer?.(glanced.readiness);
+        if (pending !== undefined) return pending;
+        return this.projectLook(glanced.read, context, glanced.sight, play, onSeen);
+      }
     }
     // A branch or an unmaterialized route still needs the lineage-aware reader.
     const read = await this.visitorRead(scope, context, "look", undefined, !!kept, KeptLooks.pack);
@@ -1339,6 +1348,7 @@ export class PostgreSqlCommandOwner {
       const view = kept.loaded(scope, state, head.brought, self);
       return {
         loaded: true,
+        readiness: head.readiness,
         read: {
           requests: head.requests,
           authorization,
@@ -1404,6 +1414,7 @@ export class PostgreSqlCommandOwner {
       : glance.view;
     return {
       loaded: false,
+      readiness: current.readiness,
       read: {
         authorization,
         reader: this.reader,

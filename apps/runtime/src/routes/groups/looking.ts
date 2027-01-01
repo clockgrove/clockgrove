@@ -2,7 +2,7 @@ import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/cont
 import { privateReads } from "../../guest-citations.js";
 import { decodeHistoryRequest, historyRequests } from "../../player-history.js";
 import type { RuntimeScope } from "../../types.js";
-import type { PostgreSqlCommandOwner } from "../../world-commands.js";
+import type { PostgreSqlCommandOwner, VisitorLook } from "../../world-commands.js";
 import { type RouteGroup, route } from "../group.js";
 import { playOperation } from "../play.js";
 import { visitorRead } from "../visitor-read.js";
@@ -16,11 +16,7 @@ declare module "../group.js" {
 declare module "../visitor-read.js" {
   interface VisitorReads {
     claimOpening?(scope: RuntimeScope, context: TrustedContext, opening: string): Promise<boolean>;
-    look?(
-      scope: RuntimeScope,
-      context: TrustedContext,
-      remember: boolean,
-    ): ReturnType<PostgreSqlCommandOwner["look"]>;
+    look?(scope: RuntimeScope, context: TrustedContext, remember: boolean): Promise<VisitorLook>;
     visitorContext?(
       scope: RuntimeScope,
       context: TrustedContext,

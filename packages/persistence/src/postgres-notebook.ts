@@ -233,17 +233,19 @@ export function recognitionVisit(
          ORDER BY partition_sequence DESC LIMIT 1`,
       [...values, head.toString()],
     );
-    const visit = rows[0] as
-      | { event_id: string; sequence: string; undone: string | null }
-      | undefined;
-    if (!visit) return undefined;
-    const after = BigInt(visit.sequence) - 1n;
-    return {
-      entry: visit.event_id,
-      undone: visit.undone,
-      after: cut && BigInt(cut.sequence) > after ? BigInt(cut.sequence) : after,
-    };
+    return decodeRecognitionVisit(rows[0], cut);
   });
+}
+
+export function decodeRecognitionVisit(value: unknown, cut?: { sequence: string }) {
+  const visit = value as { event_id: string; sequence: string; undone: string | null } | undefined;
+  if (!visit) return undefined;
+  const after = BigInt(visit.sequence) - 1n;
+  return {
+    entry: visit.event_id,
+    undone: visit.undone,
+    after: cut && BigInt(cut.sequence) > after ? BigInt(cut.sequence) : after,
+  };
 }
 
 /** Decision: as many visits to one place as are looked back at for what the caller saw of it. */
