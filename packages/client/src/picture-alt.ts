@@ -36,13 +36,18 @@ export function placeSentence(place: string, view: Pick<View, "light" | "lightWo
   return `You are in ${place}${words ? `, ${words}` : ""}.`;
 }
 
+function suffixStart(text: string, end: number, characters: string): number {
+  while (end > 0 && characters.includes(text.charAt(end - 1))) end--;
+  return end;
+}
+
 /** Finish one observer fact before joining it to the next. */
 export function captionSentence(words: string): string {
   const text = words.trim().replace(/^[“‘"'(]*\p{Ll}/u, (start) => start.toUpperCase());
-  const terminal = /[.!?…。！？]+(?=["'”’»]*$)/u;
-  return terminal.test(text)
-    ? text.replace(terminal, (marks) => marks[0]!)
-    : text.replace(/[,;:]+$/u, "") + ".";
+  const quotes = suffixStart(text, text.length, `"'”’»`);
+  const marks = suffixStart(text, quotes, ".!?…。！？");
+  if (marks < quotes) return text.slice(0, marks + 1) + text.slice(quotes);
+  return text.slice(0, suffixStart(text, text.length, ",;:")) + ".";
 }
 
 export function captionChangesText(updates: readonly string[]): string {
