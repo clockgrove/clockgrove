@@ -157,19 +157,23 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         const { act, command, undo, say, go, look, start } = undoing(world, call, sql);
         const mine = await start();
         /**
-         * Statements, rows and blocks one look takes of the runtime, once nothing else runs. The lightest
-         * of three: a connection that hasn't answered a look yet also reads the catalogs.
+         * Statements, rows and blocks one look takes of the runtime, once nothing else runs, and the blocks
+         * of its statement that reads the place. The lightest of three: a connection that hasn't answered a
+         * look yet also reads the catalogs.
          */
         const work = async () => {
+          // The same statistics each time, or a plan that changes in between counts as growth.
+          await sql("ANALYZE");
           await look(mine);
           await new Promise((done) => setTimeout(done, 2000));
-          const looks: [number, number, number][] = [];
+          const looks: [number, number, number, number][] = [];
           for (let n = 0; n < 3; n += 1) {
             await sql("SELECT pg_stat_statements_reset()");
             await look(mine);
             looks.push(
               JSON.parse(
-                await sql(`SELECT json_build_array(sum(calls), sum(rows), sum(shared_blks_hit + shared_blks_read))
+                await sql(`SELECT json_build_array(sum(calls), sum(rows), sum(shared_blks_hit + shared_blks_read),
+                    sum(shared_blks_hit + shared_blks_read) FILTER (WHERE query LIKE 'WITH caller(tenant)%'))
                   FROM pg_stat_statements WHERE userid = 'clockgrove_runtime'::regrole`),
               ),
             );
@@ -208,7 +212,7 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         expect(await undo(mine)).toMatchObject({ placeId: "tallowmere.yard", undone: { acts: 1 } });
         expect(await undo(mine)).toMatchObject({ placeId: "tallowmere.square" });
 
-        const [statements, rows, blocks] = await work();
+        const [statements, rows, blocks, place] = await work();
         for (let n = 0; n < 50; n += 1)
           await command(mine.scope, mine, "visitor.move", { exit: n % 2 ? "square" : "yard" });
         for (let n = 0; n < 50; n += 1)
@@ -222,6 +226,11 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         expect(await sql("SELECT count(*) FROM clockgrove.taken_back")).toBe("3");
         await readers(fixture, mine.scope);
         expect(await score()).toBe(1);
+        // Nor does reading the place take longer the more a player has moved since they came.
+        for (let n = 0; n < 150; n += 1)
+          await command(mine.scope, mine, "visitor.move", { exit: n % 2 ? "square" : "yard" });
+        const stayed = (await work())[3];
+        expect(stayed).toBeLessThan(place * 1.1);
 
         // Where anyone may come in, an act is taken back while time stands still, and not once it runs.
         /** `may.undo` is true exactly when the undo is done: `code` is the refusal where it is not. */
