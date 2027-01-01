@@ -35,7 +35,7 @@ definePlayTool({
         version: 1,
         ...scope,
       }));
-    const look = await lookForPlay(shared, token, scope, placeId, !plot);
+    const look = await lookForPlay(shared, token, scope, placeId, plot ? undefined : true);
     const land = plot && (await sharedRun("plot")(shared, { ...plot, token }, context));
     // A plot can still refuse, so only consume its news here, after the plot succeeds.
     const { opening, ...unread } = await shared.perceptions(token, scope, look, { entering: true });

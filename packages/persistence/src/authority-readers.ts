@@ -13,9 +13,12 @@ import {
   decodePrivacyCeiling,
   type PrincipalId,
 } from "@clockgrove/contracts";
+import { type WordHistory, wordHistorySql } from "./postgres-referee.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
+import { passedMediaSql } from "./postgres-visitors.js";
 import { decodeWorldAct } from "./postgres-world-act.js";
+import { decodeUploads } from "./postgres-world-owner.js";
 import { townBirthSql } from "./postgres-world-provisioning.js";
 
 /** Management lookup seam: raw SDK subject never enters application/domain contracts. */
@@ -175,7 +178,7 @@ const budgetStatement = `WITH checked AS MATERIALIZED (
   SELECT *, CASE WHEN exchange THEN clockgrove.reserve_world_mcp_request('body',$10) END AS admitted
   FROM charged
 )`;
-const playStatement = `${budgetStatement}, destination AS MATERIALIZED (
+const preparation = `${budgetStatement}, destination AS MATERIALIZED (
   SELECT *, CASE WHEN admitted AND facts->>'refusal' IS NULL
     AND facts#>>'{membership,player_membership}' IS NOT NULL
     AND facts#>>'{membership,signed_in}' IS DISTINCT FROM 'true'
@@ -195,6 +198,62 @@ SELECT d.*, a.* FROM destination d LEFT JOIN LATERAL (
     d.facts->>'external_identity_id',$12,NULL,NULL,$8,NULL,NULL) act
   WHERE d.home IS NOT NULL
 ) a ON true`;
+
+// Use the same history and uploads as the standalone visitor route. A confirmation
+// still needs the specific command named by the validated tool input at the place.
+function forAdmittedPlayer(sql: string) {
+  const fields: Record<string, string> = {
+    1: "(head.facts#>>'{membership,tenant_id}')",
+    2: "(head.facts#>>'{membership,world_id}')",
+    3: "(head.facts#>>'{membership,timeline_id}')",
+    4: "head.home",
+    9: "(head.facts#>>'{membership,player_membership}')",
+    10: "(head.facts#>>'{membership,player_persona}')",
+    11: "NULL",
+  };
+  return sql.replace(/\$(\d+)/gu, (_, index: string) => fields[index]!);
+}
+
+// Preparation uses the account. The visitor's history belongs to the player they
+// control, with exactly the ceiling returned by the scoped membership check.
+const playStatement = `WITH admitted AS MATERIALIZED (${preparation}),
+  player AS MATERIALIZED (
+    SELECT *, set_config('app.principal_id',facts#>>'{membership,player_id}',true),
+      set_config('app.privacy_ceiling',facts#>>'{membership,privacy_ceiling}',true)
+    FROM admitted WHERE $13::boolean AND tenant_member AND ready AND status IS NULL AND partition_id IS NOT NULL
+      AND timeline_kind='live' AND coalesce(mode,'active') NOT IN ('read_only','paused')
+      AND facts#>'{membership,grants}' ? 'runtime:world-command'
+      AND facts#>'{membership,privacy_ceiling,allowedCategories}' ? 'public_scene'
+  )
+  SELECT admitted.*, words.* FROM admitted LEFT JOIN LATERAL (
+    SELECT (${forAdmittedPlayer(wordHistorySql)}) AS word_history,
+      ARRAY(SELECT to_jsonb(upload) FROM (${forAdmittedPlayer(passedMediaSql)}) upload) AS uploads,
+      state.covered_head_sequence::text AS covered,
+      CASE WHEN clockgrove.visitor_authorized($3,$4,$5,head.partition_id,head.home,
+        head.facts#>>'{membership,player_membership}', head.facts#>>'{membership,player_persona}')
+      THEN ARRAY(SELECT field#>>'{1,1}' FROM clockgrove.partition_state_rows body
+        CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
+        WHERE body.tenant_id=$3 AND body.timeline_id=$5 AND body.partition_id=head.partition_id
+          AND body.collection='visitor' AND field->>0='placedBy'
+          AND clockgrove.visitor_authorized($3,$4,$5,head.partition_id,head.home,
+            head.facts#>>'{membership,player_membership}',head.facts#>>'{membership,player_persona}',
+            NULL,field#>>'{1,1}')) END AS present,
+      state.clock_owner_generation::text AS generation,
+      clockgrove.resolve_ready_clock_principal($3,$4,$5,head.home) AS clock_principal,
+      greatest(
+        (SELECT max(through_sequence) FROM clockgrove.taken_back
+           WHERE tenant_id=$3 AND timeline_id=$5 AND partition_id=head.partition_id),
+        (SELECT max(partition_sequence) FROM clockgrove.journal_events
+           WHERE tenant_id=$3 AND world_id=$4 AND timeline_id=$5 AND partition_id=head.partition_id
+             AND space_id=head.home AND event_type='VisitorTransition'
+             AND partition_sequence<=state.covered_head_sequence
+             AND principal_id=clockgrove.runtime_principal_id()
+             AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')),0
+      )::text AS visit_start
+    FROM player head JOIN clockgrove.partition_states state
+      ON state.tenant_id=$3 AND state.world_id=$4 AND state.timeline_id=$5
+        AND state.partition_id=head.partition_id
+  ) words ON true`;
 
 // Entry has already decided which destination this verified subject may visit.
 // The volatile caller and preparation functions see membership created in this statement.
@@ -220,7 +279,12 @@ export interface CallerTarget {
   readonly previous?: RuntimeAuthorizationScope;
   readonly entry?: "cold" | "warm";
   /** The signed destination subject is retrySubject(principal). Guests carry their own scope. */
-  readonly play?: { readonly work: number; readonly subject?: string; readonly commandId: string };
+  readonly play?: {
+    readonly work: number;
+    readonly act?: boolean;
+    readonly subject?: string;
+    readonly commandId: string;
+  };
   readonly scope: RuntimeAuthorizationScope;
   readonly requestId?: string | undefined;
   readonly correlationId?: string | undefined;
@@ -263,7 +327,12 @@ export async function checkCaller(
               : []),
           ]
         : target?.play
-          ? [target.play.work, target.play.subject ?? null, target.play.commandId]
+          ? [
+              target.play.work,
+              target.play.subject ?? null,
+              target.play.commandId,
+              !!target.play.act,
+            ]
           : []),
     ],
   );
@@ -295,6 +364,23 @@ export async function decodeEntryPlay(
             ? {
                 player: decodeOpaqueId((facts.membership as Row).player_id, "PrincipalId"),
                 home: decodeOpaqueId(row.home, "SpaceId"),
+                ...(row.clock_principal != null && {
+                  clock: {
+                    generation: BigInt(String(row.generation)),
+                    principalId: decodeOpaqueId(row.clock_principal, "PrincipalId"),
+                  },
+                }),
+                ...(row.word_history != null && {
+                  words: {
+                    wordHistory: Object.fromEntries(
+                      Object.entries(row.word_history).filter(([, value]) => value !== null),
+                    ) as WordHistory,
+                    passed: decodeUploads(row.uploads),
+                    ...(Array.isArray(row.present) && { present: row.present as string[] }),
+                    covered: BigInt(String(row.covered)),
+                    start: BigInt(String(row.visit_start)),
+                  },
+                }),
                 preparation: await decodeWorldAct<never>(client, { scope, principalId }, row),
               }
             : {}),

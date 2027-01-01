@@ -1,9 +1,8 @@
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import type { TurnChoices } from "./turn-radio.js";
 import type { RuntimeScope } from "./types.js";
 import { worldAuthorization } from "./world-commands.js";
-
-export type TurnChoices = { pictures: boolean; sound: boolean };
 
 export function turnChoices(
   client: PostgreSqlClient,

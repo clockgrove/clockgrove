@@ -1,6 +1,11 @@
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import { ContractDecodeError } from "@clockgrove/contracts";
-import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import {
+  authorizedRead,
+  type PostgreSqlClient,
+  scenePositionSql,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { playerAssists } from "./player-assists.js";
 import type { RuntimeScope } from "./types.js";
 
@@ -52,6 +57,41 @@ export function decodeHistoryRequest(asked: Record<string, unknown>): HistoryReq
 export const deletionReads = new WeakSet<Request>();
 // A place can redirect the read to the home partition, copying its context along the way.
 export const deletionReceipt = Symbol("deletion receipt");
+
+/** A refusal before command submission has no physical write. Save its private
+ * explanation at the same feed position as the standalone history path. */
+export async function saveRefusal(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+  request: Extract<HistoryRequest, { save: unknown }>["save"],
+  partitionId: string,
+  personaId: string,
+  membership: string,
+) {
+  const { id, kind, operands, outcome } = request;
+  await authorizedRead(
+    client,
+    authorization,
+    `SELECT caller.tenant, clockgrove.runtime_principal_id() AS principal, position.sequence
+      FROM (${scenePositionSql("$1", "$2", "$3", "$4", "$5", "$6")}) position`,
+    [
+      scope.worldId,
+      scope.timelineId,
+      partitionId,
+      scope.spaceId,
+      personaId,
+      membership,
+      id,
+      JSON.stringify({ kind, operands, outcome }),
+    ],
+    (read) => `INSERT INTO clockgrove.player_history
+      (tenant_id,world_id,timeline_id,principal_id,act_id,partition_id,through_sequence,summary)
+      SELECT tenant,$1,$2,principal,$7,$3,coalesce(sequence::bigint,0),$8::jsonb
+      FROM (${read}) position ON CONFLICT DO NOTHING`,
+  );
+  return { recorded: true };
+}
 
 export async function playerHistory(
   client: PostgreSqlClient,

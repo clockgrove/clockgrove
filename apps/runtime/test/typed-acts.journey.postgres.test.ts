@@ -1,6 +1,9 @@
 // test-tier: 1
 // test-seconds: 65
-// test-claim: Typed acts report speech, arrival, listening and pickup, adding only model statements and any standalone ask save to a chosen act or look.
+// test-claim: Guest and member MCP looks and acts use one door check, one place read and only the act save,
+//   model reservations and settlements, and cold loads they need. Compare every wire execution and startup.
+//   Exact phrases and unmatched words add only the model statements and any standalone ask save.
+//   Typed acts report speech, arrival, listening and pickup.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +12,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { member } from "./account-tools.js";
 import { gold, startWorld } from "./guest-shared-world.js";
 import { act } from "./guest-word-case.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
@@ -18,7 +22,10 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
   const work = await mkdtemp(join(tmpdir(), "typed-"));
   try {
     const worker = bundleLocalWorker(work);
+    const executions: RoundTrip[] = [];
+    const opened = new Set<number>();
     const trips: RoundTrip[] = [];
+    let dispatched = false;
     let during: (() => Promise<void>) | undefined;
     const intervening = Promise.withResolvers<void>();
     const write = "clockgrove.commit_place_batch(";
@@ -29,39 +36,33 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
     const say = "Good evening everyone!";
     const examine = "What is that desk made of?";
     await database.withDisposableDatabase(async (source: LocalDatabaseFixture) => {
-      const fixture: LocalDatabaseFixture = {
-        ...source,
-        withLoopbackTransport(operation, options) {
-          return source.withLoopbackTransport(async (port) => {
-            const proxy = await distantDatabase(port, {
-              delayMs: 0,
-              sent: wire(trips, () => {
-                if (resume && trips.at(-1)?.statement.includes(write)) {
-                  resume();
-                  resume = undefined;
-                }
-              }),
-              beforeReply(send) {
-                if (during && trips.at(-1)?.statement.includes("finish_referee_call")) {
-                  const speak = during;
-                  during = undefined;
-                  resume = send;
-                  intervening.resolve(speak().finally(() => resume?.()));
-                } else send();
-              },
-            });
-            try {
-              return await operation(proxy.port);
-            } finally {
-              await proxy.close();
-            }
-          }, options);
+      const fixture = measuredDatabase(
+        source,
+        executions,
+        opened,
+        trips,
+        () => {
+          if (resume && trips.at(-1)?.statement.includes(write)) {
+            resume();
+            resume = undefined;
+          }
         },
-      };
-      const { call, close } = await startWorld(work, worker, true, undefined, {
+        (send) => {
+          if (during && trips.at(-1)?.statement.includes("finish_referee_call")) {
+            const speak = during;
+            during = undefined;
+            resume = send;
+            intervening.resolve(speak().finally(() => resume?.()));
+          } else send();
+        },
+      );
+      let { world, call, close } = await startWorld(work, worker, true, undefined, {
         // Keep independent reaction workers off the wire measured for each request.
-        database: { fixture, mode: "provision", manualReactions: true },
+        database: { fixture, mode: "provision", manualReactions: true, manualPlayHints: true },
         time: "play",
+        onRuntimeLog: (line) => {
+          if (line.includes("play hints deferred")) dispatched = true;
+        },
         refereeScript: {
           [go]: act("move", { exit: "north" }),
           [pick]: act("pickup", { objectId: "beacon.hammer" }),
@@ -133,12 +134,59 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
             id: "walk",
             rule: "ordered",
           });
+        // A writer already serving a batch can also save this act. Count every
+        // execution on it, but only new PostgreSQL startups against this call.
+        const check = (save?: "save" | "ask", calls = 0, cold = false) => {
+          const door = executions[0]?.connection;
+          const actual = executions.map(({ statement: sql, connection }) => {
+            if (
+              connection === door &&
+              sql.includes("clockgrove.check_caller(") &&
+              sql.includes("reserve_world_mcp_request('body'") &&
+              sql.includes("prepare_world_act(")
+            )
+              return "check";
+            if (connection === door) return "extra door query";
+            if (sql.includes("clockgrove.read_partition_rows(")) return "load";
+            if (sql.includes("pack_artifact_resources") && sql.includes("authoring_declarations"))
+              return "pack";
+            if (
+              sql.includes("clockgrove.look_hearing(") &&
+              sql.includes("asked_restart(") &&
+              sql.includes("asked_undo(") &&
+              sql.includes("turn_choices")
+            )
+              return "look";
+            if (sql.includes(write)) return "save";
+            if (sql.includes("clockgrove.save_ask(")) return "ask";
+            if (sql.includes("clockgrove.claim_referee_usage(")) return "reserve";
+            if (sql.includes("clockgrove.finish_referee_call(")) return "settle";
+            return sql.trim().slice(0, 65);
+          });
+          expect
+            .soft(actual, mode)
+            .toEqual([
+              "check",
+              ...(cold ? ["load", "pack"] : []),
+              ...Array.from({ length: calls }, () => ["reserve", "settle"]).flat(),
+              ...(save ? [save] : []),
+              ...(!cold || save ? ["look"] : []),
+            ]);
+          expect.soft(door !== undefined && opened.has(door)).toBe(true);
+          expect.soft([...opened].filter((id) => id !== door)).toHaveLength(1);
+        };
         const measure = async (args?: object, outcome: object = { status: "committed" }) => {
-          trips.length = 0;
+          opened.clear();
+          executions.length = trips.length = 0;
           const { value } = await call(args ? "play_act" : "play_look", { token, ...args });
           if (args) expect(value.outcome, JSON.stringify(args)).toMatchObject(outcome);
           else expect(value.look.place.id).toBe("beacon.hall");
-          return trips.map(({ statement }) => statement.trim());
+          expect(value).toMatchObject({
+            time: expect.anything(),
+            may: { act: expect.any(Array), undo: expect.any(Boolean) },
+          });
+          if (value.outcome?.status !== "refused") expect(value.items).toEqual(expect.any(Array));
+          return executions.map(({ statement }) => statement.trim());
         };
         const model = [
           "SELECT * FROM clockgrove.claim_referee_usage($1,$2,$3,$4,$5,$6,$7)",
@@ -184,8 +232,11 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         }
         // Load membership and placement before both sides, including after cross-place arrival.
         await measure({ action: { kind: "say", text: "Hello." } });
+        await expect.poll(() => dispatched).toBe(true);
         const look = await measure();
+        check();
         const none = await measure({ words: gold }, { status: "refused", code: "no-effect" });
+        check("ask", 1);
         compare(gold, none, [...look, ...model, "SELECT clockgrove.save_ask($1::jsonb)"]);
         const chosen = async (action: object, text?: string) =>
           measure({ action }, { status: "committed", ...(text && { text }) });
@@ -193,23 +244,45 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
           measure({ words }, { status: "committed", ruling: { act }, ...(text && { text }) });
         const said = "You said: Good evening everyone!";
         const spoken = await chosen({ kind: "say", text: say }, said);
+        check("save");
         compare(say, await typed(say, { kind: "say" }, said), [...spoken, ...model]);
+        check("save", 1);
         const desk = { kind: "examine", target: "beacon.desk" };
         const examined = await chosen(desk);
+        check("save");
         compare(examine, await typed(examine, desk), [...examined, ...model, ...model]);
+        check("save", 2);
         const arrived = "You arrive in Chart gallery.";
         const moved = await chosen({ kind: "go", exit: "north" }, arrived);
+        check("save");
         await chosen({ kind: "go", exit: "south" });
         compare(go, await typed(go, { kind: "move", exit: "north" }, arrived), [
           ...moved,
           ...model,
         ]);
+        check("save", 1);
         if (mode === "one") {
           await chosen({ kind: "go", exit: "south" });
           const heard = "You listen. The shutters rattle.";
           await chosen({ kind: "listen" }, heard);
           await typed(listen, { kind: "listen" }, heard);
           await typed(pick, { kind: "pickup", objectId: "beacon.hammer" }, "You pick up Hammer.");
+          for (const args of [undefined, { action: { kind: "say", text: say } }]) {
+            await close();
+            ({ world, call, close } = await startWorld(
+              work,
+              worker,
+              true,
+              join(work, "lighthouse"),
+              {
+                refereeScript: { [say]: act("say") },
+                database: { fixture, mode: "resume", manualReactions: true, manualPlayHints: true },
+              },
+            ));
+            await measure(args);
+            check(args ? "save" : undefined, 0, true);
+          }
+
           const { personaId } = (await call("play_join", { name: "Ada" })).value;
           const words = "look at Ada";
           expect((await call("play_look", { token })).value.look.care).toContainEqual({
@@ -217,7 +290,32 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
             act: { kind: "observe", personaId },
           });
           const observed = await chosen({ kind: "observe", personaId });
+          check("save");
           compare(words, await measure({ words }), observed);
+          check("save");
+        }
+        const account = await member(world.origin, world.player.credential);
+        const { pass } = (await call("make_pass", { token })).value;
+        const signed = await account("use_pass", { pass });
+        expect(signed.token).toBeTypeOf("string");
+        for (const args of [
+          undefined,
+          { action: { kind: "say", text: say } },
+          { words: say },
+          { words: gold },
+        ]) {
+          opened.clear();
+          executions.length = trips.length = 0;
+          const value = await account(args ? "play_act" : "play_look", {
+            token: signed.token,
+            ...args,
+          });
+          if (args)
+            expect(value.outcome).toMatchObject({
+              status: args.words === gold ? "refused" : "committed",
+            });
+          check(!args ? undefined : args.words === gold ? "ask" : "save", args?.words ? 1 : 0);
+          expect(value.look, JSON.stringify(value.error)).toBeDefined();
         }
       } finally {
         await close();
@@ -241,4 +339,131 @@ function compare(words: string, actual: string[], expected: string[]) {
       `${words} sent ${actual.length}, expected ${expected.length}`,
     )
     .toEqual([]);
+}
+
+it("counts the judgement of heard words on acceptance and refusal", async ({ onTestFinished }) => {
+  const { adminSql } = await import("./admin-sql.js");
+  const work = await mkdtemp(join(tmpdir(), "heard-"));
+  onTestFinished(() => rm(work, { recursive: true, force: true }));
+  const worker = bundleLocalWorker(work);
+  const executions: RoundTrip[] = [];
+  const opened = new Set<number>();
+  let refuse = false;
+  let judged = 0;
+  await database.withDisposableDatabase(async (source: LocalDatabaseFixture) => {
+    const fixture = measuredDatabase(source, executions, opened);
+    const { call, close } = await startWorld(work, worker, true, undefined, {
+      database: { fixture, mode: "provision", manualReactions: true, manualPlayHints: true },
+      steadyWeather: true,
+      time: "play",
+      testJudge: true,
+      outbound: async (request) => {
+        judged++;
+        const { questions } = (await request.json()) as {
+          questions: Record<string, { type: string; criteria?: object }>;
+        };
+        const answers = Object.entries(questions).map(([name, { type, criteria }]) => [
+          name,
+          type === "boolean"
+            ? { type, probability: name === "password" && refuse ? 1 : 0 }
+            : { type, choice: Object.keys(criteria ?? {})[0] },
+        ]);
+        return Response.json({ answers: Object.fromEntries(answers) });
+      },
+    });
+    try {
+      const { token } = (await call("play_join")).value;
+      await call("play_join", { name: "Ada" });
+      await call("play_look", { token });
+      const sql = (query: string) => adminSql(source.environment, query);
+      const billed = async () =>
+        Number(
+          await sql(
+            "SELECT count(*) FROM clockgrove.feature_model_calls WHERE evidence->>'feature'='personal-details'",
+          ),
+        );
+      for (const held of [false, true]) {
+        const before = await billed();
+        refuse = held;
+        judged = 0;
+        executions.length = 0;
+        opened.clear();
+        const { value } = await call("play_act", {
+          token,
+          action: { kind: "say", text: held ? "That is a secret." : "Hello Ada." },
+        });
+        expect(value.outcome).toMatchObject(
+          held
+            ? {
+                status: "refused",
+                code: "personal-details",
+                kinds: ["password"],
+              }
+            : { status: "committed" },
+        );
+        expect(value.look.place.id).toBe("beacon.hall");
+        expect(judged).toBe(1);
+        const door = executions[0]!.connection;
+        const statements = executions.map(({ connection, statement }) => {
+          if (connection === door)
+            return statement.includes("clockgrove.check_caller(") ? "check" : "extra door query";
+          if (statement.includes("clockgrove.prepare_world_act(")) return "reserve";
+          if (statement.includes("clockgrove.commit_place_batch(")) return "save";
+          if (
+            statement.includes("clockgrove.settle_space_usage(") &&
+            statement.includes("INSERT INTO clockgrove.feature_model_calls")
+          )
+            return "settle";
+          if (statement.includes("clockgrove.look_hearing(")) return "look";
+          if (statement.includes("INSERT INTO clockgrove.player_history")) return "history";
+          return statement.trim().slice(0, 60);
+        });
+        // A screening refusal keeps a private history entry but no command or speech.
+        expect(statements).toEqual(
+          held
+            ? ["check", "reserve", "settle", "history", "look"]
+            : ["check", "reserve", "save", "settle", "look"],
+        );
+        expect(opened.has(door)).toBe(true);
+        expect(opened.size).toBe(2);
+        expect(await billed()).toBe(before + 1);
+        expect(await sql("SELECT count(*) FROM clockgrove.usage_reservations")).toBe("0");
+      }
+    } finally {
+      await close();
+    }
+  });
+});
+
+function measuredDatabase(
+  source: LocalDatabaseFixture,
+  executions: RoundTrip[],
+  opened: Set<number>,
+  trips: RoundTrip[] = [],
+  onSync?: () => void,
+  beforeReply?: (send: () => void) => void,
+): LocalDatabaseFixture {
+  return {
+    ...source,
+    withLoopbackTransport(operation, options) {
+      return source.withLoopbackTransport(async (port) => {
+        const read = wire(trips, onSync, executions);
+        const connections = new Set<number>();
+        const proxy = await distantDatabase(port, {
+          delayMs: 0,
+          ...(beforeReply && { beforeReply }),
+          sent(connection, chunk) {
+            if (!connections.has(connection)) opened.add(connection);
+            connections.add(connection);
+            read(connection, chunk);
+          },
+        });
+        try {
+          return await operation(proxy.port);
+        } finally {
+          await proxy.close();
+        }
+      }, options);
+    },
+  };
 }

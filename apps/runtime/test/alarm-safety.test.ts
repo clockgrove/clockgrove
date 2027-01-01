@@ -42,6 +42,8 @@ const clock = vi.hoisted(() => ({
   reader: { clockOwner: vi.fn<PostgreSqlCommandOwner["reader"]["clockOwner"]>() },
 }));
 vi.mock("../src/cloudflare-entry.js", () => ({
+  // The in-memory clock owner has no caller connection to detach.
+  outsidePlaySession: <T>(work: () => T) => work(),
   withCommandOwner: async (
     _connection: string,
     operation: (owner: {

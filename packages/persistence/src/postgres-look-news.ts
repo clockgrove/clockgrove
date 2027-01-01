@@ -7,6 +7,7 @@ export interface LookDelivery {
   through: bigint;
   ready: "all" | "town" | "none";
   memory?: PlaceGlance;
+  history?: { id: string; summary: Record<string, unknown> };
   news?: {
     entering: boolean;
     placeId?: string;
@@ -22,6 +23,7 @@ export function deliveryHint(delivery?: LookDelivery) {
   return {
     through: String(through),
     ready,
+    history: delivery.history,
     news,
     ...(memory &&
       fence && {
@@ -62,6 +64,18 @@ export function deliverLook(delivery: LookDelivery, load: boolean, watching: boo
       }),
     admitted AS MATERIALIZED (SELECT * FROM checked WHERE anchor IS NOT NULL AND NOT (entry->'denied' ? anchor)
       AND (${news}->>'placeId' IS NULL OR anchor=${news}->>'placeId'))
+    ${
+      delivery.history
+        ? `, recorded AS (
+      INSERT INTO clockgrove.player_history
+        (tenant_id,world_id,timeline_id,principal_id,act_id,partition_id,through_sequence,summary)
+      SELECT $1,$2,$3,${principal},${hint}->'history'->>'id',place.partition_id,${head},
+        CASE WHEN ${hint}#>>'{history,summary,outcome,placeId}'=anchor
+          THEN ${hint}#>'{history,summary}' ELSE (${hint}#>'{history,summary}') #- '{outcome,performed}' END
+      FROM admitted place ON CONFLICT DO NOTHING
+    )`
+        : ""
+    }
     `;
     const insert = `INSERT INTO clockgrove.member_feed_cursors AS c
       (tenant_id,world_id,timeline_id,principal_id,journal_position,simulation_time,`;
@@ -112,7 +126,7 @@ export function deliverLook(delivery: LookDelivery, load: boolean, watching: boo
           AND gone.partition_id=cut.partition_id AND gone.after_sequence<n AND gone.through_sequence>=n)) AS first
       FROM cut WHERE consumed<last
     )
-    SELECT place.*, (SELECT opening FROM cut) AS opening,(SELECT prior IS NULL AND NOT ${watching} FROM cut) AS at_join,
+    SELECT place.*, EXISTS(SELECT FROM admitted) AS recorded, (SELECT opening FROM cut) AS opening,(SELECT prior IS NULL AND NOT ${watching} FROM cut) AS at_join,
       (SELECT consumed::text FROM cut) AS consumed,
       (SELECT jsonb_build_object('from',first::text,
         'events',CASE WHEN first IS NOT NULL THEN clockgrove.look_replay($1,$2,$3,replay.partition_id,$4,$5,$6,first,last,$7) END,

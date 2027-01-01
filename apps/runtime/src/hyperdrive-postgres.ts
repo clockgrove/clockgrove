@@ -389,14 +389,41 @@ function sqlState(error: unknown): string | undefined {
     : undefined;
 }
 
+// Only sequential answer work may borrow the turn's client. Background work can
+// overlap that work or continue after the caller stops waiting.
+const turn = new AsyncLocalStorage<
+  { connectionString: string; client?: PostgreSqlClient } | undefined
+>();
+export const inPlaceSession = () => !!turn.getStore()?.client;
+export function withPlaceSession<T>(connectionString: string, work: () => Promise<T>) {
+  return withHyperdrivePostgreSqlClient(connectionString, async (client) => {
+    const session: { connectionString: string; client?: PostgreSqlClient } = {
+      connectionString,
+      client,
+    };
+    try {
+      return await turn.run(session, work);
+    } finally {
+      delete session.client;
+    }
+  });
+}
+
 /**
  * Scope sockets to an invocation; no client or request authority survives in isolate state.
  */
-const playing = new AsyncLocalStorage<{
-  connectionString: string;
-  active: () => boolean;
-  client?: PostgreSqlClient;
-}>();
+const playing = new AsyncLocalStorage<
+  | {
+      connectionString: string;
+      active: () => boolean;
+      client?: PostgreSqlClient;
+    }
+  | undefined
+>();
+
+export function outsidePlaySession<T>(work: () => T): T {
+  return turn.run(undefined, () => playing.run(undefined, work));
+}
 
 export function withPlayConnection<T>(
   connectionString: string,
@@ -422,6 +449,9 @@ export async function withHyperdrivePostgreSqlClient<T>(
   operation: (client: PostgreSqlClient) => Promise<T>,
   lifetime?: "dedicated",
 ): Promise<T> {
+  const session = lifetime === "dedicated" ? undefined : turn.getStore();
+  if (session?.client && session.connectionString === connectionString)
+    return operation(session.client);
   const call = lifetime === "dedicated" ? undefined : playing.getStore();
   if (call?.client && call.active() && call.connectionString === connectionString) {
     return operation(call.client);

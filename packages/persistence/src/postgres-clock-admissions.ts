@@ -12,6 +12,43 @@ import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { readTimelineClockPolicy, record, text } from "./postgres-world-command.js";
 
+export interface ColdClaim {
+  ownerId: string;
+  observed: bigint;
+  route?: string;
+  seat: string | null;
+}
+
+/** Load the place under its clock principal and fence the incarnation in the
+ * same statement. The door observed the generation before this first attempt.
+ * A hand-over advances it under the same partition lock. */
+export function coldClaim(claim: ColdClaim, read: string) {
+  return `, loaded AS MATERIALIZED (${read}),
+    claimed AS (
+      UPDATE clockgrove.partition_states p
+      SET clock_owner_generation=($7::jsonb->>'observed')::bigint+1,
+          clock_owner_id=$7::jsonb->>'ownerId'
+      FROM loaded
+      WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3
+        AND p.partition_id=$4 AND p.space_id=$5
+        AND (p.clock_owner_generation=($7::jsonb->>'observed')::bigint
+          OR (p.clock_owner_id=$7::jsonb->>'ownerId'
+              AND p.clock_owner_generation=($7::jsonb->>'observed')::bigint+1))
+        ${
+          claim.route === undefined
+            ? ""
+            : `AND (SELECT seat::text FROM clockgrove.owner_placements
+          WHERE tenant_id=$1 AND route_name=$7::jsonb->>'route') IS NOT DISTINCT FROM ($7::jsonb->>'seat')`
+        }
+      RETURNING p.clock_owner_generation::text AS generation
+    )
+    SELECT loaded.*,claimed.generation, NOT EXISTS (
+      SELECT FROM clockgrove.waiting_acts
+      WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$5
+        AND (settled_at IS NULL OR refusal IS NOT NULL)
+    ) AS empty FROM loaded CROSS JOIN claimed`;
+}
+
 export interface ClockAdmission {
   readonly activationId: string;
   readonly policyVersion: bigint;

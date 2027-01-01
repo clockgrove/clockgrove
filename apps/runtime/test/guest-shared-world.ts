@@ -146,6 +146,7 @@ export async function startWorld(
     spendCapMicrousd?: number;
     playerMedia?: LocalWorldOptions["playerMedia"];
     outbound?: LocalWorldOptions["outbound"];
+    testJudge?: boolean;
   } = {},
 ) {
   const pack = plain ?? join(work, "lighthouse");
@@ -274,6 +275,7 @@ export async function startWorld(
       ...(extra.guestNow && { guestNow: extra.guestNow }),
       ...(extra.clientOrigins && { clientOrigins: extra.clientOrigins }),
       ...(extra.outbound && { outbound: extra.outbound }),
+      ...(extra.testJudge && { testJudge: true }),
       sessionMs: 5 * 60_000,
       ...(sharedGuests &&
         !extra.modelsOff && {

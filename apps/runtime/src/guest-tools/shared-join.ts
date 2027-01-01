@@ -77,9 +77,10 @@ export async function join(
           correction: joined.correction,
         }),
       });
+    // Keep the joining look's physical cut, but consume news only after goals succeed.
     const look = entered
       ? await lookForPlay(shared, token, scope, undefined, true)
-      : await lookAt(token, scope);
+      : await lookForPlay(shared, token, scope);
     const games = entered && playChecks()?.joinGames;
     const playing = games ? goalsOf(games) : await gameGoals(shared.observe, token, scope);
     const question = message(look.condition)?.harmQuestion;
