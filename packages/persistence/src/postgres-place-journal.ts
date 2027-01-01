@@ -47,6 +47,7 @@ import {
   VISITOR_ANSWER,
   VISITOR_HOLDING,
   VISITOR_REPLY,
+  VISITOR_SPEECH,
   VISITOR_WITHDRAW,
   VISITOR_WRITE,
   VisitorBusyError,
@@ -115,7 +116,7 @@ import {
   withClientStatement,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { lineName, talkTakenBack } from "./postgres-undo.js";
+import { lineName } from "./postgres-undo.js";
 import { decodeBrought, namedMediaItem, readBringingItem } from "./postgres-visitors.js";
 import {
   CLOCK_POLICY_COLUMNS,
@@ -296,6 +297,22 @@ interface PendingAct {
   /** The act's final answer. A {@link PlaceBatchStaleError} says that it ran alone and threw. */
   readonly answer: Promise<JournalExecuteResult>;
 }
+
+/** No part of the answer can be spoken. */
+export class PlaceAnswerRefusedError extends Error {
+  override readonly name = "PlaceAnswerRefusedError";
+}
+
+type SpeakLine<T> = (previous: readonly string[]) => Promise<T>;
+
+interface AnswerLine {
+  readonly ready: PromiseWithResolvers<string>;
+  readonly batch: QueuedAct[];
+  readonly journal: PostgreSqlPlaceJournal;
+  started: boolean;
+}
+
+const answering = new AsyncLocalStorage<AnswerLine>();
 
 /** One caller's act: what it holds for its exact retries once stepped, and whether it went alone. */
 interface OwnAct {
@@ -662,6 +679,48 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     };
   }
 
+  /** Step each line up to its journal write so the next can cite its speech event. The
+   * private batch never joins the ordinary queue, even when a lookup yields between lines. */
+  async answer<T>(lines: readonly SpeakLine<T>[]): Promise<T[]> {
+    if (!lines.length) return [];
+    return this.#drained(async () => {
+      const batch: QueuedAct[] = [];
+      const spoken: string[] = [];
+      const answers: Promise<T>[] = [];
+      try {
+        for (const speak of lines) {
+          const ready = Promise.withResolvers<string>();
+          const line: AnswerLine = { journal: this, batch, ready, started: false };
+          const answer = answering.run(line, () => speak(spoken));
+          // A refusal before the journal was reached must also release the waiter.
+          answer.then(() => ready.reject(new PlaceAnswerRefusedError()), ready.reject);
+          answers.push(answer);
+          spoken.push(await ready.promise);
+        }
+        if (batch.some((act) => act.incarnation !== this.#memory?.incarnation))
+          throw new PlaceBatchStaleError();
+        const notify = await this.#write(this.#open, batch);
+        await notify?.();
+        return await Promise.all(answers);
+      } catch (error) {
+        this.forget();
+        for (const act of batch) act.reject(error);
+        // The owner re-earns time and checks every receipt together under the same locks.
+        if (error instanceof PlaceBatchStaleError) throw new PlaceTimeStaleError(true);
+        throw error;
+      }
+    });
+  }
+
+  #answerLine(): AnswerLine | undefined {
+    const line = answering.getStore();
+    return line?.journal === this ? line : undefined;
+  }
+
+  #blocked(): boolean {
+    return this.#alone !== undefined && !this.#answerLine();
+  }
+
   /** Runs one act and gives its final answer to every exact retry that joined it meanwhile. */
   async #execute(
     act: PlaceActOptions,
@@ -696,7 +755,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     clockPolicyVersion?: bigint,
   ): Promise<JournalExecuteResult> {
     const { basis, group } = act;
+    const line = this.#answerLine();
+    if (line) {
+      if (line.started || request.command.type !== VISITOR_ANSWER)
+        throw new PlaceAnswerRefusedError();
+      line.started = true;
+    }
     const runAlone = (step: WorldCommandStep, basis?: number, sent = request) => {
+      if (line) throw new PlaceBatchStaleError();
       own.alone = true;
       return this.#runAlone(
         act,
@@ -769,12 +835,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     let evidence: ActEvidence | undefined;
     const advanced = new Set<string>();
     let guards: Awaited<ReturnType<typeof readHeldGuards>>;
-    let unsaid: { readonly memory: PlaceMemory; readonly gone: boolean } | undefined;
     let askedShared: PlaceMemory | undefined;
     for (let stale = false; ; ) {
       // An exact retry of an act still waiting for its answer gets that answer, however often the act
       // is stepped again first.
       // Its lane goes free as the stepped act's did; it keeps its slot and deadline until the answer.
+      if (line && this.#pending.has(request.command.commandId)) return alone();
       let waiting = own.pending ? undefined : this.#pending.get(request.command.commandId);
       if (waiting !== undefined && waiting.bytes !== bytes) {
         // Other bytes under a pending act's ID: whether the ID is taken is for the committed rows to
@@ -797,7 +863,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           return alone();
         }
       }
-      while (this.#alone) await this.#alone.catch(() => undefined);
+      while (!line && this.#alone) await this.#alone.catch(() => undefined);
       let memory: PlaceMemory;
       try {
         memory = await this.#load(request, act);
@@ -806,7 +872,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         if (error instanceof JournalRouteNotFoundError) return alone();
         throw error;
       }
-      if (this.#alone || memory !== this.#memory) continue;
+      if ((!line && this.#alone) || memory !== this.#memory) continue;
       if (basis !== undefined && basis !== memory.incarnation) throw new PlaceTimeStaleError(false);
       // The same command may have been stepped while this one waited: look again.
       if (!own.pending && this.#pending.has(request.command.commandId)) continue;
@@ -854,26 +920,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         ).length > 0
       )
         return alone();
-      if (
-        memory.takesBack &&
-        request.command.type === VISITOR_ANSWER &&
-        unsaid?.memory !== memory
-      ) {
-        // An undo ends this memory, so what is read beside it holds for as long as it does.
-        try {
-          const gone = await this.#connect(act, (client) =>
-            withClientTransaction(
-              client,
-              { authorization: request.authorization, begin: "BEGIN READ ONLY" },
-              () => talkTakenBack(client, memory.scope.tenantId, request.command.commandId),
-            ),
-          );
-          unsaid = { memory, gone };
-        } catch {
-          return alone();
-        }
-        continue;
-      }
       // Players enter by the first place, so only it knows of all of them. Another asks it for each act
       // until there have been two.
       const { place } = memory.live.head;
@@ -963,7 +1009,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),
           ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),
-          ...(unsaid?.gone && { unsaid: true as const }),
           ...(memory.sharedWorld && { sharedWorld: true as const }),
           policyProposalAuthorized: evidence.proposal !== undefined,
           clockPolicy: memory.clockPolicy,
@@ -1066,7 +1111,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         clockPolicy: memory.clockPolicy,
       };
       const queued = new Promise<JournalExecuteResult>((resolve, reject) => {
-        this.#queue.push({
+        (line?.batch ?? this.#queue).push({
           // The preceding writer may pump this batch while reading its own answer.
           writeBatch: AsyncLocalStorage.bind((done, joining) => this.#writeQueued(done, joining)),
           before: locked,
@@ -1090,6 +1135,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           },
         });
       });
+      if (line) {
+        const speech = append.events.find((event) => event.type === VISITOR_SPEECH);
+        if (append.outcome === "rejected" || !speech) line.ready.reject(new PlaceBatchStaleError());
+        else line.ready.resolve(speech.eventId);
+        return queued;
+      }
       if (own.pending === undefined) {
         const { promise, resolve, reject } = Promise.withResolvers<JournalExecuteResult>();
         // Nobody may have joined it.
@@ -1282,8 +1333,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   async ready(
     scope: Readonly<{ tenantId: string; worldId: string; timelineId: string; spaceId: string }>,
   ): Promise<boolean> {
-    while (this.#alone !== undefined || this.#loading !== undefined) {
-      await this.#alone?.catch(() => undefined);
+    while (this.#blocked() || this.#loading !== undefined) {
+      if (this.#blocked()) await this.#alone?.catch(() => undefined);
       await this.#loading?.catch(() => undefined);
     }
     return this.clockFacts(scope) !== undefined;
@@ -1304,7 +1355,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const memory = this.#memory;
     if (
       memory === undefined ||
-      this.#alone !== undefined ||
+      this.#blocked() ||
       this.#loading !== undefined ||
       memory.scope.tenantId !== scope.tenantId ||
       memory.scope.worldId !== scope.worldId ||
@@ -1395,7 +1446,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
    * reads it itself.
    */
   remember<T>(key: string, read: () => Promise<T>): Promise<T> | undefined {
-    if (this.#alone !== undefined || this.#unbatched) return undefined;
+    if (this.#blocked() || this.#unbatched) return undefined;
     const held = this.#memory?.remembered ?? this.#seeds;
     let remembered = held.get(key) as Promise<T> | undefined;
     if (remembered === undefined) {
@@ -1420,7 +1471,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const held = (scope: WorldPartitionScope) => {
       const memory = this.#memory;
       return memory === undefined ||
-        this.#alone !== undefined ||
+        this.#blocked() ||
         this.#loading !== undefined ||
         memory.scope.tenantId !== scope.tenantId ||
         memory.scope.worldId !== scope.worldId ||
@@ -1971,11 +2022,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     );
   }
 
-  /**
-   * Writes every act now queued as one batch over `connect`. Gives what answers them once they have
-   * committed, or `undefined` when they did not and have been refused.
-   */
-  async #write(connect: PlaceConnection): Promise<(() => Promise<void>) | undefined> {
+  #takeBatch(): QueuedAct[] {
     const memory = this.#memory;
     // In a world with undo, end the batch with its first visitor act.
     const act = memory?.takesBack
@@ -1987,10 +2034,18 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         ({ request, append }) =>
           request.command.type === "visitor.join" && append.outcome === "rejected",
       ) + 1;
-    const batch = this.#queue.splice(
-      0,
-      Math.min(this.#writable(), act || Infinity, refusal || Infinity),
-    );
+    return this.#queue.splice(0, Math.min(this.#writable(), act || Infinity, refusal || Infinity));
+  }
+
+  /**
+   * Writes every act now queued as one batch over `connect`. Gives what answers them once they have
+   * committed, or `undefined` when they did not and have been refused.
+   */
+  async #write(
+    connect: PlaceConnection,
+    batch = this.#takeBatch(),
+  ): Promise<(() => Promise<void>) | undefined> {
+    const memory = this.#memory;
     const live = batch.filter((act) => memory && act.incarnation === memory.incarnation);
     for (const act of batch) if (!live.includes(act)) act.reject(new PlaceBatchStaleError());
     if (live.length === 0 || memory === undefined) return () => Promise.resolve();
@@ -2245,24 +2300,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
 
   /** Drain writes and exclude readers and steppers until the operation and check finish.
    * Held steps are speculative. Their caller must earn time again on a fresh place. */
-  async #serialized<T>(
+  #serialized<T>(
     operation: () => Promise<T>,
     keepOnThrow?: () => boolean,
     basis?: number,
   ): Promise<T> {
-    while (this.#alone) await this.#alone.catch(() => undefined);
-    const run = (async () => {
-      while (this.#writing || this.#writable() > 0) {
-        this.#pump();
-        await this.#writing?.catch(() => undefined);
-      }
-      await this.#loading?.catch(() => undefined);
-      if (basis !== undefined && basis !== this.#incarnation) throw new PlaceTimeStaleError(false);
-      const dropped = this.#queue.splice(0);
-      // Without a loaded place there is no saved basis for any seeded lookups.
-      if (!this.#memory || dropped.length || (this.#client && joinsWorldCommandGroup(this.#client)))
-        this.forget();
-      for (const step of dropped) step.reject(new PlaceBatchStaleError());
+    return this.#drained(async () => {
       let result: T;
       try {
         result = await followingCaptures(this.#captures, operation);
@@ -2286,6 +2329,24 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const memory = this.#memory;
       if (memory && !(await this.#current(memory).catch(() => false))) this.forget();
       return result;
+    }, basis);
+  }
+
+  async #drained<T>(operation: () => Promise<T>, basis?: number): Promise<T> {
+    while (this.#alone) await this.#alone.catch(() => undefined);
+    const run = (async () => {
+      while (this.#writing || this.#writable() > 0) {
+        this.#pump();
+        await this.#writing?.catch(() => undefined);
+      }
+      await this.#loading?.catch(() => undefined);
+      if (basis !== undefined && basis !== this.#incarnation) throw new PlaceTimeStaleError(false);
+      const dropped = this.#queue.splice(0);
+      // Without a loaded place there is no saved basis for any seeded lookups.
+      if (!this.#memory || dropped.length || (this.#client && joinsWorldCommandGroup(this.#client)))
+        this.forget();
+      for (const step of dropped) step.reject(new PlaceBatchStaleError());
+      return operation();
     })();
     this.#alone = run;
     try {
@@ -2852,6 +2913,7 @@ function answerOf(act: QueuedAct, stored: JournalExecuteResult): JournalExecuteR
 
 function placeFailure(error: unknown, request: JournalExecuteRequest): unknown {
   const code = (error as { code?: unknown } | null)?.code;
+  if (code === "CG042") return new PlaceAnswerRefusedError();
   if (code === "CG040") {
     const detail = (error as { detail?: unknown }).detail;
     const revision =
