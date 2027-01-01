@@ -279,7 +279,9 @@ export const ecologySection: WorldSection<"ecology"> = {
     ecology: {
       order: 150,
       check: (state) => validateOwnedPart(state.ecology, validateEcologyState),
-      change: listPart("ecology", validateEcologyState, byObjectId, MAX_ECOLOGY_ENTRIES),
+      change: listPart("ecology", validateEcologyState, byObjectId, MAX_ECOLOGY_ENTRIES, {
+        neighbours: false,
+      }),
       decode: ecologyState,
     },
   },

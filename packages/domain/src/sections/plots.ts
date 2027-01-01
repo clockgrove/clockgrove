@@ -254,7 +254,9 @@ export const plotsSection: WorldSection<"plots"> = {
     plots: {
       order: 60,
       check: (state) => validateOwnedPart(state.plots, validatePlotState),
-      change: listPart("plots", validatePlotState, (r: PlotState) => r.plotId, 64),
+      change: listPart("plots", validatePlotState, (r: PlotState) => r.plotId, 64, {
+        neighbours: false,
+      }),
       decode: (value) => value as readonly PlotState[],
     },
   },
