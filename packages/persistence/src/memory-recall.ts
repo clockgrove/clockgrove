@@ -83,8 +83,13 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
     policy.spaces.find((space) => space.id === id)?.name ??
     id;
   const type = recall.source_event_type;
-  const experience = object(object(recall.perception)?.perceived);
+  const experience = object(perception?.perceived);
   const handling = object(experience?.handling);
+  // Oversized authored captions can fall back to a diagnostic event label.
+  const describe = (event: Parameters<typeof describePerception>[1]) => {
+    const line = describePerception(policy, event, true);
+    return line === `${type}.` || line.startsWith(`${type}: `) ? "Something happened." : line;
+  };
   if (
     (type === "visitor.mobility" ||
       type === "visitor.commons" ||
@@ -95,11 +100,11 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
     (type === "visitor.use" ||
       handling.act === "showed" ||
       handling.act === "passed" ||
-      object(recall.perception)?.modality === "sight")
+      perception?.modality === "sight")
   ) {
     const act = text(handling.act);
     const hidden = act === "showed" || act === "passed";
-    if (hidden && object(recall.perception)?.modality === "sound")
+    if (hidden && perception?.modality === "sound")
       return `I heard someone ${act === "showed" ? "show" : "pass"} a hidden piece to someone else.`;
     const verb = hidden
       ? `${act} a hidden piece to someone else`
@@ -131,7 +136,7 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
   const lines: string[] = [];
   const passage = object(experience?.passage);
   if (type === "VisitorTransition" && passage) {
-    const sight = object(recall.perception)?.modality === "sight";
+    const sight = perception?.modality === "sight";
     const name = sight && text(passage.name);
     const way = text(passage.way);
     const act = passage.direction === "arrival" ? "arrive" : "leave";
@@ -153,7 +158,7 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
   if (type === "way.released" && Array.isArray(experience?.releasedWays))
     return `I saw ${named(String(experience.actorId))} let go of ${experience.releasedWays.map((id) => named(String(id))).join(", ")}`;
   if (type === "visitor.care") {
-    const sight = object(recall.perception);
+    const sight = perception;
     const actor = text(experience?.actorId);
     return actor &&
       sight?.resolverVersion === "visitor-fall@1" &&
@@ -163,7 +168,7 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
       : unclear;
   }
   if (type === "visitor.sense") {
-    const seen = object(object(recall.perception)?.perceived);
+    const seen = experience;
     const actor = text(seen?.actorId);
     const target = text(seen?.targetId);
     const action = text(seen?.lightAction);
@@ -174,7 +179,7 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
     return action === "cover" ? `I saw ${named(target)} being covered` : unclear;
   }
   if (type === "visitor.hearing") {
-    const line = text(object(object(recall.perception)?.perceived)?.standingSound);
+    const line = text(object(perception?.perceived)?.standingSound);
     return line ?? unclear;
   }
   if (type === "visitor.commons") {
@@ -202,23 +207,19 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
     )
       return episodeWords(type, facts, named);
     if (perception?.detailLevel === "full" && experience)
-      return describePerception(
-        policy,
-        {
-          type: String(type),
-          modality: perception.modality as PerceptionModality,
-          detailLevel: "full",
-          spaceId: String(experience.spaceId),
-          actorId: text(experience.actorId) ?? null,
-          targetId: text(experience.targetId) ?? null,
-        },
-        true,
-      );
+      return describe({
+        type: String(type),
+        modality: perception.modality as PerceptionModality,
+        detailLevel: "full",
+        spaceId: String(experience.spaceId),
+        actorId: text(experience.actorId) ?? null,
+        targetId: text(experience.targetId) ?? null,
+      });
     return facts ? episodeWords(String(type), facts, named) : unclear;
   }
   const detailLevel = perception?.detailLevel;
   const modality = perception?.modality;
-  const perceived = object(perception?.perceived);
+  const perceived = experience;
   const spaceId = text(perceived?.spaceId);
   if (
     (detailLevel !== "full" && detailLevel !== "reduced") ||
@@ -243,9 +244,9 @@ export function recalledEpisodeText(recall: RecallRow, facts?: EpisodeFacts, cut
       soundBearing(text(object(perceived?.sound)?.bearing)),
     );
   if (detailLevel === "reduced")
-    return `I perceived it only unclearly and caught no words: ${describePerception(policy, event, true)}`;
+    return `I perceived it only unclearly and caught no words: ${describe(event)}`;
   if (type === "visitor.use")
-    return `I ${modality === "sound" ? "heard" : "saw"}: ${describePerception(policy, event, true)}`;
+    return `I ${modality === "sound" ? "heard" : "saw"}: ${describe(event)}`;
   const source = object(recall.source);
   if (type === "visitor.examined") {
     const looker = text(source?.speakerPersonaId);

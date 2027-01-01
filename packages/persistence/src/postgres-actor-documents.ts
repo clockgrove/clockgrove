@@ -1271,6 +1271,11 @@ export class PostgreSqlActorDocuments {
       );
       // A guess is no ground for another, so what these came from is read once.
       const cameFrom = named.size === 0 ? held : await read([...named.values()]);
+      const labels =
+        named.size || [...held.values()].some(({ belief }) => belief.deed?.source === "trace")
+          ? await this.recallLabels(tenantId, sessionId)
+          : undefined;
+      const nameOf = (id: string) => labels?.get(id) ?? id;
       for (const [key, { belief, cause }] of held) {
         const from = (belief.guess?.from ?? []).flatMap(({ beliefId, revision }) => {
           const ground = cameFrom.get(`${beliefId}@${revision}`);
@@ -1279,9 +1284,15 @@ export class PostgreSqlActorDocuments {
               withholdingRule(disclosure, "belief", memorySearchText("belief", ground.belief)) !==
                 undefined)
             ? []
-            : [guessGround(ground.belief, beliefHow(ground.belief, ground.cause))];
+            : [
+                guessGround(
+                  ground.belief,
+                  beliefHow(ground.belief, ground.cause, [], nameOf),
+                  nameOf,
+                ),
+              ];
         });
-        const ground = beliefHow(belief, cause, from);
+        const ground = beliefHow(belief, cause, from, nameOf);
         const { deed, proposition } = belief;
         const received =
           (proposition.relation === "gave" || proposition.relation === "returned") &&
@@ -1537,6 +1548,21 @@ export class PostgreSqlActorDocuments {
     );
   }
 
+  /** Belief-only reads have no episode from which to read the pack's visible labels. */
+  private async recallLabels(tenantId: string, sessionId: string) {
+    const result = await this.client.query(
+      `SELECT decoded.policy
+           FROM clockgrove.conversation_sessions AS session
+           JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
+           JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
+           CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS policy) AS decoded
+          WHERE session.tenant_id=$1 AND session.session_id=$2 AND resource.resource_kind='policies'
+            AND decoded.policy->>'type'='clockgrove.visitor-policy'`,
+      [tenantId, sessionId],
+    );
+    return recallNames((result.rows[0] as Row | undefined)?.policy);
+  }
+
   /** What the world's pack calls those of `ids` it declares. */
   private async packNames(
     tenantId: string,
@@ -1627,21 +1653,11 @@ export class PostgreSqlActorDocuments {
       );
       for (const row of recall.rows as RecallRow[]) recalled.set(String(row.source_id), row);
     }
-    let policy = recalled.values().next().value?.policy;
-    if (policy === undefined && rows.some((row) => row.source_kind !== "source")) {
-      const result = await this.client.query(
-        `SELECT decoded.policy
-           FROM clockgrove.conversation_sessions AS session
-           JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
-           JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
-           CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS policy) AS decoded
-          WHERE session.tenant_id=$1 AND session.session_id=$2 AND resource.resource_kind='policies'
-            AND decoded.policy->>'type'='clockgrove.visitor-policy'`,
-        [tenantId, sessionId],
-      );
-      policy = (result.rows[0] as Row | undefined)?.policy;
-    }
-    const names = recallNames(policy);
+    const policy = recalled.values().next().value?.policy;
+    const names =
+      policy === undefined && rows.some((row) => row.source_kind !== "source")
+        ? await this.recallLabels(tenantId, sessionId)
+        : recallNames(policy);
     const result = new Map<string, readonly [string, ...string[]]>();
     for (const row of rows) {
       const key = memoryKey({

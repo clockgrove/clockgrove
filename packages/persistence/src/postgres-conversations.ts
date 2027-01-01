@@ -2798,19 +2798,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
           // A withheld manifest entry carries zero tokens. Only its exact, readable revision
           // can supply the candidate policy's selectors and the real admission cost.
           const text = memories.get(memoryKey(memory));
-          // Keyed belief and episode reads bind the index hash before rendering.
+          const selectors = indexed.get(memoryKey(memory));
           if (
             !privateAccess ||
             text === undefined ||
-            (memory.kind === "source" && sourceHash(text) !== memory.sourceHash)
+            selectors === undefined ||
+            sourceHash(selectors) !== memory.sourceHash
           )
             return null;
           // The policy tried does not say what a stance kept back then: that stays as it was.
           const withheldBy = ownsUpTo(memory.withheldBy)
             ? memory.kind === "episode"
               ? episodeRules.get(memory.sourceId)
-              : disclosure &&
-                withholdingRule(disclosure, memory.kind, indexed.get(memoryKey(memory))!)
+              : disclosure && withholdingRule(disclosure, memory.kind, selectors)
             : memory.withheldBy;
           const { withheldBy: _previous, ...identity } = memory;
           candidates.push({

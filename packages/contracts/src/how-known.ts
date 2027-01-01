@@ -92,9 +92,10 @@ const FACT_PARTS: Readonly<Record<DeedFact, KnownPart>> = {
 export function guessGround(
   belief: Pick<BeliefRevisedPayload, "proposition" | "deed" | "confidence">,
   known: KnownFrom | undefined,
+  nameOf?: (id: string) => string,
 ): GuessGround {
   const how = known?.how;
-  return { text: beliefWords(belief), ...(how && how.way !== "guessed" && { how }) };
+  return { text: beliefWords(belief, nameOf), ...(how && how.way !== "guessed" && { how }) };
 }
 
 /**
@@ -106,6 +107,7 @@ export function beliefHow(
   belief: Pick<BeliefRevisedPayload, "deed" | "plan" | "guess" | "provenance">,
   cause: BeliefGround | undefined,
   from: readonly GuessGround[] = [],
+  nameOf: (id: string) => string = (id) => id,
 ): KnownFrom | undefined {
   const { deed, guess, provenance } = belief;
   if (belief.plan) return { how: { way: "told", tellerId: belief.plan.tellerId } };
@@ -115,7 +117,12 @@ export function beliefHow(
       source === "told"
         ? { way: "told", tellerId: tellerId! }
         : source === "trace"
-          ? { way: "guessed", from: [{ text: `marks left on ${deed.thingId ?? "something"}` }] }
+          ? {
+              way: "guessed",
+              from: [
+                { text: `marks left on ${deed.thingId ? nameOf(deed.thingId) : "something"}` },
+              ],
+            }
           : { way: source === "seen" ? "saw" : "heard" };
     const apart = (part: KnownPart, held: BelievedPart | undefined) =>
       held === undefined || (held.source === deed.source && held.tellerId === deed.tellerId)

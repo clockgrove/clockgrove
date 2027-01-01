@@ -96,15 +96,22 @@ export class RecordedSources {
   #beliefHow(id: string, revision: number, disclosure?: ActorDisclosure): KnownFrom | undefined {
     const belief = this.#evidence(id, revision);
     if (belief === undefined) return undefined;
+    const nameOf = (id: string) => this.names.get(id) ?? id;
     const from = (belief.guess?.from ?? []).flatMap((named) => {
       const ground = this.#evidence(named.beliefId, named.revision);
       return ground === undefined ||
         (disclosure !== undefined &&
           withholdingRule(disclosure, "belief", memorySearchText("belief", ground)) !== undefined)
         ? []
-        : [guessGround(ground, beliefHow(ground, this.#grounds.get(ground.episodeId)))];
+        : [
+            guessGround(
+              ground,
+              beliefHow(ground, this.#grounds.get(ground.episodeId), [], nameOf),
+              nameOf,
+            ),
+          ];
     });
-    return beliefHow(belief, this.#grounds.get(belief.episodeId), from);
+    return beliefHow(belief, this.#grounds.get(belief.episodeId), from, nameOf);
   }
 
   /** The newest revision that evidence made of a belief, up to `revision`. */

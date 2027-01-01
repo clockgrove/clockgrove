@@ -153,7 +153,7 @@ export interface MemoryCandidate {
   readonly sourceId: string;
   readonly revision: number;
   readonly sourceHash: string;
-  /** The text's estimated tokens, from its stored byte length. */
+  /** Estimated tokens for the rendered memory or source passage. */
   readonly tokens: number;
   /** `ts_rank` in millionths. */
   readonly score: number;
