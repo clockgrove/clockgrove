@@ -1655,7 +1655,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         // A valid invitation can reach visitor.join and fail there. Restoring
         // an earlier removal must not mask the reason this join failed.
         refusal.error !== "sensitive-text" &&
-        refusal.error !== "world-full" &&
+        (refusal.error !== "world-full" || joinsCurrentWorld(name, message(args))) &&
         refusal.error !== "name-taken" &&
         refusal.error !== "personal-details" &&
         refusal.error !== "personal-details-unavailable" &&
