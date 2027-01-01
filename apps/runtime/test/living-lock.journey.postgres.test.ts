@@ -26,6 +26,8 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
   const start = await guestWorlds(onTestFinished);
   const { world, call } = await start("lock", true, undefined, {
     time: "play",
+    // A post-commit rain change can invalidate the move between state and submission.
+    steadyWeather: true,
     policy: ({ entities }) => ({
       livingOnly: true,
       entities: entities.map((item) => ({ ...item, ...uses[item.id] })),
