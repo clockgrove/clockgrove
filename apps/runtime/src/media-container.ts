@@ -3,6 +3,7 @@ import { now } from "./clock.js";
 import { type Recordings, sendWithSounds } from "./sound-shelf.js";
 import {
   admittedInput,
+  freeFrames,
   mediaBill,
   mediaRetrySeconds,
   type PaidJob,
@@ -28,9 +29,14 @@ export interface FactoryState {
 type Slot = { fetch(request: Request): Promise<Response> };
 
 // Each slot has one owner. Never retry a command on a different instance after dispatch.
-export function containerFactory(slot: () => Slot) {
+export function containerFactory(slot: (key?: string) => Slot) {
   return {
-    service: { fetch: (url, init) => slot().fetch(new Request(url, init)) },
+    service: {
+      fetch: (url, init) => {
+        const request = new Request(url, init);
+        return slot(request.headers.get("x-view") ?? undefined).fetch(request);
+      },
+    },
     async dispatch(job: PaidJob) {
       const reply = await slot().fetch(
         new Request("https://factory/paid", { method: "POST", body: JSON.stringify(job) }),
@@ -65,23 +71,34 @@ function commandSlot(
 ) {
   let busy = false;
   let started = false;
+  let starting: Promise<void> | undefined;
+  let active = 0;
+  let installed: { digest: string; work: Promise<void> } | undefined;
+  async function start() {
+    if (!started && container.running) await container.destroy();
+    if (!container.running) {
+      installed = undefined;
+      container.start(options);
+      started = true;
+    }
+  }
   return async (
     job: string,
     input: (() => Promise<string>) | ReadableStream<Uint8Array>,
     signal?: AbortSignal,
     recordings?: Recordings,
+    free?: { digest?: string; load(): Promise<ArrayBuffer> },
   ) => {
-    if (busy) return busyResponse();
-    busy = true;
+    if (free ? active >= 4 : busy) return busyResponse();
+    if (free) active++;
+    else busy = true;
     try {
       const body = typeof input === "function" ? await input() : input;
       signal?.throwIfAborted();
       // Discard any credentials inherited from an earlier deployment.
-      if (!started && container.running) await container.destroy();
-      if (!container.running) {
-        container.start(options);
-        started = true;
-      }
+      await (starting ??= start().finally(() => {
+        starting = undefined;
+      }));
       // Five quiet minutes cover the 190 s command plus cold start and settlement.
       await container.setInactivityTimeout(300_000);
       const port = container.getTcpPort(8080);
@@ -93,12 +110,32 @@ function commandSlot(
           .fetch("http://factory/ready", { signal: AbortSignal.timeout(500) })
           .catch(() => undefined);
         if (ready?.ok) {
+          if (free?.digest) {
+            const digest = free.digest;
+            if (installed?.digest !== digest) {
+              const work = free.load().then(async (bytes) => {
+                const result = await port.fetch("http://factory/assets", {
+                  method: "PUT",
+                  body: bytes,
+                  headers: { digest },
+                  signal: AbortSignal.timeout(10_000),
+                });
+                if (!result.ok) throw new Error("Art installation failed");
+              });
+              installed = { digest, work };
+              work.catch(() => {
+                if (installed?.work === work) installed = undefined;
+              });
+            }
+            await installed.work;
+          }
           // The factory kills the command after 190 s. Leave ten more for the final frame.
           const send = async (body: string | ReadableStream<Uint8Array>) => {
-            const timeout = AbortSignal.timeout(200_000);
+            const timeout = AbortSignal.timeout(free ? 10_000 : 200_000);
             const reply = await port.fetch(`http://factory/${job}`, {
               method: "POST",
               body,
+              ...(free && { headers: { "x-free": "1" } }),
               signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
             });
             if (reply.status === 503) return busyResponse();
@@ -112,7 +149,8 @@ function commandSlot(
       }
       return busyResponse();
     } finally {
-      busy = false;
+      if (free) active--;
+      else busy = false;
     }
   };
 }
@@ -189,25 +227,39 @@ export function mediaSlot(
     enableInternet: !!key,
     env: key ? { AI_GATEWAY_API_KEY: key } : {},
   });
+  async function load(digest: string) {
+    const file = await assets?.get(`factory/${digest}.json`);
+    if (!file) throw new Error("Missing world media assets");
+    const bytes = await file.arrayBuffer();
+    if (Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex") !== digest)
+      throw new Error("Wrong world media assets");
+    return bytes;
+  }
   function run(job: string, body: string, recordings?: Recordings) {
     return dispatch(
       job,
       async () => {
         const input = JSON.parse(body);
-        if (input.digest) {
-          const file = await assets?.get(`factory/${input.digest}.json`);
-          if (!file) throw new Error("Missing world media assets");
-          const bytes = await file.arrayBuffer();
-          const digest = await crypto.subtle.digest("SHA-256", bytes);
-          if (Buffer.from(digest).toString("hex") !== input.digest)
-            throw new Error("Wrong world media assets");
-          const { look, set, files } = JSON.parse(new TextDecoder().decode(bytes));
-          body = `${JSON.stringify({ ...input, look, set, files })}\n`;
-        }
-        return body;
+        if (!input.digest) return body;
+        const { look, set, files } = JSON.parse(new TextDecoder().decode(await load(input.digest)));
+        return JSON.stringify({ ...input, look, set, files }) + "\n";
       },
       undefined,
       recordings,
+    );
+  }
+
+  const cached = freeFrames();
+  async function serve(request: Request, job: string) {
+    const body = await request.text();
+    const input = JSON.parse(body);
+    if (job === "sound" && (input.kind !== "clip" || input.making !== undefined))
+      return run(job, body);
+    return cached(request, () =>
+      dispatch(job, async () => body, request.signal, undefined, {
+        digest: input.digest,
+        load: () => load(input.digest),
+      }),
     );
   }
 
@@ -251,6 +303,6 @@ export function mediaSlot(
       return work;
     }
     if (job !== "draw" && job !== "sound") return new Response(null, { status: 404 });
-    return run(job, await request.text());
+    return serve(request, job);
   };
 }

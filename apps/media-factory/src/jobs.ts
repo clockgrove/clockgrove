@@ -4,7 +4,7 @@ import { type MakingJobs, makingJobs } from "./making.js";
 import type { DrawnFrame } from "./picture/draw.js";
 import { BED_SOUNDS, type Look, parseLook } from "./picture/look.js";
 import type { Shown } from "./picture/painting.js";
-import { CLIP_SECONDS, createSounds } from "./picture/sounds.js";
+import { CLIP_SECONDS, createSounds, type MixCache, type Sounds } from "./picture/sounds.js";
 import type { MadeMedia, Maker, PaintingShelf } from "./ports.js";
 import { ConfigError, readMaking, required } from "./settings.js";
 
@@ -190,6 +190,7 @@ async function sound(
   account: ReturnType<typeof budget>,
   read: (name: string) => Promise<Uint8Array>,
   ready?: () => void,
+  installed?: Installation,
 ): Promise<Answer> {
   const signal = new AbortController().signal;
   const { localMixer } = await import("./adapters/assetgrove.js");
@@ -208,7 +209,9 @@ async function sound(
       sounds.set("door", { key: "door", path: "", bytes: doorSound() });
       source = { sounds };
     }
-    const sounds = await createSounds(source, mixer);
+    const kind = body.door === true ? "door" : "ordinary";
+    const sounds = installed?.[kind] ?? (await createSounds(source, mixer, installed));
+    if (installed && sounds) installed[kind] = sounds;
     if (!sounds) return { error: "no-sounds" };
     const clip = await sounds.clip(body.answer, body.before, body.seen);
     if (typeof clip === "string") return { error: clip };
@@ -286,12 +289,16 @@ async function sound(
   };
 }
 
+/** A free renderer keeps only the current installation. Paid commands never supply this cache. */
+export type Installation = MixCache & { look?: Look; door?: Sounds; ordinary?: Sounds };
+
 export async function run(
   job: string,
   body: Header,
   file: Uint8Array,
   ready?: () => void,
   report?: Report,
+  installed?: Installation,
 ): Promise<Answer> {
   if (
     (job === "draw" || job === "paint") &&
@@ -313,14 +320,16 @@ export async function run(
     const result = await check(body, file, account.paid, account.failure);
     return { ...result, ...account.bill, spentMicrousd: account.spent() };
   }
-  const look = body.look === undefined ? undefined : await parseLook(body.look, read);
+  const look =
+    installed?.look ?? (body.look === undefined ? undefined : await parseLook(body.look, read));
+  if (installed && look) installed.look = look;
   if (job === "draw") return picture(body, look, undefined, ready);
   if (job === "paint" && body.making === undefined) throw new ConfigError("making");
   const answer =
     job === "paint"
       ? await picture(body, look, await makers(body, account))
       : job === "sound"
-        ? await sound(body, look, account, read, ready)
+        ? await sound(body, look, account, read, ready, installed)
         : undefined;
   if (!answer) throw new ConfigError("job");
   return { ...answer, ...account.bill, spentMicrousd: account.spent() };

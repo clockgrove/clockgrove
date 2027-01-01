@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 // @ts-expect-error -- repository-local Node runner has no declarations.
 import { frameLimit, isJob, jobTimeout, runCheck, runMedia } from "../../media-factory/runner.mjs";
-import { mediaRetrySeconds } from "../src/world-media.js";
+import { freeFrames, mediaRetrySeconds } from "../src/world-media.js";
 import type { localSpend } from "./spend.js";
 
 type Command = (
@@ -10,29 +10,37 @@ type Command = (
   options: { signal: AbortSignal; gatewayKey?: string; ready?: () => void },
 ) => Promise<Buffer>;
 
-/** Private service binding, never a player route. One slot, as in the container. */
+/** Private service binding, never a player route. Allow two free pairs alongside the existing single-job interface. */
 export function localMedia(
   account?: { key: string; spend: ReturnType<typeof localSpend> },
   command: Command = runMedia,
 ) {
   let busy = false;
+  let freeJobs = 0;
+  const cached = freeFrames();
+  const refuse = (status: number) => new Response(null, { status });
   return async (request: Request): Promise<Response> => {
     const job = new URL(request.url).pathname.slice(1);
-    const refuse = (status: number) => new Response(null, { status });
     if (request.method !== "POST" || !isJob(job)) return refuse(404);
-    if (busy)
+    const free = request.headers.has("x-view") && (job === "draw" || job === "sound");
+    if (busy || freeJobs >= 4 || (!free && freeJobs > 0))
       return new Response(null, {
         status: 503,
         headers: { "Retry-After": String(mediaRetrySeconds) },
       });
+    return free ? cached(request, () => run(request, job, true)) : run(request, job, false);
+  };
+  async function run(request: Request, job: string, free: boolean) {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(jobTimeout)]);
     const deadline = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     function release() {
       clearTimeout(timer);
-      busy = false;
+      if (free) freeJobs--;
+      else busy = false;
     }
-    busy = true;
+    if (free) freeJobs++;
+    else busy = true;
     try {
       const reader = request.body
         ?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { signal })
@@ -54,6 +62,7 @@ export function localMedia(
       if (frame.indexOf(10) !== size - 1 || !size) return refuse(400);
       const input = JSON.parse(frame.toString());
       const paid = job === "paint" || (job === "sound" && input.making !== undefined);
+      if (free && paid) return refuse(400);
       signal.throwIfAborted();
       const settle = paid ? account?.spend.reserveMedia(input.limitMicrousd) : undefined;
       if (paid && !settle) return refuse(402);
@@ -93,7 +102,7 @@ export function localMedia(
     } finally {
       release();
     }
-  };
+  }
 }
 
 /** One independent process slot for the local world's player files. */

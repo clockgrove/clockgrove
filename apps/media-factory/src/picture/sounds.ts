@@ -103,6 +103,14 @@ export function chooseSounds(view: View, sounds: ReadonlyMap<string, LookSound>)
   return chosen;
 }
 
+export type MixCache = {
+  track?: {
+    key: string;
+    audio: Omit<MixedClip, "transcript">;
+    timing: { id: string; start: number; end: number }[];
+  };
+};
+
 export interface Sounds {
   /**
    * The clip for this visitor's answer, given their previous answer and `seen` as a picture is.
@@ -123,6 +131,7 @@ export interface Sounds {
 export async function createSounds(
   look: Pick<Look, "sounds"> | undefined,
   mixer: Mixer,
+  installation?: MixCache,
 ): Promise<Sounds | undefined> {
   if (look === undefined || look.sounds.size === 0) return undefined;
   const sounds = look.sounds;
@@ -174,11 +183,34 @@ export async function createSounds(
         const files = new Map(
           chosen.map(({ key, part }) => [part.file, (sounds.get(key) as LookSound).bytes]),
         );
-        mixed = await mixer.mix(
-          chosen.map(({ part }) => part),
-          files,
-          { signal: AbortSignal.timeout(MIX_DEADLINE_MS) },
-        );
+        // The schedule depends only on installed sound keys. Keep no player words:
+        // reattach this view's names to the mastered track by part id on every hit.
+        const key = JSON.stringify(chosen.map(({ key }) => key));
+        if (installation?.track?.key === key) {
+          const { audio, timing } = installation.track;
+          mixed = {
+            ...audio,
+            transcript: timing.map((line) => {
+              const part = chosen.find(({ part }) => part.id === line.id)!.part;
+              if (part.role === "speech") throw new Error("Unexpected voice in clip");
+              return { ...line, name: part.name };
+            }),
+          };
+        } else {
+          mixed = await mixer.mix(
+            chosen.map(({ part }) => part),
+            files,
+            { signal: AbortSignal.timeout(MIX_DEADLINE_MS) },
+          );
+          if (installation) {
+            const { transcript, ...audio } = mixed;
+            installation.track = {
+              key,
+              audio,
+              timing: transcript.map(({ id, start, end }) => ({ id, start, end })),
+            };
+          }
+        }
       } finally {
         mixing -= 1;
       }
