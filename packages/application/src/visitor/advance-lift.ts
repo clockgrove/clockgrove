@@ -13,6 +13,7 @@ import type { VisitorAct } from "./act.js";
 import { settleRaised } from "./bearing.js";
 import { visitorOf } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
+import { commonsResults, knownThing } from "./commons-results.js";
 import { confirmFalls } from "./confirming.js";
 import { VISITOR_TRANSITION, VISITOR_USE } from "./events.js";
 import { installedMap } from "./mobility.js";
@@ -102,7 +103,13 @@ export function advanceLift(
   const examined = feltOnLift(policy, act.current, act, objectId, "together");
   const append = act.append(VISITOR_TRANSITION, null, {
     ...result.record,
-    ...(examined && { receipt: { examined } }),
+    receipt: {
+      actText: commonsResults.lift(
+        knownThing(act, objectId),
+        answer.events.some((event) => event.type === "lift.raised"),
+      ),
+      ...(examined && { examined }),
+    },
   });
   if (append.outcome !== "committed") return append;
   // The helper's reply is what bears their name, and what falls because the thing went up. The asker's

@@ -10,6 +10,7 @@ import {
   visitorItemById,
 } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "../act.js";
+import { commonsResults, knownThing, playerName } from "../commons-results.js";
 import { actsOfClaim } from "../deeds.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
@@ -157,16 +158,34 @@ export const owningFamily: VisitorFamily<"owning"> = {
       objectId = item.id;
     }
     const named = { ...owning, objectId };
-    if (named.kind === "own-claim") {
-      const decision = decide(act, named);
-      if (!decision.ok) return recordFact(act, decision);
-      return recordFact(act, decision, {
-        acts: actsOfClaim({ ...act, after: decision.state }, named.objectId),
-      });
-    }
-    if (!("to" in named)) return recordFact(act, decide(act, named));
-    const to = resolveVisitorParty(act.policy, act.current, act, named.to);
-    return recordFact(act, decide(act, { ...named, to: to ?? named.to }));
+    const target =
+      "to" in named ? resolveVisitorParty(act.policy, act.current, act, named.to) : undefined;
+    const decision = decide(act, "to" in named ? { ...named, to: target ?? named.to } : named);
+    if (!decision.ok) return recordFact(act, decision);
+    const { fact } = decision;
+    const name = knownThing(act, fact.objectId);
+    const actText =
+      fact.action === "own-allow"
+        ? commonsResults[fact.allowed ? "own-allow" : "own-disallow"](
+            name,
+            fact.to.kind === "persona"
+              ? playerName(act, fact.to.personaId)
+              : knownThing(act, fact.to.objectId),
+          )
+        : commonsResults[
+            fact.action === "own-keep"
+              ? "own-keep"
+              : fact.by === "claim"
+                ? "own-claim"
+                : "own-release"
+          ](name);
+    return recordFact(act, decision, {
+      receipt: { actText },
+      ...(fact.action === "own-pass" &&
+        fact.by === "claim" && {
+          acts: actsOfClaim({ ...act, after: decision.state }, fact.objectId),
+        }),
+    });
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>

@@ -2,7 +2,7 @@
 // test-seconds: 0.5
 // test-claim: A guest's MCP client is told the instructions, tools, schemas, descriptions and
 //   events in the golden, byte for byte and in the same order, on both protocol versions, and every
-//   act the guest tools send has a length
+//   act the guest tools send has a length and every play_act commons choice has a result sentence
 
 import { visitorActKind } from "@clockgrove/application";
 import { TENDING_USES, VISITOR_ACT_KINDS } from "@clockgrove/kernel";
@@ -10,6 +10,9 @@ import { parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect, it } from "vitest";
+import { commonsResults } from "../../../packages/application/src/visitor/commons-results.js";
+import { goodsResults } from "../../../packages/application/src/visitor/goods-results.js";
+import { lessonResults } from "../../../packages/application/src/visitor/lesson-results.js";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { guestFamilies } from "../src/guest-tools/listed-families.js";
 import { sharedFeatures } from "../src/guest-tools/shared-features.js";
@@ -157,6 +160,16 @@ it("lets play_act retry exactly the declared visitor commands", () => {
 });
 
 const commonsKinds = guestFamilies.flatMap(({ commons }) => Object.keys(commons?.actions ?? {}));
+
+it("gives every games and commons act a sentence", () => {
+  const results = { ...commonsResults, ...goodsResults, ...lessonResults };
+  const acts = guestFamilies.flatMap(({ commons }) =>
+    commons && !commons.playTool ? Object.keys(commons.actions) : [],
+  );
+  // Account and clash take structured input and register directly in player-acts.
+  expect(Object.keys(results).sort()).toEqual([...acts, "game-account", "amount-clash"].sort());
+  for (const render of Object.values(results)) expect(render).toBeTypeOf("function");
+});
 
 function playAct(raw: Record<string, unknown>) {
   type Action = {

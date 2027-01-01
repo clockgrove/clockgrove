@@ -9,7 +9,12 @@ import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
-import { freshAttempts, isWordsCommand, visitorContexts } from "../attempt-envelope.js";
+import {
+  attemptSpeech,
+  freshAttempts,
+  isWordsCommand,
+  visitorContexts,
+} from "../attempt-envelope.js";
 import { nowDate } from "../clock.js";
 import { GUEST_RETRY_MS } from "../guest-actions.js";
 import {
@@ -58,6 +63,7 @@ import {
   performedOf,
   plain,
   receiptId,
+  receiptValue,
   waitingOutcome,
   withReceipt,
 } from "./outcomes.js";
@@ -289,6 +295,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     history?: HistoryRequest | typeof deletionReceipt,
     internal?: PrivateRead,
     beforePick?: (type: string, payload: Fields) => Promise<void>,
+    speech?: { text?: string },
   ): Promise<Response> {
     const file = body instanceof ReadableStream;
     const headers = new Headers({
@@ -320,6 +327,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (history === deletionReceipt) deletionReads.add(request);
     else if (history) historyRequests.set(request, history);
     if (turn) guestTurns.set(request, turn);
+    if (speech) attemptSpeech.set(request, speech);
     if (beforePick) freshAttempts.set(request, beforePick);
     const dispatch = () => handler(request);
     const response = await (serve === "runtime"
@@ -494,6 +502,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       throw new SharedRefusal({ ok: false, status: 503, error: "retry-unavailable" });
     let status = 0;
     let body: unknown;
+    const speech: { text?: string } = {};
     // An attempt answered by neither a receipt nor a personal-details hold may still commit
     // (`owner_mailbox_timeout`), so a later hold is no answer for this command. A retry token
     // carries this from the call that issued it.
@@ -512,6 +521,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           undefined,
           undefined,
           attempt === 0 ? beforePick : undefined,
+          speech,
         ));
       } catch (error) {
         if (error instanceof SharedRefusal) throw error;
@@ -555,7 +565,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const value = message(result?.value);
     if (value?.status === "preview") return { status: "preview", stakes: value.stakes };
     if (value?.status === "committed")
-      return committedOutcome(value, list(result?.events), result?.commandId);
+      return committedOutcome(
+        speech.text === undefined ? value : { ...value, spoken: speech.text },
+        list(result?.events),
+        result?.commandId,
+      );
     if (value?.status === "waiting") return waitingOutcome(result?.commandId, value);
     const declined = commandRefusal(body);
     if (declined) return withReceipt(declined, value ?? {}, result?.commandId);
@@ -846,7 +860,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const unread = await perceptions(token, scope, look, undefined, held);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
-      if (words?.seen) outcome = enrichOutcome(outcome, { text: words.seen(sent, outcome, look) });
+      const underlying = words?.underlying?.(sent, receiptValue(committed));
+      const seen = (underlying ? guestCommands.get(underlying.type) : words)?.seen;
+      if (seen && outcome.text === undefined)
+        outcome = enrichOutcome(outcome, {
+          text: seen(underlying ? { payload: underlying.payload, listener } : sent, outcome, look),
+        });
       const performed =
         outcome.status === "committed" && outcome.placeId === look.place.id
           ? performedOf(words, sent, committed)

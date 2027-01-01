@@ -28,7 +28,7 @@ import { heldBy, refused, settling } from "../act.js";
 import { withoutConfirmation } from "../confirming.js";
 import { forcedEntry, perceiveDeeds } from "../deeds.js";
 import type { VisitorFamily } from "../family.js";
-import { type Work, witnessedWork, work } from "../handling.js";
+import { actThing, type Work, witnessedWork, work } from "../handling.js";
 import { handsMap, moveThing } from "../mobility.js";
 import { offer, offersFrom, type VisitorOffer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
@@ -267,6 +267,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
         settlement: { ...settling(act), action: { kind: "use", after: next } },
         receipt: {
           fastening: payload.outcome,
+          actText: `You ${verb} ${id ? actThing(act, id) : "the way " + way}.`,
           ...("explanation" in decision &&
             decision.explanation && { fasteningReason: decision.explanation }),
         },

@@ -33,13 +33,13 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
   const pack = writeQuietWickerfold(path.join(directory, "pack"));
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, workerScript, await pack, path.join(directory, "games"));
-    const done = {
+    const done = (text: string) => ({
       status: "committed",
       changeNumber: expect.any(String),
       revision: expect.any(String),
       placeId: "wick.village",
-      text: "Done.",
-    };
+      text,
+    });
     const commons = async (call: Call, token: string, args: Record<string, unknown>) =>
       (await call("action", { token, ...args })).value.outcome;
     const plot = async (call: Call, token: string) => {
@@ -65,10 +65,14 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
         [a, STILE],
         [b, HAWTHORN],
       ] as const) {
-        expect(await commons(call, guest.token, { kind: "plot-claim", plotId })).toEqual(done);
+        expect(await commons(call, guest.token, { kind: "plot-claim", plotId })).toEqual(
+          done(`You claimed the ${plotId === STILE ? "Stile" : "Hawthorn"} bed.`),
+        );
         expect(
           await commons(call, guest.token, { kind: "plot-water", plotId, quantity: 4 }),
-        ).toEqual(done);
+        ).toEqual(
+          done(`You watered the ${plotId === STILE ? "Stile" : "Hawthorn"} bed with 4 water.`),
+        );
       }
       await advance(6 * HOUR);
       for (const [guest, plotId] of [
@@ -77,7 +81,9 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
       ] as const)
         expect(
           await commons(call, guest.token, { kind: "plot-water", plotId, quantity: 4 }),
-        ).toEqual(done);
+        ).toEqual(
+          done(`You watered the ${plotId === STILE ? "Stile" : "Hawthorn"} bed with 4 water.`),
+        );
       await advance(13 * HOUR);
       for (const [guest, plotId] of [
         [a, STILE],
@@ -85,7 +91,11 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
       ] as const)
         expect(
           await commons(call, guest.token, { kind: "plot-harvest", plotId, quantity: 3 }),
-        ).toEqual(done);
+        ).toEqual(
+          done(
+            `You harvested 3 food and 3 seeds from the ${plotId === STILE ? "Stile" : "Hawthorn"} bed.`,
+          ),
+        );
       expect(await holdings(call, a.token)).toEqual({ water: 2, food: 3 });
       expect(await holdings(call, b.token)).toEqual({ water: 2, food: 3 });
 
@@ -105,8 +115,12 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
       expect(await offer(a.token, "wick.no-one", "food", 1, "water", 1)).toMatchObject({
         code: "unknown-party",
       });
-      expect(await offer(a.token, b.personaId, "food", 2, "water", 1)).toEqual(done);
-      expect(await offer(a.token, "wick.bettany", "food", 2, "water", 3)).toEqual(done);
+      expect(await offer(a.token, b.personaId, "food", 2, "water", 1)).toEqual(
+        done("You offered 2 food for 1 water."),
+      );
+      expect(await offer(a.token, "wick.bettany", "food", 2, "water", 3)).toEqual(
+        done("You offered 2 food for 3 water."),
+      );
       // An offer is only for the one it is made to; nothing has moved yet.
       const offered = (await plot(call, a.token)).offers;
       expect(offered).toEqual([
@@ -202,7 +216,9 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
       expect(await commons(call, before.b, { kind: "trade-withdraw", tradeId: toB })).toMatchObject(
         { code: "not-yours" },
       );
-      expect(await commons(call, before.a, { kind: "trade-withdraw", tradeId: toB })).toEqual(done);
+      expect(await commons(call, before.a, { kind: "trade-withdraw", tradeId: toB })).toEqual(
+        done("You withdrew your offer of 2 food for 1 water."),
+      );
       expect(
         await commons(call, before.a, {
           kind: "trade-offer",
@@ -212,10 +228,10 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
           want: "water",
           wantQuantity: 1,
         }),
-      ).toEqual(done);
+      ).toEqual(done("You offered 1 food for 1 water."));
       const [last] = (await plot(call, before.b)).offers;
       expect(await commons(call, before.b, { kind: "trade-accept", tradeId: last!.id })).toEqual(
-        done,
+        done("You traded 1 water for 1 food."),
       );
       // A, away while B accepted, reads what moved and who traded.
       expect(

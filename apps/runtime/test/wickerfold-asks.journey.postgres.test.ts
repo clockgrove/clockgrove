@@ -23,7 +23,7 @@ const plainly = {
   changeNumber: expect.any(String),
   revision: expect.any(String),
   talkId: expect.any(String),
-  text: `You said: ${HELLO}`,
+  text: `You said to Bettany Crake: ${HELLO}`,
   reply: {
     speaker: { id: "wick.bettany", name: "Bettany Crake", proper: true, kind: "inhabitant" },
     text: PLAIN,

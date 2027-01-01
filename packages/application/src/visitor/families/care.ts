@@ -52,6 +52,7 @@ import { causedEvents, followed } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import { crossPlaces, outOfPlace } from "../crossing.js";
 import type { VisitorFamily } from "../family.js";
+import { actThing } from "../handling.js";
 import { isHarmChoice } from "../harm-choice.js";
 import { keptDenial } from "../holding-for.js";
 import { frameOf } from "../mobility.js";
@@ -331,7 +332,11 @@ export const careFamily: VisitorFamily<"care"> = {
       const result = chooseHarm(state, policy, act, requested.choice, eventId);
       if (!result.ok) return { ...refused(result), visitorDenial: "policy-denied" };
       const terms = result.digest;
-      return act.append(CARE, { action: requested, ...(terms && { terms }) });
+      return act.append(
+        CARE,
+        { action: requested, ...(terms && { terms }) },
+        { receipt: { actText: "You updated your agreement about harm." } },
+      );
     }
     let care = requested;
     if ("objectId" in requested) {
@@ -561,15 +566,29 @@ export const careFamily: VisitorFamily<"care"> = {
       return act.append(
         CARE,
         { action: care },
-        { receipt: { condition: playerCondition(state, act.behavior.policy, act, policy) } },
+        {
+          receipt: {
+            actText: "You checked your condition.",
+            condition: playerCondition(state, act.behavior.policy, act, policy),
+          },
+        },
       );
     }
+    const actText =
+      "objectId" in care
+        ? `You ${{ wear: "put on", remove: "took off", eat: "ate", drink: "drank from" }[care.kind]} ${actThing(act, care.objectId)}.`
+        : {
+            treat: "You treated the injury.",
+            injure: "You suffered an injury.",
+            lasting: "You suffered a lasting injury.",
+            fatal: "You fell.",
+          }[care.kind];
     const recorded = payload(warning);
     const append = act.append(
       CARE,
       recorded,
       // Fold the fact from the locked state so stock changes publish a delta and death ends offers.
-      meal || care.kind === "fatal" ? { changed: state } : {},
+      { ...(meal || care.kind === "fatal" ? { changed: state } : {}), receipt: { actText } },
     );
     return recorded.fall ? act.perceiveEvents(append) : append;
   },

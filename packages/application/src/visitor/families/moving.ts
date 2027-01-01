@@ -355,6 +355,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       const visit = { ...witnessedVisit(transition, state, act), ...(forGood && { forGood }) };
       const append = act.append(VISITOR_TRANSITION, visit, {
         visitorSpaceId: undefined,
+        receipt: { actText: forGood ? "You leave this world for good." : "You leave this world." },
         ...(forGood && state.place && { announced: true }),
         ...(putDown && { putDown, changed: putDown.next }),
         ...endExchanges(act, putDown?.next ?? state, { leaves: true }),

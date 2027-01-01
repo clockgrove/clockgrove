@@ -25,13 +25,27 @@ export const waitingGuestFamily: GuestFamily<"waiting"> = {
     const feedback =
       typeof value.restReason === "string" ? { restReason: value.restReason } : undefined;
     if (Array.isArray(value.waitingFor))
-      return { ...feedback, waitingFor: value.waitingFor, simulationTime: value.simulationTime };
-    const choice = typeof value.allowSkip === "boolean" ? { allowSkip: value.allowSkip } : feedback;
+      return {
+        ...feedback,
+        text: "You agreed to wait for the other players.",
+        waitingFor: value.waitingFor,
+        simulationTime: value.simulationTime,
+      };
+    const choice =
+      typeof value.allowSkip === "boolean"
+        ? {
+            allowSkip: value.allowSkip,
+            text: value.allowSkip
+              ? "You agreed to skip ahead."
+              : "You withdrew your agreement to skip ahead.",
+          }
+        : feedback;
     const waited = message(value.waited);
     if (waited === undefined) return choice;
     const roused = message(waited.roused);
     return {
       ...choice,
+      text: roused?.text ?? "You waited.",
       simulationTime: waited.simulationTime,
       ...(roused && { roused: roused.text }),
     };

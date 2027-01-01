@@ -67,13 +67,13 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
         (await call("action", { token, ...args })).value.outcome;
       const read = async (args: Record<string, unknown> = {}) =>
         (await call("plot", { token, ...args })).value;
-      const done = {
+      const done = (text: string) => ({
         status: "committed",
         changeNumber: expect.any(String),
         revision: expect.any(String),
         placeId: "wick.village",
-        text: "Done.",
-      };
+        text,
+      });
 
       expect((await read()).growers[0]).toEqual({
         id: "wick.plot-ansel",
@@ -81,8 +81,12 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
         placeId: "wick.village",
         growerId: "wick.ansel",
       });
-      expect(await commons({ kind: "plot-claim", plotId: STILE })).toEqual(done);
-      expect(await commons({ kind: "plot-water", plotId: STILE, quantity: 10 })).toEqual(done);
+      expect(await commons({ kind: "plot-claim", plotId: STILE })).toEqual(
+        done("You claimed the Stile bed."),
+      );
+      expect(await commons({ kind: "plot-water", plotId: STILE, quantity: 10 })).toEqual(
+        done("You watered the Stile bed with 10 water."),
+      );
       const allow = (id: string, uses: string[]) =>
         commons({ kind: "plot-allow", plotId: STILE, personaId: id, uses });
       // A grower helps only as it is willing to.
@@ -97,11 +101,14 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
         code: "no-effect",
         reason: expect.stringContaining("which of water they may do"),
       });
+      const permission = "You allowed Tamsin Rook to harvest and water the Stile bed.";
       expect(await say(ASK)).toMatchObject({
+        text: permission,
         status: "committed",
         ruling: { act: { personaId: "wick.tamsin", uses: "harvest,water" } },
       });
 
+      expect(await allow("wick.tamsin", ["water", "harvest"])).toEqual(done(permission));
       await advance(7 * HOUR);
       expect(await read({ plotId: "wick.plot-bettany" })).toMatchObject({
         plot: { grower: { name: "Bettany Crake" }, crop: { stage: "seed", food: 0 } },
@@ -137,10 +144,11 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
           want: "water",
           wantQuantity,
         });
-      expect(await offer("wick.corwin", 3)).toEqual(done);
-      expect(await offer("wick.dellis", 9)).toEqual(done);
+      expect(await offer("wick.corwin", 3)).toEqual(done("You offered 1 food for 3 water."));
+      expect(await offer("wick.dellis", 9)).toEqual(done("You offered 1 food for 9 water."));
       await advance(13.5 * HOUR);
       expect(await say(TAKE)).toMatchObject({
+        text: "You traded 1 food for 3 water.",
         status: "committed",
         ruling: { act: { kind: "trade-accept", tradeId: noon.offers[0].id } },
       });

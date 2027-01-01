@@ -21,7 +21,7 @@ it.concurrent("chooses one sense in town and private play without advancing time
           id: "wind",
           spaceId: hall,
           radius: 0,
-          description: "The shutters rattle.",
+          description: "The shutters rattle",
           stopped: "The shutters stop.",
           returned: "The rattling returns.",
         },
@@ -53,6 +53,10 @@ it.concurrent("chooses one sense in town and private play without advancing time
       expect(offered).toContainEqual(action);
       const { outcome } = (await call("play_act", { token, action })).value;
       expect(outcome.status).toBe("committed");
+      if (sense === "listen")
+        expect(outcome.text).toBe(
+          "You listen. The shutters rattle. Here it is windy. Rain falls here.",
+        );
       return outcome.examined;
     };
     const heard = await read("here", "listen");

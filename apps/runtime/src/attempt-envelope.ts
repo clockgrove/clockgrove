@@ -40,6 +40,9 @@ export const freshAttempts = new WeakMap<
   (type: string, payload: Record<string, unknown>) => Promise<void>
 >();
 
+// Keep the selected line local to the submitting guest. Command receipts omit speech.
+export const attemptSpeech = new WeakMap<Request, { text?: string }>();
+
 export const visitorContexts = new WeakMap<
   object,
   { token: string; context: Record<string, unknown> }

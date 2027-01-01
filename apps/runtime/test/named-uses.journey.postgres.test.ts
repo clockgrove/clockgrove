@@ -49,6 +49,7 @@ it("offers a use in the author's words and accepts those words with confirmation
   expect(result.outcome).toMatchObject({
     status: "committed",
     after: "The chart unfurls across the desk.",
+    text: "The chart unfurls across the desk.",
   });
   expect(result.look.useChoices).toBeUndefined();
   expect(result.may.act).not.toContainEqual(act);

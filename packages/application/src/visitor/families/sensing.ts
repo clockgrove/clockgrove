@@ -6,6 +6,7 @@ import {
   heardStandingSounds,
   hidesVisitorItems,
   perceiveVisitorSpeech,
+  resolveVisitorTarget,
   usableProperty,
   visitorBodySenses,
   visitorDiscoveryCandidates,
@@ -15,7 +16,7 @@ import { settling, type VisitorAct } from "../act.js";
 import { senseFacts } from "../bodies.js";
 import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
-import { dialogue } from "../handling.js";
+import { actThing, dialogue } from "../handling.js";
 import { isLightSeen, perceiveLight } from "../lights.js";
 import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
@@ -155,7 +156,15 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
       action: sense,
       processes: act.behavior.policy.processes,
     };
-    if ("target" in sense) return act.append(VISITOR_SENSE, null, { settlement });
+    if ("target" in sense) {
+      const found = resolveVisitorTarget(policy, act.current, act, sense.target);
+      const subject = found.ok ? actThing(act, found.objectId) : "the object";
+      const verb = { light: "lit", extinguish: "extinguished", hide: "hid behind" }[sense.kind];
+      return act.append(VISITOR_SENSE, null, {
+        settlement,
+        receipt: { actText: `You ${verb} ${subject}.` },
+      });
+    }
     const seen = witnessedSpeech(
       { kind: "emote", text: SEEN[sense.kind] },
       spaceId,
@@ -170,18 +179,26 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
       { ...seen, ...(act.perception && { dialogue: dialogue(act) }) },
       {
         settlement,
-        ...(sense.kind === "listen" &&
-          policy.standingSounds?.length && {
-            receipt: {
-              sounds: heardStandingSounds(
-                policy,
-                spaceId,
-                new Set(burningSpaces(state, senses, policy)),
-                state,
-                policy.games?.length ? (id) => heardSoundIds.push(id) : undefined,
-              ).map((sound) => sound.text),
-            },
-          }),
+        ...(sense.kind !== "listen" && {
+          receipt: {
+            actText: {
+              touch: "You felt around.",
+              smell: "You sniffed the air.",
+              taste: "You tasted the air.",
+            }[sense.kind],
+          },
+        }),
+        ...(sense.kind === "listen" && {
+          receipt: {
+            sounds: heardStandingSounds(
+              policy,
+              spaceId,
+              new Set(burningSpaces(state, senses, policy)),
+              state,
+              policy.games?.length ? (id) => heardSoundIds.push(id) : undefined,
+            ).map((sound) => sound.text),
+          },
+        }),
       },
     );
     return append.outcome === "committed"

@@ -1,3 +1,4 @@
+import { sentenceName } from "@clockgrove/contracts";
 import {
   createWorldState,
   findEntity,
@@ -89,6 +90,18 @@ function tell(
   mobility?: ReturnType<typeof movePossessions>["evidence"],
 ) {
   const fact: GiftFact = { kind: "gift", action, gift };
+  const item = visitorItemById(act.policy, gift.objectId);
+  const lit = !visitorDark(act.policy, act.spaceId, act.state, act.senses);
+  const view = item && visitorItem(act.policy, act, item, lit);
+  const name = view ? sentenceName(view) : "something";
+  const other =
+    (lit && visitorsOf(act.state).body(action === "decline" ? gift.from : gift.to)?.playerName) ||
+    "another visitor";
+  const actText = {
+    offer: `You offer ${name} to ${other}.`,
+    decline: `You decline ${name} from ${other}.`,
+    withdraw: `You withdraw your offer of ${name} to ${other}.`,
+  }[action];
   const answer = recordFact(
     act,
     { ok: true, state: applyGift(act.state, fact), fact },
@@ -96,6 +109,7 @@ function tell(
       ...(action === "offer" && { acts: exchange(act, gift.objectId, gift.to) }),
       receipt: {
         giftId: gift.id,
+        actText,
         inventory: publicVisitorInventory(act.policy, act.current, act.spaceId, act),
       },
     },

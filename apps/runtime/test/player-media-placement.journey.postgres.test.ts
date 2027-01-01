@@ -74,8 +74,14 @@ it("credits only perceived placements through recall, a lift, resident help and 
   expect((await why(c)).by).toBeNull();
   await pickup(a);
   await run(a, "action", { kind: "hold-for", personId: keeper, objectId: thing });
+  await run(a, "action", { kind: "lift", objectId: chest, personId: c.personaId });
+  await run(c, "action", { kind: "accept", personId: a.personaId, objectId: chest, help: "lift" });
+  expect((await run(a, "action", { kind: "let-go" })).outcome.text).toBe(
+    "You got Hammer back. You set down Chest together.",
+  );
+  await run(a, "action", { kind: "hold-for", personId: keeper, objectId: thing });
   await go(a, "north");
-  await run(a, "action", { kind: "let-go" });
+  expect((await run(a, "action", { kind: "let-go" })).outcome.text).toBe("Hammer was set down.");
   await go(a, "south");
   expect(await why(a)).toMatchObject({
     by: { id: a.personaId },
