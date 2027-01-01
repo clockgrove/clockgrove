@@ -1,39 +1,41 @@
 // test-tier: 1
 // test-seconds: 5
-// test-claim: The files Docker is given for the image (.dockerignore) are enough to draw and to make sound
-// test-reason: It copies the whole image context and starts the packaged command twice
+// test-claim: The files Docker is given for the image are enough to draw and to make sound
+// test-reason: It stages the image context and starts the packaged command twice
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, readdir, readFile, rm, symlink } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { imageDigest, stageMediaImage } from "../../../scripts/ci/media-image-context.mjs";
 import { ambience, answer } from "./fixture.mjs";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 
 it("draws and makes sound with only the files the image is built from", async () => {
-  const given = (await readFile(path.join(root, ".dockerignore"), "utf8"))
-    .split("\n")
-    .filter((line) => line.startsWith("!"))
-    .map((line) => line.slice(1));
+  expect(await readFile(path.join(root, ".dockerignore"), "utf8")).toMatch(/^\*$/m);
   const image = await mkdtemp(path.join(tmpdir(), "media-image-"));
   try {
-    for (const name of given)
-      await cp(path.join(root, name), path.join(image, name), {
-        recursive: true,
-        filter: (file) => !file.includes("node_modules"),
-      });
-    // What the image installs is what this checkout installed.
-    const packages = (await readdir(path.join(image, "packages"))).map(
-      (name) => `packages/${name}`,
+    await stageMediaImage(image);
+    expect((await readdir(image)).sort()).toEqual(["Dockerfile", "runtime"]);
+    const runtime = path.join(image, "runtime");
+    expect((await readdir(runtime)).filter((name) => !name.endsWith(".mjs")).sort()).toEqual([
+      "LICENSE",
+      "NOTICE.md",
+      "THIRD_PARTY_NOTICES.txt",
+      "clockgrove-media",
+      "licenses",
+      "node_modules",
+      "package.json",
+    ]);
+    expect(await readdir(runtime)).toEqual(
+      expect.arrayContaining(["container.mjs", "runner.mjs", "command.mjs"]),
     );
-    for (const folder of [".", "apps/media-factory", ...packages])
-      await symlink(
-        path.join(root, folder, "node_modules"),
-        path.join(image, folder, "node_modules"),
-      );
+    const before = await imageDigest(image);
+    await writeFile(path.join(runtime, "runner.mjs"), "// changed", { flag: "a" });
+    expect(await imageDigest(image)).not.toBe(before);
     const make = (job, body) => {
-      const made = execFileSync(path.join(image, "apps/media-factory/clockgrove-media"), [job], {
+      const made = execFileSync(path.join(runtime, "clockgrove-media"), [job], {
         input: `${JSON.stringify(body)}\n`,
         maxBuffer: 32 * 1024 * 1024,
       });

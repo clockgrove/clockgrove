@@ -349,8 +349,6 @@ export type OverseenWorld = Omit<EnteredWorld, "as"> & { readonly as: "oversee" 
 
 /** Everything one birth stores. */
 export interface WorldStart extends Omit<StartWorldRequest, "pack" | "time"> {
-  /** Called once under the town lock, after admission has ruled out a repeated case. */
-  readonly deal?: (cursor: string | null) => { next: string; start: WorldStart };
   readonly dealStreams?: BirthState["randomStreams"];
   readonly pack: PackBirth;
   /** The pack's clock policy, with the starter's choice of `time` where the pack leaves it to them. */

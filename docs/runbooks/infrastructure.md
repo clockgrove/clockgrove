@@ -224,6 +224,8 @@ The environment's required reviewer approves the waiting job; the deploy first v
 
 The deploy runs on a fresh GitHub `ubuntu-26.04` VM: 45-minute timeout, no cache.
 
+For player checks or world media, deploy stages the media command and its runtime dependencies on the Linux x64 runner. Before OpenTofu starts, it checks the Cloudflare registry for the Worker’s media image by content hash. Only a missing tag needs Docker to build and push. Both container classes use that tag. The image has up to 900 seconds within the 30-minute deploy budget. If it fails or times out, rerun the deploy. A completed upload can be reused even when the runner missed the response.
+
 ### OpenTofu state
 
 Hosted environments keep state in R2 (S3-compatible backend) at `<world>/<environment>/terraform.tfstate`, endpoint `https://<cloudflareAccountId>.r2.cloudflarestorage.com`. An R2 conditional-write lock object stops concurrent runs. State has no OpenTofu encryption; R2 encrypts at rest and only the bucket-scoped token reaches it.

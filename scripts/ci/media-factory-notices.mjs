@@ -41,7 +41,7 @@ const codecs = [
 ];
 export const external = ["heic-decode", "sharp", ...codecs];
 
-export function stageDependencies(directory, stage, published, metafile) {
+export function stageDependencies(directory, stage, published, metafile, linuxImage = false) {
   const sections = new Map();
   const hoisted = new Map();
   function add(folder) {
@@ -91,6 +91,9 @@ export function stageDependencies(directory, stage, published, metafile) {
   }
   const sharp = realpathSync(path.join(directory, "node_modules/sharp"));
   published.optionalDependencies = JSON.parse(read(sharp, "package.json")).optionalDependencies;
+  // The deploy runner installs the locked linux/amd64 binaries. npm consumers select their own.
+  if (linuxImage)
+    walk(sharp, stage, { "@img/sharp-linux-x64": true, "@img/sharp-libvips-linux-x64": true });
   const maker = realpathSync(path.join(directory, "node_modules/@clockgrove/assetgrove-make"));
   walk(directory, stage, { "heic-decode": true, sharp: true });
   walk(maker, stage, Object.fromEntries(codecs.map((name) => [name, true])));

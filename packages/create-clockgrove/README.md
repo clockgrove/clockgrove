@@ -61,7 +61,8 @@ Local generation needs no API key or GitHub account.
 
 ## Stability
 
-Before 1.0, generator options and the generated layout can change between minor releases.
+In 0.x, generator options and the generated layout can change between minor releases.
+From 1.0.0 onward, breaking changes require a new major version.
 
 ## Subsystem contracts
 

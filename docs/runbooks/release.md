@@ -41,8 +41,32 @@ temporary directory after review. CI only checks case structure and packaging.
 Every `main` push automatically runs **Client release** (`.github/workflows/client-release.yml`)
 for `@clockgrove/client`, `@clockgrove/media-factory`, `clockgrove` and `create-clockgrove`.
 
+Choose **Actions → Client release → Run workflow** on `main` to set the release input.
+Pushes always use `auto`. The build checks all four packages against npm before packing.
+
+- `auto` keeps the 0.x rule. Start at 0.1.0 and raise the minor version for each change.
+  A push cannot cross into 1.0.0.
+- Choose `1.0.0` once to publish all four packages, including unchanged ones, from the
+  same checkout. This requires every package to be below 1.0.0 or unpublished.
+- After launch, review changes since each package's highest stable npm version. Choose
+  the largest bump required anywhere in the release. Use `major` for any incompatible
+  change, including removals, `minor` for compatible additions and `patch` for compatible
+  fixes only. Apply that bump to each affected package's own version, resetting lower
+  components to zero. Compatibility shims are unnecessary.
+- After launch, a push or an unclassified dispatch fails before staging. Dispatch with
+  the reviewed choice to release. Unknown choices and a partially completed launch
+  also block new builds.
+
+If publication stops during the 1.0.0 launch, re-run the failed **publish** job in
+the original workflow run. It downloads the same release tarballs and skips a
+package only if npm's latest stable version is 1.0.0 and its SHA-512 integrity
+matches the verified archive. A mismatch stops the job. Remaining archives
+publish in the original order with provenance.
+
+The build and publish jobs proceed as follows.
+
 1. Compare packed contents against npm's latest, ignoring `version` and `clockgroveRevision`.
-   Stage changed packages and their release partners, bumping npm's minor version before 1.0.
+   Stage changed packages and their release partners, or all four for 1.0.0.
    Leave source versions at `0.0.0`.
 2. Recheck archive identity, digests and registry versions. Publish staged tarballs via
    OIDC (`npm publish --provenance --access public`). Hold the `client-release` concurrency
@@ -54,9 +78,12 @@ The toolchain pins the factory version. The generator embeds the exact toolchain
 downloading it from npm for generator-only releases to preserve
 [lockfile integrity](../../packages/create-clockgrove/docs/scaffolding.md).
 
-PR **Quality** checks preview source versions with `npm publish --dry-run`.
-Reproduce with `node scripts/ci/npm-release.mjs dry-run "$(mktemp -d)"`.
-Recover via **Actions → Client release → Run workflow** on `main`.
+Preview the launch in a disposable checkout with
+`node scripts/ci/npm-release.mjs dry-run "$(mktemp -d)" 1.0.0`.
+Replace the last argument with `auto`, `major`, `minor` or `patch` to preview that choice.
+This reads npm, builds the same archives and prints the selected names and versions
+without publishing. It restores source manifests on exit. Omit the choice for the
+offline **Quality** package checks at source versions with `npm publish --dry-run`.
 
 ### One-time setup
 

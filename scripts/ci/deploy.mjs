@@ -19,7 +19,7 @@ import {
   unclaimedBaseline,
 } from "../database/lib.mjs";
 import { recreatedNotice } from "../database/migrate.mjs";
-import { ownedSubprocess } from "../lib/subprocess.mjs";
+import { ownedSubprocess, withSubprocessDeadline } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
 import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
 import {
@@ -590,6 +590,27 @@ export const tofuLimits = {
   budgetSeconds: 1800,
   graceSeconds: 120,
 };
+export const mediaImagePhase = "Media container image build or upload";
+export async function prepareMediaContainers(phase, wrangler, factory, player, wranglerBin) {
+  let image;
+  if (factory?.container || player) {
+    image = (
+      await phase(mediaImagePhase, process.execPath, [
+        path.join(root, "scripts/ci/media-image.mjs"),
+        wrangler.name,
+        wranglerBin,
+      ])
+    ).trim();
+    const prefix = `registry.cloudflare.com/${wrangler.account_id}/${wrangler.name}-media:`;
+    assert(
+      image.startsWith(prefix) && /^[a-f0-9]{64}$/u.test(image.slice(prefix.length)),
+      "Invalid media container image result",
+    );
+  }
+  wrangler.vars ??= {};
+  bindFactory(wrangler, factory, image);
+  bindPlayerMedia(wrangler, player, image);
+}
 // One tofu call's limit and grace, `elapsedMs` into the deploy, or `refused` with why it must not
 // start.
 export function tofuBounds(args, elapsedMs, limits = tofuLimits) {
@@ -623,10 +644,26 @@ export function boundedDeploymentPhase(
   options = {},
   limits = tofuLimits,
 ) {
-  return recordDeploymentPhase(result, candidate, name, executable, args, {
-    ...options,
-    ...deploymentBounds(executable, args, elapsedMs, limits),
-  });
+  // #3568: the observed 820 s upload fits half the budget. Reserve the supervisor's
+  // usual second of grace inside the deadline. No state lock to release on interruption.
+  const image = name === mediaImagePhase;
+  const bounds = deploymentBounds(
+    executable,
+    args,
+    elapsedMs,
+    image
+      ? { ...limits, callSeconds: 900, budgetSeconds: limits.budgetSeconds - 1, graceSeconds: 1 }
+      : limits,
+  );
+  const record = () =>
+    recordDeploymentPhase(result, candidate, name, executable, args, {
+      ...options,
+      ...bounds,
+    });
+  // Forward owner cancellation too. The command's own timer records timeout evidence first.
+  return image && !bounds.refused
+    ? withSubprocessDeadline(record, bounds.timeoutMs + bounds.killGraceMs)
+    : record();
 }
 // A bounded call stops gracefully: SIGINT to tofu's process group (as a terminal's Ctrl-C does;
 // provider plugins ignore it, tofu asks them to stop), SIGKILL after the grace.
@@ -1196,7 +1233,7 @@ export async function runDeployment() {
     const search = mediaSearchBindings(config, declarations, env, pack.world);
     const factory = await planFactory(config, declarations, env, root, world.directory);
     const gateway = modelGatewaySecrets(config, declarations, env);
-    const player = playerDeployment(config, declarations, env, root, pack.world);
+    const player = playerDeployment(config, declarations, env, pack.world);
     const apps = await readMcpApps(config, world.directory, wrangler);
     if (player || factory?.container) await assertContainerAccess(config, env.CLOUDFLARE_API_TOKEN);
     const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
@@ -1211,6 +1248,9 @@ export async function runDeployment() {
     store = stateStoreFor(scope, config, env);
     await assertUnlocked(store, scope);
     ({ temporary, work } = await stateWorkspace(scope, config, env));
+    wrangler.account_id = config.safeIds.cloudflareAccountId;
+    const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
+    await prepareMediaContainers(phase, wrangler, factory, player, wranglerBin);
     await withProviderIpc(work, async (ipc) => {
       providerIpc = ipc;
       await phase("OpenTofu initialization", "tofu", [
@@ -1406,10 +1446,6 @@ export async function runDeployment() {
           target,
           "provider environment mismatch",
         );
-        wrangler.account_id = config.safeIds.cloudflareAccountId;
-        const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
-        bindFactory(wrangler, factory);
-        bindPlayerMedia(wrangler, player);
         await publishFactoryAssets(
           factory,
           phase,

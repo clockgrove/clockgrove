@@ -19,4 +19,7 @@ Never post secrets, credentials, tokens or personal data, yours or anyone's, in 
 
 ## Supported versions
 
-Clockgrove has no supported release line yet. Report against the commit you tested.
+Starting with 1.0.0, only the latest stable release of each public npm package receives
+security fixes. We ship fixes in a new release and do not backport them to older versions.
+The 0.x releases have no supported line. Include the package version or commit you tested
+in your report.

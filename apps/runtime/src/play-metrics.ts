@@ -108,16 +108,51 @@ export function playFlight(statements: number) {
   }
 }
 
+type WaitKind = "databaseMs" | "modelMs" | "usageHookMs" | "retryMs" | "placeMs";
+
+const waits = new AsyncLocalStorage<Set<{ step: string }>>();
+
+/** Names a step for `unstalled` while `work` waits on it. */
+export async function playStep<T>(step: string, work: () => Promise<T>): Promise<T> {
+  const open = waits.getStore();
+  if (!open) return work();
+  const wait = { step };
+  open.add(wait);
+  try {
+    return await work();
+  } finally {
+    open.delete(wait);
+  }
+}
+
+/**
+ * `work`, or after `ms` the steps it still waits on. Cloudflare shows a call's logs only once the
+ * call ends, so a call that waited forever could never say so itself.
+ */
+export async function unstalled<T>(ms: number, work: () => Promise<T>) {
+  const open = new Set<{ step: string }>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<{ readonly stalled: string[] }>((resolve) => {
+    timer = setTimeout(() => resolve({ stalled: [...open].map(({ step }) => step) }), ms);
+  });
+  try {
+    return await Promise.race([waits.run(open, work), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function playWait<T>(
-  kind: "databaseMs" | "modelMs" | "usageHookMs" | "retryMs" | "placeMs",
+  kind: WaitKind,
   work: () => Promise<T>,
+  step: string = kind.slice(0, -2),
 ): Promise<T> {
   const call = current.getStore();
-  if (!call) return work();
+  if (!call) return playStep(step, work);
   const start = now();
   if (kind === "modelMs") call.modelCalls++;
   try {
-    return await work();
+    return await playStep(step, work);
   } finally {
     call[kind] += now() - start;
   }

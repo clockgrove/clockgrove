@@ -1,26 +1,2 @@
-# What a Docker build from the repository's root may read: the media factory's image
-# (apps/media-factory/Dockerfile). Wrangler gives Docker the Dockerfile on standard input, so Docker
-# reads this file and never a `Dockerfile.dockerignore`. Everything is left out but what is named.
+# Never send a repository checkout to Docker. The media image uses a private staged directory.
 *
-!LICENSE
-!THIRD_PARTY_NOTICES.md
-!package.json
-!pnpm-lock.yaml
-!pnpm-workspace.yaml
-!.pnpmfile.mjs
-!scripts/source-lists.mjs
-!apps
-!packages
-!infra/media-factory.ts
-!scripts/feature-lists.mjs
-!templates/game-target/package.json
-**/node_modules
-**/dist
-**/.turbo
-**/.wrangler
-**/.release
-**/.env
-**/.env.*
-**/.dev.vars
-**/.dev.vars.*
-**/*.tsbuildinfo
