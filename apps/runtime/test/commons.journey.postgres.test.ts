@@ -1,9 +1,8 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 14
-// test-claim: Two Tallowmere guests build connected rooms, hear speech once inside a built room,
-//   make and name a lamp and pass a vote on
-//   the market's hours; replay reproduces the head.
+// test-claim: Two Tallowmere guests build connected rooms, see a gesture once inside a built room,
+//   make and name a lamp and pass a vote on the market's hours. Replay reproduces the head.
 import { fileURLToPath } from "node:url";
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling, PRIVACY_CATEGORIES } from "@clockgrove/contracts";
@@ -106,11 +105,11 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
     to: "tallowmere.east-plot",
   });
   await go(a.token, "workshop door");
-  const text = "Welcome to the workshop.";
-  expect((await call("say", { token: a.token, text })).value.outcome.status).toBe("committed");
-  const listen = async () => (await call("play_look", { token: b.token })).value.speech;
-  expect(await listen()).toEqual([line(a.personaId, text)]);
-  expect(await listen()).toEqual([]);
+  const text = "waves a welcome";
+  expect((await call("emote", { token: a.token, text })).value.outcome.status).toBe("committed");
+  const gestures = async () => (await call("play_look", { token: b.token })).value.speech;
+  expect(await gestures()).toEqual([line(a.personaId, text, "emote")]);
+  expect(await gestures()).toEqual([]);
   const lofted = await commons(b.token, {
     kind: "build",
     exit: "loft ladder",
