@@ -133,8 +133,8 @@ export function deliverLook(delivery: LookDelivery, load: boolean, watching: boo
       ARRAY(SELECT jsonb_build_object('event_id',e.event_id,'membership_id',who.membership_id,
         'persona_id',who.persona_id,'fact',e.payload->'fact')
         FROM (SELECT bounds.partition_id,coalesce((cut.games->>bounds.partition_id)::bigint,0) AS prior,bounds.last AS head
-          FROM bounds CROSS JOIN cut WHERE NOT ${watching}) b JOIN clockgrove.events e USING(partition_id)
-        ${gameEndingsSql("$2", "$3", "place.partition_id", "$5", "$6")}
+          FROM bounds CROSS JOIN cut WHERE NOT ${watching} OFFSET 0) b
+        ${gameEndingsSql("$1", "$2", "$3", "place.partition_id", "$5", "$6")}
         ORDER BY e.journal_position) AS notices
     FROM place`;
   };

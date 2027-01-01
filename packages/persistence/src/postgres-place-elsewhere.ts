@@ -277,11 +277,18 @@ export const playersElsewhereSql = (partition: string) => `WITH placed AS (
                   AND ended.journal_position >= event.journal_position) AS ended
          FROM clockgrove.partition_state_rows AS body
          JOIN clockgrove.timeline_partitions AS home USING (tenant_id, timeline_id, partition_id)
-        CROSS JOIN LATERAL jsonb_array_elements(body.value->1) AS field
-         JOIN clockgrove.events AS event
-           ON event.tenant_id = $1 AND event.event_id = field#>>'{1,1}'
+        -- Extract the text before the lookup. Under RLS a JSON expression on the
+        -- right of event_id would filter the journal instead of probing its key.
+        CROSS JOIN LATERAL (
+          SELECT field#>>'{1,1}' AS id FROM jsonb_array_elements(body.value->1) AS field
+           WHERE field->>0 = 'placedBy' OFFSET 0
+        ) placement
+        CROSS JOIN LATERAL (
+          SELECT principal_id, event_id, payload, journal_position FROM clockgrove.events
+           WHERE tenant_id = $1 AND event_id = placement.id LIMIT 1
+        ) event
         WHERE body.tenant_id = $1 AND home.world_id = $2 AND body.timeline_id = $3
-          AND body.collection = 'visitor' AND field->>0 = 'placedBy'
+          AND body.collection = 'visitor'
         ORDER BY event.principal_id, event.journal_position DESC)
      SELECT principal_id, space_id, value, ended, coalesce(leaving, false) AS leaving,
             clockgrove.visitor_authorized($1,$2,$3,partition_id,space_id,NULL,NULL,NULL,event_id) AS admitted
