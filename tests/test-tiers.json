@@ -37,7 +37,7 @@
   "ci/qualify-wave3.test.mjs": {
     "tier": 0,
     "seconds": 0.6,
-    "claim": "Passes local items from receipts, defers and reviews by the plan, and keeps hosted items pending"
+    "claim": "Passes local items from receipts, defers and reviews by the checklist, and keeps hosted items pending"
   },
   "ci/qualify-wave5.test.mjs": {
     "tier": 0,
