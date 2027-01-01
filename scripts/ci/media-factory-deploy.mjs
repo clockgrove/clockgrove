@@ -5,11 +5,9 @@ import path from "node:path";
 import { playerMediaSecrets } from "../../infra/environment-schema.ts";
 import { pictureSettings } from "../../infra/media-factory.ts";
 
-function factoryContainer(root, class_name, max_instances) {
+function factoryContainer(class_name, max_instances) {
   return {
     class_name,
-    image: path.join(root, "apps/media-factory/Dockerfile"),
-    image_build_context: root,
     max_instances,
     // A phone photograph can need the full 4 GiB during decoding.
     instance_type: "standard-1",
@@ -19,12 +17,13 @@ function factoryContainer(root, class_name, max_instances) {
 // Wrangler would name the container after the Worker, whose `--` between world and environment
 // Cloudflare refuses in a container's name ("has two consecutive dashes"). `_` keeps the pair of
 // world and environment as unique as it is in the Worker's name.
-function bindContainer(wrangler, container) {
+function bindContainer(wrangler, container, image) {
+  assert(image, "Media container needs a published image");
   const name = `${wrangler.name}-${container.class_name}`.toLowerCase().replaceAll("--", "_");
-  wrangler.containers = [...(wrangler.containers ?? []), { ...container, name }];
+  wrangler.containers = [...(wrangler.containers ?? []), { ...container, name, image }];
 }
 
-export function playerDeployment(config, declarations, env, root, { tenantId, worldId }) {
+export function playerDeployment(config, declarations, env, { tenantId, worldId }) {
   if (!config.playerMedia) return;
   const { rekognitionRegion, ...settings } = config.playerMedia;
   const secrets = {};
@@ -46,7 +45,7 @@ export function playerDeployment(config, declarations, env, root, { tenantId, wo
   );
   secrets.PLAYER_MEDIA_OWNER = JSON.stringify({ tenantId, worldId, token });
   // The runtime addresses one check slot by name and starts it on first upload.
-  const container = factoryContainer(root, "MediaCheckDO", 1);
+  const container = factoryContainer("MediaCheckDO", 1);
   return {
     plan: {
       className: container.class_name,
@@ -59,17 +58,17 @@ export function playerDeployment(config, declarations, env, root, { tenantId, wo
   };
 }
 
-export function bindPlayerMedia(wrangler, player) {
+export function bindPlayerMedia(wrangler, player, image) {
   const class_name = "MediaCheckDO";
   wrangler.migrations.push({ tag: "player-media", new_sqlite_classes: [class_name] });
   wrangler.durable_objects.bindings.push({ name: "MEDIA_CHECK_CONTAINERS", class_name });
   // Wrangler retains omitted secrets. Clear the scoped credential on disable.
   Object.assign(wrangler.vars, player?.vars ?? { PLAYER_MEDIA: "", PLAYER_MEDIA_OWNER: "" });
-  if (player) bindContainer(wrangler, player.container);
+  if (player) bindContainer(wrangler, player.container, image);
 }
 
 // The plan and publication consume the same container declaration. No second Worker or route.
-export function factoryDeployment(config, declarations, env, root) {
+export function factoryDeployment(config, declarations, env) {
   const factory = config.mediaFactory;
   if (!factory) return;
   const { maxInstances, paid, look, set, files } = factory;
@@ -93,7 +92,7 @@ export function factoryDeployment(config, declarations, env, root) {
       ...(look.radio && { radio: true }),
     },
   };
-  const container = factoryContainer(root, "MediaFactoryDO", maxInstances);
+  const container = factoryContainer("MediaFactoryDO", maxInstances);
   return {
     plan: {
       className: container.class_name,
@@ -111,7 +110,7 @@ export function factoryDeployment(config, declarations, env, root) {
 
 // Use the same catalog for the offline plan and the deployment that follows it.
 export async function planFactory(config, declarations, env, root, directory) {
-  const factory = factoryDeployment(config, declarations, env, root);
+  const factory = factoryDeployment(config, declarations, env);
   const { sceneInputs, sceneAssets, reportPaintings } = await import(
     "../../packages/world-toolchain/src/shipped-scenes.mjs"
   );
@@ -143,13 +142,13 @@ export async function planFactory(config, declarations, env, root, directory) {
   };
 }
 
-export function bindFactory(wrangler, deployment) {
+export function bindFactory(wrangler, deployment, image) {
   // Keep the class history across disable and re-enable, including keep_vars redeployments.
   const class_name = "MediaFactoryDO";
   wrangler.migrations.push({ tag: "world-media", new_sqlite_classes: [class_name] });
   wrangler.durable_objects.bindings.push({ name: "MEDIA_CONTAINERS", class_name });
   wrangler.vars.WORLD_MEDIA = deployment?.settings ? JSON.stringify(deployment.settings) : "";
-  if (deployment?.container) bindContainer(wrangler, deployment.container);
+  if (deployment?.container) bindContainer(wrangler, deployment.container, image);
 }
 
 export async function publishFactoryAssets(

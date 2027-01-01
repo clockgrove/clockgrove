@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { build } from "esbuild";
-import { external, stageDependencies } from "./media-factory-notices.mjs";
+import { bundleMedia } from "./media-factory-bundle.mjs";
+import { stageDependencies } from "./media-factory-notices.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const directory = path.join(root, "apps/media-factory");
@@ -28,25 +28,7 @@ try {
     cwd: root,
     encoding: "utf8",
   }).trim();
-  const { metafile } = await build({
-    absWorkingDir: directory,
-    entryPoints: { command: "src/command.ts" },
-    outdir: stage,
-    entryNames: "[name]",
-    outExtension: { ".js": ".mjs" },
-    external,
-    platform: "node",
-    format: "esm",
-    target: "node24",
-    bundle: true,
-    // A turn waits for a cold command. Keep upload and provider adapters off the draw path.
-    splitting: true,
-    minify: true,
-    metafile: true,
-    banner: {
-      js: 'import { createRequire as mediaRequire } from "node:module"; const require = mediaRequire(import.meta.url);',
-    },
-  });
+  const metafile = await bundleMedia(directory, stage);
   for (const file of [
     "apps/media-factory/README.md",
     "apps/media-factory/release/clockgrove-media.mjs",
