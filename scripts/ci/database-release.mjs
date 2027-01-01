@@ -130,6 +130,7 @@ export async function withReleaseLock(connectionString, operation, report = cons
   let writer;
   let candidate;
   let frozenSource;
+  let locked = false;
   let lost = false;
   client.on("error", () => {
     lost = true;
@@ -141,6 +142,7 @@ export async function withReleaseLock(connectionString, operation, report = cons
       "SELECT pg_try_advisory_xact_lock(hashtext('clockgrove.deploy')) AS acquired",
     );
     assert(result.rows[0].acquired, "another release holds the database");
+    locked = true;
     return await operation({
       async fenceCandidate(database) {
         const owner = databaseConnections({ owner: connectionString }, database).owner;
@@ -198,6 +200,8 @@ export async function withReleaseLock(connectionString, operation, report = cons
   } finally {
     await candidate?.end().catch(() => {});
     await writer?.end().catch(() => {});
+    // Wait for PostgreSQL to release the transaction lock before the next deploy can start.
+    if (locked) await client.query("ROLLBACK").catch(() => {});
     await client.end().catch(() => {});
   }
 }

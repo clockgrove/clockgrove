@@ -3973,7 +3973,8 @@ export function answerPlaceTurn(
   changes: NonNullable<GuestToolContext["changes"]>,
   consume: <T>(read: () => Promise<T>) => Promise<T>,
 ) {
-  const env = { ...environment, RUNTIME_ORIGIN: turn.origin };
+  // Hosted guest credentials name the configured issuer even behind a different request origin.
+  const env = { ...environment, RUNTIME_ORIGIN: environment.RUNTIME_ORIGIN ?? turn.origin };
   return withPlayAdmission(turn.admission, () =>
     runWithGuestCitations(env, async () => {
       const { args, meta }: Pick<PlayVisit, "args" | "meta"> = JSON.parse(turn.input);
