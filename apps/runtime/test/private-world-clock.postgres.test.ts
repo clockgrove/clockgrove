@@ -216,8 +216,17 @@ it("wakes a world whose time moves with play for all an act left to live through
         simulationAnchor: simulationTime + ahead,
       };
       const stored = JSON.stringify(encodeCanonicalNode(clock));
+      // The journal is the truth of a clock, and its projection equals it.
       await truth(
-        `UPDATE clockgrove.partition_states SET clock_policy = '${stored}' WHERE world_id = '${born.worldId}'`,
+        `SET session_replication_role = replica;
+         INSERT INTO clockgrove.events OVERRIDING SYSTEM VALUE SELECT (jsonb_populate_record(last, jsonb_build_object(
+           'event_id', gen_random_uuid(), 'partition_sequence', last.partition_sequence + 1,
+           'stream_sequence', (SELECT max(stream_sequence) + 1 FROM clockgrove.events),
+           'journal_position', (SELECT max(journal_position) + 1 FROM clockgrove.events),
+           'event_type', 'ClockPolicyChanged', 'payload', jsonb_build_object('clockPolicy', '${stored}'::jsonb)))).*
+           FROM clockgrove.events AS last WHERE last.world_id = '${born.worldId}'
+           ORDER BY last.partition_sequence DESC LIMIT 1;
+         UPDATE clockgrove.partition_states SET clock_policy = '${stored}' WHERE world_id = '${born.worldId}'`,
       );
       return owner.clockAlarmPlan(played);
     };

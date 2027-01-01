@@ -12,6 +12,7 @@ import { definePlayedAct, playedActs, sharedRun } from "../src/guest-tools/playe
 import { text } from "../src/guest-tools/schema.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
 import type { Body } from "./lighthouse-world.js";
+import { playOverHttp } from "./play-over-http.js";
 import { PERSON, privatePersona, startPrivateWorld } from "./private-world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
@@ -41,7 +42,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
           runtime: async (request) => {
             const command = new URL(request.url).pathname === "/v1/runtime/commands";
             if (command) commandBytes = await request.clone().text();
-            const response = await town.fetch(request);
+            const response = await playOverHttp(request, (sent) => town.fetch(sent));
             if (command) submitted.push(response.status);
             return response;
           },
@@ -202,7 +203,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
           },
         };
         const games = async () => Response.json({ narrator: null });
-        const runtime = (request: Request) => town.fetch(request);
+        const runtime = (request: Request) => playOverHttp(request, (sent) => town.fetch(sent));
         const shared = sharedPlay({ retrySecret: "retry", member, games, runtime }, origin, 0);
         const context = { shared, member } as unknown as GuestToolContext;
         return async (tool: string, args: object): Promise<Body> =>

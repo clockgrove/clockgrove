@@ -7,6 +7,7 @@
 //   overlapping repeat waiting for its answer, a paused refusal kept, a lost holder taken over,
 //   and a move the world outran sent anew
 import { expect, it } from "vitest";
+import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
 import { guestWorlds, line, mark, poster, sharedOnce } from "./guest-shared-world.js";
 
 const reused = {
@@ -125,6 +126,14 @@ it("runs one shared keyed call at a time: an overlapping repeat waits for its an
   const mode = (mode: string) =>
     owner("world-mode", { version: 1, ...world.scope, mode, reason: null });
   expect((await mode("paused")).status).toBe(200);
+  const host = {
+    scope: decodeBrowserScope(world.scope),
+    credential: async () => world.owner.credential,
+  };
+  expect(await new WorldClient(world.origin).joinVisitor(host)).toMatchObject({
+    status: "refused",
+    refusal: { code: "world_mode_refused", reason: null },
+  });
   const later = { token: a.token, text: "Not now.", key: "paused-1" };
   const pausedClaim = hold("claim", "paused-1");
   const refused = call("say", later);

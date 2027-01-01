@@ -176,7 +176,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
         }),
       ).toMatchObject({
         status: "refused",
-        refusal: { code: "world_mode_refused", reason: null },
+        // This world takes no visitors, whatever its mode.
+        refusal: { code: "authorization_refused" },
       });
       expect((await talk("m3")).status).toBe(409);
       expect((await command()).status).toBe(409);
