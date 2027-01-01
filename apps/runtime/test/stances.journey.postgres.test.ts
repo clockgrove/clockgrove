@@ -50,7 +50,18 @@ const STANCES = {
       facts: [
         {
           id: "paint",
-          claims: [{ id: "gate-blue", says: "It is blue.", heard: ["painted blue"], true: true }],
+          claims: [
+            { id: "gate-blue", says: "It is blue.", heard: ["painted blue"], true: true },
+            // A multilingual menu whose UTF-8 request exceeds 64 KiB.
+            ...["赤", "白", "黄", "黒"].map((colour, i) => ({
+              id: `gate-colour-${i}`,
+              says: `門の色は${colour}です。`,
+              heard: Array.from(
+                { length: 32 },
+                (_, j) => `${j}番の門は${colour}です。${"遠くからも見えます。".repeat(9)}`,
+              ),
+            })),
+          ],
         },
       ],
     },
@@ -235,15 +246,21 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       expect(readings).toHaveLength(4);
       expect(model.turns).toBe(0);
       for (const prompt of readings) {
-        expect(JSON.parse(prompt).questions).toMatchObject({
+        expect(Buffer.byteLength(prompt)).toBeGreaterThan(65_536);
+        const { questions } = JSON.parse(prompt);
+        expect(questions.q.instructions).toContain(
+          "An explicit negative wording counts as an assertion",
+        );
+        expect(questions.q.instructions).toContain("player wordings reverse those roles");
+        expect(questions).toMatchObject({
           s0: { type: "boolean", instructions: expect.stringContaining("you did not dig it") },
           s1: { type: "boolean", instructions: expect.stringContaining("the gate") },
           q: {
             type: "choice",
             criteria: {
               none: "The player states none of them.",
-              c0: expect.stringContaining("you dug it"),
-              c1: expect.stringContaining("you found it dug"),
+              c0: "Character: She dug it. Player: you dug it",
+              c1: "Character: She found it so. Player: you found it dug / you did not dig it",
             },
           },
           f1_0: { type: "choice", criteria: { c2: expect.stringContaining("painted blue") } },
