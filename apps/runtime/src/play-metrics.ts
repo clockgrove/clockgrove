@@ -16,6 +16,8 @@ function counters() {
     usageHookMs: 0,
     retryMs: 0,
     placeLoaded: false,
+    placeInMemory: undefined as boolean | undefined,
+    packInMemory: undefined as boolean | undefined,
   };
 }
 
@@ -57,6 +59,14 @@ export function countPlay(kind: "placeVisits" | "runtimeRequests" | "looks") {
   const counters = current.getStore();
   if (counters) counters[kind]++;
 }
+/** Keep the first observation, even when a head miss needs a second read. */
+export function lookMemory(hit: { placeInMemory?: boolean; packInMemory?: boolean }) {
+  const call = current.getStore();
+  if (!call) return;
+  call.placeInMemory ??= hit.placeInMemory;
+  call.packInMemory ??= hit.packInMemory;
+}
+
 export function placeLoaded(): void {
   const call = current.getStore();
   if (call) call.placeLoaded = true;
@@ -131,4 +141,6 @@ export function includeOwnerMetrics({ playMetrics }: OwnerMetrics): void {
   call.usageHookMs += playMetrics.usageHookMs;
   call.retryMs += playMetrics.retryMs;
   call.placeLoaded ||= playMetrics.placeLoaded;
+  call.placeInMemory ??= playMetrics.placeInMemory;
+  call.packInMemory ??= playMetrics.packInMemory;
 }

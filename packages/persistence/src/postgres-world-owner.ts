@@ -32,6 +32,7 @@ import {
   type PackIdentity,
 } from "./postgres-pack-content.js";
 import { readPartitionCognition } from "./postgres-partition-cognition.js";
+import { rememberRows } from "./postgres-place-glance.js";
 import {
   DUE_ORDER,
   readContinuation,
@@ -443,7 +444,8 @@ export class PostgreSqlWorldOwnerReader {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
   ): Promise<
-    | (Pick<WorldOwnerRoute, "partitionId"> & {
+    | (WorldOwnerRoute & {
+        readonly ownerGeneration: bigint;
         readonly revision: bigint;
         readonly headSequence: bigint;
         readonly packContentHash: string;
@@ -455,7 +457,8 @@ export class PostgreSqlWorldOwnerReader {
       { authorization, begin: "BEGIN READ ONLY" },
       () =>
         this.client.query(
-          `SELECT head.partition_id, state.revision::text AS revision,
+          `SELECT head.partition_id, head.space_id, stream.stream_id, head.routing_epoch::text AS routing_epoch,
+                state.clock_owner_generation::text AS generation, state.revision::text AS revision,
                 state.covered_head_sequence::text AS head, installation.content_hash AS pack
            ${ROUTE_FROM}
            JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
@@ -466,7 +469,8 @@ export class PostgreSqlWorldOwnerReader {
     if (rows.length !== 1) return undefined;
     const row = record(rows[0], "partition head");
     return {
-      partitionId: decodeOpaqueId(row.partition_id, "PartitionId"),
+      ...routeOf(row),
+      ownerGeneration: BigInt(text(row, "generation")),
       revision: BigInt(text(row, "revision")),
       headSequence: BigInt(text(row, "head")),
       packContentHash: text(row, "pack"),
@@ -646,6 +650,7 @@ export class PostgreSqlWorldOwnerReader {
   async hydrate(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
+    keepRows = false,
   ): Promise<HydratedWorldOwner> {
     const stored = await withClientTransaction(
       this.client,
@@ -660,6 +665,7 @@ export class PostgreSqlWorldOwnerReader {
                 state.revision::text AS revision,
                 state.covered_head_sequence::text AS "coveredHeadSequence",
                 state.simulation_time::text AS "simulationTime",
+                state.clock_owner_generation::text AS generation,
                 state.document_version AS "documentVersion", state.document,
                 clockgrove.read_partition_rows(state.tenant_id, state.timeline_id,
                   state.partition_id) AS rows,
@@ -684,11 +690,20 @@ export class PostgreSqlWorldOwnerReader {
           stored.from_fork === true &&
           authorization.principalId === `system:world:${scope.worldId}`;
         const cognition = await readPartitionCognition(this.client, key, branchOwner);
-        return {
+        const read = {
           ...decodeLockedPartitionState(stored, schedules, continuation, cognition),
           clockPolicy: await readTimelineClockPolicy(this.client, key),
           ...routeOf(stored),
         };
+        if (keepRows)
+          rememberRows(scope, read, {
+            ownerGeneration: BigInt(text(stored, "generation")),
+            document: stored.document,
+            rows: stored.rows,
+            stateHash: text(stored, "stateHash"),
+            documentHash: text(stored, "documentHash"),
+          });
+        return read;
       },
     );
     if (stored !== undefined) return stored;
@@ -816,8 +831,9 @@ export class PostgreSqlWorldOwnerReader {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
     kind: "policies" | readonly ["policies", "spaces"],
+    onPack?: (held: boolean) => void,
   ) {
-    return this.resources(authorization, scope, kind, undefined, true);
+    return this.resources(authorization, scope, kind, undefined, true, onPack);
   }
 
   /** The act's caller has already read this installation under row security. A different
@@ -855,6 +871,7 @@ export class PostgreSqlWorldOwnerReader {
     kind?: string | readonly string[],
     forkPack?: PackIdentity,
     visitor = false,
+    onPack?: (held: boolean) => void,
   ): Promise<{ installed: InstalledWorldResources; facts: PackFacts }> {
     return withClientTransaction(
       this.client,
@@ -878,6 +895,7 @@ export class PostgreSqlWorldOwnerReader {
           packVersion: text(first, "pack_version"),
           contentHash: text(first, "content_hash"),
         };
+        onPack?.(heldContent(pack.contentHash) !== undefined);
         const content = await contentFor(this.client, scope.tenantId, pack);
         return selectedContent(
           scope.worldId,

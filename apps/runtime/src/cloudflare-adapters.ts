@@ -2640,6 +2640,7 @@ export class SpaceDO extends OwnerAdapter {
       (work) => runtimeConnection(this.environment)(work),
       {
         ownerGeneration: generation,
+        looked: () => this.looks.lookedPlace,
         metrics: this.metrics,
         ...(hooks === undefined ? {} : { testHooks: hooks }),
       },

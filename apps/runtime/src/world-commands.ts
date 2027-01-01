@@ -995,6 +995,8 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
     purpose?: "look" | "hint",
     stored?: HydratedWorldOwner,
+    keepRows = false,
+    onPack?: (held: boolean) => void,
   ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
@@ -1002,11 +1004,12 @@ export class PostgreSqlCommandOwner {
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     if (!stored) placeLoaded();
-    const state = stored ?? (await this.reader.hydrate(authorization, scope));
+    const state = stored ?? (await this.reader.hydrate(authorization, scope, keepRows));
     const { installed: resources, facts } = await this.reader.visitorContent(
       authorization,
       scope,
       purpose === "hint" || (purpose === "look" && !watching) ? ["policies", "spaces"] : "policies",
+      onPack,
     );
     const installed = installedVisitors(resources, facts);
     if (installed.contentHash !== state.packContentHash)
@@ -1284,8 +1287,9 @@ export class PostgreSqlCommandOwner {
     onSeen?: (partitionId: string, through: bigint) => Promise<void>,
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
+    if (kept) KeptLooks.used(!!glanced);
     if (glanced) return this.projectLook(glanced.read, context, glanced.sight, play, onSeen);
-    const read = await this.visitorRead(scope, context, "look");
+    const read = await this.visitorRead(scope, context, "look", undefined, !!kept, KeptLooks.pack);
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
     return this.projectLook(read, context, sight, play, onSeen);
@@ -1308,10 +1312,12 @@ export class PostgreSqlCommandOwner {
     const authorization = worldAuthorization(context);
     const head = await this.reader.head(authorization, scope);
     if (head === undefined) return undefined;
-    const { installed: resources, facts } = await this.reader.visitorContent(authorization, scope, [
-      "policies",
-      "spaces",
-    ]);
+    const { installed: resources, facts } = await this.reader.visitorContent(
+      authorization,
+      scope,
+      ["policies", "spaces"],
+      KeptLooks.pack,
+    );
     if (resources.contentHash !== head.packContentHash) return undefined;
     const { installed, named } = KeptLooks.forGlance(resources, facts);
     const { partitionId } = head;
@@ -1343,6 +1349,10 @@ export class PostgreSqlCommandOwner {
     });
     if (
       glance === undefined ||
+      glance.fence?.ownerGeneration !== head.ownerGeneration ||
+      glance.fence.partitionId !== head.partitionId ||
+      glance.fence.streamId !== head.streamId ||
+      glance.fence.routingEpoch !== head.routingEpoch ||
       glance.packContentHash !== installed.contentHash ||
       glance.headSequence < head.headSequence ||
       (glance.headSequence === head.headSequence && glance.revision !== head.revision)

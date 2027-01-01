@@ -73,7 +73,9 @@ import { readSharedWorld } from "./postgres-place-elsewhere.js";
 import {
   type GlancedPlace,
   glanceAt,
+  type LookedPlace,
   type LookSeeds,
+  lookedRows,
   type PlaceGlance,
 } from "./postgres-place-glance.js";
 import {
@@ -360,6 +362,7 @@ export interface PlaceClockFacts {
 }
 
 export interface PostgreSqlPlaceJournalOptions {
+  readonly looked?: () => LookedPlace | undefined;
   /** The owner's generation (`partition_states.clock_owner_generation`); every batch names it. */
   readonly ownerGeneration: bigint;
   readonly notifier?: JournalPostCommitNotifier;
@@ -400,7 +403,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   readonly #glanced = new WeakMap<PlaceGlance, PlaceMemory>();
   /** Reads remembered while no memory is loaded: the memory loaded next keeps them. */
   #seeds = new Map<string, Promise<unknown>>();
-  #loading: Promise<PlaceMemory> | undefined;
+  #loading: Promise<{ memory: PlaceMemory; physicalLoad: boolean }> | undefined;
   #incarnation = 0;
   #queue: QueuedAct[] = [];
   /** Acts stepped and not yet answered, by command ID. */
@@ -1157,7 +1160,19 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     if (memory === undefined) return undefined;
     const { live, visitors, headSequence, locked, clockPolicy } = memory;
     const { revision, packContentHash } = locked;
-    const at = { headSequence, revision, packContentHash, clockPolicy, brought: visitors.brought };
+    const at = {
+      headSequence,
+      revision,
+      packContentHash,
+      clockPolicy,
+      brought: visitors.brought,
+      fence: {
+        partitionId: memory.scope.partitionId,
+        streamId: memory.scope.streamId,
+        routingEpoch: memory.routingEpoch,
+        ownerGeneration: this.options.ownerGeneration,
+      },
+    };
     const glance = glanceAt(live, at, visitor, seeds);
     if (glance !== undefined) this.#glanced.set(glance, memory);
     return glance;
@@ -1298,18 +1313,22 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
 
   #load(request: JournalExecuteRequest, act: PlaceActOptions): Promise<PlaceMemory> {
     if (this.#memory) return Promise.resolve(this.#memory);
-    act.onLoad?.();
     this.#loading ??= this.#read(request, act).finally(() => {
       this.#loading = undefined;
     });
-    return this.#loading;
+    // Each waiter reports the shared read in its own call context.
+    return this.#loading.then(({ memory, physicalLoad }) => {
+      if (physicalLoad) act.onLoad?.();
+      return memory;
+    });
   }
 
   /** Reads the place: what a lone command reads under its locks, in one read-only transaction whose
    * one snapshot holds the place and every fact read with it. */
-  async #read(request: JournalExecuteRequest, act: PlaceActOptions): Promise<PlaceMemory> {
+  async #read(request: JournalExecuteRequest, act: PlaceActOptions) {
+    let physicalLoad = false;
     const route = request.route!;
-    const scope: PlaceScope = {
+    const scope = {
       tenantId: request.authorization.tenantId,
       worldId: request.command.target.worldId,
       timelineId: request.command.target.timelineId,
@@ -1330,15 +1349,21 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
         },
         async () => {
-          const { rows } = await client.query(
-            `SELECT jsonb_build_object(
+          const seed = lookedRows(this.options.looked?.(), scope);
+          const read = (load: boolean) =>
+            client.query(
+              `SELECT jsonb_build_object(
                     'revision', state.revision::text,
                     'coveredHeadSequence', state.covered_head_sequence::text,
                     'simulationTime', state.simulation_time::text,
                     'documentVersion', state.document_version,
-                    'document', state.document,
+                    ${
+                      load
+                        ? `'document', state.document,
                     'rows', clockgrove.read_partition_rows(state.tenant_id, state.timeline_id,
-                      state.partition_id),
+                      state.partition_id),`
+                        : ""
+                    }
                     'documentHash', state.document_hash,
                     'stateHash', state.state_hash,
                     'packContentHash', installation.content_hash) AS aggregate,
@@ -1365,16 +1390,16 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               AND state.partition_id = $4 AND state.space_id = $5 AND stream.stream_id = $6
               AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
               AND timeline.kind = 'live'`,
-            [
-              key.tenantId,
-              request.command.target.worldId,
-              key.timelineId,
-              route.partitionId,
-              route.spaceId,
-              route.streamId,
-            ],
-          );
-          const row = rows[0] as Record<string, string | unknown> | undefined;
+              [
+                key.tenantId,
+                request.command.target.worldId,
+                key.timelineId,
+                route.partitionId,
+                route.spaceId,
+                route.streamId,
+              ],
+            );
+          let row = (await read(!seed)).rows[0] as Record<string, unknown> | undefined;
           if (row === undefined) throw new JournalRouteNotFoundError(route.partitionId);
           const generation = BigInt(row.generation as string);
           if (generation !== this.options.ownerGeneration)
@@ -1389,6 +1414,25 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             : [])
             if (supplied !== routingEpoch)
               throw new JournalRevisionConflictError("routing-epoch", supplied, routingEpoch);
+          // The act still reads its own owner fence, clock, schedules and private facts. Only
+          // immutable physical bytes cross from a look, checked in this repeatable-read snapshot.
+          const header = record(row.aggregate, "partition state");
+          if (
+            seed &&
+            seed.partitionId === route.partitionId &&
+            seed.streamId === route.streamId &&
+            seed.routingEpoch === routingEpoch &&
+            seed.head.toString() === header.coveredHeadSequence &&
+            seed.revision.toString() === header.revision &&
+            seed.pack === header.packContentHash &&
+            seed.stateHash === header.stateHash &&
+            seed.documentHash === header.documentHash
+          ) {
+            row.aggregate = { ...header, document: seed.document, rows: seed.rows };
+          } else {
+            physicalLoad = true;
+            if (seed) row = record((await read(true)).rows[0], "place load");
+          }
           const schedules: readonly EncodedScheduleItem[] = await readPendingSchedules(client, key);
           const continuation = decodeContinuationRow(row);
           const clockPolicy = clockPolicyOf(row);
@@ -1470,7 +1514,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     );
     this.#memory = memory;
     this.loads += 1;
-    return memory;
+    return { memory, physicalLoad };
   }
 
   /** Starts the next write if none is in flight. No timer: whatever is queued now goes, but for due

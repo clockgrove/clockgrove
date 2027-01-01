@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 12
-// test-claim: A visitor's look answered from the place its owner keeps is the look of the whole partition read from PostgreSQL, in the dark and the light, after every kind of visitor act and for each visitor and a watcher, who sees who is there, what they hold and the light they made, and reads no partition row; it waits for the write of the acts it shows and of no later one, never shows one whose write failed, and reads the place whole once when another writer moved it
+// test-claim: A visitor's look answered from the place its owner keeps is the look of the whole partition read from PostgreSQL, in the dark and the light, after every kind of visitor act and for each visitor and a watcher, who sees who is there, what they hold and the light they made, and reads no partition row, with one physical load across the first look, act and look; it waits for the write of the acts it shows and of no later one, never shows one whose write failed, and reads the place whole once when another writer moved it
 import { KeptState, LivePartition } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -10,6 +10,7 @@ import { expect, it, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { KeptLooks } from "../src/kept-looks.js";
+import { measuredOwner, placeLoaded } from "../src/play-metrics.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
@@ -66,13 +67,27 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         },
       };
       let hold: Promise<void> | undefined;
-      const journal = new PostgreSqlPlaceJournal((work) => withClient(fixture.environment, work), {
-        ownerGeneration: 0n,
-        testHooks: { beforeWrite: async () => hold },
-      });
+      let actLoads = 0;
+      const journal = new PostgreSqlPlaceJournal(
+        (work) =>
+          withClient(fixture.environment, (connection: PostgreSqlClient) =>
+            work({
+              query: (text, values) => {
+                if (text.includes("read_partition_rows")) actLoads++;
+                return connection.query(text, values);
+              },
+            }),
+          ),
+        {
+          looked: () => kept.lookedPlace,
+          ownerGeneration: 0n,
+          testHooks: { beforeWrite: async () => hold },
+        },
+      );
       let acts: PostgreSqlPlaceJournal | undefined = journal;
       const kept = new KeptLooks(() => acts);
       const owner = new PostgreSqlCommandOwner(client);
+      const reference = new PostgreSqlCommandOwner(raw);
       const act = (
         key: string,
         input?: string | object,
@@ -92,7 +107,7 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
           const before = whole;
           const look = await owner.look(scope, context, kept);
           expect(whole - before).toBe(0);
-          expect(look).toEqual(await owner.look(scope, context));
+          expect(look).toEqual(await reference.look(scope, context));
           seen.push(look);
         }
         return seen;
@@ -103,15 +118,28 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
         const before = whole;
         const look = await owner.look(scope, contextOf(watcher), kept);
         expect(whole).toBe(before);
-        expect(look).toEqual(await owner.look(scope, contextOf(watcher)));
+        expect(look).toEqual(await reference.look(scope, contextOf(watcher)));
         return look;
       };
 
       // The first look reads the place whole, and keeps it even though nobody has joined.
-      await owner.look(scope, contextOf(identity), kept);
+      const measured = () =>
+        measuredOwner(true, () => owner.look(scope, contextOf(identity), kept));
+      expect((await measured()).playMetrics?.placeInMemory).toBe(false);
       expect(whole).toBe(1);
       await looks();
       await act("join");
+      expect((await measured()).playMetrics).toMatchObject({
+        placeInMemory: true,
+        packInMemory: true,
+      });
+      expect(whole + actLoads).toBe(1);
+      // A typed act can inspect surroundings without consulting memory before its delivered look.
+      const turn = await measuredOwner(true, async () => {
+        await owner.look(scope, contextOf(identity));
+        return owner.look(scope, contextOf(identity), kept);
+      });
+      expect.soft(turn.playMetrics?.placeInMemory).toBe(true);
       await act("alice-join", undefined, undefined, alice);
       const sense = (kind: string, objectId?: string) => ({
         action: { kind, ...(objectId && { target: objectId }) },
@@ -119,6 +147,27 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       const [dark] = await looks();
       expect(dark).toMatchObject({ name: "Darkness", entities: [] });
       expect(await watched()).toMatchObject({ name: "Darkness", entities: [] });
+      // Start both journal calls together, regardless of when their fixture connections open.
+      journal.forget();
+      const ready = Promise.withResolvers<void>();
+      let entered = 0;
+      const shared = await Promise.all(
+        [identity, alice].map((visitor) => {
+          const through = journal.forAct({ onLoad: placeLoaded });
+          return measuredOwner(true, () =>
+            act(`shared-${visitor.principalId}`, sense("listen"), "visitor.sense", visitor, {
+              ...through,
+              executeWorldCommand: async (...args) => {
+                if (++entered === 2) ready.resolve();
+                await ready.promise;
+                return through.executeWorldCommand(...args);
+              },
+            }),
+          );
+        }),
+      );
+      expect(actLoads).toBe(1);
+      expect(shared.map((result) => result.playMetrics?.placeLoaded)).toEqual([true, true]);
       await act("hear", sense("listen"), "visitor.sense");
       await act("alice-hears", sense("listen"), "visitor.sense", alice);
       await looks();
@@ -300,6 +349,14 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       await looks();
       expect(lookedPlace).not.toHaveBeenCalled();
       lookedPlace.mockRestore();
+      // An owner transfer invalidates the old memory even without another event.
+      const beforeTransfer = whole;
+      await sql(
+        "UPDATE clockgrove.partition_states SET clock_owner_generation=clock_owner_generation+1",
+      );
+      expect((await measured()).playMetrics?.placeInMemory).toBe(false);
+      expect((await measured()).playMetrics?.placeInMemory).toBe(true);
+      expect(whole - beforeTransfer).toBe(1);
       // An owner whose acts' memory is gone keeps what a look read whole.
       acts = undefined;
       await owner.look(scope, context, kept);
