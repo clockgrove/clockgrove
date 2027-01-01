@@ -734,7 +734,11 @@ export function seededPlayWorld(
       if (!(error instanceof RefereePrepared)) throw error;
       const view = error.prepared.request.menu;
       if (script && view) views.set(position, view);
-      let offers = view?.acts.map(routeOffer);
+      // A typed sentence can also be read as a report, an excerpt or a way nobody sees. The first two
+      // are other readings of the same act, and the last is refused without a command.
+      let offers = view?.acts
+        .filter((offer) => !offer.act.speech && !offer.refusal)
+        .map(routeOffer);
       // The words menu only lists props mentioned in the prompt. A typed look offers every loose prop in view.
       for (const offer of typed ?? []) {
         if (

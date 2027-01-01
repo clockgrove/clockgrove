@@ -1,7 +1,7 @@
 // Records in ./answers.json were made by hand, no model ran. Preloaded with --import through
 // NODE_OPTIONS into the world host: answers each referee call to the AI gateway with the recorded
-// answer whose action text is in the request, logs which action it answered and a digest of the call's
-// authorization, and passes every other request on.
+// answer to the action asked about, as a request also tells the one before it. Logs which action it
+// answered and a digest of the call's authorization, and passes every other request on.
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 
@@ -12,8 +12,10 @@ const original = globalThis.fetch;
 globalThis.fetch = async (input, init = {}) => {
   const url = input instanceof Request ? input.url : String(input);
   if (url !== gateway || init.method !== "POST") return original(input, init);
-  const body = new TextDecoder().decode(init.body);
-  const found = answers.filter((answer) => body.includes(answer.action));
+  const body = new TextDecoder().decode(init.body).replaceAll("\\", "");
+  const found = answers.filter(({ action }) =>
+    body.includes(`{"action":${JSON.stringify(action)}`),
+  );
   if (found.length !== 1) throw new Error("No single recorded answer for this referee call");
   const { action, status, answer } = found[0];
   // Only a digest of the authorization header is logged, never the key.

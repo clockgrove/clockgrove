@@ -19,7 +19,7 @@ it("reports busy with a retry time for ambience, radio and collection without co
     const host = localMedia();
     const media: WorldMedia = {
       service: { fetch: (url, init) => host(new Request(url, init)) },
-      retain: () => {},
+      retain: (start) => start(),
       settings: {
         look: { ...ambience.look, sounds: { "light.illuminated": "place.wav" } },
         paid: { allowanceMicrousd: 100000, limitMicrousd: 100000, making: {} },

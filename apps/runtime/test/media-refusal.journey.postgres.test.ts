@@ -80,7 +80,7 @@ it("shows drawings, restricts guidance to the owner and resumes after one probe"
         settings: { paid },
         store: (target) =>
           worldMediaStore((run) => withClient(owner.fixture.environment, run), target, 100000),
-        retain: () => {},
+        retain: (start) => start(),
         service: {
           async fetch(url, init) {
             if (String(url).endsWith("/draw")) {

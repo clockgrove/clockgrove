@@ -112,7 +112,7 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
   });
   expect(await readdir(cwd)).not.toContain("playtests");
 
-  const { code, stdout, stderr } = await playtest("--spend-cap", "0.0035");
+  const { code, stdout, stderr } = await playtest("--spend-cap", "0.0039");
   const report = JSON.parse(await readFile(join(cwd, stdout.split("Report: ")[1]!.trim()), "utf8"));
   expect([code, stderr]).toEqual([0, ""]);
   const [p] = report.players;
@@ -158,21 +158,21 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
   // The failed call reserves the full lighthouse menu, including the Cistern look, solo claims, resident shove and unnamed destinations.
   // The referee spent the $0.0005 the gateway reported for one ruled call. The failed call and the
   // ruled call the gateway gave token counts but no cost for are counted as unpriced: the failed
-  // call's whole $0.001568 reservation and the other's $0.00006 tariff estimate hold only against
+  // call's whole $0.001796 reservation and the other's $0.00006 tariff estimate hold only against
   // the world's cap. What they hold leaves less than the most a fourth could cost, so the world
   // refused it itself and the host was never asked. The players' $0.25 is not the referee's.
   expect(report).toMatchObject({ oddActionsNotRuled: 2 });
   expect(report.referee).toEqual({
-    capMicrousd: 3500,
+    capMicrousd: 3900,
     spentMicrousd: 500,
     pricedCalls: 1,
     unpricedCalls: 2,
     refusedCalls: 0,
-    worldSpentMicrousd: 1568 + 60 + 500,
+    worldSpentMicrousd: 1796 + 60 + 500,
     code: null,
   });
   expect(stdout).toContain(
-    "\nOdd actions not ruled on: 2\nReferee: $0.000500 spent of $0.003500 cap, 2 unpriced calls, 0 refused calls (world $0.002128 held against the cap)\n",
+    "\nOdd actions not ruled on: 2\nReferee: $0.000500 spent of $0.003900 cap, 2 unpriced calls, 0 refused calls (world $0.002356 held against the cap)\n",
   );
   // The world host sent the key with each call it made; the over-budget action never reached it.
   const bearer = createHash("sha256").update(`Bearer ${key}`).digest("hex");

@@ -44,7 +44,11 @@ export interface PaidJob {
 export interface WorldMedia {
   assets?: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
   dispatch?(job: PaidJob): Promise<{ result: Outcome; failure?: string }>;
-  retain(job: Promise<unknown>): void;
+  /**
+   * Starts a job that may outlive the answer and keeps it alive. It opens its own connection: on the
+   * turn's, a query still open would fail the close and lose the whole look.
+   */
+  retain<T>(start: () => Promise<T>): Promise<T>;
   settings: WorldMediaSettings;
   service: { fetch: typeof fetch };
   store(scope: RuntimeScope): ReturnType<typeof worldMediaStore>;
@@ -684,20 +688,20 @@ export async function paintWhy(
   visitor: Pick<Turn, "scope" | "holder" | "grant">,
   moments: readonly object[],
 ) {
-  const work = render(
-    factory,
-    {
-      ...visitor,
-      answer: {},
-      presents: "pictures",
-      automatic: false,
-      story: async () => moments,
-    },
-    "strip",
-    new AbortController(),
-  );
-  factory.retain(work);
-  const content = await work;
+  const work = () =>
+    render(
+      factory,
+      {
+        ...visitor,
+        answer: {},
+        presents: "pictures",
+        automatic: false,
+        story: async () => moments,
+      },
+      "strip",
+      new AbortController(),
+    );
+  const content = await factory.retain(work);
   const image = content.find((part) => part.type === "image");
   const words = content.find((part) => part.type === "text")?.text;
   return image && words
@@ -783,28 +787,29 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
       let painted = false;
       let drawFallback = false;
       let partial = false;
-      const running = render(
-        factory,
-        {
-          ...turn,
-          pending: (id) => {
-            clip = id;
+      const start = () =>
+        render(
+          factory,
+          {
+            ...turn,
+            pending: (id) => {
+              clip = id;
+            },
           },
-        },
-        form,
-        controller,
-        () => {
-          painted = true;
-        },
-        () => {
-          drawFallback = true;
-        },
-        () => {
-          partial = true;
-        },
-      ).catch(() => [text(`${labels[form]} unavailable. The job failed.`)]);
+          form,
+          controller,
+          () => {
+            painted = true;
+          },
+          () => {
+            drawFallback = true;
+          },
+          () => {
+            partial = true;
+          },
+        ).catch(() => [text(`${labels[form]} unavailable. The job failed.`)]);
       // Keep the bill and verified frame even when the response has already gone out.
-      if (!free) factory.retain(running);
+      const running = free ? start() : factory.retain(start);
       const result = await Promise.race([
         running,
         new Promise<typeof missing>((resolve) =>

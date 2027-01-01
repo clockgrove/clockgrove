@@ -75,18 +75,21 @@ it("keeps words out of the masked ball without hiding the dancer", async ({ onTe
   expect(look.perceived).toContain(visitor(personId).name + " takes Silver mask.");
   expect(await run("play_why", { eventIds })).toMatchObject({ events: [], unknown: true });
   const scope = await guestScope(world.origin, token);
-  const response = await poster(world.origin)(
-    "/v1/runtime/away-summary",
-    { version: 1, ...scope },
-    token,
-  );
-  expect(response.status).toBe(200);
-  for (const value of [
-    look,
-    await run("play_recap"),
-    await run("play_notebook"),
-    await response.json(),
-  ]) {
+  let away: unknown;
+  // The summary reads only what every older transaction has passed, and one elsewhere can hold it back.
+  await expect
+    .poll(async () => {
+      const response = await poster(world.origin)(
+        "/v1/runtime/away-summary",
+        { version: 1, ...scope },
+        token,
+      );
+      expect(response.status).toBe(200);
+      away = await response.json();
+      return JSON.stringify(away);
+    })
+    .toContain("Blue silk");
+  for (const value of [look, await run("play_recap"), await run("play_notebook"), away]) {
     expect(JSON.stringify(value)).not.toMatch(/scarlet/i);
     expect(JSON.stringify(value)).toContain("Blue silk");
   }

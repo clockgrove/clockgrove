@@ -35,7 +35,11 @@ it("keeps a made sound once per town and model, independent of play delivery", a
           paid.allowanceMicrousd,
           cache,
         ),
-      retain: (work) => retained.push(work),
+      retain: (start) => {
+        const job = start();
+        retained.push(job);
+        return job;
+      },
       service: {
         async fetch(_, init) {
           const frame = await factory.mediaCommand("sound", Buffer.from(String(init?.body)), {
