@@ -1,9 +1,9 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
-// test-seconds: 16
+// test-seconds: 39
 // test-claim: Two branches that each add a database upgrade merge in either order without a
 //   conflict and pass the release check and db:verify, and a database kept from any commit gets
-//   each upgrade once
+//   each upgrade once. Verification rejects a different column order.
 import { expect, it } from "vitest";
 import {
   databaseCreateOptions,
@@ -94,4 +94,19 @@ it("merges two unrelated upgrades in either order and upgrades kept databases on
   // Each replays from main as it stood before the second merge, and before both.
   for (const { output } of results)
     expect(output.match(/equals a fresh installation/gu)).toHaveLength(2);
+});
+
+it("refuses an upgrade whose columns differ from a fresh install only in order", async () => {
+  const alter = "ALTER TABLE clockgrove.member_feed_cursors ADD COLUMN ";
+  const changed = await branch(
+    main,
+    0,
+    "column-order",
+    "19_feed_cursors.sql",
+    appended(`${alter}first_probe text, ADD COLUMN second_probe text;\n`),
+    `${alter}second_probe text, ADD COLUMN first_probe text;\n`,
+  );
+  const result = await verify(main, changed);
+  expect(result.passed).toBe(false);
+  expect(result.output).toContain("upgraded schema differs from fresh installation");
 });

@@ -511,7 +511,7 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
             { kind: "answer", answer: { type: "choice", label: other[1] ?? "", confidence: 0.8 } },
           ],
         });
-        const gaps = records.map((record) => BigInt(record.utilityMargin?.gap ?? "0"));
+        const gaps = records.map((record) => BigInt(record.utilityMargin.gap));
         const [high = 0n, low = 0n] = [...gaps].sort((a, b) => (a > b ? -1 : a < b ? 1 : 0));
         expect(high).toBeGreaterThan(low);
         const cohorts = await runDecisionShadow({
@@ -529,7 +529,7 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
             { tenantId: scope.tenantId, worldId: scope.worldId, actorId: "decision-shadow" },
           ),
         });
-        expect(cohorts.map((record) => record.utilityMargin?.maxMargin)).toEqual([
+        expect(cohorts.map((record) => record.utilityMargin.maxMargin)).toEqual([
           String(low),
           String(low),
         ]);
@@ -537,11 +537,9 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
         expect(cohortReport?.withinMargin.decisions).toBe(1);
         expect(cohortReport?.outsideMargin.decisions).toBe(1);
         expect(
-          cohorts.find((record) => record.utilityMargin?.withinDeclaredMargin === false)
-            ?.utilityMargin?.gap,
+          cohorts.find((record) => record.utilityMargin.withinDeclaredMargin === false)
+            ?.utilityMargin.gap,
         ).toBe(String(high));
-        const historical = records.map(({ utilityMargin: _margin, ...record }) => record);
-        expect(decisionShadowReport(historical).points[0]?.unclassifiedMargin.decisions).toBe(2);
         const excluded = scoped({ actorIds: ["actor-not-present"] });
         validateUtilityPolicy(
           { ...(world.behavior.policy.utility as object), ...excluded },
@@ -554,17 +552,21 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
         if (chosen === undefined) throw new Error("fixture decision missing");
         const onlyActor = await runDecisionShadow({
           subjects: [chosen],
-          declarations: scoped({ actorIds: [chosen.trace.objectId] }),
+          declarations: { ...scoped({ actorIds: [chosen.trace.objectId] }), cohortMargin: null },
           decider: shadow,
         });
         expect(onlyActor.map((record) => record.objectId)).toEqual([chosen.trace.objectId]);
         expect(decisionShadowReport(onlyActor).points[0]?.unknownCostCalls).toBe(1);
         const archetype = await runDecisionShadow({
           subjects: [{ ...chosen, archetype: "fixture-needs-actor" }],
-          declarations: scoped({ archetypes: ["fixture-needs-actor"] }),
+          declarations: { ...scoped({ archetypes: ["fixture-needs-actor"] }), cohortMargin: null },
           decider: shadow,
         });
         expect(archetype.map((record) => record.objectId)).toEqual([chosen.trace.objectId]);
+        expect(
+          decisionShadowReport([...onlyActor, ...archetype]).points[0]?.unclassifiedMargin
+            .decisions,
+        ).toBe(2);
         expect(report.review).toHaveLength(2);
         expect(report.review.find((row) => row.signature === records[0]?.signature)).toEqual({
           signature: records[0]?.signature,

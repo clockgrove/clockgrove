@@ -985,7 +985,6 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "amount.made",
   "amount.settled",
   "resource.spoiled",
-  "resource.appeared",
   "resource.weather-integrated",
   "resource.boundary-exchanged",
   "resource.boundary-paid",

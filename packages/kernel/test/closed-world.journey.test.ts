@@ -61,7 +61,10 @@ it("refuses unbacked runtime inventory and legacy source packs", async () => {
     type: "object.created",
     payload: { object: world.partition.state.entities[1]!, quantityAdded: 3 },
   };
-  for (const forged of [created, historic, { ...historic, type: "resource.appeared" }]) {
+  expect(() =>
+    reduceWorldEvent(world.partition.state, { ...historic, type: "resource.appeared" } as never),
+  ).toThrow("event.schemaVersion: unsupported schema version");
+  for (const forged of [created, historic]) {
     expect(
       checkWorldInvariants(world.partition.state, empty.result.state, [forged] as never),
     ).toEqual({

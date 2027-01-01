@@ -1923,7 +1923,6 @@ const WELLBEING_RANK: Readonly<Record<string, number>> = {
   "weather.transitioned": 1,
   "exposure.threshold-crossed": 2,
   "resource.spoiled": 3,
-  "resource.appeared": 4,
   "growth.stage-changed": 5,
   "needs.threshold-crossed": 6,
   "comfort.changed": 7,

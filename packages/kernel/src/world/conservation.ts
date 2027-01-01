@@ -95,10 +95,6 @@ export function addResourceQuantityChanges(
         total(event.payload.kind, -BigInt(event.payload.quantity));
         change(event.payload.objectId, event.payload.kind, -BigInt(event.payload.quantity));
         break;
-      case "resource.appeared":
-        total(event.payload.kind, BigInt(event.payload.quantity));
-        change(event.payload.objectId, event.payload.kind, BigInt(event.payload.quantity));
-        break;
       case "resource.weather-integrated": {
         const delta = BigInt(event.payload.collected) - BigInt(event.payload.evaporated);
         total("water", delta);

@@ -46,7 +46,7 @@ import {
   type JournaledSource,
   type PartitionId,
   type PrincipalId,
-  type SceneConnectionAttachment,
+  type SceneConnectionView,
   type SceneCueKind,
   type ScenePerception,
   type ScenePerceptionGap,
@@ -876,7 +876,7 @@ export async function readScenePerceptions(
   client: PostgreSqlClient,
   reader: PostgreSqlWorldOwnerReader,
   context: TrustedExecutionContext,
-  attachment: SceneConnectionAttachment,
+  attachment: SceneConnectionView,
   request: SceneFeedRequest & {
     readonly worldMedia?: string | undefined;
     readonly onVisibleTransition?: (cursor: string, personId: string, arrived: boolean) => void;

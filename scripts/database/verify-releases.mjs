@@ -260,16 +260,6 @@ async function verifyFrom(server, commit, later, fresh) {
     fixtures.add(blob);
     return true;
   });
-  // Upgrade 3 added a column last that db/schema declares earlier, and is frozen: a database from
-  // before it differs from a fresh one in the order of columns, and in nothing else.
-  const lines = (schema) =>
-    held.has("3.sql")
-      ? schema.split("\n")
-      : schema
-          .split("\n")
-          .map((line) => line.replace(/,$/u, ""))
-          .sort();
-
   const databases = [];
   const completed = [];
   const create = async (options) => {
@@ -302,8 +292,10 @@ async function verifyFrom(server, commit, later, fresh) {
     }
     const schema = await definition(tools, target.environment);
     assertSame(
-      lines(fresh),
-      lines(schema.replaceAll(target.environment.PGDATABASE, () => server.environment.PGDATABASE)),
+      fresh.split("\n"),
+      schema
+        .replaceAll(target.environment.PGDATABASE, () => server.environment.PGDATABASE)
+        .split("\n"),
       `${from}: upgraded schema differs from fresh installation (${how})`,
       ["fresh:   ", "upgraded:"],
     );
