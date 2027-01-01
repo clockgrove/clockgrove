@@ -171,6 +171,9 @@ export async function tell(
   } catch (error) {
     // A kept answer no longer belongs to a player who lost access.
     if (shared.refusalOf(error)?.error === "player-removed") throw error;
+    // The place we left cannot observe the destination. Nothing is open during passage.
+    if (message(result.unobserved)?.error === "on-the-way")
+      return { ...told, may: { act: [], undo: false } };
     // Any other failure: an act already done must never read as a call that failed.
     return { unobserved: shared.refusalOf(error) ?? UNOBSERVED, ...told };
   }

@@ -3963,13 +3963,13 @@ export function visitPlace(
 }
 
 export function answerPlaceTurn(
-  environment: RuntimeEnvironment,
+  env: RuntimeEnvironment,
   place: SpaceDO,
   turn: PlaceTurn,
   changes: NonNullable<GuestToolContext["changes"]>,
   consume: <T>(read: () => Promise<T>) => Promise<T>,
 ) {
-  const env = { ...environment, RUNTIME_ORIGIN: turn.origin };
+  // The serving address builds play URLs. Only the configured origin identifies the guest issuer.
   return withPlayAdmission(turn.admission, () =>
     runWithGuestCitations(env, async () => {
       const { args, meta }: Pick<PlayVisit, "args" | "meta"> = JSON.parse(turn.input);
