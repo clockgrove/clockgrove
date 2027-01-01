@@ -196,7 +196,12 @@ function aimed(act: VisitorAct, at: SoundAim): { at: SoundAim; name: string } | 
       ? { at, name: way(at.exit) }
       : undefined;
   const thing = scene?.things.find(({ id }) => id === at.objectId);
-  return thing && { at: { kind: "thing", objectId: thing.objectId }, name: thing.name };
+  return (
+    thing && {
+      at: { kind: "thing", objectId: thing.objectId },
+      name: actThing(act, thing.objectId),
+    }
+  );
 }
 
 /** Who perceives a recorded sound: by ear, in full in the room and faintly beyond it. */
