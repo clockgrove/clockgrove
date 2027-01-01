@@ -3743,6 +3743,27 @@ export async function readScenePerceptions(
       resolverVersion,
       reasonCode: inclusion,
     } as const;
+    const player = request.guestEvidence !== undefined || watching || placeIn(at) != null;
+    if (
+      player &&
+      !effects.length &&
+      (kernelEvent.type === "movement.region-entered" ||
+        kernelEvent.type === "movement.region-exited")
+    ) {
+      // A walk can span feed pages. Compare the last crossing on this route, not the last
+      // frame in this page. Both directions have the same default player caption.
+      const { objectId } = kernelEvent.payload;
+      const walk = before.entities.find((entity) => entity.objectId === objectId)?.movement;
+      const prior = walk?.emitted.findLast(({ kind }) => kind !== "portal");
+      const phrase = (type: string) =>
+        visitors?.eventPhrasing?.find((entry) => entry.type === type)?.text;
+      if (
+        prior &&
+        (sensed.detailLevel === "reduced" ||
+          phrase(kernelEvent.type) === phrase(`movement.region-${prior.kind}`))
+      )
+        continue;
+    }
     const labels = visitor ? publicLabels(visitor, !dark) : visitors;
     const descriptionLabels =
       labels?.eventPhrasing?.length && !(await sees())
@@ -3755,10 +3776,11 @@ export async function readScenePerceptions(
             })),
           }
         : labels;
+    // Keep the existing public wording for observers with a limited sensory view.
     let description = describePerception(
       descriptionLabels,
       { ...sensed, type: kernelEvent.type },
-      visitor !== undefined,
+      player || visitor !== undefined,
     );
     if (sensed.detailLevel === "reduced") {
       await emit(event.partitionSequence, event, modality, {
