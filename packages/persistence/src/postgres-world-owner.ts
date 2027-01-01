@@ -751,6 +751,8 @@ export class PostgreSqlWorldOwnerReader {
           withWorld
             ? `coalesce((SELECT guest_assists FROM clockgrove.member_feed_cursors
            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()),true) AS assists,
+          (SELECT jsonb_build_object('pictures', pictures, 'sound', sound) FROM clockgrove.turn_choices
+           WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()) AS turn_choices,
           clockgrove.look_company($1,$2,$3,head.partition_id,$4,$5,$6) AS company,
           CASE WHEN EXISTS (SELECT FROM clockgrove.timeline_partitions other
             WHERE other.tenant_id=$1 AND other.world_id=$2 AND other.timeline_id=$3 AND other.partition_id<>head.partition_id)
@@ -917,6 +919,7 @@ export class PostgreSqlWorldOwnerReader {
     const passed = forWords ? decodeUploads(row.uploads) : undefined;
     return {
       passed,
+      recorded: row.recorded === true || row.saved === true,
       saved: row.saved === true,
       opening: typeof row.saved_opening === "string" ? row.saved_opening : undefined,
       news: delivery?.news ? decodeLookNews(row, content, brought) : undefined,
@@ -943,6 +946,10 @@ export class PostgreSqlWorldOwnerReader {
         world: withWorld
           ? {
               assists: row.assists === true,
+              turnChoices: (row.turn_choices as { pictures: boolean; sound: boolean } | null) ?? {
+                pictures: false,
+                sound: false,
+              },
               undo: (clockRunsOnItsOwn(clockPolicy) ? row.running_undo : row.stopped_undo) === true,
               restore: row.restore === null ? undefined : row.restore === true,
               admitted,
@@ -1389,6 +1396,25 @@ export class PostgreSqlWorldOwnerReader {
     return this.resources(authorization, scope, kind, undefined, true, onPack);
   }
 
+  /** Build a target selector only from a pack whose identity this visit just checked. */
+  targetContent(installation: ActInstallation, present: readonly string[]) {
+    const { packId, packVersion, contentHash, shopQuoteSalt } = installation;
+    const content = heldContent(contentHash);
+    if (!content) return;
+    const allowed = new Set(present);
+    return {
+      ...selectedContent(
+        installation.worldId,
+        { packId, packVersion, contentHash, ...(shopQuoteSalt && { shopQuoteSalt }) },
+        content,
+        ["policies", "spaces"],
+        true,
+      ),
+      present: (beside: Parameters<typeof presentPersonas>[0]) =>
+        presentPersonas(beside.filter((body) => allowed.has(body.placedBy))),
+    };
+  }
+
   /** The act's caller has already read this installation under row security. A different
    * isolate or eviction falls back to the ordinary authorized installation read. */
   async actContent(
@@ -1696,7 +1722,7 @@ function decodeLookWait(value: unknown, policy: TimelineClockPolicy, player: str
   return clock ? { commandId, clock, facts: decodeWaitFacts(facts) } : undefined;
 }
 
-function decodeUploads(value: unknown) {
+export function decodeUploads(value: unknown) {
   if (!Array.isArray(value)) throw new TypeError("Missing uploads");
   return value.map((upload) => {
     const row = record(upload, "passed media");

@@ -1,13 +1,17 @@
 import { turnNarrator } from "@clockgrove/contracts/client";
 import { type Fields, list, message } from "./guest-tools/schema.js";
+export type TurnChoices = { pictures: boolean; sound: boolean };
 
 /** Only the in-process MCP adapter may attach a turn to a reauthorized request. */
 export interface GuestTurn {
   replay?: boolean;
+  choices?: TurnChoices;
   view: object;
   radio: object;
   sourceEvents: string[];
 }
+/** A fresh, private look carries preferences only as far as the same answer's presentation. */
+export const answerChoices = new WeakMap<object, TurnChoices>();
 export const guestTurns = new WeakMap<Request, GuestTurn>();
 
 /** The factory's shared-space record, projected from the exact answer, including keyed replays. */
@@ -16,9 +20,11 @@ export function turnSnapshot(result: Fields): GuestTurn | undefined {
   if (!look) return;
   const place = message(look.place);
   const radio = radioRecord(look, result);
+  const choices = answerChoices.get(result);
   const residents = list(look.residents);
   const ids = new Set(residents.map(({ id }) => id));
   return {
+    ...(choices && { choices }),
     view: {
       living: true,
       moves: look.moves,

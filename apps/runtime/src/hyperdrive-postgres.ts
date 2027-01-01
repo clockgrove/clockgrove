@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Socket } from "node:net";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { Client, type Connection, Query, type QueryResult } from "pg";
@@ -388,6 +389,24 @@ function sqlState(error: unknown): string | undefined {
     : undefined;
 }
 
+// A place turn owns one lazy runtime session. Each statement or transaction
+// still acquires the persistence client's exclusive lock and sets its own authority.
+const turn = new AsyncLocalStorage<{ connectionString: string; client?: PostgreSqlClient }>();
+export const inPlaceSession = () => !!turn.getStore()?.client;
+export function withPlaceSession<T>(connectionString: string, work: () => Promise<T>) {
+  return withHyperdrivePostgreSqlClient(connectionString, async (client) => {
+    const session: { connectionString: string; client?: PostgreSqlClient } = {
+      connectionString,
+      client,
+    };
+    try {
+      return await turn.run(session, work);
+    } finally {
+      delete session.client;
+    }
+  });
+}
+
 /**
  * Scope sockets to an invocation; no client or request authority survives in isolate state.
  */
@@ -395,6 +414,9 @@ export async function withHyperdrivePostgreSqlClient<T>(
   connectionString: string,
   operation: (client: PostgreSqlClient) => Promise<T>,
 ): Promise<T> {
+  const session = turn.getStore();
+  if (session?.client && session.connectionString === connectionString)
+    return operation(session.client);
   const client = new HyperdrivePostgreSqlClient(connectionString);
   let result: T;
   try {

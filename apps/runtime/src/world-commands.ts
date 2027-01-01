@@ -125,6 +125,7 @@ import {
   executeWorldKernel,
   indexVisitorMap,
   isCharacterCommand,
+  livingLook,
   lookAsVisitor,
   restoreTargets,
   returnBody,
@@ -133,6 +134,7 @@ import {
   sha256Hex,
   standingIn,
   type VisitorMap,
+  visitorRoomSight,
   visitorsOf,
   withAmounts,
   worldContinuousAt,
@@ -206,7 +208,7 @@ import { placeWords } from "./place-words.js";
 import { playChecks, playDestination } from "./play-caller.js";
 import { includeOwnerMetrics, type OwnerMetrics, placeLoaded, playWait } from "./play-metrics.js";
 import { playerAssists } from "./player-assists.js";
-import { type HistoryRequest, playerHistory } from "./player-history.js";
+import { type HistoryRequest, playerHistory, saveRefusal } from "./player-history.js";
 import { OPEN_WITHIN_S } from "./player-media.js";
 import {
   isPurchaseCommandId,
@@ -225,7 +227,7 @@ import {
 import { type SpaceAdmissionGrant, spaceAdmission } from "./usage-admission.js";
 import { choices } from "./visitor-looks/choices.js";
 import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
-import { recognitionHint, wordIntroductions } from "./visitor-looks/people.js";
+import { peopleHere, recognitionHint, wordIntroductions } from "./visitor-looks/people.js";
 import {
   glancedThings,
   lookFields,
@@ -278,6 +280,7 @@ export interface WorldCommandInput {
   readonly visitorSpaceId?: SpaceId;
   /** Roll back before anyone hears unchecked words. Only set by the worker. */
   readonly unheardOnly?: "watched" | "players";
+  readonly audienceRevision?: bigint;
   /** The invitations such an act rewrites, refused in the same way once they have changed. */
   readonly visitorInvited?: ListedInvitations;
   /**
@@ -628,6 +631,7 @@ function undecidedAct(
           judgement: {
             call: judgeCall,
             watchedEntry: asked.watchedEntry !== false,
+            ...(place && { revision: place.revision }),
             ...(asked.players && { players: asked.players }),
             world: () =>
               judgedSpace(
@@ -987,6 +991,7 @@ class VisitorPreview extends Error {
 }
 
 interface LookDelivery {
+  history?: { id: string; summary: Record<string, unknown>; recorded(): void };
   through: bigint;
   ready: "all" | "town" | "none";
   news?: import("./guest-citations.js").NewsRequest & {
@@ -1092,6 +1097,7 @@ export class PostgreSqlCommandOwner {
     history?: HistoryRequest,
     forWords?: false | ((context: import("@clockgrove/persistence").WordContext) => void),
     confirm?: string,
+    currentRevision?: bigint | "admitted",
   ) {
     assertWorldCommandContext(context, scope);
     const { worldMembershipId, personaId } = context;
@@ -1103,29 +1109,53 @@ export class PostgreSqlCommandOwner {
     )
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
-    const prepared = playDestination(scope, context.principalId)?.preparation;
-    const place = prepared?.tenantMember && !playChecks()?.used ? prepared.place : undefined;
+    const door = playDestination(scope, context.principalId);
+    const prepared = door?.preparation;
+    const refusal =
+      history && "save" in history && history.save.outcome.status === "refused"
+        ? history.save
+        : undefined;
+    const place =
+      prepared?.tenantMember && (!playChecks()?.used || refusal) ? prepared.place : undefined;
+    const known = forWords
+      ? wordIntroductions(scope, { worldMembershipId, personaId }, authorization.principalId)
+      : undefined;
+    const words =
+      confirm === undefined && door?.player === context.principalId ? door.words : undefined;
+    const installation = prepared?.tenantMember && prepared.installation;
+    if (forWords && words && place && installation) {
+      // Names learned since arrival survive ordinary speech but never a new visit or undo.
+      forWords({
+        wordHistory: words.wordHistory,
+        passed: words.passed,
+        installation: { ...installation, principalId: context.principalId },
+        revision: place.revision.toString(),
+        ...(known &&
+          known.partition === place.partitionId &&
+          known.pack === installation.contentHash &&
+          BigInt(known.sequence) <= words.covered &&
+          (BigInt(known.sequence) === words.covered || BigInt(known.sequence) >= words.start) && {
+            introductions: [...known.names],
+          }),
+      });
+    }
     const route =
-      place && forWords === undefined
+      place && (!forWords || (words && installation))
         ? place
         : await this.reader.route(
             authorization,
             scope,
             false,
             forWords,
-            forWords
-              ? wordIntroductions(
-                  scope,
-                  { worldMembershipId, personaId },
-                  authorization.principalId,
-                )
-              : undefined,
+            known,
             { worldMembershipId, personaId },
             confirm,
           );
+    const localRevision =
+      place && (currentRevision === "admitted" ? place.revision : currentRevision);
     const partitionId = route.partitionId;
     const sequence =
-      history && "save" in history && history.save.outcome.status === "refused"
+      refusal && !place
         ? ((
             await guestScenePosition(this.client, authorization, {
               ...scope,
@@ -1137,10 +1167,20 @@ export class PostgreSqlCommandOwner {
         : 0n;
     return {
       ...(history &&
-        (await playerHistory(this.client, authorization, scope, history, {
-          partitionId,
-          sequence,
-        }))),
+        (refusal && place
+          ? await saveRefusal(
+              this.client,
+              authorization,
+              scope,
+              refusal,
+              partitionId,
+              personaId,
+              worldMembershipId,
+            )
+          : await playerHistory(this.client, authorization, scope, history, {
+              partitionId,
+              sequence,
+            }))),
       version: 1,
       ...scope,
       worldMembershipId,
@@ -1149,7 +1189,9 @@ export class PostgreSqlCommandOwner {
       authorityEpoch: route.routingEpoch.toString(),
       ...(revision && {
         // Catch-up at the place can advance the partition after admission.
-        partitionRevision: (await this.reader.revision(authorization, scope)).toString(),
+        partitionRevision: (
+          localRevision ?? (await this.reader.revision(authorization, scope))
+        ).toString(),
       }),
     };
   }
@@ -1398,7 +1440,10 @@ export class PostgreSqlCommandOwner {
     }) => T | undefined,
     /** Only a words menu needs the caller's passed media. */
     onUploads?: (items: readonly { item: string; kind: "photo" | "sound" }[]) => void,
-    onWorld?: (world: Awaited<ReturnType<PostgreSqlCommandOwner["visitorWorld"]>>) => void,
+    onWorld?: (
+      world: Awaited<ReturnType<PostgreSqlCommandOwner["visitorWorld"]>>,
+      choices?: import("./turn-radio.js").TurnChoices,
+    ) => void,
     onLeader?: (leader: import("./private-worlds.js").Leader | null) => void,
     delivery?: LookDelivery,
   ): Promise<VisitorLook | T> {
@@ -1445,6 +1490,7 @@ export class PostgreSqlCommandOwner {
               async () => sight,
               read.requests,
             ),
+            read.requests.world?.turnChoices,
           );
         }
         const look = await this.projectLook(
@@ -1476,8 +1522,10 @@ export class PostgreSqlCommandOwner {
               },
             ),
           );
-          kept.delivered(scope, whole);
         }
+        // Join can consume its news separately. Keep its physical cut too, so the first
+        // act can describe the intervening events without reloading a snapshot.
+        if (look.ok && whole) kept.delivered(scope, whole);
         if (look.ok && glanced.saved) {
           const { premise: _, ...answer } = look;
           return { ...answer, ...(glanced.opening && { opening: glanced.opening }) };
@@ -1490,6 +1538,98 @@ export class PostgreSqlCommandOwner {
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
     return this.projectLook(read, context, sight, play, onSeen);
+  }
+
+  /** Name and care selection must never claim news or reveal another visitor's
+   * presence from a speculative step. Any changed fence needs a normal look. */
+  async targetLook(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    kept: KeptLooks,
+  ): Promise<VisitorLook | undefined> {
+    const { principalId, personaId, worldMembershipId } = context;
+    const door = playDestination(scope, principalId);
+    const prepared = door?.preparation;
+    if (
+      !door?.words?.present ||
+      !door.clock ||
+      door.player !== principalId ||
+      playChecks()?.used ||
+      !prepared?.tenantMember ||
+      !prepared.place ||
+      !prepared.installation ||
+      !worldMembershipId ||
+      !personaId ||
+      context.callerKind !== "person" ||
+      !context.privacyCeiling.allowedCategories.includes("public_scene") ||
+      isWorldWatcher(context)
+    )
+      return;
+    assertWorldCommandContext(context, scope);
+    const { place, installation } = prepared;
+    const visitor = { ...scope, partitionId: place.partitionId, worldMembershipId, personaId };
+    const self = { ...visitor, principalId };
+    const glance = kept.glance(scope, self, () => ({ personas: [personaId] }));
+    if (
+      !glance?.document ||
+      glance.heldForAct ||
+      glance.brought.length ||
+      glance.revision !== place.revision ||
+      glance.headSequence !== door.words.covered ||
+      glance.packContentHash !== installation.contentHash ||
+      glance.fence?.partitionId !== place.partitionId ||
+      glance.fence.streamId !== place.streamId ||
+      glance.fence.routingEpoch !== place.routingEpoch ||
+      glance.fence.ownerGeneration !== door.clock.generation ||
+      !(await kept.committed(glance))
+    )
+      return;
+    const selected = this.reader.targetContent(installation, door.words.present);
+    if (!selected) return;
+    const { installed: resources, facts, present } = selected;
+    const state = glance.document.state;
+    const sight = sightOf(
+      installedVisitors(resources, facts),
+      state,
+      visitorView(state, self, []),
+      self,
+      [],
+    );
+    const view = lookAsVisitor(
+      sight.policy,
+      sight.anchor,
+      state,
+      sight.possessions,
+      sight.observer,
+    );
+    // Resolving a name in the dark needs the caller's introduction history.
+    if (
+      !view.ok ||
+      !visitorRoomSight(sight.policy, view.spaceId, state, sight.observer.senses).visible
+    )
+      return;
+    const look = {
+      visitor,
+      state,
+      resources,
+      sight,
+      view,
+      watching: false,
+      client: this.client,
+      authorization: worldAuthorization(context),
+      head: glance.headSequence,
+      clockPolicy: glance.clockPolicy,
+      person: (id: string) => publicVisitor(state, id),
+    };
+    const people = await peopleHere(look, true, present);
+    const scene = livingLook(look);
+    return {
+      ...view,
+      entities: scene.view.entities,
+      carried: scene.carried,
+      people: people.map(look.person),
+      ...(await lookFields({ ...look, play: true }, people)),
+    };
   }
 
   private async glancedLook(
@@ -1523,6 +1663,7 @@ export class PostgreSqlCommandOwner {
       (!captured?.fence || !captured.document || !(await kept.committed(captured)))
     )
       return "stale" as const;
+    const history = withWorld && !watching ? delivery?.history : undefined;
     const snapshot = () =>
       this.reader.lookSnapshot(
         authorization,
@@ -1538,6 +1679,7 @@ export class PostgreSqlCommandOwner {
           ? undefined
           : recognitionHint(scope, { worldMembershipId, personaId }, authorization.principalId),
         delivery && {
+          ...(history && { history }),
           ready: delivery.ready,
           through: delivery.through,
           ...(captured && { memory: captured }),
@@ -1557,6 +1699,7 @@ export class PostgreSqlCommandOwner {
       );
     const head = await snapshot();
     if (!head) return undefined;
+    if (head.recorded) history?.recorded();
     const { installed: resources, facts } = head;
     const { installed, named } = kept.forGlance(resources, facts);
     const { partitionId } = head;
@@ -2928,6 +3071,7 @@ export class PostgreSqlCommandOwner {
         : undefined;
     const placeAct = {
       fence,
+      ...(input.audienceRevision !== undefined && { audienceRevision: input.audienceRevision }),
       ...(input.ask && { ask: input.ask }),
       ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
       ...(place?.stepped === undefined ? {} : { stepped: place.stepped }),
@@ -3773,9 +3917,10 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     firing: RuleFiringCommand,
     ownerGeneration?: bigint,
-    journal?: PostgreSqlPlaceJournal,
+    place?: OwnedPlace,
     principal?: string,
   ) {
+    const journal = place?.journal;
     const facts = journal?.clockFacts(scope);
     if (journal && facts && principal === `system:world:${scope.worldId}`) {
       const authorization: RuntimeAuthorizationContext = {
@@ -3797,6 +3942,7 @@ export class PostgreSqlCommandOwner {
         {
           journal: journal.forAct(
             {
+              ...(place?.meter && { meter: place.meter }),
               fence: { routingEpoch: facts.routingEpoch, authorityEpoch: facts.routingEpoch },
               ...(this.notifier && { notifier: this.notifier }),
             },

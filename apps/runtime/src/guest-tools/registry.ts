@@ -109,7 +109,7 @@ export function placeVisitor(
   if (!visit) return;
   return async (name: PlaceTool, args: Fields, meta?: Fields) => {
     const checks = admissionChecks();
-    if (checks) checks.visiting = true;
+    if (checks) checks.visiting = name === "play_act" ? "act" : "read";
     return visit({
       name,
       args,

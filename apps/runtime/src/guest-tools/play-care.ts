@@ -76,7 +76,7 @@ export async function unavailableCare(
 ) {
   if (!targeted.includes(action.kind)) return;
   const scope = await shared.scopeOf(token);
-  const look = await shared.lookAt(token, scope);
+  const look = await shared.lookAt(token, scope, { targets: true });
   const held =
     typeof action.objectId === "string"
       ? visitorMatches(
@@ -124,7 +124,7 @@ export async function careWords(
   if (lower === "rest") return { kind: "rest" };
   const rest = /^rest (?:for )?([1-9]\d*) minutes?$/u.exec(lower);
   if (rest && Number(rest[1]) <= dayMinutes) return { kind: "rest", minutes: Number(rest[1]) };
-  const look = await shared.lookAt(token, await shared.scopeOf(token));
+  const look = await shared.lookAt(token, await shared.scopeOf(token), { targets: true });
   return offeredWords(
     look.care,
     phrase.toLowerCase(),

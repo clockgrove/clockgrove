@@ -1,3 +1,4 @@
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type {
   DecisionCallRecord,
@@ -7,6 +8,7 @@ import type {
   RouteAttempt,
 } from "@clockgrove/model-gateway";
 import {
+  authorizedRead,
   freshTraceId,
   type PostgreSqlClient,
   withClientTransaction,
@@ -127,7 +129,7 @@ export function featureAccounting(
   connect: FeatureConnection,
   scope: FeatureScope,
   feature: string,
-  defer?: (write: () => Promise<void>) => void,
+  defer?: (write: () => Promise<void>, entry: FeatureCallEntry) => void,
 ): ModelAccountingSink {
   async function record(
     call: ModelCallRecord | DecisionCallRecord,
@@ -147,7 +149,7 @@ export function featureAccounting(
             };
       const write = () =>
         recordModelCost(feature, call.callId, "accounting", call.costMicrousd, usage, append);
-      return defer ? defer(write) : write();
+      return defer ? defer(write, entry) : write();
     }
     try {
       await append();
@@ -172,6 +174,46 @@ export type FeatureCallEntry = {
   commandId: string | null;
   evidence: string;
 };
+
+/** Settle under the speaker's identity, then append evidence as the world's operator.
+ * The materialized dependencies order both transaction-local identities before their use. */
+export function settleHeardCall(
+  client: PostgreSqlClient,
+  speaker: RuntimeAuthorizationContext,
+  scope: FeatureScope,
+  call: string,
+  usage: TalkUsage,
+  entry: FeatureCallEntry,
+) {
+  return authorizedRead(
+    client,
+    speaker,
+    `SELECT clockgrove.settle_space_usage(caller.tenant,$1,$2,$3,'personal_details',$4,$5,$6,$7)`,
+    [
+      scope.worldId,
+      scope.timelineId,
+      scope.spaceId,
+      call,
+      usage.calls,
+      usage.inputTokens,
+      usage.outputTokens,
+      entry.traceId,
+      entry.commandId,
+      entry.evidence,
+      entry.invocationId,
+    ],
+    (read) => `, settled AS MATERIALIZED (${read}), writer AS MATERIALIZED (
+      SELECT set_config('app.principal_id','system:world:' || $1,true),
+        set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["operator_evidence"]}',true),
+        set_config('app.caller_kind','',true), set_config('app.authentication_method','',true)
+      FROM settled
+    )
+    INSERT INTO clockgrove.feature_model_calls
+      (tenant_id,world_id,timeline_id,space_id,call_id,trace_id,command_id,evidence,invocation_id)
+      SELECT caller.tenant,$1,$2,$3,$4,$8,$9,$10::jsonb,$11::uuid FROM writer CROSS JOIN caller
+    ON CONFLICT (invocation_id) DO NOTHING`,
+  );
+}
 
 /** A graph refusal must reach the recording step even when accounting failed first. */
 export class PendingGraphRefusalAccounting extends Error {

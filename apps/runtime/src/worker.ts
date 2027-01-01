@@ -1246,7 +1246,7 @@ export class RuntimeWorker {
     let input: WorldCommandInput | undefined;
     // What waits until the act has an answer, so that nothing but its question asks PostgreSQL
     // before its place does (issue 2051).
-    const afterwards: (() => void)[] = [];
+    const afterwards: (() => void | Promise<void>)[] = [];
     try {
       const identified = options.readBody
         ? await this.authenticator.identifyWith(request, options.readBody)
@@ -1468,7 +1468,11 @@ export class RuntimeWorker {
       ) {
         try {
           const result = await bindings.submitUnheard(
-            { ...input, unheardOnly: judgement?.watchedEntry === false ? "players" : "watched" },
+            {
+              ...input,
+              unheardOnly: judgement?.watchedEntry === false ? "players" : "watched",
+              ...(judgement?.revision !== undefined && { audienceRevision: judgement.revision }),
+            },
             context,
             prepared.placed,
           );
@@ -1555,7 +1559,7 @@ export class RuntimeWorker {
         input !== undefined && isVisitorCommand(input.command.type),
       );
     } finally {
-      for (const run of afterwards) run();
+      for (const run of afterwards) await run();
     }
   }
 

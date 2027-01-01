@@ -50,10 +50,9 @@ import { lookActs } from "./look-acts.js";
 import { MADE } from "./made.js";
 import type { ShownFile } from "./opened-file.js";
 import {
-  actOperands,
+  actSummary,
   committedOutcome,
   enrichOutcome,
-  historyOutcome,
   lookedAct,
   performedOf,
   plain,
@@ -424,14 +423,16 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   async function lookAt(
     token: string,
     scope: Fields,
-    placeId?: string,
+    selection?: string | { targets: true },
     includeEffect: (id: unknown) => boolean = () => true,
     receipt?: typeof deletionReceipt,
     onWorld?: PrivateRead["onWorld"],
     entering?: boolean,
     held?: Claim["held"],
   ): Promise<SharedLook> {
-    const internal: PrivateRead = onWorld ? { onWorld } : {};
+    const placeId = typeof selection === "string" ? selection : undefined;
+    const internal: PrivateRead =
+      typeof selection === "object" ? selection : onWorld ? { onWorld } : {};
     // The owner checks a named room before it moves the cursor.
     if (entering !== undefined)
       internal.news = { entering, ...(placeId !== undefined && { placeId }) };
@@ -812,18 +813,39 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const unmatched = isWordsCommand(type) && outcome.code === "no-effect" && !outcome.ruling;
       const includeEffect = (id: unknown) => consumes && id !== current;
       const reportBeforeNews = entering ? command.report : words?.report;
-      const look = unmatched
-        ? await lookForPlay({ lookAt }, token, scope, undefined, true, includeEffect, held)
-        : await lookAt(
-            token,
-            scope,
-            undefined,
-            includeEffect,
-            undefined,
-            undefined,
-            consumes && !reportBeforeNews ? !!entering : undefined,
-            held,
-          );
+      const checks = playChecks();
+      const performed =
+        outcome.status === "committed" ? performedOf(words, sent, committed) : undefined;
+      if (checks?.act?.token === token && !unmatched && outcome.status === "refused") {
+        const { action } = checks.act;
+        const id = typeof current === "string" ? current : crypto.randomUUID();
+        const saved = await observe(
+          "/v1/runtime/visitors/context",
+          token,
+          scope,
+          { revision: false },
+          {
+            save: { id, ...actSummary(action, id, outcome) },
+          },
+        );
+        if (saved.recorded) checks.recorded = id;
+      }
+      if (checks?.act?.token === token && typeof current === "string" && consumes) {
+        const { action } = checks.act;
+        checks.history = {
+          id: current,
+          summary: actSummary(action, current, { ...outcome, performed }),
+        };
+      }
+      const look = await lookForPlay(
+        { lookAt },
+        token,
+        scope,
+        undefined,
+        unmatched ? true : consumes && !reportBeforeNews ? !!entering : undefined,
+        includeEffect,
+        held,
+      );
       if (entering) {
         const report = await command.report?.(observe, token, scope, payload);
         const { opening, ...unread } = await perceptions(
@@ -847,12 +869,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
       if (words?.seen) outcome = enrichOutcome(outcome, { text: words.seen(sent, outcome, look) });
-      const performed =
-        outcome.status === "committed" && outcome.placeId === look.place.id
-          ? performedOf(words, sent, committed)
-          : undefined;
       return {
-        outcome: performed ? enrichOutcome(outcome, { performed }) : outcome,
+        outcome:
+          performed && outcome.placeId === look.place.id
+            ? enrichOutcome(outcome, { performed })
+            : outcome,
         look,
         ...report,
         ...unread,
@@ -1281,6 +1302,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     const token = String(args.token);
     // A queued command may already have been recorded before the caller recovers its answer.
     const commandId = receiptId(outcome);
+    const recorded = playChecks()?.recorded;
+    if (recorded && (!commandId || recorded === commandId))
+      return outcome.status === "refused" ? { ...result, refusalId: recorded } : result;
     if (
       typeof commandId === "string" &&
       typeof args.words === "string" &&
@@ -1296,10 +1320,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             ? sha256Hex(encoder.encode(args.retry))
             : crypto.randomUUID()));
     const action = message(args.action);
-    const kind = String(action?.kind ?? (args.retry ? "retry" : "attempt"));
-    const operands = actOperands(action ?? message(message(outcome.ruling)?.act));
     const { status } = outcome;
-    const summary = historyOutcome(id, outcome);
+    const summary = actSummary(action, id, outcome, !!args.retry);
     try {
       const scope = await shared.authorizedScope(token);
       const saved = await shared.observe(
@@ -1307,7 +1329,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         token,
         scope,
         { revision: false },
-        { save: { id, kind, operands, outcome: summary } },
+        { save: { id, ...summary } },
       );
       if (saved.recorded && status === "refused") return { ...result, refusalId: id };
     } catch (error) {
@@ -1320,6 +1342,11 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   /** What the tool does, and whether this call made the answer or repeats one kept by its key. */
   async function invoke(context: GuestToolContext, given: Fields) {
     const { key: chosen, ...rest } = given;
+    const checks = playChecks();
+    if (checks && name === "play_act" && !given.retry && !chosen) {
+      const action = message(given.action);
+      checks.act = { token: String(given.token), ...(action && { action }) };
+    }
     // A tool that is not `keyed` may take a `key` of its own.
     if (!keyed || typeof chosen !== "string")
       return {

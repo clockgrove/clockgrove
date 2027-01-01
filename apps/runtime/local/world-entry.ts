@@ -260,6 +260,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
 
 type LocalEnvironment = RuntimeEnvironment & {
   readonly LOCAL_PLACE_RECOVERY?: string;
+  readonly LOCAL_MANUAL_PLAY_HINTS?: string;
   readonly LOCAL_TOWN_WORLD_ID: string;
   readonly LOCAL_LAUNCHER: string;
   readonly LOCAL_WALL_CLOCK: { fetch(request: Request): Promise<Response> };
@@ -343,6 +344,14 @@ let offsetMs = 0;
 installRuntimeClock(offsetClock(() => offsetMs));
 
 export class SpaceDO extends ProductionSpaceDO {
+  protected override async sendPlayHints(hints: Parameters<ProductionSpaceDO["sendPlayHints"]>[0]) {
+    if ((this.environment as LocalEnvironment).LOCAL_MANUAL_PLAY_HINTS) {
+      console.log("play hints deferred");
+      return;
+    }
+    await super.sendPlayHints(hints);
+  }
+
   // Only the local fixture has a direct namespace binding. No HTTP gateway route.
   override async fetch(request: Request): Promise<Response> {
     if (new URL(request.url).pathname === "/internal/storage-counts") {

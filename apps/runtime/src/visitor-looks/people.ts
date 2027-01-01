@@ -233,6 +233,7 @@ export async function recognisedLook<T extends Look>(
 export async function peopleHere(
   look: Look,
   sightOnly = false,
+  present = look.requests?.present,
 ): ReturnType<typeof presentVisitors> {
   const { client, authorization, visitor, state, resources, view, sight, introductions } = look;
   if (!sight.beside?.length) return [];
@@ -250,8 +251,8 @@ export async function peopleHere(
       (!dark || introductions?.has(body.personaId)) &&
       !screenedByCover(state, view.spaceId, body.coverId),
   );
-  const people = look.requests
-    ? Promise.resolve(look.requests.present(beside))
+  const people = present
+    ? Promise.resolve(present(beside))
     : presentVisitors(client, authorization, visitor, beside);
   rosters.set(look, people);
   return people;

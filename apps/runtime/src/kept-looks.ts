@@ -36,7 +36,13 @@ export class KeptLooks implements GlancedPlace {
     const key = keyOf(scope);
     return this.line === key ? new Map(this.cuts) : new Map<bigint, NewsStart>();
   }
-  delivered(scope: RuntimeAuthorizationScope, stored: HydratedWorldOwner) {
+  delivered(
+    scope: RuntimeAuthorizationScope,
+    stored: Pick<
+      HydratedWorldOwner,
+      "partitionId" | "coveredHeadSequence" | "packContentHash" | "document"
+    >,
+  ) {
     const key = keyOf(scope);
     if (this.line !== key) this.cuts.clear();
     this.line = key;

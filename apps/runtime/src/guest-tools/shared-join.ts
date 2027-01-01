@@ -1,5 +1,6 @@
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
 import { gameGoals } from "./game-goals.js";
+import { lookForPlay } from "./play.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, message } from "./schema.js";
 import { type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
@@ -74,7 +75,8 @@ export async function join(
           correction: joined.correction,
         }),
       });
-    const look = await lookAt(token, scope);
+    // Keep the joining look's physical cut, but consume news only after goals succeed.
+    const look = await lookForPlay(shared, token, scope);
     const playing = await gameGoals(shared.observe, token, scope);
     const question = message(look.condition)?.harmQuestion;
     const { opening, ...unread } = await perceptions(token, scope, undefined, { entering: true });

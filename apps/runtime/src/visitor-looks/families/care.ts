@@ -11,7 +11,7 @@ import { readFatalQuestion } from "@clockgrove/persistence";
 import { livingLook } from "../../visitor-look.js";
 import { behaviorPolicy } from "../../visitor-plot.js";
 import { harmActs } from "../care-acts.js";
-import type { LookFamily } from "../family.js";
+import type { Look, LookFamily, LookFields } from "../family.js";
 import { peopleHere } from "../people.js";
 
 type Condition = NonNullable<ReturnType<typeof playerCondition>>;
@@ -82,83 +82,88 @@ export const careLookFamily: LookFamily<"care"> = {
     {
       order: 72,
       playerOnly: true,
-      async show(look) {
-        const {
-          state,
-          visitor,
-          authorization,
-          sight: { policy, observer, facts },
-          resources,
-          view,
-        } = look;
-        if (!policy.playerNeeds) {
-          return policy.tiredness && look.clockPolicy?.time === "play"
-            ? { care: [{ act: { kind: "rest" }, says: "rest" }] }
-            : {};
-        }
-        const act = {
-          ...visitor,
-          principalId: authorization.principalId,
-          spaceId: view.spaceId,
-          senses: observer.senses,
-        };
-        const body = visitorsOf(state).body(act);
-        const behavior = body?.needs && behaviorPolicy(resources);
-        const condition = behavior && playerCondition(state, behavior, act, policy);
-        if (!condition) return {};
-        const { shown, inView } = livingLook(look);
-        const worn = condition.worn.flatMap((id) => shown.get(id)?.id ?? []);
-        const question = harmQuestion(policy.playerNeeds);
-        const fatalQuestion =
-          condition.fatal && !body?.needs?.diedBy && !body?.steppedOut
-            ? look.requests
-              ? look.requests.fatalQuestion
-              : await readFatalQuestion(
-                  look.client,
-                  authorization,
-                  fatalScene(state, act, look.head),
-                  [state, act, look.head],
-                )
-            : undefined;
-        const personal = {
-          condition: {
-            ...condition,
-            ...(fatalQuestion && { fatalQuestion }),
-            worn,
-            text: feeling(condition),
-            ...(question && { harmQuestion: question }),
-          },
-        };
-        if (body?.needs?.diedBy || body?.steppedOut) return personal;
-        const map = { ...policy, ...(facts && { facts }) };
-        const things = [...shown].flatMap(([id, thing]) => {
-          const item = visitorItemById(policy, id);
-          const seen = inView.get(id);
-          return seen?.held &&
-            item &&
-            visitorHandle(policy, item) === thing.id &&
-            canOfferMatter(map, seen.entity)
-            ? [{ ...thing, held: true, entity: seen.entity, objectId: seen.entity.objectId }]
-            : [];
-        });
-        const people = (await peopleHere(look, true)).map(look.person);
-        const care = careOffers({
-          act,
-          state,
-          policy,
-          things,
-          people,
-          personaId: visitor.personaId,
-        }).map(({ act, says }) => ({ act, says }));
-        for (const act of harmActs(policy)) care.push({ act, says: HARM_SAYS[act.choice] });
-        if (look.clockPolicy?.time === "play") care.push({ act: { kind: "rest" }, says: "rest" });
-        if (policy.harm) {
-          if (condition.fatal) care.push({ act: { kind: "fatal" }, says: "take the fatal step" });
-          else if (!body?.needs?.injury?.lasting)
-            care.push({ act: { kind: "lasting" }, says: "accept a lasting injury" });
-        }
-        return { ...personal, care };
-      },
+      show: (look) => careLook(look),
+      targets: careLook,
     },
   ],
 };
+
+async function careLook(
+  look: Look,
+  targets?: readonly string[],
+): Promise<Partial<Pick<LookFields, "care" | "condition">>> {
+  const {
+    state,
+    visitor,
+    authorization,
+    sight: { policy, observer, facts },
+    resources,
+    view,
+  } = look;
+  if (!policy.playerNeeds) {
+    return policy.tiredness && look.clockPolicy?.time === "play"
+      ? { care: [{ act: { kind: "rest" }, says: "rest" }] }
+      : {};
+  }
+  const act = {
+    ...visitor,
+    principalId: authorization.principalId,
+    spaceId: view.spaceId,
+    senses: observer.senses,
+  };
+  const body = visitorsOf(state).body(act);
+  const behavior = body?.needs && behaviorPolicy(resources);
+  const condition = behavior && playerCondition(state, behavior, act, policy);
+  if (!condition) return {};
+  const { shown, inView } = livingLook(look);
+  const worn = condition.worn.flatMap((id) => shown.get(id)?.id ?? []);
+  const question = harmQuestion(policy.playerNeeds);
+  const fatalQuestion =
+    !targets && condition.fatal && !body?.needs?.diedBy && !body?.steppedOut
+      ? look.requests
+        ? look.requests.fatalQuestion
+        : await readFatalQuestion(look.client, authorization, fatalScene(state, act, look.head), [
+            state,
+            act,
+            look.head,
+          ])
+      : undefined;
+  const personal = {
+    condition: {
+      ...condition,
+      ...(fatalQuestion && { fatalQuestion }),
+      worn,
+      text: feeling(condition),
+      ...(question && { harmQuestion: question }),
+    },
+  };
+  if (body?.needs?.diedBy || body?.steppedOut) return personal;
+  const map = { ...policy, ...(facts && { facts }) };
+  const things = [...shown].flatMap(([id, thing]) => {
+    const item = visitorItemById(policy, id);
+    const seen = inView.get(id);
+    return seen?.held &&
+      item &&
+      visitorHandle(policy, item) === thing.id &&
+      canOfferMatter(map, seen.entity)
+      ? [{ ...thing, held: true, entity: seen.entity, objectId: seen.entity.objectId }]
+      : [];
+  });
+  const people = (targets ?? (await peopleHere(look, true))).map(look.person);
+  const care = careOffers({
+    act,
+    state,
+    policy,
+    things,
+    people,
+    personaId: visitor.personaId,
+  }).map(({ act, says }) => ({ act, says }));
+  for (const act of harmActs(policy)) care.push({ act, says: HARM_SAYS[act.choice] });
+  if (look.clockPolicy?.time === "play") care.push({ act: { kind: "rest" }, says: "rest" });
+  if (policy.harm) {
+    if (condition.fatal) care.push({ act: { kind: "fatal" }, says: "take the fatal step" });
+    else if (!body?.needs?.injury?.lasting)
+      care.push({ act: { kind: "lasting" }, says: "accept a lasting injury" });
+  }
+  return { ...personal, care };
+}

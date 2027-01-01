@@ -246,7 +246,8 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                 expect(await collect(owner, kept)).toMatchObject({
                   people: [{ id: other.personaId }],
                 });
-                expect(unreadSizes).toEqual([]);
+                // The retained join cut covers the introduction and all 50 subsequent remarks.
+                expect(unreadSizes).toEqual([51]);
                 expect(news.at(-1)?.speech.at(-1)?.text).toBe("remark-49");
                 await raw.releaseRead();
                 replaySizes.length = 0;

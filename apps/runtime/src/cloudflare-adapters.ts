@@ -2,6 +2,7 @@
 
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   type ActivationAddress,
   type ActivationConfiguration,
@@ -313,6 +314,7 @@ import { measuresOwners, moveTo, OwnerSeat } from "./owner-seat.js";
 import * as owners from "./owners.js";
 import { placeAnswerFailure } from "./place-messages.js";
 import { PlacePacer } from "./place-pace.js";
+import { playChecks, playDestination } from "./play-caller.js";
 import { bindPlayMetrics, countPlay, measuredOwner } from "./play-metrics.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
@@ -816,7 +818,20 @@ const STORM_STEPS = 20;
 /** Decision: well over a pass's usual second; a slower one is finished by the new owner's passes. */
 const SETTLE_PASSES_MS = 5_000;
 
+type PlayHints = Array<() => Promise<unknown>>;
+const turnHints = new AsyncLocalStorage<PlayHints>();
+
 export class SpaceDO extends OwnerAdapter {
+  // A mailbox entry or journal batch can run under another turn's async context.
+  private readonly hintsByAct = new WeakMap<
+    WorldCommandInput,
+    { hints: PlayHints; rules: PlayHints }
+  >();
+
+  protected async sendPlayHints(hints: PlayHints) {
+    await Promise.allSettled(hints.map((send) => send()));
+  }
+
   // Only consuming reads share a turn, from reading the cursor through advancing it.
   // Never hold this across a command or a wait for news. PostgreSQL keeps the position.
   private readonly feeds = new Map<string, Promise<void>>();
@@ -846,13 +861,32 @@ export class SpaceDO extends OwnerAdapter {
       this.readers.add(wake);
       return () => this.readers.delete(wake);
     };
-    return measuredOwner(true, () =>
-      withTrace({ traceId: turn.traceId, spanId: turn.spanId }, () =>
-        answerPlaceTurn(this.environment, this, turn, changes, (read) =>
-          this.consume(turn.context.principalId, read),
+    const hints: PlayHints = [];
+    try {
+      return await turnHints.run(hints, () =>
+        measuredOwner(true, () =>
+          withTrace({ traceId: turn.traceId, spanId: turn.spanId }, () =>
+            answerPlaceTurn(
+              this.environment,
+              this,
+              turn,
+              changes,
+              (read) => this.consume(turn.context.principalId, read),
+              (scope) => this.place?.journal.clockFacts(scope)?.revision,
+            ),
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      // Yield the RPC answer before starting independent passes. Outside the turn these
+      // use their own connections, never the caller's admission or its journal session.
+      if (hints.length)
+        this.state.waitUntil(
+          new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() =>
+            this.sendPlayHints(hints),
+          ),
+        );
+    }
   }
 
   protected ownerKind() {
@@ -2725,6 +2759,7 @@ export class SpaceDO extends OwnerAdapter {
       (work) => runtimeConnection(this.environment)(work),
       {
         ownerGeneration: generation,
+        turnScoped: () => !!playChecks(),
         looked: () => this.looks.lookedPlace,
         metrics: this.metrics,
         ...(hooks === undefined ? {} : { testHooks: hooks }),
@@ -2759,19 +2794,27 @@ export class SpaceDO extends OwnerAdapter {
               )?.partitionSequence,
             );
         }
-        const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
+        const play = input && this.hintsByAct.get(input);
+        // The journal exposes this transition only during notification. Capture it before deferring.
         const transition = PostgreSqlPlaceJournal.transition(result);
         const act = input && this.answering.get(input.command.commandId);
-        const hint = () => activationHintNotifier(this.environment, waitUntil).notify(result);
-        if (timelineKind !== "branch" && (transition?.facts.hints ?? true))
-          waitUntil(act ? act.answer.promise.then(hint) : hint());
-        await Promise.allSettled([
-          worldReactionNotifier(this.environment, waitUntil).notify(result),
-          this.scheduleRulePass(result, unshown, act?.rules.promise),
-          ...(timelineKind === "branch"
-            ? [this.schedulePerceptionPass(result, true)]
-            : [this.schedulePerceptionPass(result), this.scheduleConsolidationPass(result)]),
-        ]);
+        const rules = () => this.scheduleRulePass(result, unshown, act?.rules.promise, transition);
+        const send = async () => {
+          const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
+          const hint = () => activationHintNotifier(this.environment, waitUntil).notify(result);
+          if (timelineKind !== "branch" && (transition?.facts.hints ?? true))
+            waitUntil(act ? act.answer.promise.then(hint) : hint());
+          await Promise.allSettled([
+            worldReactionNotifier(this.environment, waitUntil).notify(result),
+            ...(timelineKind === "branch"
+              ? [this.schedulePerceptionPass(result, true)]
+              : [this.schedulePerceptionPass(result), this.scheduleConsolidationPass(result)]),
+          ]);
+        };
+        if (play) {
+          play.rules.push(rules);
+          play.hints.push(send);
+        } else await Promise.allSettled([rules(), send()]);
         if (
           newlyCommitted &&
           result.outcome !== "rejected" &&
@@ -2994,11 +3037,11 @@ export class SpaceDO extends OwnerAdapter {
     result: JournalExecuteResult,
     unshown?: UnshownCommit,
     rulesReady?: Promise<void>,
+    transition: RulePassTarget["transition"] = PostgreSqlPlaceJournal.transition(result),
   ): Promise<void> {
     if (result.outcome === "rejected") return;
     const last = result.events.at(-1);
     const target = unshown ?? (last && { scope: last, partitionSequence: last.partitionSequence });
-    const transition = PostgreSqlPlaceJournal.transition(result);
     if (transition?.facts.skip) return;
     if (target !== undefined)
       this.queueRulePass(
@@ -3062,13 +3105,19 @@ export class SpaceDO extends OwnerAdapter {
     return this.admit(
       { kind: "command", scope, commandId: ruleCommandId(firing.firingId) },
       scope,
-      async () => {
+      async (activation) => {
         beforeRecoveryWork?.();
         const generation = await this.claimAlarmGeneration(scope);
         await this.retainAlarm(scope, generation);
         const [result, plan] = await this.withOwner(async (owner) => {
           const journal = principal ? this.place?.journal : undefined;
-          const result = await owner.submitRule(scope, firing, generation, journal, principal);
+          const result = await owner.submitRule(
+            scope,
+            firing,
+            generation,
+            journal && { journal, meter: (client) => activation.counted(client) },
+            principal,
+          );
           return [
             result,
             await owner.clockAlarmPlan(scope, this.now(), generation, journal),
@@ -3220,6 +3269,47 @@ export class SpaceDO extends OwnerAdapter {
     )
       setTimeout(() => this.state.abort("clock owner superseded by a newer generation"), 0);
   }
+  /** A first act needs the owner's fence and waiting line before it can step.
+   * Share the claim with concurrent entrants. After an ambiguous attempt only recover our own claim. */
+  private async loadPlayPlace(scope: RuntimeScope, context: TrustedExecutionContext) {
+    const door = playDestination(scope, context.principalId);
+    const route = door?.preparation?.tenantMember && door.preparation.place;
+    const clock = door?.clock;
+    if (!clock || !route || route.spaceId !== scope.spaceId) return;
+    if (!this.ownerClaim && !this.claimMayHaveLanded) {
+      const observed = clock.generation;
+      const { route: name, seat } = this.seat;
+      const generation = observed + 1n;
+      const journal = this.placeJournal(scope, generation);
+      const authorization = {
+        tenantId: scope.tenantId,
+        principalId: clock.principalId,
+        privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+      };
+      this.claimMayHaveLanded = true;
+      this.ownerClaim = journal
+        .warm(authorization, scope, route, {
+          observed,
+          ownerId: this.instanceId,
+          seat,
+          ...(name !== undefined && { route: name }),
+        })
+        .then(({ empty, cut }) => {
+          this.claimedAuthority = authorization;
+          if (empty) this.waiting.emptyAtClaim();
+          this.looks.delivered(scope, cut);
+          return generation;
+        })
+        .catch((error: unknown) => {
+          if (statementRefused(error) || error instanceof AuthorizationRefusedError)
+            this.claimMayHaveLanded = false;
+          this.ownerClaim = undefined;
+          throw error;
+        });
+    }
+    await this.ownerClaim;
+  }
+
   /** The world living through the time a player's act took, until it has. */
   private played: Promise<void> | undefined;
   /** Whether this owner knows of all the time still to live through: a new one, or one that failed, asks the record. */
@@ -3371,6 +3461,19 @@ export class SpaceDO extends OwnerAdapter {
     }
   }
 
+  private owesPlayTime(journal: PostgreSqlPlaceJournal, scope: RuntimeScope) {
+    const facts = journal.alarmFacts(scope);
+    return (
+      !facts ||
+      facts.some(
+        (clock) =>
+          clock.policy.time === "play" &&
+          clock.policy.running &&
+          !clockAdvanceComplete(clock, clock.policy.simulationAnchor),
+      )
+    );
+  }
+
   /** Submits a command to this place as one entry of its mailbox, and answers what became of it. */
   private async submitAct(
     input: WorldCommandInput,
@@ -3418,7 +3521,13 @@ export class SpaceDO extends OwnerAdapter {
                 const before = await this.withOwner((owner) =>
                   owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
                 );
-                if (before.played) {
+                // The cold load already contains the clock. Only a clock still owed time
+                // needs to recover earlier rule passes before taking this act.
+                if (before.played) this.movesWithPlay = true;
+                if (
+                  before.played &&
+                  (!this.hintsByAct.has(input) || this.owesPlayTime(journal, input.scope))
+                ) {
                   this.livePlayed(input.scope);
                   return undefined;
                 }
@@ -3444,9 +3553,15 @@ export class SpaceDO extends OwnerAdapter {
                   this.pacedPlan(owner, input.scope, generation, place),
                 );
                 this.hydrated([result]);
-                // An act that takes no time may still have run due work before it, whose rules now
-                // fire. Answered sooner, its player's next act would name a revision they move past.
-                if (visiting && plan.played) {
+                const rules = this.hintsByAct.get(input)?.rules;
+                if (
+                  visiting &&
+                  plan.played &&
+                  (!rules || rules.length > 1 || this.owesPlayTime(journal, input.scope))
+                ) {
+                  // A due step before the act can also move the revision. Settle both passes
+                  // before the next clock step, keeping independent hints behind the answer.
+                  if (rules) await Promise.allSettled(rules.splice(0).map((send) => send()));
                   played = true;
                   this.answering.get(input.command.commandId)?.rules.resolve();
                   this.livePlayed(input.scope);
@@ -3564,7 +3679,18 @@ export class SpaceDO extends OwnerAdapter {
             // Authorization precedes enqueue (§8): a refused request never occupies the lane.
             await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
             if (!input.previewStep) await this.assertTakesActs(input);
-            return this.waiting.take(input, context);
+            const hints = turnHints.getStore();
+            if (!hints || input.previewStep || !isVisitorCommand(input.command.type))
+              return this.waiting.take(input, context);
+            await this.loadPlayPlace(input.scope, context);
+            const rules: PlayHints = [];
+            this.hintsByAct.set(input, { hints, rules });
+            try {
+              return await this.waiting.take(input, context);
+            } finally {
+              hints.push(...rules);
+              this.hintsByAct.delete(input);
+            }
           });
         }),
       );
@@ -3716,6 +3842,7 @@ export class SpaceDO extends OwnerAdapter {
     measure = false,
     includeWorld = false,
     request?: import("./guest-citations.js").NewsRequest,
+    targets?: true,
   ): Promise<
     WorldCommandRpcReply<
       | { rested: true }
@@ -3734,6 +3861,22 @@ export class SpaceDO extends OwnerAdapter {
           const grant = isWorldWatcher(context) ? "runtime:world-observe" : undefined;
           await this.assertCommandRoute("space", scope, context, grant);
           const through = this.now();
+          if (
+            targets &&
+            !remember &&
+            !includeWorld &&
+            !request &&
+            !this.played &&
+            !this.mayHaveRested
+          ) {
+            const deadline = this.place?.journal.clockFacts(scope)?.gameDeadline;
+            if (deadline == null || deadline > through) {
+              const look = await this.withOwner((owner) =>
+                owner.targetLook(scope, context, this.looks),
+              );
+              if (look) return { look, rested: false as const, leader: null };
+            }
+          }
           let world: Awaited<ReturnType<PostgreSqlCommandOwner["visitorWorld"]>> | undefined;
           let leader: Leader | null | undefined;
           let news: LookNews | undefined;
@@ -3742,6 +3885,9 @@ export class SpaceDO extends OwnerAdapter {
               // A claim and the decision to deliver it must use the same readiness.
               const ready =
                 this.played !== undefined ? "none" : this.mayHaveRested ? "town" : "all";
+              const checks = playChecks();
+              const history =
+                checks && playDestination(scope, context.principalId) && checks.history;
               const checkpoint = remember ? owner.lookCheckpoint(scope, context) : undefined;
               const collect =
                 request !== undefined &&
@@ -3765,8 +3911,8 @@ export class SpaceDO extends OwnerAdapter {
                 },
                 undefined,
                 includeWorld
-                  ? (value) => {
-                      world = value;
+                  ? (value, turnChoices) => {
+                      world = { ...value, ...(turnChoices && { turnChoices }) };
                     }
                   : undefined,
                 (value) => {
@@ -3774,6 +3920,16 @@ export class SpaceDO extends OwnerAdapter {
                 },
                 checkpoint || collect
                   ? {
+                      ...(history &&
+                        checks && {
+                          history: {
+                            ...history,
+                            recorded() {
+                              checks.recorded = history.id;
+                              delete checks.history;
+                            },
+                          },
+                        }),
                       ready,
                       through: checkDeadline ? through : -1n,
                       ...(collect && {

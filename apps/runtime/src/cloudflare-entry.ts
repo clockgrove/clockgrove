@@ -223,8 +223,10 @@ import { hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js"
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   HyperdrivePostgreSqlClient,
+  inPlaceSession,
   PostgreSqlStatementRefused,
   withHyperdrivePostgreSqlClient,
+  withPlaceSession,
 } from "./hyperdrive-postgres.js";
 import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
 import { scriptedVoiceMemo, validateIngestionAudio } from "./ingestion-audio.js";
@@ -252,7 +254,7 @@ import { mediaSearchIndex } from "./media-search-index.js";
 import { memberPlay, playDestinationToken } from "./member-play.js";
 import { hasMemberPlay } from "./member-play-bindings.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
-import { recordModelCost } from "./model-accounting.js";
+import { type FeatureCallEntry, recordModelCost, settleHeardCall } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { modelPlayers, privateDecision } from "./model-players.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
@@ -532,16 +534,25 @@ function personalDetailsPort<
   const policy = moderationShadowPolicy(env.MODERATION_SHADOW_CONFIG);
   // The accounting row is written beside the call, so a slow insert never holds a player's text;
   // the Worker keeps the write past the response, and a write that fails after its retry is logged.
-  // Either write waits while an act is on its way to its place (`defer`).
+  // In a place session the two writes share one statement after submission, before the look.
   let beside = Promise.resolve();
   const account = runtimeConnection(env);
+  let heard: { entry?: FeatureCallEntry; settlement?: () => Promise<void> } | undefined;
   const settle = (
     asker: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     call: string,
     usage: Parameters<PostgreSqlCommandOwner["settlePersonalDetailsUsage"]>[3],
     costMicrousd: number | null,
-  ) =>
+  ) => {
+    const entry = heard?.entry;
+    if (heard && entry?.callId === call) {
+      heard.settlement = () =>
+        recordModelCost("personal-details", call, "settlement", costMicrousd, usage, () =>
+          account((client) => settleHeardCall(client, asker, scope, call, usage, entry)),
+        );
+      return;
+    }
     waitUntil(
       beside.then(() =>
         recordModelCost("personal-details", call, "settlement", costMicrousd, usage, () =>
@@ -551,6 +562,7 @@ function personalDetailsPort<
         ),
       ),
     );
+  };
   return {
     policy,
     optOut: env.PERSONAL_DETAILS === "opt-out",
@@ -569,7 +581,10 @@ function personalDetailsPort<
         { principalId, ...(personaId && { personaId }) },
         account,
         undefined,
-        (write) => waitUntil(beside.then(write)),
+        (write, entry) => {
+          if (heard) heard.entry = entry;
+          else waitUntil(beside.then(write));
+        },
       );
       return personaId
         ? privateDecision(decider, account, scope, { principalId, personaId }, players)
@@ -597,6 +612,14 @@ function personalDetailsPort<
         0,
       ),
     defer: () => {
+      if (inPlaceSession()) {
+        heard = {};
+        return () => {
+          const settlement = heard?.settlement;
+          heard = undefined;
+          return settlement?.();
+        };
+      }
       const { promise, resolve } = Promise.withResolvers<void>();
       beside = promise;
       return resolve;
@@ -2940,11 +2963,11 @@ export function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefi
 async function doorRequest(
   checks: NonNullable<ReturnType<typeof admissionChecks>>,
   env: RuntimeEnvironment,
-): Promise<{ bytes: number; scope?: RuntimeScope; subject?: string } | undefined> {
+): Promise<{ bytes: number; act: boolean; scope?: RuntimeScope; subject?: string } | undefined> {
   if (checks.guestBytes !== undefined) {
     const bytes = checks.guestBytes;
     delete checks.guestBytes;
-    return { bytes };
+    return { bytes, act: checks.visiting === "act" };
   }
   const request = checks.request;
   delete checks.request;
@@ -2956,12 +2979,13 @@ async function doorRequest(
     const { token = "world" } = call?.params?.arguments ?? {};
     if (call?.method !== "tools/call" || !atPlace(call.params?.name) || typeof token !== "string")
       return;
-    if (token === "world") return { bytes };
+    const act = call.params.name === "play_act";
+    if (token === "world") return { bytes, act };
     const { scope, subject } = await playDestinationToken(
       token,
       new TextEncoder().encode(env.RUNTIME_SIGNING_SECRET),
     );
-    return { bytes, scope: decodeBrowserScope(scope), subject };
+    return { bytes, act, scope: decodeBrowserScope(scope), subject };
   } catch {
     // Invalid, oversized and file requests take ordinary admission and refusal.
     return;
@@ -3748,6 +3772,7 @@ function defaultRuntimeComposition(
             ...target,
             play: {
               work: worldMcpBodyWork(play.bytes),
+              act: play.act,
               commandId: crypto.randomUUID(),
               ...(play.subject && { subject: play.subject }),
             },
@@ -4009,51 +4034,55 @@ export function answerPlaceTurn(
   turn: PlaceTurn,
   changes: NonNullable<GuestToolContext["changes"]>,
   consume: <T>(read: () => Promise<T>) => Promise<T>,
+  currentRevision: (scope: RuntimeScope) => bigint | undefined,
 ) {
   // The serving address builds play URLs. Only the configured origin identifies the guest issuer.
-  return withPlayAdmission(turn.admission, () =>
-    runWithGuestCitations(env, async () => {
-      const { args, meta }: Pick<PlayVisit, "args" | "meta"> = JSON.parse(turn.input);
-      const games = internalGuests(env, !!turn.member);
-      const retrySecret = env.RUNTIME_SIGNING_SECRET;
-      if (!games || !retrySecret) throw new WorldOwnerUnavailableError();
-      const action = args.action as { kind?: unknown; confirm?: unknown } | undefined;
-      const attempt = action?.kind === "attempt";
-      const confirm = attempt ? action.confirm : args.confirm;
-      const worker = runtimeWorker(env, composeRuntime(env), {
-        place,
-        home: turn.home,
-        consume,
-        words: typeof args.words === "string" || attempt,
-        ...(typeof confirm === "string" && { confirm }),
-      });
-      const port = { games, retrySecret, operation: worker.playOperation.bind(worker) };
-      const player = turn.member
-        ? memberPlay(port, turn.context.principalId, turn.member.credential, turn.origin, {
-            token: String(args.token),
-            scope: turn.scope,
-            subject: turn.member.subject,
-          })
-        : { shared: sharedPlay(port, turn.origin, 0) };
-      const answer = await answerPlay(
-        turn.name,
-        {
-          ...player,
-          changes,
-          program: undefined,
-          sent: undefined,
-          fail: () => {},
-          call: async () => {
-            throw new Error("Not a guest account operation");
+  return withPlaceSession(env.HYPERDRIVE?.connectionString ?? "", () =>
+    withPlayAdmission(turn.admission, () =>
+      runWithGuestCitations(env, async () => {
+        const { args, meta }: Pick<PlayVisit, "args" | "meta"> = JSON.parse(turn.input);
+        const games = internalGuests(env, !!turn.member);
+        const retrySecret = env.RUNTIME_SIGNING_SECRET;
+        if (!games || !retrySecret) throw new WorldOwnerUnavailableError();
+        const action = args.action as { kind?: unknown; confirm?: unknown } | undefined;
+        const attempt = action?.kind === "attempt";
+        const confirm = attempt ? action.confirm : args.confirm;
+        const worker = runtimeWorker(env, composeRuntime(env), {
+          place,
+          home: turn.home,
+          consume,
+          currentRevision,
+          words: typeof args.words === "string" || attempt,
+          ...(typeof confirm === "string" && { confirm }),
+        });
+        const port = { games, retrySecret, operation: worker.playOperation.bind(worker) };
+        const player = turn.member
+          ? memberPlay(port, turn.context.principalId, turn.member.credential, turn.origin, {
+              token: String(args.token),
+              scope: turn.scope,
+              subject: turn.member.subject,
+            })
+          : { shared: sharedPlay(port, turn.origin, 0) };
+        const answer = await answerPlay(
+          turn.name,
+          {
+            ...player,
+            changes,
+            program: undefined,
+            sent: undefined,
+            fail: () => {},
+            call: async () => {
+              throw new Error("Not a guest account operation");
+            },
+            gazette: async () => undefined,
+            cited: async () => undefined,
           },
-          gazette: async () => undefined,
-          cited: async () => undefined,
-        },
-        args,
-        meta,
-      );
-      return { answer: JSON.stringify(answer) };
-    }),
+          args,
+          meta,
+        );
+        return { answer: JSON.stringify(answer) };
+      }),
+    ),
   );
 }
 
@@ -4063,6 +4092,7 @@ function runtimeWorker(
   visit?: {
     place: SpaceDO;
     words: boolean;
+    currentRevision: (scope: RuntimeScope) => bigint | undefined;
     confirm?: string;
     home: RuntimeScope;
     consume: <T>(read: () => Promise<T>) => Promise<T>;
@@ -4200,9 +4230,11 @@ function runtimeWorker(
         (place ?? ownerObject(env, env.SPACE_DO, route)).mayRest!(scope, measuringPlay()),
       );
       if (typeof rested !== "boolean") includeOwnerMetrics(rested);
-      if (typeof rested === "boolean" ? rested : rested.rested)
+      if (typeof rested === "boolean" ? rested : rested.rested) {
         await privateWorlds.arrive(scope, context);
-      return;
+        return;
+      }
+      return "current" as const;
     } catch (error) {
       if (place || !(error instanceof WorldOwnerUnavailableError)) throw error;
     }
@@ -4216,6 +4248,7 @@ function runtimeWorker(
     )
       throw new WorldCatchingUpError();
     if (clock !== undefined && clockDue(clock)) await privateWorlds.arrive(scope, context);
+    return undefined;
   };
   return new RuntimeWorker(
     new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
@@ -4743,7 +4776,7 @@ function runtimeWorker(
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             claimGuestOpening(client, worldAuthorization(context), scope, premise),
           ),
-        look: async (asked, caller, remember, onWorld, onLeader, news) => {
+        look: async (asked, caller, remember, onWorld, onLeader, news, targets) => {
           const { scope, context } = await atHome(env, asked, caller);
           // A crossing keeps the turn at its departure place. Read the destination
           // from PostgreSQL without asking the departure owner or visiting a second owner.
@@ -4761,6 +4794,7 @@ function runtimeWorker(
                       false,
                       !!onWorld,
                       news,
+                      targets,
                     )
                     .then(unwrapWorldCommandRpc)
                 : lookFromOwner(env, scope, context, remember, !!onWorld, news);
@@ -4796,7 +4830,7 @@ function runtimeWorker(
           const { scope, context } = await atHome(env, asked, caller);
           if (revision !== "stored" && scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
-          if (revision === true) await livedThrough(scope, context);
+          const current = revision === true && (await livedThrough(scope, context)) === "current";
           const first = preflight && !history && revision === false;
           if (first) preflight = false;
           const forWords = first && visit?.words && !scope.timelineId.startsWith("branch:");
@@ -4814,6 +4848,9 @@ function runtimeWorker(
                   ? false
                   : undefined,
               visit?.confirm,
+              revision === true && visit
+                ? (visit.currentRevision(scope) ?? (current ? "admitted" : undefined))
+                : undefined,
             )),
             ...(words && revision === false && { partitionRevision: words.revision }),
             // Acts are asked, and their caller checked, for the room this was asked of.
@@ -5007,7 +5044,9 @@ function runtimeWorker(
           words &&
           !screening?.sensitive &&
           !screening?.judgeCall &&
-          words.installation.principalId === principalId &&
+          // A signed-in account can be playing as the guest it claimed.
+          (words.installation.principalId === principalId ||
+            playDestination(input.scope, principalId)?.player === words.installation.principalId) &&
           words.installation.worldId === input.scope.worldId &&
           words.installation.tenantId === input.scope.tenantId
             ? Promise.resolve({ tenantMember: true, ready: true, ...words })

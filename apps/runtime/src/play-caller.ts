@@ -37,7 +37,10 @@ function once<T>(keep: (value: T) => boolean = (value) => value !== undefined) {
 class PlayChecks {
   request?: Request;
   prefix?: Uint8Array;
-  visiting = false;
+  visiting?: "act" | "read";
+  act?: { token: string; action?: Record<string, unknown> };
+  history?: { id: string; summary: Record<string, unknown> };
+  recorded?: string;
   guestBytes?: number;
   door?: CheckedCaller;
   commandId?: string;

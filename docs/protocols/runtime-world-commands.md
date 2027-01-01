@@ -238,7 +238,19 @@ live world played. The guest credential supplies the scope. A signed-in destinat
 comes from the bounded request and must match the mapped account. A private visit
 therefore checks only its own world, independently of town bans or capacity.
 The place uses these facts only for that visit. It may use the prepared answer for
-the first fresh command ID. Retries, history and text screening can need further reads.
+the first fresh command ID. The admission of an act includes the player’s word
+history, passed media and current placement. Retries and confirmations can need
+their own receipts.
+
+With no work due, a warm look adds one place statement. An act adds its save
+before that look. Each model call adds a reservation and settlement. A refusal
+before submission saves the private explanation in place of a command. The
+authorized look supplies news, time, choices and requests together, recording
+the player’s completed act at the same cut. A cold look loads the place in its
+read. A cold act loads it before the save, claiming the generation under the
+world clock principal. A missing immutable pack costs one further read.
+Independent reaction and activation hints leave after the answer. A clock step
+that owes an act time still waits for its rules.
 Revocation, bans and token expiry apply on the next request.
 
 ### What an act asks first

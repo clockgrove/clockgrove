@@ -100,8 +100,12 @@ export class PlaceVisitors {
   constructor(
     private readonly world: { readonly visitors: WorldVisitors },
     brought: readonly Brought[],
+    start?: { visitors: WorldVisitors; admitted: ReadonlySet<string> },
   ) {
     this.#brought = brought;
+    if (start)
+      for (const body of start.visitors.all())
+        this.#authorized.set(visitorKey(body), start.admitted.has(body.placedBy));
   }
 
   /** What `request` reads of the visitors under `policy`; `caller` when it is a visitor's own act. */
