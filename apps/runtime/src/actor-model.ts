@@ -51,7 +51,7 @@ import {
   type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
-import { heldBy } from "@clockgrove/kernel";
+import { heldBy, visitorItem, visitorItemById } from "@clockgrove/kernel";
 import {
   AiSdkRouteAdapter,
   aliasesThroughGateway,
@@ -78,6 +78,7 @@ import {
   type TraceContext,
 } from "@clockgrove/persistence";
 import { lapseNotice } from "@clockgrove/simulator";
+import type { VisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { observeGateway } from "./engine-telemetry.js";
 import { spokenSession } from "./guest-talk.js";
@@ -150,6 +151,7 @@ export interface ActorScene {
 
 /** Whose perception the digest describes, and what the turn's message names (issue 354). */
 export interface PerceptionFocus {
+  readonly visitors?: VisitorPolicy;
   /** Cross-place substitutions, kept out of the perceived scene. */
   readonly redactions?: readonly ModelPlayer[];
   readonly actorId?: string;
@@ -183,6 +185,13 @@ export interface SceneReference {
   readonly usage?: SceneReferenceUsage;
 }
 
+/** A resident never inherits the speaking player's discoveries. */
+function residentLabel(policy: VisitorPolicy | undefined, id: string) {
+  if (!policy) return;
+  const item = visitorItemById(policy, id);
+  if (item) return visitorItem(policy, undefined, item, true)?.name ?? "something";
+}
+
 /**
  * The entities the actor perceives (issue 354), by the kernel resolver's location rule
  * (`space-contents`, `packages/kernel/docs/perception.md`): the active entities of the actor's own
@@ -209,7 +218,15 @@ export function perceivedEntities(
       (found.lifecycle === undefined || found.lifecycle.status === "active")
     );
   });
-  return rankedEntities(perceived, state, focus, (entity) => entity.presentation.label);
+  const named = focus.visitors
+    ? perceived.map((entity) => {
+        const label = residentLabel(focus.visitors, entity.objectId);
+        return label === undefined
+          ? entity
+          : { ...entity, presentation: { ...entity.presentation, label } };
+      })
+    : perceived;
+  return rankedEntities(named, state, focus, (entity) => entity.presentation.label);
 }
 
 /**
@@ -396,6 +413,7 @@ function tendingLines(
   state: WorldState,
   { actorId, policy }: PerceptionFocus,
   perceived: LivingScene["entities"],
+  named: (id: string) => string,
 ): string[] {
   if (actorId === undefined || policy?.plots === undefined) return [];
   const entities = new Map(state.entities.map((entity) => [String(entity.objectId), entity]));
@@ -412,14 +430,14 @@ function tendingLines(
     own.length === 0 &&
     seen.has(plot.plantId) &&
     plotHolder(policy, state, plot.id) === undefined
-      ? [`\nPlot ${plot.id} has no holder; you may claim it.`]
+      ? [`\nPlot ${plot.id} (${plot.name}) has no holder; you may claim it.`]
       : [],
   );
   if (tended.length === 0) return free;
   // A holder knows each of its own claims that is about to lapse, wherever it is.
-  const notices = own.flatMap(({ id }) => {
+  const notices = own.flatMap(({ id, name }) => {
     const claim = claimOn(state, "plot", id);
-    const notice = claim && lapseNotice(claim, `your plot ${id}`, state.simulationTime);
+    const notice = claim && lapseNotice(claim, `your plot ${id} (${name})`, state.simulationTime);
     return notice === undefined ? [] : [`\n${notice}`];
   });
   const plots = tended.flatMap(({ plot, uses }) => {
@@ -434,8 +452,41 @@ function tendingLines(
           : food > 0
             ? `${food} food ready to harvest`
             : "still growing";
-    const whose = own.includes(plot) ? "yours" : `where you may ${uses.join(" and ")}`;
-    return [`\nPlot ${plot.id} (${whose}): ${crop}; ${cursor?.seeds ?? 0} seed in its store.`];
+    const holder = plotHolder(policy, state, plot.id);
+    const who =
+      holder && "actorId" in holder
+        ? named(holder.actorId)
+        : holder && state.visitors?.some((v) => v.personaId === holder.personaId)
+          ? holder.personaId
+          : "a visitor";
+    const whose = own.includes(plot) ? "You hold it. You may" : `${who} holds it and lets you`;
+    const actions = uses.map(
+      (use) =>
+        ({
+          clear: "clear spent plants",
+          harvest: "pick the crop",
+          plant: "plant seeds",
+          water: "water it",
+        })[use],
+    );
+    const last = actions.pop();
+    const leave = actions.length ? actions.join(", ") + " and " + last : last;
+    const claim = claimOn(state, "plot", plot.id);
+    const act = claim?.tendedBy === actorId ? claim.act : undefined;
+    const did =
+      act === "harvest"
+        ? "picked"
+        : act === "plant"
+          ? "planted"
+          : act === "water"
+            ? "watered"
+            : act === "clear"
+              ? "cleared"
+              : undefined;
+    const memory = did ? ` You last ${did} the crop.` : "";
+    return [
+      `\nPlot ${plot.id} (${plot.name}). ${whose} ${leave}. Crop ${named(plot.plantId)}: ${crop}; ${cursor?.seeds ?? 0} seed in its store.${memory}`,
+    ];
   });
   const carriedByActor = (entity: WorldState["entities"][number]) => {
     const passed = new Set<string>();
@@ -449,7 +500,7 @@ function tendingLines(
   const carried = state.entities.flatMap((entity) =>
     entity.resource !== undefined && seen.has(entity.objectId) && carriedByActor(entity)
       ? [
-          `\nYou carry ${entity.objectId}, holding ${entity.resource.quantity} ${entity.resource.kind}.`,
+          `\nYou carry ${named(entity.objectId)}, holding ${entity.resource.quantity} ${entity.resource.kind}.`,
         ]
       : [],
   );
@@ -461,7 +512,7 @@ function tendingLines(
     ...carried,
     ...(sources.length === 0
       ? []
-      : [`\nWater is drawn, standing beside it, from ${sources.join(", ")}.`]),
+      : [`\nWater is drawn, standing beside it, from ${sources.map(named).join(", ")}.`]),
   ];
 }
 
@@ -472,6 +523,15 @@ function listScene(
   visit: SceneVisit | undefined,
 ): { scene: ActorScene; perceived: LivingScene["entities"]; complete: boolean } {
   const held = new Map(state.entities.map((entity) => [entity.objectId, entity]));
+  const named = (id: string) => {
+    const label = residentLabel(focus.visitors, id);
+    return label && label !== id ? `${label} (${id})` : id;
+  };
+  const amount = (quantity: number, kind: string) => {
+    const unit = amountKind(focus.policy ?? {}, kind);
+    const label = quantity === 1 ? unit?.one : unit?.many;
+    return label && label !== kind ? `${quantity} ${label} (${kind})` : `${quantity} ${kind}`;
+  };
   /** Whose a thing is, where the world says so of the thing itself. */
   const belonging = (objectId: string) => {
     const ownership = focus.policy?.ownership;
@@ -479,10 +539,10 @@ function listScene(
     if (!found?.owner || found.by === "kept") return "";
     if (found.owner.kind === "side") return ", belongs to a side in a game";
     const self = { kind: "character", objectId: focus.actorId as ObjectId } as const;
-    if (focus.actorId === undefined) return `, belongs to ${ownerId(found.owner)}`;
+    if (focus.actorId === undefined) return `, belongs to ${named(ownerId(found.owner))}`;
     if (owns(state, ownership, found.owner, self)) return ", yours";
     const lent = hasSay(state, ownership, objectId, self) ? ", who lets you use it" : "";
-    return `, belongs to ${ownerId(found.owner)}${lent}`;
+    return `, belongs to ${named(ownerId(found.owner))}${lent}`;
   };
   /** What a thing holds, as this actor could know it: its own to the unit, others' at a glance. */
   const holding = (objectId: LivingScene["entities"][number]["objectId"]) => {
@@ -492,14 +552,14 @@ function listScene(
       const holder = entity?.heldBy;
       if (holder === undefined) return "";
       const own = holder.kind === "character" && holder.objectId === focus.actorId;
-      return own ? ", in your hands (offerable)" : `, held by ${ownerId(holder)}`;
+      return own ? ", in your hands (offerable)" : `, held by ${named(ownerId(holder))}`;
     }
     const { kind, quantity } = entity.resource;
     const unit = amountKind(focus.policy ?? {}, kind);
     if (isBuiltInKind(kind)) return `, holds ${quantity} ${kind} (offerable)`;
     if (entity.individual !== undefined) return `, ${entity.individual.name}`;
     const own = focus.actorId !== undefined && heldBy(state, objectId, focus.actorId);
-    if (own) return `, exactly ${quantity} ${kind}`;
+    if (own) return `, exactly ${amount(quantity, kind)}`;
     return `, ${amountInWords(unit ?? { one: kind, many: kind }, quantity)
       .toLowerCase()
       .slice(0, -1)}`;
@@ -551,21 +611,29 @@ function listScene(
       holder.kind === "character" && holder.objectId === focus.actorId;
     if (!mine(d.debtor) && !mine(d.creditor)) continue;
     const other = mine(d.debtor) ? d.creditor : d.debtor;
-    const line = `\nDelivery ${d.deliveryId} (${d.acceptedAt === undefined ? "pending" : "agreed"}): ${mine(d.debtor) ? "you owe" : "owed to you by"} ${other.kind === "character" ? other.objectId : other.personaId}, ${"objectId" in d.give ? d.give.objectId : d.remaining + " " + d.give.kind} by ${d.deadline}.`;
+    const line = `\nDelivery ${d.deliveryId} (${d.acceptedAt === undefined ? "pending" : "agreed"}): ${mine(d.debtor) ? "you owe" : "owed to you by"} ${other.kind === "character" ? named(other.objectId) : other.personaId}, ${"objectId" in d.give ? named(d.give.objectId) : amount(d.remaining, d.give.kind)} by ${d.deadline}.`;
     if (octets(digest) + octets(line) > room) break;
     digest += line;
   }
   // The open offers made to this actor, which only its own trade.accept or trade.decline answers.
   const side = (goods: TradeSide) =>
-    isTradeAmount(goods) ? `${goods.quantity} ${goods.kind}` : `the whole of ${goods.objectId}`;
+    isTradeAmount(goods)
+      ? `${amount(goods.quantity, goods.kind)} from ${named(goods.objectId)}`
+      : `the whole of ${named(goods.objectId)}`;
   for (const offer of state.trades ?? []) {
     if (focus.actorId === undefined || !("toActorId" in offer) || offer.toActorId !== focus.actorId)
       continue;
-    const line = `\nOffer ${offer.tradeId} to you: ${side(offer.give)} for ${side(offer.want)}${isTradeAmount(offer.want) ? ` from your ${offer.want.objectId}` : ""}.`;
+    const from = "actorId" in offer ? named(offer.actorId) : offer.personaId;
+    const line = `\nOffer ${offer.tradeId} to you from ${from}: ${side(offer.give)} for ${side(offer.want)}.`;
     if (octets(digest) + octets(line) > room) break;
     digest += line;
   }
-  for (const line of tendingLines(state, focus, perceived)) {
+  if (focus.actorId && focus.policy?.plots) {
+    const advice =
+      "\nWhen asking for or giving permission, say what you want to do or will allow, without naming commands or fields. Say ‘May I water your bed?’ or ‘You can pick my crop.’";
+    if (octets(digest) + octets(advice) <= room) digest += advice;
+  }
+  for (const line of tendingLines(state, focus, perceived, named)) {
     if (octets(digest) + octets(line) > room) break;
     digest += line;
   }

@@ -156,13 +156,42 @@ it("tells a grower the ids and state its own tending commands need, and a strang
   const bettany = digest("wick.bettany", policy);
   expect(bettany).toEqual(
     expect.arrayContaining([
-      "Plot wick.plot-bettany (yours): spent, ready to clear; 1 seed in its store.",
+      "Plot wick.plot-bettany (Bettany's quickcress plot on Lantern Lane). You hold it. You may clear spent plants, pick the crop, plant seeds and water it. Crop wick.crop-bettany: spent, ready to clear; 1 seed in its store.",
       "You carry wick.basket-bettany, holding 0 food.",
       "You carry wick.can-bettany, holding 10 water.",
       "Water is drawn, standing beside it, from wick.barrel-lane, wick.barrel-row, wick.well.",
     ]),
   );
   expect(bettany.filter((line) => line.startsWith("Plot "))).toHaveLength(1);
+  const publicNames = parseVisitorPolicy({
+    ...visitors,
+    entities: (visitors.entities as Rec[]).map((item) =>
+      item.id === "wick.well"
+        ? { ...item, group: "stonework" }
+        : item.id === "wick.whistle"
+          ? { ...item, discoverBy: "touch" }
+          : item,
+    ),
+  });
+  const helper = describeScene(
+    scene,
+    {
+      ...state,
+      plots: state.plots!.map((plot) =>
+        plot.plotId === "wick.plot-bettany"
+          ? { ...plot, grants: [{ actorId: "wick.ansel", uses: ["harvest", "water"] }] }
+          : plot,
+      ),
+    },
+    { actorId: "wick.ansel", policy, visitors: publicNames, message: "stonework" },
+  );
+  expect(helper.digest).toContain(
+    "Bettany Crake (wick.bettany) holds it and lets you pick the crop and water it.",
+  );
+  expect(helper.things[0]).toEqual({ objectId: "wick.well", label: "stonework" });
+  expect(helper.digest).not.toMatch(/village well|willow whistle/u);
+  expect(Buffer.byteLength(helper.digest)).toBeLessThanOrEqual(8192);
+  expect(digest("wick.bettany").join("\n")).not.toContain("asking for or giving permission");
   // Neither someone with no plot nor a world whose policy is not given hears of any.
   for (const lines of [digest("wick.weathervane", policy), digest("wick.bettany")])
     expect(lines.filter((line) => /^(Plot|You carry|Water is) /u.test(line))).toEqual([]);
@@ -194,9 +223,11 @@ it("warns a grower that its own claim is about to lapse, and once it has, what i
   expect(await told(28n)).toEqual([]);
   // It knows its own claim even when it cannot see its plot.
   expect(await told(30n, ["wick.crop-bettany"])).toEqual([
-    "The claim on your plot wick.plot-bettany lapses at Day 36 00:01 unless it is tended.",
+    "The claim on your plot wick.plot-bettany (Bettany's quickcress plot on Lantern Lane) lapses at Day 36 00:01 unless it is tended.",
   ]);
-  expect(await told(36n)).toContain("Plot wick.plot-bettany has no holder; you may claim it.");
+  expect(await told(36n)).toContain(
+    "Plot wick.plot-bettany (Bettany's quickcress plot on Lantern Lane) has no holder; you may claim it.",
+  );
 
   // A pack may give one grower several plots: the second is warned of though the first was tended.
   const [first, second] = policy.plots!.entries.filter((plot) => plot.ownerActorId !== undefined);
@@ -225,7 +256,7 @@ it("warns a grower that its own claim is about to lapse, and once it has, what i
     },
   );
   expect(digest.split("\n").filter((line) => line.startsWith("The claim on"))).toEqual([
-    `The claim on your plot ${second!.id} lapses at Day 36 00:01 unless it is tended.`,
+    `The claim on your plot ${second!.id} (${second!.name}) lapses at Day 36 00:01 unless it is tended.`,
   ]);
 });
 
