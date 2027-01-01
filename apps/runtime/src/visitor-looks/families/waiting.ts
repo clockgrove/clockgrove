@@ -139,7 +139,7 @@ export const waitingLookFamily: LookFamily<"waiting"> = {
           const player = visitorKey({ ...visitor, principalId: authorization.principalId });
           const commandId = clockPolicy.reports?.find((r) => r.player === player)?.requestId;
           if (!commandId || !waits) return {};
-          const value = await waits.waited(visitor, commandId);
+          const value = await waits.waited(visitor, commandId, requests);
           return value
             ? { acts: [{ commandId, value, act: "wait", status: "committed", events: [] }] }
             : {};

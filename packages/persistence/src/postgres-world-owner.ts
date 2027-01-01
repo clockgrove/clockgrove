@@ -22,7 +22,6 @@ import {
 import {
   decodeCanonicalNode,
   decodeOpaqueId,
-  encodeCanonicalNode,
   type PartitionId,
   type SpaceId,
   type StreamId,
@@ -473,6 +472,7 @@ export class PostgreSqlWorldOwnerReader {
     onPack: (held: boolean) => void,
   ) {
     assertReader(authorization, scope);
+    const player = visitorKey({ ...member, principalId: authorization.principalId });
     const physical = load
       ? `
       state.document_version AS "documentVersion", state.document,
@@ -510,6 +510,7 @@ export class PostgreSqlWorldOwnerReader {
         } AS waited,
         ARRAY(SELECT clockgrove.game_writing_offers(head.tenant_id,$2,$3,$4)) AS offers,
         room.anchor,
+        ${lookWaitSql} AS play_wait,
         ARRAY(SELECT clockgrove.read_game_writings(head.tenant_id,$2,$3,$4,room.anchor)
           WHERE room.anchor IS NOT NULL) AS inscriptions,
         clockgrove.look_hearing($1,$2,$3,head.partition_id,$4,$5,$6,state.covered_head_sequence,$7) AS heard,
@@ -540,7 +541,7 @@ export class PostgreSqlWorldOwnerReader {
         ${SEALED_DEADLINE_SQL}
         ${physical}
         state.continuation, state.continuation_hash, state.continuation_command_id,
-        ${CLOCK_POLICY_COLUMNS},
+        policy.*,
         clockgrove.visitor_authorized($1,$2,$3,head.partition_id,$4,$5,$6,NULL,NULL,$7) AS allowed,
         (SELECT coalesce(jsonb_agg(jsonb_build_object('objectId',payload->>'objectId',
           'mediaId',payload->>'mediaId','mediaKind',payload->>'mediaKind','personaId',payload->>'personaId')
@@ -557,12 +558,21 @@ export class PostgreSqlWorldOwnerReader {
       ${ROUTE_FROM}
       JOIN clockgrove_birth.pack_installations installation USING (tenant_id,world_id)
       LEFT JOIN clockgrove_birth.world_birth_states birth USING (tenant_id,world_id,timeline_id)
+      CROSS JOIN LATERAL (SELECT ${CLOCK_POLICY_COLUMNS} OFFSET 0) policy
       LEFT JOIN LATERAL (
-        SELECT field#>>'{1,1}' AS anchor FROM clockgrove.partition_state_rows body
+        ${
+          watching
+            ? `SELECT convert_from(r.content,'UTF8')::jsonb->>'entrySpaceId' AS anchor
+          FROM clockgrove_birth.pack_artifact_resources r
+          WHERE r.tenant_id=installation.tenant_id AND r.pack_id=installation.pack_id
+            AND r.pack_version=installation.pack_version AND r.resource_kind='policies'
+            AND convert_from(r.content,'UTF8')::jsonb->>'type'='clockgrove.visitor-policy'`
+            : `SELECT field#>>'{1,1}' AS anchor FROM clockgrove.partition_state_rows body
         CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
         WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
           AND body.partition_id=head.partition_id AND body.collection='visitor' AND body.row_key=$8
-          AND field->>0='spaceId' AND field#>>'{1,0}'='string'
+          AND field->>0='spaceId' AND field#>>'{1,0}'='string'`
+        }
       ) room ON true
       WHERE head.tenant_id=caller.tenant AND head.tenant_id=$1 AND head.world_id=$2
         AND head.timeline_id=$3 AND head.space_id=$4 AND timeline.kind<>'branch'`,
@@ -574,7 +584,8 @@ export class PostgreSqlWorldOwnerReader {
         member.worldMembershipId,
         member.personaId,
         watching ? "runtime:world-observe" : visitorCommandGrant("visitor.join"),
-        visitorKey({ ...member, principalId: authorization.principalId }),
+        player,
+        CLOCK_POLICY_CHANGED,
       ],
     );
     if (!rows.length) return undefined;
@@ -640,6 +651,7 @@ export class PostgreSqlWorldOwnerReader {
             : undefined,
       },
       requests: {
+        playWait: decodeLookWait(row.play_wait, clockPolicy, player),
         writingOffers: row.offers as string[],
         writings: {
           room: row.anchor === null ? null : text(row, "anchor"),
@@ -1199,40 +1211,41 @@ export async function reportedWaitFacts(
   );
 }
 
-async function waitClocks(
-  client: PostgreSqlClient,
-  { tenantId, worldId, timelineId }: WaitScope,
-  commandIds: string[],
-) {
-  const { rows } = await client.query(
-    `SELECT asked.command_id, change.payload -> 'clockPolicy' AS clock, change.command_id AS release
-           FROM jsonb_to_recordset($4::jsonb) AS request(id text, skip jsonb)
+function waitClocksSql(requests: string, eventType: string) {
+  return `SELECT asked.command_id, change.payload -> 'clockPolicy' AS clock, change.command_id AS release, change.partition_sequence
+           FROM ${requests} AS request
            JOIN clockgrove.journal_events AS asked ON asked.command_id = request.id
            JOIN LATERAL (
              SELECT event.payload, event.command_id, event.partition_sequence FROM clockgrove.journal_events AS event
               WHERE event.tenant_id = asked.tenant_id AND event.timeline_id = asked.timeline_id
                 AND event.partition_id = asked.partition_id AND event.event_type = asked.event_type
                 AND event.partition_sequence >= asked.partition_sequence
-                AND NOT (event.payload -> 'clockPolicy' @> request.skip)
+                AND NOT jsonb_path_exists(event.payload -> 'clockPolicy',
+                  'strict $[1][*] ? (@[0] == "skip")[1][1][*][1][*] ? (@[0] == "requestId" && @[1][1] == $id)',
+                  jsonb_build_object('id',request.id))
               ORDER BY event.partition_sequence LIMIT 2
            ) AS change ON true
           WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
-            AND asked.event_type = $5
-          ORDER BY change.partition_sequence`,
+            AND asked.event_type = ${eventType}
+          ORDER BY change.partition_sequence`;
+}
 
-    [
-      tenantId,
-      worldId,
-      timelineId,
-      JSON.stringify(
-        commandIds.map((id) => ({
-          id,
-          skip: encodeCanonicalNode({ skip: [{ requestId: id }] }),
-        })),
-      ),
-      CLOCK_POLICY_CHANGED,
-    ],
-  );
+async function waitClocks(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId }: WaitScope,
+  commandIds: string[],
+) {
+  const { rows } = await client.query(waitClocksSql("(SELECT unnest($4::text[]) AS id)", "$5"), [
+    tenantId,
+    worldId,
+    timelineId,
+    commandIds,
+    CLOCK_POLICY_CHANGED,
+  ]);
+  return decodeWaitClocks(rows);
+}
+
+function decodeWaitClocks(rows: readonly unknown[]) {
   const changes = new Map<string, { policy: TimelineClockPolicy; release: string }[]>();
   for (const row of rows) {
     const change = record(row, "clock");
@@ -1260,21 +1273,14 @@ async function waitClocks(
   return result;
 }
 
-async function waitFacts(
-  client: PostgreSqlClient,
-  { tenantId, worldId, timelineId }: WaitScope,
-  waits: { commandId: string; through: string; releasedBy: string }[],
-) {
-  // The next player command may start at the same instant the wait ended.
-  // A clock command can emit events attributed to a player acting on standing orders.
-  const facts = await client.query(
-    `SELECT asked.command_id, e.payload -> 'fact' AS fact, asked.attribution AS player
-           FROM jsonb_to_recordset($4::jsonb) AS request("commandId" text, through bigint, "releasedBy" text)
+function waitFactsSql(requests: string, eventType: string) {
+  return `SELECT asked.command_id, e.payload -> 'fact' AS fact, asked.attribution AS player
+           FROM ${requests} AS request
            JOIN clockgrove.journal_events asked ON asked.command_id = request."commandId"
            JOIN clockgrove.journal_events started
              ON started.tenant_id = asked.tenant_id AND started.timeline_id = asked.timeline_id
             AND started.partition_id = asked.partition_id AND started.command_id = request."releasedBy"
-            AND started.event_type = $5 AND started.partition_sequence >= asked.partition_sequence
+            AND started.event_type = ${eventType} AND started.partition_sequence >= asked.partition_sequence
            LEFT JOIN LATERAL (
              SELECT later.partition_sequence FROM clockgrove.journal_events later
               WHERE later.tenant_id = asked.tenant_id AND later.timeline_id = asked.timeline_id
@@ -1293,7 +1299,7 @@ async function waitFacts(
              ON e.tenant_id = asked.tenant_id AND e.timeline_id = asked.timeline_id
             AND e.partition_id = asked.partition_id AND e.partition_sequence > started.partition_sequence
           WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
-            AND asked.event_type = $5
+            AND asked.event_type = ${eventType}
             AND e.command_id <> asked.command_id AND e.simulation_time <= request.through
             AND e.event_type = 'visitor.commons' AND ((e.payload #>> '{fact,action}' = 'game-points'
             AND e.payload #>> '{fact,principalId}' = asked.attribution ->> 'principalId'
@@ -1305,10 +1311,28 @@ async function waitFacts(
                   'worldMembershipId', asked.attribution ->> 'worldMembershipId',
                   'personaId', asked.attribution ->> 'personaId'))))
             AND (boundary.partition_sequence IS NULL OR e.partition_sequence < boundary.partition_sequence)
-          ORDER BY e.partition_sequence`,
+          ORDER BY e.partition_sequence`;
+}
+
+async function waitFacts(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId }: WaitScope,
+  waits: { commandId: string; through: string; releasedBy: string }[],
+) {
+  // The next player command may start at the same instant the wait ended.
+  // A clock command can emit events attributed to a player acting on standing orders.
+  const facts = await client.query(
+    waitFactsSql(
+      '(SELECT * FROM jsonb_to_recordset($4::jsonb) AS input("commandId" text, through bigint, "releasedBy" text))',
+      "$5",
+    ),
     [tenantId, worldId, timelineId, JSON.stringify(waits), CLOCK_POLICY_CHANGED],
   );
-  return facts.rows.map((row) => {
+  return decodeWaitFacts(facts.rows);
+}
+
+function decodeWaitFacts(rows: readonly unknown[]) {
+  return rows.map((row) => {
     const event = record(row, "game fact");
     const { fact, player } = event;
     const by = record(player, "waiter");
@@ -1322,4 +1346,40 @@ async function waitFacts(
       },
     };
   });
+}
+
+// Resolve only the caller's report. Skip votes precede the release, and a second
+// change for the same wait can shorten it. Keep the journal boundaries shared
+// with the standalone wait and inspector reads.
+const lookWaitSql = `(
+  WITH report AS (
+    SELECT jsonb_path_query_first(item, 'strict $[1][*] ? (@[0] == "requestId")[1][1]') #>> '{}' AS id
+    FROM jsonb_array_elements(jsonb_path_query_first(policy.journal_clock_event->'clockPolicy',
+      'strict $[1][*] ? (@[0] == "reports")[1][1]')) item
+    WHERE jsonb_path_query_first(item, 'strict $[1][*] ? (@[0] == "player")[1][1]') #>> '{}' = $8
+  ), changes AS MATERIALIZED (
+    ${waitClocksSql("report", "$9")}
+  ), released AS (
+    SELECT command_id, release FROM changes ORDER BY partition_sequence LIMIT 1
+  ), completed AS (
+    SELECT changes.command_id AS "commandId", released.release AS "releasedBy",
+      (jsonb_path_query_first(clock, 'strict $[1][*] ? (@[0] == "simulationAnchor")[1][1]') #>> '{}')::bigint AS through
+    FROM changes JOIN released USING(command_id)
+    WHERE jsonb_path_query_first(clock, 'strict $[1][*] ? (@[0] == "wait")[1][1][*] ? (@[0] == "commandId")[1][1]') #>> '{}' = released.release
+    ORDER BY changes.partition_sequence DESC LIMIT 1
+  )
+  SELECT jsonb_build_object(
+    'changes', (SELECT jsonb_agg(changes ORDER BY partition_sequence) FROM changes),
+    'facts', ARRAY(SELECT to_jsonb(award) FROM (${waitFactsSql("completed", "$9")}) award)
+  ) FROM released
+)`;
+
+function decodeLookWait(value: unknown, policy: TimelineClockPolicy, player: string) {
+  if (value === null) return;
+  const commandId = policy.reports?.find((report) => report.player === player)?.requestId;
+  if (!commandId) return;
+  const { changes, facts } = record(value, "play wait");
+  if (!Array.isArray(changes) || !Array.isArray(facts)) throw new TypeError("Invalid play wait");
+  const clock = decodeWaitClocks(changes).get(commandId);
+  return clock ? { commandId, clock, facts: decodeWaitFacts(facts) } : undefined;
 }
