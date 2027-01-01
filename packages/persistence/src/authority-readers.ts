@@ -15,6 +15,7 @@ import {
 } from "@clockgrove/contracts";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
+import { decodeWorldAct } from "./postgres-world-act.js";
 
 /** Management lookup seam: raw SDK subject never enters application/domain contracts. */
 export class PostgreSqlManagementReaders implements PrincipalMappingPort, IdentityLinkPort {
@@ -162,7 +163,40 @@ function stands({ refusal, membership, physical, recorded, conversation }: Row):
   return !row.banned_at && row.player_banned !== true && Boolean(row.player_membership);
 }
 
+// Materialize each effect once, in order, in the runtime role. The caller function installs
+// the mapped principal locally. A refused body still consumes the exchange reservation.
+const playStatement = `WITH checked AS MATERIALIZED (
+  SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts
+), charged AS MATERIALIZED (
+  SELECT facts, CASE WHEN facts ? 'principal_id' THEN
+    clockgrove.reserve_world_mcp_request('exchange',1) END AS exchange FROM checked
+), budget AS MATERIALIZED (
+  SELECT *, CASE WHEN exchange THEN clockgrove.reserve_world_mcp_request('body',$10) END AS admitted
+  FROM charged
+), destination AS MATERIALIZED (
+  SELECT *, CASE WHEN admitted AND facts->>'refusal' IS NULL
+    AND facts#>>'{membership,player_membership}' IS NOT NULL
+    AND facts#>>'{membership,signed_in}' IS DISTINCT FROM 'true'
+    AND (facts#>'{membership,grants}' ? 'runtime:world-command' OR facts#>'{membership,roles}' ? 'world-watcher')
+    AND facts#>>'{membership,player_banned}' IS DISTINCT FROM 'true'
+    AND ($11::text IS NULL OR $11=encode(sha256(convert_to(facts->>'principal_id','UTF8')),'hex'))
+    THEN CASE WHEN $5 LIKE 'branch:%' THEN $6 ELSE coalesce(clockgrove.home_of_space($3,$4,$6),$6) END
+    END AS home FROM budget
+)
+SELECT d.*, a.* FROM destination d LEFT JOIN LATERAL (
+  SELECT act.*, CASE WHEN $5 NOT LIKE 'branch:%' THEN clockgrove.mark_world_played($3,$4,NULL) END AS played,
+    (SELECT jsonb_build_object('pack_id',pack_id,'pack_version',pack_version,
+       'content_hash',content_hash,'shop_quote_salt',shop_quote_salt)
+     FROM clockgrove_birth.pack_installations
+     WHERE act.tenant_member AND act.status IS NULL AND tenant_id=$3 AND world_id=$4) AS installation
+  FROM clockgrove.prepare_world_act($3,$4,$5,d.home,d.facts->>'principal_id',
+    d.facts->>'external_identity_id',$12,NULL,NULL,$8,NULL,NULL) act
+  WHERE d.home IS NOT NULL
+) a ON true`;
+
 export interface CallerTarget {
+  /** The signed destination subject is retrySubject(principal). Guests carry their own scope. */
+  readonly play?: { readonly work: number; readonly subject?: string; readonly commandId: string };
   readonly scope: RuntimeAuthorizationScope;
   readonly requestId?: string | undefined;
   readonly correlationId?: string | undefined;
@@ -182,7 +216,9 @@ export async function checkCaller(
   const scope = target?.scope;
   const row = await one(
     client,
-    "SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts",
+    target?.play
+      ? playStatement
+      : "SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts",
     [
       issuer,
       subject,
@@ -193,12 +229,33 @@ export async function checkCaller(
       target?.requestId ?? null,
       target?.correlationId ?? null,
       target?.activity ?? null,
+      ...(target?.play
+        ? [target.play.work, target.play.subject ?? null, target.play.commandId]
+        : []),
     ],
   );
   const facts = row?.facts as Row | undefined;
   if (!facts?.external_identity_id) return undefined;
   const principalId = decodeOpaqueId(facts.principal_id, "PrincipalId");
   return {
+    ...(target?.play &&
+      scope &&
+      row && {
+        play: {
+          work: target.play.work,
+          exchange: row.exchange === true,
+          admitted: row.admitted === true,
+          played: row.played === true,
+          commandId: target.play.commandId,
+          ...(row.home && row.status === null
+            ? {
+                player: decodeOpaqueId((facts.membership as Row).player_id, "PrincipalId"),
+                home: decodeOpaqueId(row.home, "SpaceId"),
+                preparation: await decodeWorldAct<never>(client, { scope, principalId }, row),
+              }
+            : {}),
+        },
+      }),
     externalIdentityId: decodeOpaqueId(facts.external_identity_id, "ExternalIdentityId"),
     principalId,
     scope,

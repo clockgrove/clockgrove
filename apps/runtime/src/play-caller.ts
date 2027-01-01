@@ -3,6 +3,7 @@ import type { VerifiedToken } from "@clockgrove/application";
 import type { CheckedCaller } from "@clockgrove/persistence";
 import { withGuestCitations } from "./guest-citations.js";
 import { withPlayMetrics } from "./play-metrics.js";
+import type { RuntimeScope } from "./types.js";
 
 function once<T>(keep: (value: T) => boolean = (value) => value !== undefined) {
   const answers = new Map<string, Promise<T>>();
@@ -31,12 +32,30 @@ function once<T>(keep: (value: T) => boolean = (value) => value !== undefined) {
   });
 }
 
-// Admission precedes parsing the tool name. Hold only reader results, never an authorized
+// Admission precedes SDK dispatch. Hold only reader results, never an authorized
 // context: each inner route must still check its own grant and construct its own metadata.
 class PlayChecks {
+  request?: Request;
+  visiting = false;
+  guestBytes?: number;
+  door?: CheckedCaller;
+  commandId?: string;
+  used = false;
+  install(caller: CheckedCaller) {
+    this.door = caller;
+    const { scope, play } = caller;
+    if (scope && play?.home) {
+      this.commandId = play.commandId;
+      this.played.seed([
+        [JSON.stringify([scope.tenantId, scope.worldId, play.player]), play.played],
+      ]);
+    }
+  }
   readonly token = once<VerifiedToken>();
   readonly guest = once<Response>();
-  readonly caller = once<CheckedCaller | undefined>((caller) => caller?.stands === true);
+  readonly caller = once<CheckedCaller | undefined>(
+    (caller) => caller?.stands === true || !!caller?.play,
+  );
   readonly played = once<boolean>();
 }
 
@@ -50,6 +69,22 @@ export function playRoute<T>(work: () => Promise<T>) {
 
 export const admissionChecks = () => exchange.getStore()?.checks;
 export const playChecks = () => (inner.getStore() ? admissionChecks() : undefined);
+
+/** Only the room asked about and its owning place can use this preparation. */
+export function playDestination(scope: RuntimeScope, principalId: string) {
+  const caller = playChecks()?.door;
+  const asked = caller?.scope;
+  if (
+    asked &&
+    (caller.principalId === principalId || caller.play?.player === principalId) &&
+    scope.tenantId === asked.tenantId &&
+    scope.worldId === asked.worldId &&
+    scope.timelineId === asked.timelineId &&
+    (scope.spaceId === asked.spaceId || scope.spaceId === caller.play?.home)
+  )
+    return caller.play;
+  return undefined;
+}
 
 /** The guest issuer and the tool ask the same GET for the token's destination and standing. */
 export async function guestLookup(token: string, read: () => Promise<Response>): Promise<Response> {
@@ -98,6 +133,7 @@ export async function withPlayAdmission<T>(
   const checks = new PlayChecks();
   checks.token.seed(values.token);
   checks.caller.seed(values.caller);
+  for (const [, caller] of values.caller) if (caller?.play) checks.install(caller);
   const call: { checks?: PlayChecks } = { checks };
   try {
     return await exchange.run(call, () => playRoute(work));

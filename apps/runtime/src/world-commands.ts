@@ -199,6 +199,7 @@ import {
   simulationBehind,
   wallMsBehind,
 } from "./place-pace.js";
+import { playChecks, playDestination } from "./play-caller.js";
 import { includeOwnerMetrics, type OwnerMetrics, placeLoaded, playWait } from "./play-metrics.js";
 import { playerAssists } from "./player-assists.js";
 import { type HistoryRequest, playerHistory } from "./player-history.js";
@@ -1078,7 +1079,9 @@ export class PostgreSqlCommandOwner {
     )
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
-    const route = await this.reader.route(authorization, scope);
+    const prepared = playDestination(scope, context.principalId)?.preparation;
+    const place = prepared?.tenantMember && !playChecks()?.used ? prepared.place : undefined;
+    const route = place ?? (await this.reader.route(authorization, scope));
     const partitionId = route.partitionId;
     const sequence =
       history && "save" in history && history.save.outcome.status === "refused"
@@ -1104,7 +1107,9 @@ export class PostgreSqlCommandOwner {
       routingEpoch: route.routingEpoch.toString(),
       authorityEpoch: route.routingEpoch.toString(),
       ...(revision && {
-        partitionRevision: (await this.reader.revision(authorization, scope)).toString(),
+        partitionRevision: (
+          place?.revision ?? (await this.reader.revision(authorization, scope))
+        ).toString(),
       }),
     };
   }
@@ -1768,15 +1773,30 @@ export class PostgreSqlCommandOwner {
     screening?: ActScreening,
   ): Promise<Omit<PreparedBuiltCommand, "input" | "storedPersonaId">> {
     const { commandId, context } = input.command;
-    const asked = await askForWorldAct<WorldCommandValue>(this.client, {
-      scope: input.scope,
-      principalId,
-      correlationId: context.correlationId,
-      ...(input.command.type === READ_HOLDINGS
-        ? {}
-        : { commandId, commandBytes: worldCommandBytes(input, principalId) }),
-      ...screeningQuestion(screening),
-    });
+    const checks = playChecks();
+    const door = playDestination(input.scope, principalId);
+    // Only the first fresh ID allocated by this exchange was checked. Replays, retries
+    // and text requiring a judge or resources must ask their own questions.
+    const prior =
+      checks &&
+      !checks.used &&
+      door?.commandId === commandId &&
+      !screening?.judgeCall &&
+      !screening?.sensitive
+        ? door.preparation
+        : undefined;
+    if (checks) checks.used = true;
+    const asked =
+      prior ??
+      (await askForWorldAct<WorldCommandValue>(this.client, {
+        scope: input.scope,
+        principalId,
+        correlationId: context.correlationId,
+        ...(input.command.type === READ_HOLDINGS
+          ? {}
+          : { commandId, commandBytes: worldCommandBytes(input, principalId) }),
+        ...screeningQuestion(screening),
+      }));
     if (!asked.tenantMember) return { tenantMember: false, ready: false };
     const outcome = asked.receipt?.outcome;
     if (outcome !== undefined) {

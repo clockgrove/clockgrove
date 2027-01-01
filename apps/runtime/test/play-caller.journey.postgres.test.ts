@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 9
-// test-claim: Guest and member play calls check their caller once, look and act in one visit without HTTP and report the work without player text.
+// test-claim: Guest and member looks and acts send one admission statement on one connection, honor current standing and budgets, and report one place visit without HTTP or player text.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,6 +20,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
   onTestFinished(() => rm(work, { recursive: true, force: true }));
   const worker = bundleLocalWorker(work);
   const trips: RoundTrip[] = [];
+  const executions: RoundTrip[] = [];
   let roundTrips = 0;
   const logs: string[] = [];
   await database.withDisposableDatabase(async (source: LocalDatabaseFixture) => {
@@ -29,7 +30,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         return source.withLoopbackTransport(async (port) => {
           const proxy = await distantDatabase(port, {
             delayMs: 0,
-            sent: wire(trips, () => roundTrips++),
+            sent: wire(trips, () => roundTrips++, executions),
           });
           try {
             return await operation(proxy.port);
@@ -64,8 +65,8 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
       const measure = async (ask: typeof guest, token: string) => {
         // Act immediately after joining so the journal and activation hints can reuse connections.
         for (const tool of ["play_act", "play_look", "play_games"]) {
-          await sql("UPDATE clockgrove.world_mcp_budgets SET calls=0");
-          trips.length = logs.length = roundTrips = 0;
+          await sql("UPDATE clockgrove.world_mcp_budgets SET calls=0, work_units=0");
+          executions.length = trips.length = logs.length = roundTrips = 0;
           const value = await ask(tool, {
             token,
             ...(tool === "play_act" && { action: { kind: "sleep", minutes: 1 } }),
@@ -85,6 +86,31 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
           const count = (fragment: string) =>
             trips.filter(({ statement }) => statement.includes(fragment)).length;
           expectChecks(tool, 1);
+          if (tool !== "play_games") {
+            const door = executions[0]!;
+            expect(door.statement).toContain("clockgrove.check_caller(");
+            expect(door.statement).toContain("clockgrove.reserve_world_mcp_request('exchange'");
+            expect(door.statement).toContain("clockgrove.reserve_world_mcp_request('body'");
+            expect(door.statement).toContain("clockgrove.home_of_space(");
+            expect(door.statement).toContain("clockgrove.mark_world_played(");
+            expect(door.statement).toContain("clockgrove.prepare_world_act(");
+            expect(executions.filter((t) => t.connection === door.connection)).toEqual([door]);
+            expect(count("clockgrove.prepare_world_act(")).toBe(1);
+            // Only the standalone route ends its select list at routing_epoch.
+            const place = executions.findIndex(({ statement }) =>
+              statement.includes(
+                tool === "play_act"
+                  ? "clockgrove.commit_place_batch("
+                  : "clockgrove.my_player_mutes(",
+              ),
+            );
+            expect(place).toBeGreaterThan(0);
+            expect(
+              executions
+                .slice(1, place)
+                .filter((t) => /AS routing_epoch\s+FROM/iu.test(t.statement)),
+            ).toEqual([]);
+          }
           expect(
             {
               identity: count(
@@ -104,17 +130,20 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
             workspace: 0,
             membership: 0,
             guest: 0,
-            reservations: 2,
+            reservations: tool === "play_games" ? 2 : 1,
             played: 1,
           });
-          // Exchange and body reserve separately. Only exchange counts toward the call limit.
-          expect(await sql("SELECT sum(calls) FROM clockgrove.world_mcp_budgets")).toBe("1");
+          // One exchange and one started 4 KiB of body work.
+          expect(
+            await sql("SELECT sum(calls)||'|'||sum(work_units) FROM clockgrove.world_mcp_budgets"),
+          ).toBe("1|2");
           const summaries = () =>
             logs.filter((line) => line.includes('"play_call"')).map((line) => JSON.parse(line));
           await expect.poll(summaries).not.toHaveLength(0);
           expect(summaries()).toEqual([
             {
               event: "play_call",
+              ...(tool !== "play_games" && { door: { statements: 1, connections: 1 } }),
               tool,
               connections: new Set(trips.map((t) => t.connection)).size,
               statements: trips.length,
@@ -137,6 +166,19 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         }
       };
       await measure(guest, original);
+      // Stay inside one database window even at a minute boundary (12_mcp.sql).
+      for (const spent of ["calls=60", "work_units=239"]) {
+        await sql(
+          `UPDATE clockgrove.world_mcp_budgets SET window_start=now()+interval '1 hour', ${spent}`,
+        );
+        trips.length = 0;
+        expect(await guest("play_look", { token: original })).toMatchObject({
+          status: 429,
+          error: "mcp_rate_limited",
+        });
+        expect(trips).toHaveLength(1);
+        await sql("UPDATE clockgrove.world_mcp_budgets SET calls=0,work_units=0");
+      }
       const other = await guest("play_join", {});
       const text = "Meet me outside.";
       const say = { token: other.token, key: "invite", action: { kind: "say", text } };
@@ -190,9 +232,13 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
       const visit = async () => {
         const before = await townState();
         expect(before).toBeTruthy();
+        await sql("UPDATE clockgrove_birth.kept_worlds SET played_at='epoch'");
         trips.length = 0;
         expect((await account("play_look", { token: visitor.token })).look).toBeDefined();
-        expectChecks("private look", 2);
+        expectChecks("private look", 1);
+        expect(
+          await sql("SELECT count(*) FROM clockgrove_birth.kept_worlds WHERE played_at>'epoch'"),
+        ).toBe("1");
         expect(await townState()).toBe(before);
       };
       await visit();
@@ -201,6 +247,10 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         sql(
           `UPDATE clockgrove.world_memberships SET ${fields} WHERE ${town} AND principal_id='principal-player'`,
         );
+      await update("grants=array_remove(grants,'runtime:world-command')");
+      expect(await look()).toMatchObject({ ok: false, status: 403 });
+      await update("grants=array_append(grants,'runtime:world-command')");
+      expect((await look()).look).toBeDefined();
       await update("banned_at=now(), revoked_at=now()");
       expect(await look()).toMatchObject({
         ok: false,
@@ -218,6 +268,12 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         error: "authorization_refused",
         reason: "You do not have permission to visit this world.",
       });
+      await update("revoked_at=NULL");
+      expect((await look()).look).toBeDefined();
+      await sql(
+        `SELECT clockgrove.suspend_visitor('${world.scope.tenantId}','${world.scope.worldId}','principal-player')`,
+      );
+      expect(await look()).toMatchObject({ ok: false, status: 403, error: "player-removed" });
     } finally {
       await close();
     }

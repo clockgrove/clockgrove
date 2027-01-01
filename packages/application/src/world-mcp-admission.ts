@@ -22,6 +22,13 @@ export class WorldMcpAdmissionRefusedError extends Error {
   }
 }
 
+/** One unit per started 4 KiB, including refused inputs. */
+export function worldMcpBodyWork(requestBytes: number) {
+  if (!Number.isSafeInteger(requestBytes) || requestBytes < 0 || requestBytes > 128 * 1024)
+    throw new WorldMcpAdmissionRefusedError("mcp_admission_unavailable");
+  return Math.ceil(requestBytes / 4096);
+}
+
 export class WorldMcpAdmission {
   constructor(
     private readonly ports: {
@@ -52,11 +59,7 @@ export class WorldMcpAdmission {
   }
 
   async chargeBody(principalId: PrincipalId, requestBytes: number): Promise<void> {
-    // Decision: charge each started 4 KiB, including refused inputs. This bounds local input
-    // work, not monetary model spend; current internal tools invoke no models.
-    if (!Number.isSafeInteger(requestBytes) || requestBytes < 0 || requestBytes > 128 * 1024)
-      throw new WorldMcpAdmissionRefusedError("mcp_admission_unavailable");
-    await this.reserve(principalId, "body", Math.ceil(requestBytes / 4096));
+    await this.reserve(principalId, "body", worldMcpBodyWork(requestBytes));
   }
 
   private async reserve(
