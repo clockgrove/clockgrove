@@ -19,7 +19,7 @@ export function visitorAttempts(
   latest: number,
   acrossPlaces: boolean,
 ) {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { cut } = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
       `WITH recent AS (
@@ -111,7 +111,7 @@ export function keepsNotebook(
   declared: boolean | undefined,
 ): Promise<boolean> {
   if (declared !== undefined) return Promise.resolve(declared);
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { rows } = await client.query(
       "SELECT 1 FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2 AND NOT branch",
       [scope.tenantId, scope.worldId],
@@ -129,7 +129,7 @@ export function playerStays(
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
 ) {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { cut } = await authorizeReader(client, authorization, scope);
     if (cut) return [];
     const { rows } = await client.query(
@@ -198,7 +198,7 @@ export function visitorSince(
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
 ): Promise<bigint | undefined> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { values, cut } = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
       `SELECT min(partition_sequence)::text AS sequence ${lineage} AND event_type='VisitorTransition'
@@ -220,7 +220,7 @@ export function recognitionVisit(
   scope: VisitorScope,
   head: bigint,
 ) {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { values, cut } = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
       `SELECT event_id, partition_sequence::text AS sequence,
@@ -261,7 +261,7 @@ export function visitorVisits(
   after: bigint,
   through: bigint,
 ): Promise<readonly { readonly from: bigint; readonly through: bigint }[]> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
       `SELECT sequence::text AS "from", coalesce(next - 1, $12::bigint)::text AS through
@@ -291,7 +291,7 @@ export function eventPlaces(
   eventIds: readonly string[],
   after: bigint,
 ): Promise<ReadonlyMap<string, bigint>> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
       `SELECT event_id AS id, partition_sequence::text AS sequence ${lineage}
@@ -335,7 +335,7 @@ export function residentLinesBefore(
   actorId: string,
   claims: readonly string[],
 ): Promise<ResidentLines> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const before = BigInt(said.partitionSequence);
     const from = [said.tenantId, said.worldId, said.timelineId, said.partitionId, actorId];
     const { rows } = await client.query(
@@ -386,7 +386,7 @@ export function visitorAnswers(
   through: bigint,
   first: boolean,
 ): Promise<readonly OwnAnswer[]> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
     // An act may have left only private evidence; that evidence is counted here and never returned.
     const { rows } = await withVisitorEvidence(client, authorization, () =>
@@ -456,7 +456,7 @@ export function accountRecord(
   kind: string | null,
   through: bigint,
 ) {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
       `WITH RECURSIVE root AS (

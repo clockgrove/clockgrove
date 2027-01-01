@@ -345,7 +345,7 @@ export function deletableMedia(
   scope: MediaDeletionScope,
   key: string,
 ): Promise<DeletableMedia | undefined> {
-  return withClientTransaction(client, { authorization }, () =>
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, () =>
     readDeletable(client, authorization, scope, key),
   );
 }
@@ -660,7 +660,7 @@ export function requireAbsentVisitor(
   scope: VisitorScope,
   bodies?: readonly VisitorBody[],
 ): Promise<void | readonly VisitorBody[]> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     if (
       authorization.tenantId !== scope.tenantId ||
       authorization.callerKind !== "system" ||
@@ -683,7 +683,7 @@ export function visitorBroughtItem(
   scope: VisitorScope,
   objectId: string,
 ) {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
       `${speakerHistory} AND event_type='visitor.brought' AND payload->>'objectId'=$10 LIMIT 1`,
@@ -700,7 +700,7 @@ export function visitorBrought(
   scope: VisitorScope,
   through: bigint,
 ) {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { cut } = await authorizeReader(client, authorization, scope);
     return readBrought(client, scope, cut, through);
   });
@@ -712,7 +712,7 @@ export function requireVisitor(
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
 ): Promise<void> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     await authorizeReader(client, authorization, scope);
   });
 }
@@ -723,7 +723,7 @@ export function readEarlierPlaces(
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
 ) {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { cut } = await authorizeReader(client, authorization, scope);
     if (cut || scope.watching) return [];
     const { rows } = await client.query(
@@ -762,7 +762,7 @@ export function latestDoorWitness(
   scope: VisitorScope,
   through: bigint,
 ): Promise<string> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
     const { rows } = await withVisitorEvidence(client, authorization, () =>
       client.query(
@@ -785,7 +785,7 @@ export function visitorHeard(
   scope: VisitorScope,
   through: bigint,
 ): Promise<readonly VisitorHeard[]> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
     const { rows } = await withVisitorEvidence(client, authorization, () =>
       client.query(
@@ -874,7 +874,7 @@ export function visitorsWhoMay(
   bodies: readonly VisitorBody[],
 ): Promise<readonly VisitorBody[]> {
   if (bodies.length === 0) return Promise.resolve([]);
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     await authorizeReader(client, authorization, scope);
     return authorizedBodies(client, scope, bodies);
   });
@@ -903,7 +903,7 @@ export function visitorWitnessed(
   through: bigint,
   actorId: string,
 ) {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
     const placed = await client.query(`${speakerHistory} AND event_id=$10`, [
       ...values,

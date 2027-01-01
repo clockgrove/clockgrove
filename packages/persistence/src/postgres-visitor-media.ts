@@ -74,7 +74,7 @@ export function tornThings(
   authorization: RuntimeAuthorizationContext,
   scope: Parameters<typeof parentCut>[1],
 ): Promise<ReadonlySet<string>> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const cut = await parentCut(client, scope, false);
     const { rows } = await client.query(
       `SELECT payload->>'targetId' AS thing ${lineage}
@@ -133,7 +133,7 @@ export function thingLeavings(
   readonly marks: readonly ThingMark[];
   readonly earlier?: string;
 }> {
-  return withClientTransaction(client, { authorization }, async () => {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const { cut } = await authorizeReader(client, authorization, scope);
     const values = [
       scope.tenantId,
