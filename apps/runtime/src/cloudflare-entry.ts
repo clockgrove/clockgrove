@@ -5734,8 +5734,15 @@ export default {
 
 async function scheduledWork(controller: { readonly cron: string }, env: RuntimeEnvironment) {
   // Snapshot maintenance has its own trigger, so its own invocation and limits.
-  if (controller.cron === runtimeBindingManifest.crons.snapshots)
-    return { snapshots: await sweepPartitionSnapshots(env) };
+  if (controller.cron === runtimeBindingManifest.crons.snapshots) {
+    const [snapshots, journals] = await Promise.allSettled([
+      sweepPartitionSnapshots(env),
+      auditJournals(env),
+    ]);
+    if (snapshots.status === "rejected") throw snapshots.reason;
+    if (journals.status === "rejected") throw journals.reason;
+    return { snapshots: snapshots.value, journals: journals.value };
+  }
   // Independent recoveries: one failing does not stop the others.
   const [
     reactions,
@@ -6025,6 +6032,38 @@ const SNAPSHOT_SWEEP_LIMIT = 4;
  * left. Partitions it did not start were stamped with the rest and rejoin the rotation.
  */
 const SNAPSHOT_SWEEP_START_DEADLINE_MS = 20_000;
+
+/** Drain the UTC night's checks on the snapshot schedule. Share its start
+ * deadline. Unfinished timelines remain due on the next trigger. */
+async function auditJournals(env: RuntimeEnvironment) {
+  const deadline = now() + SNAPSHOT_SWEEP_START_DEADLINE_MS;
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", async (client) => {
+    let checked = 0;
+    while (now() < deadline) {
+      // Autocommit the claim before starting the fallible full scan.
+      const claim = await client.query("SELECT clockgrove.claim_journal_audit() AS token");
+      const { token } = claim.rows[0] as { token: string | null };
+      if (!token) break;
+      const { rows } = await client.query("SELECT * FROM clockgrove.audit_next_journal($1)", [
+        token,
+      ]);
+      const result = rows[0] as
+        | { damaged_world: string | null; damaged_timeline: string | null }
+        | undefined;
+      if (!result) break;
+      checked++;
+      if (result.damaged_world !== null)
+        console.error(
+          JSON.stringify({
+            event: "journal-integrity-failed",
+            worldId: result.damaged_world,
+            timelineId: result.damaged_timeline,
+          }),
+        );
+    }
+    return checked;
+  });
+}
 
 /**
  * Scheduled snapshot maintenance, on its own Cron Trigger (`runtimeBindingManifest.crons`) so

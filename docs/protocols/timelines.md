@@ -38,8 +38,10 @@ Branch IDs are opaque. Actor, object and space IDs persist across timelines. Act
 
   Failure leaves no active branch. Retries reuse committed live base snapshots.
   A kept world refuses a copy if another player joined (`fork_player_joined`) or
-  it holds a player’s brought object (`fork_player_brought`). A missing or altered
-  journal entry gives `fork_point_unavailable`.
+  it holds a player’s brought object (`fork_player_brought`). The copy checks raw events after the last verified partition sequences against
+  the running hashes. A mismatch or a failed nightly check anywhere in the world
+  gives `fork_point_unavailable`. Damage within the verified prefix is detected
+  by the nightly check.
 
 ## Opening an earlier point
 
