@@ -8,6 +8,7 @@ import {
   ScriptedModelProvider,
   type VisitorRefereeRequest,
   visitorRefereeDecision,
+  visitorRefereePages,
 } from "../src/index.js";
 
 it("attributes local referee proposals, accounts invalid replies and refuses fallback and overspend", async () => {
@@ -179,8 +180,7 @@ it("fits a private referee decision to its alias by shortening descriptions, nev
   const { scene } = JSON.parse(decision.state);
   expect(scene.things.map(({ id }: { id: string }) => id)).toEqual(things.map(({ id }) => id));
 
-  // Every sense of every thing and a pickup of each: 55 things fit with ids and names alone, no
-  // description left at all; a crowd too large even so is not asked about.
+  // Every sense of every thing and a pickup of each, in offer order.
   const crowd = (count: number) => {
     const many = Array.from({ length: count }, (_, index) => ({
       ...things[0]!,
@@ -200,16 +200,39 @@ it("fits a private referee decision to its alias by shortening descriptions, nev
       ]),
     };
   };
-  const full = fitted(crowd(55));
+  function pages(
+    menu: Parameters<typeof visitorRefereeDecision>[0],
+    maxOptions = 255,
+    maxInputBytes = limit,
+  ) {
+    const split = [...visitorRefereePages(menu, { maxOptions, maxInputBytes })].map((page) => {
+      if (!page) throw new Error("Missing page");
+      expect(bytes(page)).toBeLessThanOrEqual(maxInputBytes);
+      expect(Object.keys(page.question.options).length).toBeLessThanOrEqual(maxOptions);
+      expect(page.proposal("none")).toEqual({ kind: "none" });
+      return page;
+    });
+    expect(
+      split.flatMap((page) =>
+        Object.keys(page.question.options)
+          .slice(1)
+          .map((label) => page.proposal(label)),
+      ),
+    ).toEqual(menu.offers);
+    return split;
+  }
+  const full = pages(crowd(55))[0]!;
   expect(bytes(full)).toBeLessThanOrEqual(limit);
-  expect(Object.keys(full.question.options)).toHaveLength(55 * 5 + 1);
+  expect(Object.keys(full.question.options)).toHaveLength(255);
   expect(JSON.parse(full.state).scene.things[54]).toEqual({
     id: "beacon.storehouse-crate-54",
     name: "Crate 54",
     carried: false,
   });
   expect(full.state).not.toContain("description");
-  expect(visitorRefereeDecision(crowd(300))).toBeUndefined();
+  pages(crowd(300));
+  expect(pages(menu, 5)).toHaveLength(3);
+  expect(pages(crowd(40), 255, 6000).length).toBeGreaterThan(1);
 
   // Twenty carried things offer 380 ways to put one into another beside the rest: what each kind
   // of act does is then said once, ids go by short refs, and every act stays on the list.
@@ -223,7 +246,11 @@ it("fits a private referee decision to its alias by shortening descriptions, nev
     ),
   );
   const wait = { kind: "act" as const, act: { kind: "wait" } };
-  const laden = fitted({ ...pack, offers: [...pack.offers, ...puts, wait] });
+  const packed = { ...pack, offers: [...pack.offers, ...puts, wait] };
+  const split = pages(packed);
+  expect(split).toHaveLength(2);
+  expect(split[1]!.proposal("act_226")).toEqual(wait);
+  const laden = visitorRefereeDecision(packed, limit, 512)!;
   expect(bytes(laden)).toBeLessThanOrEqual(limit);
   expect(Object.keys(laden.question.options)).toHaveLength(20 * 5 + 380 + 2);
   expect(laden.question.options.act_100).toBe("put #1 #2");
