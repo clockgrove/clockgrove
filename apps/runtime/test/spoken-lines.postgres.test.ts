@@ -3,7 +3,11 @@
 // test-seconds: 3
 // test-claim: In a talk aloud, a character answers only for the claims in the lines that were
 //   journaled, and a refused command stays refused when its owner is lost before the reply commits
-import type { ConversationParticipant, ConversationResponse } from "@clockgrove/application";
+import type {
+  ConversationParticipant,
+  ConversationResponse,
+  TurnInput,
+} from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, type ReplySource } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
@@ -69,22 +73,29 @@ it("answers for the claims that were journaled, and keeps a refused command refu
         voiceMode: "cognitive",
         threadId: guestThread("actor"),
       });
-      const running = async (messageId: string, text: string) => {
+      const running = async (
+        messageId: string,
+        text: string,
+        onInput?: (input: TurnInput) => void,
+      ) => {
         const { fiber } = await store.acceptTurn(participant, {
           scope,
           sessionId,
           messageId,
           text,
         });
-        const claimed = (await store.claimTurn(participant, fiber!, "owner", 1))!;
+        const claimed = (await store.claimTurn(participant, fiber!, "owner", 1, onInput))!;
         return claimed;
       };
       /** What the next turn finds she said, asked how she knows it; that turn is then cancelled. */
       let asked = 0;
       const heard = async () => {
         const messageId = `ask-${++asked}`;
-        const fiber = await running(messageId, "How do you know?");
-        const { said } = await store.turnInput(participant, fiber);
+        const inputs: TurnInput[] = [];
+        const fiber = await running(messageId, "How do you know?", (input) => inputs.push(input));
+        const durable = await store.turnInput(participant, fiber);
+        expect(inputs).toEqual([durable]);
+        const { said } = durable;
         await store.cancelTurn(participant, { scope, sessionId, messageId });
         return said.map((source) => source.claim);
       };

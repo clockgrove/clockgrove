@@ -578,8 +578,17 @@ export class TurnFibers {
     if (await this.awaitingApproval(participant, accepted)) return { refused: "conversation_busy" };
     // Refresh admission before claiming so the attempt records its canonical revision.
     await this.host.grants?.(participant, accepted);
+    let claimedInput: TurnInput | undefined;
     let fiber = await this.store((store) =>
-      store.claimTurn(participant, accepted, this.host.holder, this.host.capabilityRevision()),
+      store.claimTurn(
+        participant,
+        accepted,
+        this.host.holder,
+        this.host.capabilityRevision(),
+        (input) => {
+          claimedInput = input;
+        },
+      ),
     );
     if (fiber === undefined) return this.settled(participant, accepted);
     await this.host.checkpointed(fiber, fiber.phase);
@@ -590,9 +599,10 @@ export class TurnFibers {
         let next: TurnFiber | undefined;
         switch (current.phase) {
           case "model_running": {
-            const { session, caretakerMessages, input, prompt, said } = await this.store((store) =>
-              store.turnInput(participant, current),
-            );
+            const { session, caretakerMessages, input, prompt, said } =
+              claimedInput ?? (await this.store((store) => store.turnInput(participant, current)));
+            // A tool result changes the prompt for the next step.
+            claimedInput = undefined;
             // A guest's talk is aloud, so the reply that is checked and kept is what is said.
             const sayable = (response: ConversationResponse) =>
               spokenTurn(current) ? aloud(response) : response;

@@ -981,6 +981,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     activation: TurnFiber,
     holder: string,
     capabilityRevision: number,
+    onModelInput?: (input: TurnInput) => void,
   ): Promise<TurnFiber | undefined> {
     if (TERMINAL_TURN_PHASES.includes(activation.phase)) return undefined;
     // A redelivered activation may predate a checkpoint or even the completed turn.
@@ -1014,6 +1015,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         needsRun,
         holder,
         capabilityRevision,
+        onModelInput,
       );
       if (claimed !== "outdated") return claimed;
     }
@@ -1028,6 +1030,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     needsRun: boolean,
     holder: string,
     capabilityRevision: number,
+    onModelInput?: (input: TurnInput) => void,
   ): Promise<TurnFiber | undefined | "outdated"> {
     let start: Awaited<ReturnType<PostgreSqlConversationStore["prepareRun"]>> | undefined;
     try {
@@ -1047,7 +1050,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       throw error;
     }
     try {
-      return await this.transaction(participant, async () => {
+      const result = await this.transaction(participant, async () => {
         // Before any row is locked: a deletion and an undo hold these locks while they lock sessions.
         if (start !== undefined) {
           const checked = await this.client.query(
@@ -1059,7 +1062,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
               start.run.promptArtifactId,
             ],
           );
-          if ((checked.rows[0] as { outdated: boolean }).outdated) return "outdated";
+          if ((checked.rows[0] as { outdated: boolean }).outdated) return "outdated" as const;
         }
         if (needsRun) await this.requireTurnSession(fiber.scope, fiber.sessionId);
         const current = await this.lockedFiber(fiber, start);
@@ -1129,7 +1132,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
                   input_revision = CASE WHEN phase = 'accepted' THEN $8 ELSE input_revision END,
                   phase = CASE phase WHEN 'accepted' THEN 'model_running' ELSE phase END
             WHERE ${FIBER_KEY}
-            RETURNING ${FIBER_COLUMNS}`,
+            RETURNING ${FIBER_COLUMNS}, research_artifact_id`,
           [
             ...fiberKey(fiber),
             holder,
@@ -1139,8 +1142,24 @@ export class PostgreSqlConversationStore implements ConversationStore {
             start?.manifest.inputRevision ?? null,
           ],
         );
-        return fiberOf(claimed.rows[0] as Row, { ...fiber.scope, spaceId: stored.spaceId });
+        const row = claimed.rows[0] as Row;
+        const held = fiberOf(row, { ...fiber.scope, spaceId: stored.spaceId });
+        if (!onModelInput || !start || held.phase !== "model_running") return { held };
+        const spoken = await this.lastHeard(stored, held, start.input);
+        return {
+          held,
+          prepared: {
+            spoken,
+            research: row.research_artifact_id,
+            input: start.input,
+            prompt: start.prompt,
+          },
+        };
       });
+      if (result === undefined || result === "outdated") return result;
+      if (result.prepared && onModelInput)
+        onModelInput(await this.modelInput(participant, stored, result.held, result.prepared));
+      return result.held;
     } catch (error) {
       if ((error as { code?: unknown }).code === "CG021")
         throw new ConversationRefusedError("conversation_full");
@@ -1167,7 +1186,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
   async turnInput(participant: ConversationParticipant, fiber: TurnFiber): Promise<TurnInput> {
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
     const input = await this.text(participant, stored, fiber.inputArtifactId);
-    const asksSource = !fiber.messageId.startsWith("activation:") && asksHowKnown(input);
     const { prompt, spoken } = await this.transaction(participant, async () => {
       // Before any row is locked, as a claim does: a deletion that comes first has marked the reply it
       // takes back, and one that comes later finds that this turn read it.
@@ -1176,10 +1194,47 @@ export class PostgreSqlConversationStore implements ConversationStore {
         [fiber.scope.tenantId, fiber.scope.worldId],
       );
       await this.requireTurnSession(fiber.scope, fiber.sessionId);
-      // Nothing said from a memory since forgotten is said again, as no prompt quotes it. Of a reply
-      // aloud, only the claims in the lines journaled so far were heard (`docs/protocols/guest-talk.md`).
-      const last = await this.client.query(
-        `SELECT content_artifact_id, message_id, aloud.heard FROM clockgrove.conversation_messages
+      const spoken = await this.lastHeard(stored, fiber, input);
+      const found = await this.client.query(
+        `SELECT prompt_artifact_id, prompt_privacy_class, research_artifact_id FROM clockgrove.agent_runs r
+          JOIN clockgrove.conversation_turn_fibers f ON f.tenant_id = r.tenant_id AND f.session_id = $3 AND f.message_id = $4
+          WHERE r.tenant_id = $1 AND r.run_id = $2`,
+        [fiber.scope.tenantId, fiber.runId, fiber.sessionId, fiber.messageId],
+      );
+      return {
+        prompt: found.rows[0] as Row | undefined,
+        spoken,
+      };
+    });
+    return this.modelInput(participant, stored, fiber, {
+      spoken,
+      research: prompt?.research_artifact_id,
+      input,
+      prompt:
+        prompt === undefined
+          ? ""
+          : await this.text(
+              participant,
+              stored,
+              String(prompt.prompt_artifact_id),
+              prompt.prompt_privacy_class === "private_cognition"
+                ? "private_cognition"
+                : "conversation",
+            ),
+    });
+  }
+
+  /** Called under the media and session locks so withdrawal sees the dependency. */
+  private async lastHeard(
+    stored: StoredSession,
+    fiber: TurnFiber,
+    input: string,
+  ): Promise<Row | undefined> {
+    const asksSource = !fiber.messageId.startsWith("activation:") && asksHowKnown(input);
+    // Nothing said from a memory since forgotten is said again, as no prompt quotes it. Of a reply
+    // aloud, only the claims in the lines journaled so far were heard (`docs/protocols/guest-talk.md`).
+    const last = await this.client.query(
+      `SELECT content_artifact_id, message_id, aloud.heard FROM clockgrove.conversation_messages
           LEFT JOIN LATERAL (
             SELECT CASE WHEN turn.spoken_sentences = 0 THEN 0 ELSE coalesce(turn.spoken_claims[(
                 SELECT count(*) FROM clockgrove.command_receipts AS line
@@ -1193,54 +1248,53 @@ export class PostgreSqlConversationStore implements ConversationStore {
             AND message_id NOT IN (SELECT clockgrove.media_forgotten_replies($1, $2))
             AND aloud.heard IS DISTINCT FROM 0
           ORDER BY sequence DESC LIMIT 1`,
-        [fiber.scope.tenantId, fiber.sessionId],
-      );
-      let spoken = last.rows[0] as Row | undefined;
-      // One whose policy keeps the session from it takes nothing said before into a prompt. Asked how
-      // it knows, it answers from the record, and nothing is recalled.
-      if (spoken !== undefined && !asksSource && stored.row.voice_mode === "cognitive") {
-        const { tenantId, worldId } = fiber.scope;
-        const policy = await this.disclosure(tenantId, worldId, String(stored.row.actor_id));
-        if (policy?.retrievalScopes?.includes("session") === false) spoken = undefined;
-      }
-      // The turn may repeat it, so what is taken back from that reply is taken back from this turn.
-      if (spoken !== undefined)
-        await this.client.query(
-          `UPDATE clockgrove.conversation_turn_fibers SET said_message_id = $5
+      [fiber.scope.tenantId, fiber.sessionId],
+    );
+    let spoken = last.rows[0] as Row | undefined;
+    // One whose policy keeps the session from it takes nothing said before into a prompt. Asked how
+    // it knows, it answers from the record, and nothing is recalled.
+    if (spoken !== undefined && !asksSource && stored.row.voice_mode === "cognitive") {
+      const { tenantId, worldId } = fiber.scope;
+      const policy = await this.disclosure(tenantId, worldId, String(stored.row.actor_id));
+      if (policy?.retrievalScopes?.includes("session") === false) spoken = undefined;
+    }
+    // The turn may repeat it, so what is taken back from that reply is taken back from this turn.
+    if (spoken !== undefined)
+      await this.client.query(
+        `UPDATE clockgrove.conversation_turn_fibers SET said_message_id = $5
             WHERE ${FIBER_KEY} AND lease_epoch = $4 AND phase = 'model_running'
               AND said_message_id IS DISTINCT FROM $5`,
-          [...fiberKey(fiber), fiber.leaseEpoch, spoken.message_id],
-        );
-      const found = await this.client.query(
-        `SELECT prompt_artifact_id, prompt_privacy_class FROM clockgrove.agent_runs
-          WHERE tenant_id = $1 AND run_id = $2`,
-        [fiber.scope.tenantId, fiber.runId],
+        [...fiberKey(fiber), fiber.leaseEpoch, spoken.message_id],
       );
-      return {
-        prompt: found.rows[0] as Row | undefined,
-        spoken,
-      };
-    });
-    const research = await this.researchState(participant, fiber);
+    return spoken;
+  }
+
+  private async modelInput(
+    participant: ConversationParticipant,
+    stored: StoredSession,
+    fiber: TurnFiber,
+    {
+      input,
+      prompt,
+      spoken,
+      research,
+    }: {
+      input: string;
+      prompt: string;
+      spoken: Row | undefined;
+      research: unknown;
+    },
+  ): Promise<TurnInput> {
+    const calls = await this.researchCalls(participant, stored, research);
     const toolPrompt =
-      research.calls.length === 0
+      calls.length === 0
         ? ""
-        : `\n\n${TOOL_EVIDENCE_HEADING}\n${JSON.stringify(research.calls.map(({ callId, effectId, capability, status, code, text }) => ({ callId, effectId, capability, status, code, text })))}`;
+        : `\n\n${TOOL_EVIDENCE_HEADING}\n${JSON.stringify(calls.map(({ callId, effectId, capability, status, code, text }) => ({ callId, effectId, capability, status, code, text })))}`;
     return {
       session: await this.session(participant, stored.row),
       caretakerMessages: ((fiber.inputRevision ?? Number(stored.row.message_count)) + 2) / 2,
       input,
-      prompt:
-        prompt === undefined
-          ? ""
-          : (await this.text(
-              participant,
-              stored,
-              String(prompt.prompt_artifact_id),
-              prompt.prompt_privacy_class === "private_cognition"
-                ? "private_cognition"
-                : "conversation",
-            )) + toolPrompt,
+      prompt: prompt + toolPrompt,
       said:
         spoken === undefined
           ? []
@@ -1595,32 +1649,55 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
   }
 
+  private async researchCalls(
+    participant: ConversationParticipant,
+    stored: StoredSession,
+    artifactId: unknown,
+  ): Promise<TurnToolCall[]> {
+    return artifactId == null
+      ? []
+      : JSON.parse(await this.text(participant, stored, String(artifactId), "private_cognition"));
+  }
+
+  private async researchSnapshot(participant: ConversationParticipant, fiber: TurnFiber) {
+    const { rows } = await authorizedRead(
+      this.client,
+      participant,
+      `SELECT tenant_id, world_id, timeline_id, partition_id, space_id, session_id,
+        (SELECT row_to_json(step) FROM (
+          SELECT research_artifact_id, research_model_steps, research_model_answers,
+                 research_reserved_microusd, research_known_cost_microusd, research_unknown_cost_count
+            FROM clockgrove.conversation_turn_fibers
+           WHERE tenant_id = caller.tenant AND session_id = $4 AND message_id = $5
+        ) step) AS research
+       FROM clockgrove.conversation_sessions
+       WHERE tenant_id = caller.tenant AND ${SESSION_SCOPE} AND state <> 'deleted'`,
+      [
+        fiber.scope.tenantId,
+        fiber.scope.worldId,
+        fiber.scope.timelineId,
+        fiber.sessionId,
+        fiber.messageId,
+      ],
+    );
+    const session = rows[0] as Row | undefined;
+    if (!session) throw new ConversationRefusedError("conversation_not_found");
+    const row = session.research as Row | null;
+    if (!row) throw new ConversationRefusedError("turn_not_found");
+    const stored: StoredSession = {
+      row: session,
+      partitionId: decodeOpaqueId(session.partition_id, "PartitionId"),
+      spaceId: decodeOpaqueId(session.space_id, "SpaceId"),
+    };
+    return { stored, row };
+  }
+
   async researchState(
     participant: ConversationParticipant,
     fiber: TurnFiber,
   ): Promise<TurnResearchState> {
-    const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
-    const row = await this.transaction(participant, async () => {
-      const found = await this.client.query(
-        `SELECT research_artifact_id,research_model_steps,research_model_answers,research_reserved_microusd,
-          research_known_cost_microusd,research_unknown_cost_count
-          FROM clockgrove.conversation_turn_fibers WHERE ${FIBER_KEY}`,
-        fiberKey(fiber),
-      );
-      if (found.rows.length !== 1) throw new ConversationRefusedError("turn_not_found");
-      return found.rows[0] as Row;
-    });
-    const calls: TurnToolCall[] =
-      row.research_artifact_id === null
-        ? []
-        : JSON.parse(
-            await this.text(
-              participant,
-              stored,
-              String(row.research_artifact_id),
-              "private_cognition",
-            ),
-          );
+    const { stored, row } = await this.researchSnapshot(participant, fiber);
+    const calls = await this.researchCalls(participant, stored, row.research_artifact_id);
     return {
       modelSteps: Number(row.research_model_steps),
       reservedModelMicrousd: Number(row.research_reserved_microusd),
@@ -1862,10 +1939,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<TurnModelStepReservation> {
     if (!Object.values(limits).every((value) => Number.isSafeInteger(value) && value > 0))
       throw new Error("Invalid model step limits");
-    const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
-    const state = await this.researchState(participant, fiber);
+    const { stored, row } = await this.researchSnapshot(participant, fiber);
     let promptArtifact: string | undefined;
-    if (state.calls.length > 0) {
+    if (row.research_artifact_id !== null) {
       promptArtifact = turnArtifactId(fiber, "research-prompt", crypto.randomUUID());
       const input = await this.turnInput(participant, fiber);
       await this.put(
@@ -3011,6 +3087,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
     stored: StoredSession,
     fiber: TurnFiber,
   ): Promise<{
+    readonly input: string;
+    readonly prompt: string;
     readonly run: TalkRunStart;
     readonly manifest: ContextManifest;
     readonly selectionSucceeded: boolean;
@@ -3129,6 +3207,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
     const row = stored.row;
     return {
+      input,
+      prompt,
       selectionSucceeded,
       promptEpoch,
       grounding:

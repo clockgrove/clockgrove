@@ -7,7 +7,7 @@ See [Staging evidence](#staging-evidence) for Cloudflare checks.
 
 ## Request admission
 
-A conversation turn moves from `accepted` directly to `model_running` when its owner claims it. The run and context manifest are durable at this boundary. To investigate an interrupted turn, compare the fiber’s lease epoch and run ID with the [recovery protocol](../protocols/conversation-fibers.md). Model dispatch still requires admission.
+A conversation turn moves from `accepted` directly to `model_running` when its owner claims it. The run and context manifest are durable at this boundary. To investigate an interrupted turn, compare the fiber’s lease epoch and run ID with the [recovery protocol](../protocols/conversation-fibers.md). The owner uses the prepared prompt directly on the first model step. Expect a prompt lookup after a tool result or for an independent reader. Model dispatch still requires admission.
 
 A world's protections live in its own Worker; its deploy owns no zone-wide rule. Every request,
 after a CORS preflight is answered and before any route, passes `request-admission.ts`:

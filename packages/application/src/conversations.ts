@@ -300,6 +300,8 @@ export interface ConversationStore {
     fiber: TurnFiber,
     holder: string,
     capabilityRevision: number,
+    /** Owner-local handoff after commit, only when this claim enters the model. */
+    onModelInput?: (input: TurnInput) => void,
   ): Promise<TurnFiber | undefined>;
   /** The actor a session addresses: the owner its turns route to. */
   actorOf(
