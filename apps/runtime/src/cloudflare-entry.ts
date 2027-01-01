@@ -528,6 +528,16 @@ export function physicalCommandRoute(
 }
 
 /**
+ * Keeps work alive past the answer. It can overlap the answer's own statements, so it never
+ * borrows their connection.
+ */
+function afterAnswer<T>(start: () => Promise<T>): Promise<T> {
+  const work = outsidePlaySession(start);
+  waitUntil(work);
+  return work;
+}
+
+/**
  * The personal-details door: the moderation judge's policy, through the world's model gateway. Its
  * space and the principal usage admission asks as are the caller's (`world`, `authorization`).
  */
@@ -560,7 +570,7 @@ function personalDetailsPort<
         );
       return;
     }
-    waitUntil(
+    afterAnswer(() =>
       beside.then(() =>
         recordModelCost("personal-details", call, "settlement", costMicrousd, usage, () =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
@@ -575,7 +585,7 @@ function personalDetailsPort<
     optOut: env.PERSONAL_DETAILS === "opt-out",
     secret: env.RUNTIME_SIGNING_SECRET ?? "",
     deferObservation: deferPlayHint,
-    retain: waitUntil,
+    retain: afterAnswer,
     // Models are off for this check without a configured judge or the gateway's key. A branch
     // timeline, whose live provider bindings are withheld, is known by its stored kind (`world`).
     judges: () => policy !== undefined && !!worldModelGateway(env).key,
@@ -591,7 +601,7 @@ function personalDetailsPort<
         undefined,
         (write, entry) => {
           if (heard) heard.entry = entry;
-          else waitUntil(beside.then(write));
+          else afterAnswer(() => beside.then(write));
         },
       );
       return personaId
@@ -716,11 +726,7 @@ function worldFactory(env: RuntimeEnvironment): import("./world-media.js").World
   const common = {
     settings,
     store,
-    retain: <T>(start: () => Promise<T>) => {
-      const job = outsidePlaySession(start);
-      waitUntil(job);
-      return job;
-    },
+    retain: afterAnswer,
     ...(env.ASSETS_BUCKET && { assets: env.ASSETS_BUCKET }),
   };
   if (settings.shippedOnly)
@@ -2112,8 +2118,11 @@ export function withIngestionPorts<T>(
   );
 }
 
-/** The rooms whose place another names, by tenant, world and room. A world's places never change. */
-const homes = new Map<string, Promise<SpaceId>>();
+/**
+ * The rooms whose place another names, by tenant, world and room. A world's places never change.
+ * Only completed reads are kept. A cancelled Worker request can leave its read pending forever.
+ */
+const homes = new Map<string, SpaceId>();
 /** Decision: about 1 MB of names; past that an isolate asks again. */
 const HOMES_KEPT = 4_096;
 
@@ -2132,24 +2141,18 @@ async function atHome(
   if (prepared)
     return { scope: { ...scope, spaceId: prepared }, context: { ...context, spaceId: prepared } };
   const key = JSON.stringify([scope.tenantId, scope.worldId, scope.spaceId]);
-  let home = homes.get(key);
-  if (home === undefined) {
-    if (homes.size >= HOMES_KEPT) homes.clear();
-    home = withHyperdrivePostgreSqlClient(connection, async (client) => {
-      const found = await new PostgreSqlWorldOwnerReader(client).home(
-        worldAuthorization(context),
-        scope,
-      );
-      // A world nobody provisioned has no places yet; its owner says so.
-      if (found === undefined) homes.delete(key);
-      return found ?? scope.spaceId;
-    });
-    homes.set(key, home);
-    home.catch(() => {
-      homes.delete(key);
-    });
+  let spaceId = homes.get(key);
+  if (spaceId === undefined) {
+    const found = await withHyperdrivePostgreSqlClient(connection, (client) =>
+      new PostgreSqlWorldOwnerReader(client).home(worldAuthorization(context), scope),
+    );
+    if (found !== undefined) {
+      if (homes.size >= HOMES_KEPT) homes.clear();
+      homes.set(key, found);
+    }
+    // A world nobody provisioned has no places yet; its owner says so.
+    spaceId = found ?? scope.spaceId;
   }
-  const spaceId = await home;
   return spaceId === scope.spaceId
     ? { scope, context }
     : { scope: { ...scope, spaceId }, context: { ...context, spaceId } };

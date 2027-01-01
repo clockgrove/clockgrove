@@ -489,7 +489,7 @@ describe("personal details at the runtime's doors", () => {
   it("keeps the judging of a sender-only title alive past the response", async () => {
     const retained: Promise<unknown>[] = [];
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
-    const door = runtime("observer", { retain: (work) => retained.push(work) });
+    const door = runtime("observer", { retain: (start) => retained.push(start()) });
     await door.send("/v1/runtime/conversations/title", { sessionId: "s-1", title: PHONE });
     expect(retained).toHaveLength(1);
     await Promise.all(retained);
@@ -522,7 +522,7 @@ describe("personal details at the runtime's doors", () => {
         admit,
         count,
         pick,
-        retain: (work) => retained.push(work),
+        retain: (start) => retained.push(start()),
       });
       expect(await door.say(HELLO)).toEqual({
         status: 503,
@@ -893,7 +893,7 @@ describe("personal details at the runtime's doors", () => {
     }));
     const door = visitorDoor(
       submit,
-      { pick, retain: (work) => retained.push(work) },
+      { pick, retain: (start) => retained.push(start()) },
       async (input: { command: { commandId: string }; unheardOnly: string }) => {
         checkSpeechAudience(
           {
