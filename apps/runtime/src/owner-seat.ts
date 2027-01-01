@@ -65,7 +65,8 @@ export interface OwnerSeatHost {
   readonly connect: Connect;
   readonly metrics: () => RuntimeMetrics;
   readonly logger: () => RuntimeLogger;
-  readonly keepAlive: (work: Promise<unknown>) => void;
+  /** Runs work beside a turn and after it, on no connection of the turn's. */
+  readonly beside: (work: () => Promise<unknown>) => void;
   /** Whether this owner measures itself: a deployed one does, and a test's that says so. */
   readonly measures: () => boolean;
   /** The data center this object runs in, and its median round trip to PostgreSQL. */
@@ -309,11 +310,14 @@ export class OwnerSeat {
     return { seat: this.seat, colo, roundTripMs };
   }
 
-  /** Measures this owner once a day, beside whatever it is doing: never waited for, never thrown. */
+  /**
+   * Measures this owner once a day, beside whatever it is doing, on a connection of its own: never
+   * waited for, never thrown.
+   */
   watch(scope: RuntimeScope | OwnedScope, subjectId: string | null): void {
     if (clockNow() < this.#measureAt || !this.host.measures()) return;
     this.#measureAt = clockNow() + MEASURE_EVERY_MS;
-    this.host.keepAlive(
+    this.host.beside(() =>
       this.record(identity(scope), subjectId).catch((error: unknown) => {
         if (OwnerMovedError.read(error)) return;
         this.#measureAt = clockNow() + MEASURE_AGAIN_MS;
