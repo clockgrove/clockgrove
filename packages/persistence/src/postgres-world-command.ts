@@ -2406,6 +2406,16 @@ async function inheritedFatalQuestion(
   return { scene, command_id: text(row, "command_id"), question: text(row, "question") };
 }
 
+/** Only the most recent refusal for this principal and exact scene can be answered. */
+export function fatalQuestionSql(scene: string) {
+  return `SELECT command_id, result #>> '{value,refusal,reason}' AS question
+ FROM clockgrove.command_receipts
+ WHERE tenant_id=$1 AND result #>> '{value,refusal,fatalScene}'=${scene}
+ AND attribution->>'principalId'=clockgrove.runtime_principal_id()
+ AND status='rejected' AND result #>> '{value,refusal,code}'='confirmation-required'
+ ORDER BY committed_at DESC, command_id LIMIT 1`;
+}
+
 /** A repeat look can answer the same question without issuing another act. */
 export async function readFatalQuestion(
   client: PostgreSqlClient,
@@ -2417,16 +2427,8 @@ export async function readFatalQuestion(
     client,
     { authorization, begin: "BEGIN READ ONLY" },
     async () => {
-      const { rows } = await client.query(
-        `SELECT command_id, result #>> '{value,refusal,reason}' AS question
- FROM clockgrove.command_receipts
- WHERE tenant_id=$1 AND result #>> '{value,refusal,fatalScene}'=$2
- AND attribution->>'principalId'=clockgrove.runtime_principal_id()
- AND status='rejected' AND result #>> '{value,refusal,code}'='confirmation-required'
- ORDER BY committed_at DESC, command_id LIMIT 1`,
-        [authorization.tenantId, scene],
-      );
-      if (rows.length) return record(rows[0], "fatal question");
+      const { rows } = await client.query(fatalQuestionSql("$2"), [authorization.tenantId, scene]);
+      if (rows.length) return rows[0];
       if (at && at[0].timelineId.startsWith("branch:"))
         return asWorldOwner(client, authorization, at[0], () =>
           inheritedFatalQuestion(client, ...at),
@@ -2434,7 +2436,13 @@ export async function readFatalQuestion(
       return undefined;
     },
   );
-  if (!row) return;
+  return decodeFatalQuestion(row);
+}
+
+/** Shared by the live look snapshot and the standalone lineage read. */
+export function decodeFatalQuestion(value: unknown) {
+  if (value == null) return;
+  const row = record(value, "fatal question");
   return {
     question: text(row, "question"),
     yes: { kind: "fatal" as const, confirm: text(row, "command_id") },

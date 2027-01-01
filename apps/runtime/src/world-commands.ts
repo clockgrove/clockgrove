@@ -729,6 +729,7 @@ export function refuseOnlooker(context: Pick<TrustedExecutionContext, "roles">):
  * batches, and the signal that an act is stepped into that memory, so its owner may take the next.
  */
 export interface OwnedPlace {
+  readonly looks?: KeptLooks;
   readonly journal: PostgreSqlPlaceJournal;
   readonly stepped?: () => void;
   /** Counts the round trips the journal makes for this act or alarm (`OwnerActivation.counted`). */
@@ -1289,17 +1290,21 @@ export class PostgreSqlCommandOwner {
       unattended: boolean | null;
       sealedDeadline: bigint | undefined;
     }) => T | undefined,
+    /** Only a words menu needs the caller's passed media. */
+    onUploads?: (items: readonly { item: string; kind: "photo" | "sound" }[]) => void,
   ): Promise<VisitorLook | T> {
     if (kept) {
+      const forWords = !!onUploads;
       // Skip the probe on a cold owner. Only a failed fence warrants a second snapshot.
-      const first = await this.glancedLook(scope, context, kept, !kept.holds(scope));
+      const first = await this.glancedLook(scope, context, kept, !kept.holds(scope), forWords);
       const glanced =
-        first === "stale" ? await this.glancedLook(scope, context, kept, true) : first;
+        first === "stale" ? await this.glancedLook(scope, context, kept, true, forWords) : first;
       if (glanced === "stale") throw new Error("Missing loaded place");
       KeptLooks.used(!!glanced && !glanced.loaded);
       if (glanced) {
         const pending = defer?.(glanced.readiness);
         if (pending !== undefined) return pending;
+        if (glanced.passed) onUploads?.(glanced.passed);
         return this.projectLook(glanced.read, context, glanced.sight, play, onSeen);
       }
     }
@@ -1315,6 +1320,7 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
     kept: KeptLooks,
     load: boolean,
+    forWords: boolean,
   ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
@@ -1329,6 +1335,7 @@ export class PostgreSqlCommandOwner {
         watching,
         load,
         KeptLooks.pack,
+        forWords,
       );
     const head = await snapshot();
     if (!head) return undefined;
@@ -1348,6 +1355,7 @@ export class PostgreSqlCommandOwner {
       const view = kept.loaded(scope, state, head.brought, self);
       return {
         loaded: true,
+        passed: head.passed,
         readiness: head.readiness,
         read: {
           requests: head.requests,
@@ -1378,7 +1386,9 @@ export class PostgreSqlCommandOwner {
         flames: true,
       };
     });
-    if (!glance?.fence) return "stale" as const;
+    // A typed act needs its menu before it can follow a held clock step. Read the
+    // saved place instead of waiting for that act or releasing a speculative boundary.
+    if (!glance?.fence || (forWords && glance.heldForAct)) return "stale" as const;
     const { fence, state, headSequence } = glance;
     const samePlace = (at: typeof head) =>
       fence.ownerGeneration === at.ownerGeneration &&
@@ -1414,6 +1424,7 @@ export class PostgreSqlCommandOwner {
       : glance.view;
     return {
       loaded: false,
+      passed: current.passed,
       readiness: current.readiness,
       read: {
         authorization,
@@ -1433,16 +1444,20 @@ export class PostgreSqlCommandOwner {
    * What a player's words may name that the locked state does not say: whom their look shows, and
    * what they successfully uploaded. The act chosen is judged again when it is played.
    */
-  private async surroundings(
+  async surroundings(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
+    kept?: KeptLooks,
   ): Promise<VisitorSurroundings> {
-    const look = await this.look(scope, context);
+    let passed: VisitorSurroundings["passed"] | undefined;
+    const look = await this.look(scope, context, kept, true, undefined, undefined, (items) => {
+      passed = items;
+    });
     const { people = [], residents = [] } = look.ok ? look : {};
     return {
       people: people.map(({ id, name }) => ({ id, name })),
       residents: residents.filter(({ silent }) => !silent),
-      passed: await passedMedia(this.client, worldAuthorization(context), scope),
+      passed: passed ?? (await passedMedia(this.client, worldAuthorization(context), scope)),
     };
   }
 
@@ -2597,7 +2612,7 @@ export class PostgreSqlCommandOwner {
       command.type === VISITOR_REFEREE && this.model?.words && namesNothing(command.payload)
         ? {
             alias: this.model.words.alias,
-            around: await this.surroundings(input.scope, context),
+            around: await this.surroundings(input.scope, context, place?.looks),
             ...(input.held && { held: input.held.words }),
           }
         : undefined;
@@ -2714,9 +2729,11 @@ export class PostgreSqlCommandOwner {
                   );
                   // A paid answer is kept whether or not this can be read.
                   if (words)
-                    words.around = await this.surroundings(input.scope, context).catch(
-                      () => words.around,
-                    );
+                    words.around = await this.surroundings(
+                      input.scope,
+                      context,
+                      place?.looks,
+                    ).catch(() => words.around);
                   return answer;
                 },
               },

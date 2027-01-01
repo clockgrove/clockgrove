@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 7
-// test-claim: Watcher inscriptions, play wait reports and joined owner looks send one statement plus one for a cold pack or stale head in a single place, multiple places and sealed rounds. A mute hides a game inscription and suspension hides a visitor without moving the head.
+// test-claim: Joined looks and typed surroundings send one statement plus one for a cold pack or stale head in one place, several places and sealed rounds. Mutes, suspensions, watcher inscriptions, passed media, confirmations, wait reports, waiting acts and undo and restart requests refresh without moving the head.
 import { visitorKey } from "@clockgrove/application";
 import { decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -16,7 +16,7 @@ import { withClient } from "./world-fixture.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
-it.each(["two-players", "places", "places-rounds"] as const)(
+it.each(["two-players", "places", "places-rounds", "falling-light"] as const)(
   "counts the statements of a joined look in %s",
   async (variant) => {
     await withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
@@ -26,9 +26,17 @@ it.each(["two-players", "places", "places-rounds"] as const)(
         undefined,
         false,
         async (source) => {
-          if (variant !== "two-players") return;
+          if (variant.startsWith("places")) return;
           const path = "policies/visitors.json";
           const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+          if (variant === "falling-light")
+            return putResource(source, "policies", path, {
+              ...visitors,
+              livingOnly: true,
+              harm: true,
+              playerNeeds: { harmSteps: { collapse: 10000 } },
+              actLengths: { care: 0, pickup: 0 },
+            });
           await putResource(source, "policies", path, {
             ...visitors,
             games: [
@@ -141,10 +149,99 @@ it.each(["two-players", "places", "places-rounds"] as const)(
               expect(cold).toEqual(first);
               expect(cold).toMatchObject({ people: [{ id: other.personaId }] });
               expect(await look(false)).toEqual(cold);
+              if (variant === "falling-light") {
+                const agree = { action: { kind: "harm-agreement", choice: "present" } };
+                for (const actor of [identity, other])
+                  expect(
+                    (await submit(actor.principalId, agree, null, actor, "visitor.care")).outcome,
+                  ).toBe("committed");
+                const lift = async (id: string, confirmCommandId?: string) =>
+                  submit(
+                    id,
+                    {
+                      action: { kind: "pickup", objectId: "beacon.chair" },
+                      ...(confirmCommandId && { confirmCommandId }),
+                    },
+                    BigInt(await sql("SELECT revision FROM clockgrove.partition_states")),
+                    identity,
+                    "visitor.mobility",
+                  );
+                expect((await lift("lift")).value).toMatchObject({
+                  refusal: { code: "confirmation-required" },
+                });
+                expect((await lift("yes", "lift")).outcome).toBe("committed");
+                const fallen = await look(false, true);
+                expect(fallen).toMatchObject({ condition: { fatal: true } });
+                expect(fallen).not.toHaveProperty("condition.fatalQuestion");
+                const action = { kind: "fatal", agree: ["harm", "fatal"] };
+                const warning = await submit("step", { action }, null, identity, "visitor.care");
+                expect(warning.value).toMatchObject({ refusal: { code: "confirmation-required" } });
+                expect(await look(false)).toMatchObject({
+                  condition: {
+                    fatalQuestion: {
+                      question:
+                        "This will end your body's life permanently. Your possessions stay with your body in Lighthouse hall. No saved points will be erased. Take the fatal step?",
+                      yes: { kind: "fatal", confirm: "step" },
+                      no: "Leave the step unconfirmed.",
+                    },
+                  },
+                });
+                return;
+              }
+              const item = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+              await sql(`INSERT INTO clockgrove.media_items(tenant_id,world_id,item_id,principal_id,kind,state,words)
+                VALUES ('${tenantId}','${worldId}','${item}','reader','photo','words','A pier'),
+                       ('${tenantId}','${worldId}','aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeef','alice','sound','words','Wind')`);
+              const menu = async () => {
+                executions.length = 0;
+                const around = await owner.surroundings(scope, context, kept);
+                expect(around.people.map(({ id }) => id)).toEqual([other.personaId]);
+                expect(executions).toHaveLength(1);
+                expect(executions[0]?.statement).toContain("look_hearing");
+                expect(executions[0]?.statement).not.toContain("read_partition_rows");
+                return around.passed;
+              };
+              expect(await menu()).toEqual([{ item, kind: "photo" }]);
+              await sql(
+                `UPDATE clockgrove.media_items SET state='erased',words=NULL WHERE item_id='${item}'`,
+              );
+              expect(await menu()).toEqual([]);
               expect(
                 (await submit("speak", { text: "Hello" }, null, other, "visitor.say")).outcome,
               ).toBe("committed");
               expect(await look(false, true)).toMatchObject({ people: [{ id: other.personaId }] });
+              if (variant === "places-rounds") {
+                const keys = `'${tenantId}','${worldId}','${timelineId}'`;
+                await sql(`INSERT INTO clockgrove.waiting_acts
+                  (tenant_id,world_id,timeline_id,space_id,command_id,principal_id,persona_id,act,takes,request_hash,request)
+                  VALUES (${keys},'${scope.spaceId}','pending','reader','reader-persona','speak',0,repeat('0',64),'{}');
+                  INSERT INTO clockgrove.undo_lines(tenant_id,world_id,timeline_id) VALUES (${keys}) ON CONFLICT DO NOTHING;
+                  WITH point AS (
+                    INSERT INTO clockgrove.undo_points(tenant_id,world_id,timeline_id,principal_id,persona_id,entry,xid,seen)
+                    VALUES (${keys},'alice','alice-persona',false,pg_current_xact_id(),pg_current_snapshot()) RETURNING point_id
+                  ) INSERT INTO clockgrove.undo_requests(tenant_id,world_id,timeline_id,request_id,point_id,asked_by,agreed)
+                  SELECT ${keys},'undo-speech',point_id,'alice-persona','{}' FROM point`);
+                expect(await look(false)).toMatchObject({
+                  acts: [{ commandId: "pending", act: "speak", status: "waiting" }],
+                  undo: { undoId: "undo-speech" },
+                });
+                await sql(`DELETE FROM clockgrove.waiting_acts WHERE command_id='pending';
+                  DELETE FROM clockgrove.undo_requests WHERE request_id='undo-speech';
+                  INSERT INTO clockgrove_birth.kept_worlds(tenant_id,world_id,person_id,guest)
+                  VALUES ('${tenantId}','${worldId}','alice',false);
+                  UPDATE clockgrove_birth.kept_worlds SET proposal=jsonb_build_object(
+                    'action','restart','id','start-over','yes','{}'::jsonb,
+                    'progress',clockgrove.kept_world_progress(${keys},person_id,entry)) WHERE world_id='${worldId}'`);
+                attendance = false;
+                const restarted = await look(false);
+                expect(restarted).not.toHaveProperty("acts");
+                expect(restarted).not.toHaveProperty("undo");
+                expect(restarted).toMatchObject({ restart: { privateWorldId: worldId } });
+                await sql(
+                  `UPDATE clockgrove_birth.kept_worlds SET proposal=NULL WHERE world_id='${worldId}'`,
+                );
+                expect(await look(false)).not.toHaveProperty("restart");
+              }
               if (variant === "two-players") {
                 await sql(`INSERT INTO clockgrove_birth.kept_worlds
                   (tenant_id,world_id,person_id,guest,game_writings)

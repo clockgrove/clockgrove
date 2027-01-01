@@ -287,6 +287,10 @@ export async function readBringingItem(
 
 /** The most recently passed items a player's words may bring in. */
 const PASSED_LIMIT = 8;
+export const passedMediaSql = `SELECT item_id AS item,kind FROM clockgrove.media_items
+        WHERE tenant_id=$1 AND world_id=$2 AND state IN ('kept','words')
+          AND principal_id=clockgrove.runtime_principal_id()
+        ORDER BY recorded_at DESC,item_id LIMIT ${PASSED_LIMIT}`;
 
 /** The photos and recordings the caller uploaded and can still bring, newest first. */
 export function passedMedia(
@@ -295,13 +299,7 @@ export function passedMedia(
   { tenantId, worldId }: Pick<Route, "tenantId" | "worldId">,
 ): Promise<readonly { readonly item: string; readonly kind: "photo" | "sound" }[]> {
   return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
-    const { rows } = await client.query(
-      `SELECT item_id AS item,kind FROM clockgrove.media_items
-        WHERE tenant_id=$1 AND world_id=$2 AND state IN ('kept','words')
-          AND principal_id=clockgrove.runtime_principal_id()
-        ORDER BY recorded_at DESC,item_id LIMIT ${PASSED_LIMIT}`,
-      [tenantId, worldId],
-    );
+    const { rows } = await client.query(passedMediaSql, [tenantId, worldId]);
     return rows as { item: string; kind: "photo" | "sound" }[];
   });
 }

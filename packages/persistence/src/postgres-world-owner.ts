@@ -10,6 +10,7 @@ import type {
 import {
   AuthorizationRefusedError,
   CLOCK_POLICY_CHANGED,
+  canonicalBytes,
   decodeTimelineClockPolicy,
   decodeVisitorTransition,
   JournalRevisionConflictError,
@@ -62,6 +63,7 @@ import {
   authorizeReader,
   decodeBrought,
   decodeHeard,
+  passedMediaSql,
   presentPersonas,
   visitorBrought,
   withdrawnThings,
@@ -71,11 +73,19 @@ import type { ActInstallation } from "./postgres-world-act.js";
 import {
   CLOCK_POLICY_COLUMNS,
   clockPolicyOf,
+  decodeFatalQuestion,
   decodeLockedPartitionState,
+  fatalQuestionSql,
   readTimelineClockPolicy,
   record,
   text,
 } from "./postgres-world-command.js";
+
+// Match fatalScene's canonical bytes at the selected head. Its partition is the kernel's
+// header ID, which may differ from the routed place ID.
+const fatalSceneFormat = new TextDecoder()
+  .decode(canonicalBytes(["%s", "%s", "%s", 0n, "%s", 0n]))
+  .replaceAll(/"(%s|0)"/gu, "%s");
 
 export interface HydratedWorldOwner extends LockedPartitionState {
   readonly partitionId: PartitionId;
@@ -470,6 +480,7 @@ export class PostgreSqlWorldOwnerReader {
     watching: boolean,
     load: boolean,
     onPack: (held: boolean) => void,
+    forWords = false,
   ) {
     assertReader(authorization, scope);
     const player = visitorKey({ ...member, principalId: authorization.principalId });
@@ -499,6 +510,14 @@ export class PostgreSqlWorldOwnerReader {
         installation.content_hash AS "packContentHash", installation.pack_id AS "packId",
         installation.pack_version AS "packVersion", installation.shop_quote_salt,
         (SELECT coalesce(jsonb_agg(muted_id),'[]') FROM clockgrove.my_player_mutes(head.tenant_id,head.world_id)) AS muted,
+        CASE WHEN room.zero_health THEN (SELECT to_jsonb(fatal) FROM (
+          ${fatalQuestionSql(`encode(sha256(convert_to(format($10,
+            to_json(head.world_id),to_json(head.timeline_id),
+            jsonb_path_query_first(state.document, 'strict $[1][*] ? (@[0] == "header")[1][1][*]
+              ? (@[0] == "state")[1][1][*] ? (@[0] == "partitionId")[1][1]'),
+            to_json(state.revision::text),to_json($8::text),to_json(state.covered_head_sequence::text)
+          ),'UTF8')),'hex')`)}
+        ) fatal) END AS fatal_question,
         (SELECT to_jsonb(asked) FROM clockgrove.asked_undo(head.world_id,$3,$4) asked) AS undo,
         (SELECT to_jsonb(asked) FROM clockgrove.asked_restart(head.world_id,$3,$4) asked) AS restart,
         ${
@@ -509,6 +528,7 @@ export class PostgreSqlWorldOwnerReader {
         ) waited)`
         } AS waited,
         ARRAY(SELECT clockgrove.game_writing_offers(head.tenant_id,$2,$3,$4)) AS offers,
+        ${forWords ? `ARRAY(SELECT to_jsonb(upload) FROM (${passedMediaSql}) upload)` : "NULL"} AS uploads,
         room.anchor,
         ${lookWaitSql} AS play_wait,
         ARRAY(SELECT clockgrove.read_game_writings(head.tenant_id,$2,$3,$4,room.anchor)
@@ -562,12 +582,15 @@ export class PostgreSqlWorldOwnerReader {
       LEFT JOIN LATERAL (
         ${
           watching
-            ? `SELECT convert_from(r.content,'UTF8')::jsonb->>'entrySpaceId' AS anchor
+            ? `SELECT convert_from(r.content,'UTF8')::jsonb->>'entrySpaceId' AS anchor, false AS zero_health
           FROM clockgrove_birth.pack_artifact_resources r
           WHERE r.tenant_id=installation.tenant_id AND r.pack_id=installation.pack_id
             AND r.pack_version=installation.pack_version AND r.resource_kind='policies'
             AND convert_from(r.content,'UTF8')::jsonb->>'type'='clockgrove.visitor-policy'`
-            : `SELECT field#>>'{1,1}' AS anchor FROM clockgrove.partition_state_rows body
+            : `SELECT field#>>'{1,1}' AS anchor,
+          jsonb_path_exists(body.value, 'strict $[1][*] ? (@[0] == "needs")[1][1][*]
+            ? (@[0] == "health" && @[1][1] == "0")') AS zero_health
+        FROM clockgrove.partition_state_rows body
         CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
         WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
           AND body.partition_id=head.partition_id AND body.collection='visitor' AND body.row_key=$8
@@ -586,6 +609,7 @@ export class PostgreSqlWorldOwnerReader {
         watching ? "runtime:world-observe" : visitorCommandGrant("visitor.join"),
         player,
         CLOCK_POLICY_CHANGED,
+        fatalSceneFormat,
       ],
     );
     if (!rows.length) return undefined;
@@ -642,7 +666,9 @@ export class PostgreSqlWorldOwnerReader {
       throw new TypeError("Missing world attendance");
     if (!Array.isArray(row.waited)) throw new TypeError("Missing waited acts");
     if (!Array.isArray(row.brought)) throw new TypeError("Missing brought things");
+    const passed = forWords ? decodeUploads(row.uploads) : undefined;
     return {
+      passed,
       readiness: {
         unattended: row.unattended,
         sealedDeadline:
@@ -664,6 +690,7 @@ export class PostgreSqlWorldOwnerReader {
         position: decodeScenePosition(row.position),
         muted: new Set<string>(row.muted),
         questions: decodeQuestions(row.undo, row.restart),
+        fatalQuestion: decodeFatalQuestion(row.fatal_question),
         waited: decodeWaitedActs(row.waited),
       },
       ...route,
@@ -1382,4 +1409,14 @@ function decodeLookWait(value: unknown, policy: TimelineClockPolicy, player: str
   if (!Array.isArray(changes) || !Array.isArray(facts)) throw new TypeError("Invalid play wait");
   const clock = decodeWaitClocks(changes).get(commandId);
   return clock ? { commandId, clock, facts: decodeWaitFacts(facts) } : undefined;
+}
+
+function decodeUploads(value: unknown) {
+  if (!Array.isArray(value)) throw new TypeError("Missing uploads");
+  return value.map((upload) => {
+    const row = record(upload, "passed media");
+    const kind = row.kind;
+    if (kind !== "photo" && kind !== "sound") throw new TypeError("Invalid media kind");
+    return { item: text(row, "item"), kind } as const;
+  });
 }
