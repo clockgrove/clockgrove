@@ -163,14 +163,17 @@ export function trustedIssuerKeys(trustedIssuers, keys) {
 }
 
 /**
- * The optional `ARTIFACT_KEYRING` secret a deployment publishes, checked by the runtime's own rules
- * (`WebCryptoKeyring.fromJson`) so a keyring the Worker would refuse stops the deploy instead.
- * Messages name the broken rule, never a key or key ID.
+ * The `ARTIFACT_KEYRING` secret a deployment publishes, checked by the runtime's own rules
+ * (`WebCryptoKeyring.fromJson`). Without one that works, nobody can talk to anyone in the world, so
+ * the deploy stops instead. Messages name the broken rule, never a key or key ID.
  * @param {string | undefined} value
- * @returns {string | undefined} the secret to publish, or none when it is absent or blank
+ * @returns {string} the secret to publish
  */
 export function artifactKeyring(value) {
-  if (value === undefined || value.trim() === "") return undefined;
+  assert(
+    value !== undefined && value.trim() !== "",
+    "missing ARTIFACT_KEYRING: without it nobody can talk to a character (docs/runbooks/infrastructure.md)",
+  );
   let parsed;
   try {
     parsed = JSON.parse(value);
@@ -264,7 +267,6 @@ export function workerSecrets(
     MANAGEMENT_DATABASE_URL: connections.MANAGEMENT_DATABASE_URL,
     // Only a world trusting a game backend's shared key has one.
     ...(issuerKeys === undefined ? {} : { TRUSTED_ISSUER_KEYS: issuerKeys }),
-    // Without it, private conversations answer 503 conversation_unavailable.
     ...(keyring === undefined ? {} : { ARTIFACT_KEYRING: keyring }),
   };
 }
