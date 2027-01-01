@@ -971,7 +971,7 @@ describe("personal details at the runtime's doors", () => {
     expect(kept).toEqual([""]);
   });
 
-  it("a keyed act keeps the bytes of words said, never of words written on a thing", async () => {
+  it("a keyed act keeps the bytes of words said, never of words written on a thing or put to the referee", async () => {
     const act = (ruling?: object) => ({
       commandId: "command-1",
       outcome: "committed",
@@ -999,7 +999,8 @@ describe("personal details at the runtime's doors", () => {
     const said = { act: { kind: "say" }, reason: "say it" };
     expect(await keeps("say", { text: "Rosebud" })).toBe(true);
     expect(await keeps("write", { target: "thing", text: "Rosebud" })).toBe(false);
-    expect(await keeps("referee", { action: "Say Rosebud" }, said)).toBe(true);
+    // A retry of a free-wording act carries its words again, so they are never kept.
+    expect(await keeps("referee", { action: "Say Rosebud" }, said)).toBe(false);
     expect(await keeps("referee", { action: "Write Rosebud" }, wrote)).toBe(false);
   });
 });

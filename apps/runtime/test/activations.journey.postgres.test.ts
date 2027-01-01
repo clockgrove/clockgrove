@@ -466,11 +466,12 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
       await retryChecked();
       const subscribers = "clockgrove.activation_event_subscribers(text,text,text,text[])";
       await owner.sql(`CREATE TABLE clockgrove.hint_release (released boolean);
-        CREATE SEQUENCE clockgrove.hint_reads;
         ALTER FUNCTION ${subscribers} RENAME TO hint_subscribers;
         CREATE FUNCTION clockgrove.activation_event_subscribers(t text, w text, tl text, types text[])
         RETURNS TABLE (actor_id text, space_id text) LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
-          IF nextval('clockgrove.hint_reads') = 1 THEN
+          -- The read is read-only, so its own lock says that it runs: only the first read waits.
+          IF NOT EXISTS (SELECT 1 FROM clockgrove.hint_release)
+            AND pg_try_advisory_xact_lock(3464) THEN
             WHILE NOT EXISTS (SELECT 1 FROM clockgrove.hint_release) LOOP
               PERFORM pg_sleep(0.01);
             END LOOP;
@@ -490,8 +491,10 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
         ).status,
       ).toBe(200);
       await expect
-        .poll(() => owner.sql("SELECT is_called::text FROM clockgrove.hint_reads"))
-        .toBe("true");
+        .poll(() =>
+          owner.sql("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objid = 3464"),
+        )
+        .toBe("1");
       // A command answers only after its post-commit hint is scheduled.
       expect(
         (await owner.submit(advanceCommand(owner.world, "hint-retry", paused + 1_000n, null)))
@@ -509,7 +512,7 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
       await owner.sql(`DROP FUNCTION ${subscribers};
         ALTER FUNCTION clockgrove.hint_subscribers(text,text,text,text[])
           RENAME TO activation_event_subscribers;
-        DROP TABLE clockgrove.hint_release; DROP SEQUENCE clockgrove.hint_reads`);
+        DROP TABLE clockgrove.hint_release`);
       expect(
         owner
           .logs()
