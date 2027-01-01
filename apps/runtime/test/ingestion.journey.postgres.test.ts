@@ -1005,7 +1005,7 @@ it("publishes world targets only across admitted spaces and searches within memb
     ) INSERT INTO clockgrove.cognitive_search
       (tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,source_kind,source_id,
        revision,epistemic,content,byte_length,source_hash,principal_id)
-      SELECT tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,'episode',
+      SELECT tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,'belief',
         repeat(chr(34),1020) || lpad(actor_sequence::text,4,'0'),1,'direct','dish hall',9,
         encode(sha256(convert_to('dish hall','UTF8')),'hex'),principal_id FROM events`);
     const largePage = await rankedPage();

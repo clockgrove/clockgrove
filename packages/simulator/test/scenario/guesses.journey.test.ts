@@ -144,7 +144,7 @@ it("guesses, goes to look, is wrong and learns so", async () => {
   expect(since[0]).toMatchObject({ status: "contradicted", confidence: 0, revision: 2 });
   expect(since[0]).not.toHaveProperty("guess");
 
-  const said = `belief ${DISH} is-at ${HOLLOW}`;
+  const said = `I believe ${DISH} is at ${HOLLOW}`;
   const answers = (run: Rec) => (run.answers as Rec[]).map(({ answer }) => answer);
   const [before, after] = answers(guessing);
   // It says what it guessed from, and once it has looked, that it saw.
@@ -161,5 +161,5 @@ it("guesses, goes to look, is wrong and learns so", async () => {
   // Without the rule the same sights lead to no such belief, errand or answer.
   expect(beliefs(plain).filter(({ proposition }) => proposition.object === HOLLOW)).toEqual([]);
   expect(acts(plain)).toEqual([]);
-  expect(answers(plain).join()).not.toContain("is-at");
+  expect(answers(plain).join()).not.toContain(" is at ");
 }, 60_000);
