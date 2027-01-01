@@ -25,10 +25,11 @@ DECLARE
   subjects text[];
 BEGIN
   held := clockgrove.retire_player_journal(t,w,p);
-  subjects := clockgrove.visitor_principals(t,w,p);
-  SELECT request_id INTO work_id FROM clockgrove.pending_player_erasures
-    WHERE tenant_id=t AND world_id=w AND (principal_id=p OR linked_id=p);
+  UPDATE clockgrove.pending_player_erasures SET deferred=held
+    WHERE tenant_id=t AND world_id=w AND (principal_id=p OR linked_id=p)
+    RETURNING request_id INTO work_id;
   IF NOT FOUND THEN
+    subjects := clockgrove.visitor_principals(t,w,p);
     INSERT INTO clockgrove.pending_player_erasures
       (tenant_id,world_id,principal_id,linked_id,deferred)
       VALUES (t,w,p,subjects[2],held) RETURNING request_id INTO work_id;

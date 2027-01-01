@@ -67,7 +67,15 @@ DECLARE
   people text[] := clockgrove.visitor_principals(t,w,person);
 BEGIN
   IF clockgrove.visitor_restricted(t,w,person,'remove') THEN RETURN; END IF;
-  UPDATE clockgrove.world_memberships m SET revoked_at=NULL, banned_at=NULL
+  -- Undo the suspension without undoing the family's independent erasure.
+  UPDATE clockgrove.world_memberships m SET banned_at=NULL,
+    revoked_at=CASE WHEN EXISTS (
+      SELECT FROM clockgrove.pending_player_erasures e
+      WHERE e.tenant_id=t AND e.world_id=coalesce((
+        SELECT k.town_world_id FROM clockgrove_birth.kept_worlds k
+        WHERE (k.tenant_id,k.world_id)=(t,w)
+      ),w) AND m.principal_id IN (e.principal_id,e.linked_id)
+    ) THEN m.revoked_at END
     WHERE (m.tenant_id,m.world_id)=(t,w) AND m.principal_id=ANY(people)
       AND clockgrove.membership_in_force(m,true) AND m.revoked_at=m.banned_at
       AND EXISTS (SELECT FROM clockgrove.visitor_moderator_actions a
