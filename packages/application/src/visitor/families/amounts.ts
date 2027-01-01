@@ -265,7 +265,8 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
         ...(settled.randomState && { randomState: settled.randomState }),
       });
     }
-    const decision = decideVisitorAmount(...judging(act), amount);
+    const judged = judging(act);
+    const decision = decideVisitorAmount(...judged, amount);
     if (!decision.ok) return recordAmounts(act, decision);
     const change = decision.fact.changes[0];
     const [given] = decision.hands;
@@ -281,6 +282,14 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
           ? change.payload.made.objectId
           : undefined;
     const goods = goodsName(act, units);
+    const split = () => {
+      if (change?.type !== "amount.divided") throw new TypeError("Expected a divided amount");
+      const { fromObjectId } = change.payload;
+      const source = act.state.entities.find((thing) => thing.objectId === fromObjectId)!;
+      if (!countedHandle(judged[1], act.state, act, source)) return goodsResults["amount-divide"]();
+      const rest = decision.state.entities.find((thing) => thing.objectId === fromObjectId)!;
+      return goodsResults["amount-divide"](goods, goodsName(act, divisibleAmount(rest)!));
+    };
     const actText =
       given?.kind === "give"
         ? goodsResults["amount-give"](
@@ -294,7 +303,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
             ? goodsResults["amount-join"](goods)
             : change?.type === "amount.divided" && change.payload.name
               ? goodsResults["amount-single"](goods, change.payload.name)
-              : goodsResults["amount-divide"](goods);
+              : split();
     const record = {
       receipt: { actText, ...(made !== undefined && { made }) },
       acts: actsOfAmounts({ ...act, after: decision.state }, held, decision.fact.changes),

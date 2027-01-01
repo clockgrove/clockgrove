@@ -140,7 +140,8 @@ export const goodsResults = {
     `You withdrew your offer of ${give} for ${want}.`,
   "trade-decline": (give: string, want: string) => `You declined the offer of ${give} for ${want}.`,
   "amount-join": (goods: string) => `You combined ${goods} with the rest.`,
-  "amount-divide": (goods: string) => `You split off ${goods}.`,
+  "amount-divide": (goods?: string, rest?: string) =>
+    goods && rest ? `You split off ${goods}, leaving ${rest}.` : "You divide some off.",
   "amount-single": (goods: string, name?: string) =>
     `You singled out ${goods}${name ? ` named ${name}` : ""}.`,
   "amount-make": (goods: string) => `You made ${goods}.`,

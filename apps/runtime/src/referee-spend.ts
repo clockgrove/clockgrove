@@ -123,7 +123,7 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
     personaId,
   };
   const claim = receipt?.claim;
-  const { rows } = await withClientStatement(
+  const reservation = await withClientStatement(
     client,
     "SELECT * FROM clockgrove.claim_referee_usage($1,$2,$3,$4,$5,$6,$7)",
     [
@@ -135,8 +135,25 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
       claim?.dispatch ?? null,
       claim ? receipt?.commandBytes : null,
     ],
-  );
-  const row = rows[0] as Record<string, unknown>;
+  ).catch((error: unknown) => {
+    // A server rejection rolls back the claim with the allowance. A lost reply
+    // may have committed both. Keep command conflicts and access errors intact.
+    if (
+      claim &&
+      error instanceof Error &&
+      "severity" in error &&
+      error.severity === "ERROR" &&
+      "code" in error &&
+      typeof error.code === "string" &&
+      !error.code.startsWith("CG") &&
+      !error.code.startsWith("08") &&
+      error.code !== "42501"
+    )
+      return undefined;
+    throw error;
+  });
+  if (!reservation) return { ruling: "unavailable", claimed: false };
+  const row = reservation.rows[0] as Record<string, unknown>;
   if (receipt && claim) {
     if (row.replay != null) claim.replay(row.replay);
     // A second call to fill operands belongs to the same pending command.

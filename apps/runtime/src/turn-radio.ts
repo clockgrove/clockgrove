@@ -1,4 +1,5 @@
 import { turnNarrator } from "@clockgrove/contracts/client";
+import { receiptValue } from "./guest-tools/outcomes.js";
 import { type Fields, list, message } from "./guest-tools/schema.js";
 
 /** Only the in-process MCP adapter may attach a turn to a reauthorized request. */
@@ -87,7 +88,9 @@ export function radioRecord(look: Fields, result: Fields = {}) {
     ],
     Array.isArray(look.inventory) ? look.inventory : [],
   );
-  const outcomeText = outcome?.text ?? outcome?.reason;
+  // The act's receipt describes what happened. Only its speech and perceptions are lines.
+  const outcomeText =
+    outcome && outcome.text !== receiptValue(outcome).actText ? outcome.text : outcome?.reason;
   const told = typeof outcomeText === "string" && spoken(outcomeText);
   const lines: Fields[] = [];
   if (told) lines.push({ text: told });
