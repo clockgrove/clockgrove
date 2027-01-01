@@ -83,9 +83,14 @@ export const owningFamily: VisitorFamily<"owning"> = {
       const open = (kind: "own-claim" | "own-keep" | "own-release", says: string) =>
         decide(act, { kind, objectId }).ok
           ? [
-              offer({ kind, objectId: id }, says, VISITOR_COMMONS, {
-                action: { kind, objectId: id },
-              }),
+              {
+                ...offer({ kind, objectId: id }, says, VISITOR_COMMONS, {
+                  action: { kind, objectId: id },
+                }),
+                ...(kind === "own-claim" && {
+                  hint: "claim ownership only, the thing stays where it is",
+                }),
+              },
             ]
           : [];
       const say = (kind: "own-allow" | "own-disallow", says: (to: string) => string) =>

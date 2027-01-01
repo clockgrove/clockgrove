@@ -4,7 +4,7 @@
 //   hands, single one out, strike a group for a loss that is told, and see amounts in words, with
 //   exact numbers only of what they hold, within what the pack lets move and the world has room for;
 //   their own words can become just the acts on amounts that are open to them, and the
-//   referee sees only descriptions available to the player
+//   referee sees only available descriptions and distinct hints for claiming and carrying
 
 import type {
   EventId,
@@ -708,6 +708,23 @@ it("takes nothing out of what is fixed in place", async () => {
   await change("ada", { kind: "amount-divide", objectId: "logs", quantity: 8 });
   await change("ada", { kind: "amount-join", objectId: "logs", withObjectId: "stock" });
   expect(hands("ada")).toEqual(["8 logs", "0 logs"]);
+});
+
+it("distinguishes claiming from carrying the same loose thing in the listed offers", async () => {
+  const offers = await theYard().menu("ada");
+  const target = { objectId: "flock" };
+  expect(offers).toContainEqual(
+    expect.objectContaining({
+      act: { kind: "own-claim", ...target },
+      hint: "claim ownership only, the thing stays where it is",
+    }),
+  );
+  expect(offers).toContainEqual(
+    expect.objectContaining({
+      act: { kind: "pickup", ...target },
+      hint: "take the thing so it is carried with you",
+    }),
+  );
 });
 
 it("limits referee descriptions to what Ada can see however she names the strike", async () => {

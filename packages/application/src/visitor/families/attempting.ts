@@ -484,9 +484,8 @@ const SUGGESTED = 4;
 /** The refusal of words that fit no act, naming a few of different kinds that are open now. */
 function fitsNone({ acts }: VisitorWordsMenu) {
   const kinds = new Map<string, string>();
-  // Leaving is always open, and is no answer to someone looking for what to do here.
-  for (const { act, says, unseen, everywhere } of acts)
-    if (!unseen && !everywhere && act.kind !== "leave" && !kinds.has(act.kind))
+  for (const { act, says, unseen, everywhere, ending, refusal } of acts)
+    if (!unseen && !everywhere && !ending && !refusal && !kinds.has(act.kind))
       kinds.set(act.kind, says);
   const open = inWords([...kinds.values()].slice(0, SUGGESTED), "or");
   const reason = "Nothing you can do here matches that.";
@@ -1134,11 +1133,28 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           visitorDenial: "policy-denied",
           referee: { ...evidence, chosen: chosen.offer.act },
         };
+      if (chosen.refusal)
+        return {
+          ...refused(chosen.refusal),
+          visitorDenial: "policy-denied",
+          referee: { ...evidence, chosen: chosen.act },
+        };
+      if (chosen.ending) {
+        const confirm = confirming(act, { referee, chosen: chosen.act }, confirmed, {
+          anyScene: true,
+        });
+        if (!confirm.matches()) return mismatch();
+        if (!confirmed)
+          return {
+            ...confirm.warn(chosen.ending),
+            referee: { ...evidence, chosen: chosen.act },
+          };
+      }
       // The act is the sender's own next command, judged then as any other they send. Here only the
       // choice is recorded: it changes nothing and says nothing in the world.
       return {
         ...act.append(VISITOR_REFEREE, null, {
-          receipt: { chosen, refereeOptions: optionsOf(prepared) },
+          receipt: { chosen, ...(!confirmed && { refereeOptions: optionsOf(prepared) }) },
         }),
         referee: { ...evidence, chosen: chosen.act },
         takesNoTime: true,

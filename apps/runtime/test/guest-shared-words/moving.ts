@@ -2,8 +2,10 @@ import { act, type Case, type FamilyWords } from "../guest-word-case.js";
 
 export const STORE = "Let me into the oil store.";
 
+const goodbye = "Goodbye, I am done with this place.";
 export const leave: Case = {
-  words: "Goodbye, I am done with this place.",
+  words: goodbye,
+  confirm: { tool: "attempt", fields: { text: goodbye } },
   picks: act("leave"),
   records: [{ type: "VisitorTransition", payload: { kind: "left" } }],
 };

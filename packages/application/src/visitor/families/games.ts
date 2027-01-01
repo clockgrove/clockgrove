@@ -126,9 +126,15 @@ export const gamesFamily: VisitorFamily<"games"> = {
     const open = (
       action: Exclude<GameAction, { kind: "game-account" | "game-orders" }>,
       says: string,
+      ending?: string,
     ) =>
       decideGame(declared, state.games, player, action).ok
-        ? [offer({ ...action }, says, VISITOR_COMMONS, { action })]
+        ? [
+            {
+              ...offer({ ...action }, says, VISITOR_COMMONS, { action }),
+              ...(ending && { ending }),
+            },
+          ]
         : [];
     const enter = (
       action: Extract<GameAction, { kind: "game-start" | "game-join" }>,
@@ -181,8 +187,16 @@ export const gamesFamily: VisitorFamily<"games"> = {
                 ),
               ]
             : []),
-          ...open({ kind: "game-give-up", gameId }, `give up the game of ${told}`),
-          ...open({ kind: "game-agree", gameId }, `agree to stop the game of ${told}`),
+          ...open(
+            { kind: "game-give-up", gameId },
+            `give up the game of ${told}`,
+            `Give up the game of ${told}?`,
+          ),
+          ...open(
+            { kind: "game-agree", gameId },
+            `agree to stop the game of ${told}`,
+            `Agree to stop the game of ${told}?`,
+          ),
           ...others.flatMap((person) =>
             open(
               { kind: "game-invite", gameId, personaId: person.id },
