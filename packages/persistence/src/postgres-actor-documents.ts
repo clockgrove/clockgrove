@@ -35,6 +35,7 @@ import {
   type DocumentVersionRef,
   type DocumentVersionView,
   type EpisodeFacts,
+  episodeWords,
   guessGround,
   type HowKnown,
   type KnownFrom,
@@ -1627,7 +1628,7 @@ export class PostgreSqlActorDocuments {
       for (const row of recall.rows as RecallRow[]) recalled.set(String(row.source_id), row);
     }
     let policy = recalled.values().next().value?.policy;
-    if (!policy && rows.some((row) => row.source_kind === "belief")) {
+    if (policy === undefined && rows.some((row) => row.source_kind !== "source")) {
       const result = await this.client.query(
         `SELECT decoded.policy
            FROM clockgrove.conversation_sessions AS session
@@ -1655,12 +1656,17 @@ export class PostgreSqlActorDocuments {
         if (row.facts) result.set(key, [recalledBeliefText(row.facts as BeliefFacts, names)]);
       } else {
         const recall = recalled.get(String(row.source_id));
-        if (!recall) continue;
-        const facts = row.facts as EpisodeFacts;
-        const whole = recalledEpisodeText(recall, facts);
+        const facts = row.facts as (EpisodeFacts & { type: string }) | null;
+        // An archival read can still see the recorded facts of a faded episode, never its words.
+        if (!recall) {
+          if (facts)
+            result.set(key, [episodeWords(facts.type, facts, (id) => names.get(id) ?? id)]);
+          continue;
+        }
+        const whole = recalledEpisodeText(recall, facts ?? undefined);
         const cut =
           recall.source_event_type === "visitor.media"
-            ? recalledEpisodeText(recall, facts, true)
+            ? recalledEpisodeText(recall, facts ?? undefined, true)
             : whole;
         result.set(key, whole === cut ? [whole] : [whole, cut]);
       }

@@ -55,7 +55,10 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
     sharedGuests: true,
     entrySpaceId: "mirror-room.chamber",
     spaces: [{ id: "mirror-room.chamber", name: "Chamber", description: "A room.", exits: [] }],
-    entities: [{ id: "mirror-room.witness", name: "Witness", description: "A witness." }],
+    entities: [
+      { id: "mirror-room.witness", name: "Witness", description: "A witness." },
+      { id: "mirror-room.weights", name: "Weights", description: "The weights." },
+    ],
   };
   for (const [name, policy] of Object.entries({ perception, visitors })) {
     const path = "policies/" + name + ".json";
@@ -76,7 +79,7 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
       .filter((r: { key?: string }) => r.key)
       .map((r: { text: string }) => r.text);
     const source = untrusted.find(
-      (r: { key?: string; text: string }) => r.key && r.text.includes("resource.consumed"),
+      (r: { key?: string; text: string }) => r.key && r.text.includes("used some of Weights"),
     )?.key;
     return {
       reply: [
@@ -185,8 +188,9 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
       });
       expect(talk.error, JSON.stringify(talk.value?.error)).toBe(false);
       expect(model.turns, talk.value.outcome?.reason).toBeGreaterThan(0);
-      expect(memories).toContainEqual(
-        expect.stringMatching(/mirror-room\.witness used some of mirror-room\.weights/u),
+      expect(memories).toContain("Witness used some of Weights in Chamber");
+      expect(memories).toContain(
+        "I believe Weights relieves thirst Witness (active, confidence 7500)",
       );
       expect(talk.value.outcome.reply.text).toContain("I consumed something from the weights.");
       expect(JSON.stringify(talk.value)).not.toContain("opening:");

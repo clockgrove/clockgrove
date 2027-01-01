@@ -425,7 +425,10 @@ export class MemoryQuestion {
       const policyRule =
         disclosure && withholdingRule(disclosure, "belief", memorySearchText("belief", wrong));
       if (policyRule === undefined) {
-        const source = sourceOf(beliefWords(wrong, nameOf), cite);
+        const source = sourceOf(
+          beliefWords(wrong, (id) => recorded.names.get(id) ?? id),
+          cite,
+        );
         if (source === undefined) continue;
         reasons.push(cite);
         said.push(source);
