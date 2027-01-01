@@ -410,11 +410,20 @@ interface Unfit {
 function chosenOf(
   { request: { action, menu } }: Prepared,
   reply: Reply,
-): VisitorOffer | Unfit | "none" | undefined {
+): VisitorOffer | Unfit | "none" | { alternatives: string[] } | undefined {
   if (!menu || reply.status !== "completed") return undefined;
   const { proposal } = reply.value;
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
   if (proposal.kind === "none") return "none";
+  if (proposal.kind === "which" && "offers" in proposal && Array.isArray(proposal.offers)) {
+    const names = new Set<string>();
+    for (const index of proposal.offers.slice(0, SUGGESTED)) {
+      const offer = Number.isSafeInteger(index) && menu.acts[index];
+      if (!offer || offer.unseen) return undefined;
+      names.add(offer.says);
+    }
+    return names.size >= 2 ? { alternatives: [...names] } : undefined;
+  }
   const listed = pickedOf(menu, reply);
   if (!listed) return undefined;
   const { whole, ...rest } = listed;
@@ -1057,11 +1066,16 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       verifyReply(context, prepared, reply);
       const { menu } = prepared.request;
       const evidence: RefereeEvidence = askedOf(prepared, reply);
-      if (chosen === "none")
+      if (chosen === "none" || "alternatives" in chosen)
         return {
-          ...fitsNone(menu!),
+          ...(chosen === "none"
+            ? fitsNone(menu!)
+            : refused({
+                code: "no-effect",
+                reason: `Which do you mean: ${inWords(chosen.alternatives, "or")}?`,
+              })),
           visitorDenial: "policy-denied",
-          referee: { ...evidence, interpreted: { kind: "none" } },
+          referee: { ...evidence, interpreted: { kind: chosen === "none" ? "none" : "undecided" } },
         };
       if ("operands" in chosen)
         return {

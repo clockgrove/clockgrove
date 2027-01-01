@@ -9,6 +9,7 @@ import {
   type PostgreSqlClient,
   withClientTransaction,
 } from "./postgres-transaction.js";
+import { lineage } from "./postgres-visitors.js";
 
 export async function configureReferee(
   client: PostgreSqlClient,
@@ -52,6 +53,53 @@ export interface RefereeVisitor {
   readonly spaceId: string;
   readonly worldMembershipId: string;
   readonly personaId: string;
+}
+
+/** The last act in this visit, never the event's narration, other participants' replies
+ * or erased writing. A typed pick is recorded on the parent of the named command. */
+export async function previousVisitorAct(
+  client: PostgreSqlClient,
+  tenantId: string,
+  visitor: RefereeVisitor,
+) {
+  const { rows } = await client.query(
+    `WITH last_act AS (
+       SELECT command_id, event_type, payload
+       ${lineage}
+         AND principal_id=clockgrove.runtime_principal_id()
+         AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
+         AND (event_type LIKE 'visitor.%' OR event_type='VisitorSpeech'
+           OR (event_type='VisitorTransition' AND payload->>'kind'='moved'))
+       ORDER BY partition_sequence DESC LIMIT 1
+     )
+     SELECT coalesce(d.inputs#>'{referee,chosen}', d.inputs#>'{referee,interpreted}',
+       jsonb_strip_nulls(jsonb_build_object(
+         'kind', coalesce(e.payload#>>'{action,kind}', e.payload#>>'{fact,action}', e.payload->>'kind', e.event_type),
+         'objectId', coalesce(e.payload#>>'{action,objectId}',e.payload#>>'{fact,objectId}',e.payload->>'objectId'),
+         'plotId', e.payload#>>'{fact,plotId}', 'target', e.payload#>>'{action,target}',
+         'targetId', e.payload->>'targetId', 'toolId', e.payload->>'toolId',
+         'exit', e.payload->>'exit', 'spaceId', e.payload->>'spaceId'))) AS act,
+       coalesce(a.words, CASE WHEN e.event_type='VisitorSpeech' AND d.command_id IS NULL
+                              THEN e.payload->>'text' END) AS words
+     FROM last_act e
+     LEFT JOIN clockgrove.authority_decisions d ON d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
+       AND d.command_id=regexp_replace(e.command_id, ':act$', '')
+       AND d.inputs ? 'referee' AND d.inputs->>'principalId'=clockgrove.runtime_principal_id()
+     LEFT JOIN clockgrove.player_attempt_words a ON a.tenant_id=d.tenant_id AND a.command_id=d.command_id
+       AND a.principal_id=clockgrove.runtime_principal_id()`,
+    [
+      tenantId,
+      visitor.worldId,
+      visitor.timelineId,
+      visitor.partitionId,
+      visitor.spaceId,
+      null,
+      0,
+      visitor.worldMembershipId,
+      visitor.personaId,
+    ],
+  );
+  return rows[0] as { act: Readonly<Record<string, unknown>>; words: string | null } | undefined;
 }
 
 /** Commit the gateway ceiling before dispatch. Even an interrupted call consumes its ceiling. */

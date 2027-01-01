@@ -30,6 +30,7 @@ import {
 import {
   type PostgreSqlClient,
   playerMentions,
+  previousVisitorAct,
   type RefereeVisitor,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -323,7 +324,10 @@ function hostedWords(
   return decisionWords(alias, () => adapter, modelSafetyIdentifier(signingSecret));
 }
 
-type WordsRequest = VisitorRefereeRequest & { readonly menu: VisitorWordsMenu };
+type WordsRequest = VisitorRefereeRequest & {
+  readonly menu: VisitorWordsMenu;
+  readonly previous?: Awaited<ReturnType<typeof previousVisitorAct>>;
+};
 
 /** Who asks, for the records of the calls their words take. */
 const attributionOf = (request: VisitorRefereeRequest): ModelAttribution => ({
@@ -340,6 +344,8 @@ function listMenu(request: WordsRequest) {
   const { acts, ...scene } = menu;
   return {
     action,
+    selection: "resolve" as const,
+    ...(request.previous && { previous: request.previous }),
     conditions,
     scene,
     offers: [
@@ -534,13 +540,22 @@ async function answerWords(
   let firstRecord: CallRecord | undefined;
   let calls = 0;
   let picked: ReturnType<MenuDecision["proposal"]>;
-  for (;;) {
+  // A choice left open is an ordinary pick. Only a request for clarification
+  // needs the model to enumerate alternatives, each from the remaining menu.
+  const matches = new Map<string, number>();
+  let nominating = false;
+  rounds: for (;;) {
     const winners: Offer[] = [];
-    for (const page of visitorRefereePages({ ...list, offers }, model.limits, {
-      mask,
-      json,
-      ...(model.inputBytes && { inputBytes: model.inputBytes }),
-    })) {
+    let skipped = 0;
+    for (const page of visitorRefereePages(
+      { ...list, offers, selection: nominating ? "nominate" : "resolve" },
+      model.limits,
+      {
+        mask,
+        json,
+        ...(model.inputBytes && { inputBytes: model.inputBytes }),
+      },
+    )) {
       if (!page) return UNAVAILABLE;
       calls++;
       const id = calls === 1 ? callId : `${callId}:menu:${calls}`;
@@ -553,6 +568,35 @@ async function answerWords(
       const label = listed.labels.q!;
       const proposal = page.proposal(label)!;
       const winner = page.choice(label);
+      const pending =
+        proposal.kind === "act" && "offer" in proposal
+          ? { kind: "act", offer: proposal.offer }
+          : proposal;
+      if (proposal.kind === "which") {
+        await saveChoice(completed(listed.record, proposal));
+        offers = list.offers.filter((offer) => "offer" in offer && !menu.acts[offer.offer]!.unseen);
+        nominating = true;
+        continue rounds;
+      }
+      if (nominating) {
+        if (winner) {
+          if (!("offer" in winner)) return UNAVAILABLE;
+          matches.set(menu.acts[winner.offer]!.says, winner.offer);
+          offers = offers
+            .slice(skipped)
+            .filter((offer) => "offer" in offer && !matches.has(menu.acts[offer.offer]!.says));
+        } else {
+          skipped += page.count;
+        }
+        // The play refusal can name at most four alternatives (#3487).
+        if (matches.size === 4 || !offers.length || (!winner && !page.more))
+          return matches.size >= 2
+            ? completed(firstRecord, { kind: "which", offers: [...matches.values()] })
+            : UNAVAILABLE;
+        await saveChoice(completed(listed.record, pending));
+        if (winner) continue rounds;
+        continue;
+      }
       if (winner) {
         winners.push(winner);
         picked = proposal;
@@ -560,10 +604,6 @@ async function answerWords(
       // Only the last call can settle with the final answer. Earlier replies
       // leave a pending receipt, just like an act still waiting for operands.
       if (page.more || winners.length > 1) {
-        const pending =
-          proposal.kind === "act" && "offer" in proposal
-            ? { kind: "act", offer: proposal.offer }
-            : proposal;
         await saveChoice(completed(listed.record, pending));
       }
     }
@@ -695,17 +735,28 @@ async function decide(
   const { client, authorization, visitor } = visit;
   // Settle a failed dispatch once, even if admission or the provider threw.
   try {
-    const identities = await withClientTransaction(
+    const [identities, previous] = await withClientTransaction(
       client,
       { authorization, begin: "BEGIN READ ONLY" },
-      () => playerMentions(client, { ...request, timelineId: visitor.timelineId }),
+      () =>
+        Promise.all([
+          playerMentions(client, { ...request, timelineId: visitor.timelineId }),
+          request.menu ? previousVisitorAct(client, request.tenantId, visitor) : undefined,
+        ]),
     );
     const players = modelPlayers([
       { ...request, worldMembershipId: visitor.worldMembershipId },
       ...identities,
     ]);
     const { menu } = request;
-    if (menu) return await answerWords(model.words!, { ...request, menu }, players, visit, signal);
+    if (menu)
+      return await answerWords(
+        model.words!,
+        { ...request, menu, previous },
+        players,
+        visit,
+        signal,
+      );
     const call = strikeCall(model, {
       ...request,
       action: players.mask(request.action),

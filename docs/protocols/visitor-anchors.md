@@ -563,8 +563,13 @@ world command route. Include `expected.partitionRevision` and a payload such as
 `{ kind: "referee", action }`.
 
 Under lock, each [family of act](../../packages/kernel/docs/visitor-families.md) lists the
-acts open to the player where they stand. The model picks one of that list, or none, by
-a closed choice. No word is matched in code. The pick becomes
+acts open to the player where they stand. To resolve references, the model also sees the
+player's last act and available words from their own journal in this visit, excluding
+taken-back events. If any match will do, the model picks one. If the player means a
+particular act but leaves the choice unclear, the model asks which and nominates
+matching acts by closed choices. The `no-effect` refusal quotes up to four distinct
+visible menu names. It takes no time and changes no scene. A name sent in reply goes
+through the current menu and rules as usual. No word is matched in code. The pick becomes
 the player's own named command, with the ID `<attempt>:act`, authorized, screened and
 refused as if they had named it. The answer is that command's, with the act in
 `value.ruling`. Words said to a resident take their Talk turn. The attempt records the
