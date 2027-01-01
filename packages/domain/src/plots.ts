@@ -98,6 +98,7 @@ const stateSchema = z
     z
       .strictObject({
         plotId: name,
+        lastCropAct: z.strictObject({ actorId: name, act: z.enum(PLOT_USES) }).optional(),
         grants: z
           .array(grant)
           .max(64)
@@ -140,6 +141,7 @@ export type PlotHelper = Readonly<{ personaId: string; uses: readonly PlotUse[] 
 export type PlotState = Readonly<{
   plotId: string;
   grants: readonly PlotGrant[];
+  lastCropAct?: Readonly<{ actorId: string; act: PlotUse }>;
   holderPersonaId?: string;
   /** The actor that claimed the plot; an owned plot's declared owner is not repeated here. */
   holderActorId?: string;
@@ -518,7 +520,14 @@ export function endPlotClaim(
 ): WorldState {
   const cursor = state.plots?.find((entry) => entry.plotId === plotId);
   if (cursor === undefined) throw new EnvironmentValidationError("plotId", "unknown plot");
-  const { holderPersonaId, holderActorId, helpers: _helpers, fallow, ...rest } = cursor;
+  const {
+    holderPersonaId,
+    holderActorId,
+    helpers: _helpers,
+    fallow,
+    lastCropAct,
+    ...rest
+  } = cursor;
   const { claims: _claims, ...base } = state;
   const claims = endedClaims(state.claims, "plot", plotId);
   const next: WorldState = {
@@ -533,6 +542,7 @@ export function endPlotClaim(
             ...(holderPersonaId === undefined && holderActorId === undefined
               ? { vacated: true as const }
               : {}),
+            ...(lastCropAct && standing === "stays" ? { lastCropAct } : {}),
             ...(fallow === true && standing === "stays" ? { fallow } : {}),
           }
         : entry,

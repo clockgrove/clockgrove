@@ -107,7 +107,7 @@ export function physicalEmitter(context: WorldContext) {
     payload: unknown;
     handedBy?: Holder;
   }): "harm.consent" | undefined => {
-    const event = {
+    let event = {
       schemaVersion: 1,
       tenantId: state.tenantId,
       worldId: state.worldId,
@@ -118,6 +118,11 @@ export function physicalEmitter(context: WorldContext) {
       policyVersions: input.policies.policyVersions,
       ...data,
     } as WorldEvent;
+    if (event.type === "resource.transferred" && state.plots) {
+      const { fromObjectId } = event.payload;
+      const plot = input.pack.pack.policy.plots?.entries.find((p) => p.plantId === fromObjectId);
+      if (plot) event = { ...event, payload: { ...event.payload, plotId: plot.id } };
+    }
     const map = input.search?.map;
     if (
       map?.playerNeeds?.harmSteps?.deepWater &&

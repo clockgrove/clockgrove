@@ -359,7 +359,7 @@ export function describeScene(
 
 /**
  * The scene as `describeScene` lists it, reordered by one `scene.reference` decision when the
- * digest would omit perceived entities and the message names none of them exactly (issue 1754).
+ * digest would omit perceived entities and the message names no entity other than the speaker exactly (issue 1754).
  * The decision only picks from the perceived menu, so it can reorder the digest, never add to it;
  * no referrer, a failed call or no pick on the menu leaves the physical order.
  */
@@ -377,8 +377,9 @@ export async function describeReferredScene(
   if (
     base.perceived.some(
       (entity) =>
-        namesWholeWord(lower, String(entity.objectId).toLowerCase()) ||
-        namesWholeWord(lower, entity.presentation.label.trim().toLowerCase()),
+        entity.objectId !== focus.actorId &&
+        (namesWholeWord(lower, String(entity.objectId).toLowerCase()) ||
+          namesWholeWord(lower, entity.presentation.label.trim().toLowerCase())),
     )
   )
     return base.scene;
@@ -467,9 +468,8 @@ function tendingLines(
     const actions = uses.map((use) => plotActions[use].permission);
     const last = actions.pop();
     const leave = actions.length ? actions.join(", ") + " and " + last : last;
-    const claim = claimOn(state, "plot", plot.id);
-    const act = claim?.tendedBy === actorId ? claim.act : undefined;
-    const did = PLOT_USES.find((use) => use === act);
+    const work = cursor?.lastCropAct;
+    const did = work?.actorId === actorId ? work.act : undefined;
     const memory = did ? ` You last ${plotActions[did].past} the crop.` : "";
     return [
       `\nPlot ${plot.id} (${plot.name}). ${whose} ${leave}. Crop ${named(plot.plantId)}: ${crop}; ${cursor?.seeds ?? 0} seed in its store.${memory}`,

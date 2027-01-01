@@ -21,7 +21,7 @@ import { buildWorldPack, decodeResource, parseVisitorPolicy } from "@clockgrove/
 import { expect, it } from "vitest";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
 import { writeQuietWickerfold } from "../../../packages/simulator/test/fixtures/quiet-wickerfold.js";
-import { describeScene } from "../src/actor-model.js";
+import { describeReferredScene, describeScene } from "../src/actor-model.js";
 import { livingSceneOf } from "../src/observation.js";
 import {
   discoverableOpenPlots,
@@ -50,8 +50,11 @@ const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
 if (!built.ok) throw new Error(built.error.code);
 const artifact = built.value.artifact;
 
-async function stateAt(to: bigint): Promise<WorldState> {
-  const steps = [{ key: "at", kind: "advance", mode: "fast-forward", to }];
+function stateAt(to: bigint) {
+  return afterSteps([{ key: "at", kind: "advance", mode: "fast-forward", to }]);
+}
+
+async function afterSteps(steps: unknown[]): Promise<WorldState> {
   const scenario = { ...day, assertions: [], name: "wickerfold-plot-reads", steps };
   const result = await runScenario({ artifact, source, scenario }, ports);
   if (!result.ok) throw new Error(JSON.stringify(result.error));
@@ -139,15 +142,51 @@ it("replays a harvest at the time it was decided, after the live clock moved on"
   expect({ ...replayed, revision: live.state.revision }).toEqual(live.state);
 });
 
-it("tells a grower the ids and state its own tending commands need, and a stranger none", async () => {
-  const state = await stateAt(12n * 86_400_000n);
+function village(state: WorldState) {
   const scope = {
     tenantId: state.tenantId,
     worldId: state.worldId,
     timelineId: state.timelineId,
     spaceId: "wick.village",
   } as Parameters<typeof livingSceneOf>[0];
-  const scene = livingSceneOf(scope, state);
+  return livingSceneOf(scope, state);
+}
+
+it("remembers a harvest after granting leave", async () => {
+  const steps = day.steps as Rec[];
+  const grant = steps.find((step) => step.key === "grant")!;
+  const state = await afterSteps([
+    ...steps.slice(0, steps.findIndex((step) => step.key === "owner-harvests") + 1),
+    { ...grant, key: "renew-leave" },
+  ]);
+  expect(state.claims?.find((claim) => claim.id === "wick.plot-bettany")?.act).toBe("allow");
+  const scene = village(state);
+  const told = (actorId: string) => describeScene(scene, state, { actorId, policy }).digest;
+  expect(told("wick.bettany")).toContain("You last picked the crop.");
+  expect(told("wick.corwin")).not.toContain("You last picked the crop.");
+});
+
+it("resolves an indirect reference when addressed by name", async () => {
+  const state = await stateAt(200_000n);
+  const scene = village(state);
+  const focus = {
+    actorId: "wick.bettany",
+    policy,
+    visitors: parseVisitorPolicy(visitors),
+    message: "Bettany Crake, what is that thing that shows the wind?",
+  };
+  const base = describeScene(scene, state, focus);
+  const target = "wick.weathervane";
+  expect(base.things.map((item) => item.objectId)).not.toContain(target);
+  const referred = await describeReferredScene(scene, state, focus, undefined, async () => ({
+    picks: [target],
+  }));
+  expect(referred.things.map((item) => item.objectId)).toContain(target);
+});
+
+it("tells a grower the ids and state its own tending commands need, and a stranger none", async () => {
+  const state = await stateAt(12n * 86_400_000n);
+  const scene = village(state);
   const digest = (actorId: string, told?: WorldBehaviorPolicy, view = scene) =>
     describeScene(view, state, {
       actorId,

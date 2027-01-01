@@ -313,7 +313,8 @@ function plotJournalDisagreement(
       event.type === "claim.tended" ||
       event.type === "claim.lapsed" ||
       (event.type === "resource.transferred" &&
-        (plantPlot(event.payload.fromObjectId) !== undefined ||
+        (event.payload.plotId !== undefined ||
+          plantPlot(event.payload.fromObjectId) !== undefined ||
           plantPlot(event.payload.toObjectId) !== undefined)),
   );
   if (policy === undefined || !relevant)
@@ -404,7 +405,8 @@ function plotJournalDisagreement(
         problem = "payload.plotId";
     } else if (event.type === "resource.transferred") {
       const plot = plantPlot(event.payload.fromObjectId);
-      if (plantPlot(event.payload.toObjectId) !== undefined) problem = "payload.toObjectId";
+      if (event.payload.plotId !== plot?.id) problem = "payload.plotId";
+      else if (plantPlot(event.payload.toObjectId) !== undefined) problem = "payload.toObjectId";
       else if (plot !== undefined && !plotAllows(policy, state, plot.id, actor, "harvest"))
         problem = "attribution.effectiveActorId";
       else if (
@@ -1017,7 +1019,7 @@ function tend(state: WorldState, fact: TendingFact): WorldState {
   };
   if ("growth" in fact && fact.growth !== null && fact.growth.objectId !== fact.plantId)
     fail("growth", "growth of another plant");
-  // The reducers read no actor from a plot event; its shape requires `actorId`.
+  // Visitor facts supply a persona in the actor slot. Remove that temporary credit below.
   const { plotId, personaId: actorId } = fact;
   try {
     if ("growth" in fact && fact.growth !== null)
@@ -1061,7 +1063,16 @@ function tend(state: WorldState, fact: TendingFact): WorldState {
     if (error instanceof DomainValidationError) fail("action", error.message);
     throw error;
   }
-  return next;
+  if (fact.action === "plot-fill") return next;
+  // Visitor work supersedes resident work, even on a harvest that gathered no seed.
+  return {
+    ...next,
+    plots: next.plots!.map((plot) => {
+      if (plot.plotId !== plotId || !plot.lastCropAct) return plot;
+      const { lastCropAct: _last, ...rest } = plot;
+      return rest;
+    }),
+  };
 }
 
 /** Clears or replants a plot. */

@@ -31,6 +31,10 @@ copies the policy's `seeds`), `fallow: true` once cleared and until planted agai
 `vacated: true` on an owned plot whose owner's claim ended, and `holderActorId`, the actor that has
 claimed it since. That actor then has every right of an owner below.
 
+`lastCropAct` records `{actorId, act}` when a resident last watered, harvested, cleared or
+planted the crop. Visitor crop work or a crop restart removes it. Filling, granting leave and
+claim expiry with a standing crop preserve it, independently of lapse rules.
+
 - `validatePlots(value, ecology)` and `validatePlotState` throw at `policy.plots...` or
   `state.plots...`.
 - `plotDisagreement(policy, state)` names the first differing path. The kernel checks it before
@@ -47,7 +51,7 @@ that is not walking.
 | --- | --- | --- |
 | `plot.grant` | `{plotId, actorId, granteeActorId, uses}` | `plot.granted@1` with the same fields, `uses` sorted |
 | `plot.water` | `{plotId, actorId, fromObjectId, quantity}` | `growth.integrated@1` when unsettled, then `plot.watered@1` |
-| `plot.harvest` | `{plotId, actorId, toObjectId, quantity}` | the ordinary `resource.transferred@1` from the plant, then `plot.seeds-gathered@1` when the plot declares `seedsPerFood` |
+| `plot.harvest` | `{plotId, actorId, toObjectId, quantity}` | `resource.transferred@1` from the plant with its `plotId`, then `plot.seeds-gathered@1` when the plot declares `seedsPerFood` |
 | `plot.clear` | `{plotId, actorId}` | `growth.integrated@1` when unsettled, then `plot.cleared@1` |
 | `plot.plant` | `{plotId, actorId}` | `growth.integrated@1` when unsettled, then `plot.planted@1` |
 | `plot.claim` | `{plotId, actorId}` | `plot.claimed@1` |
