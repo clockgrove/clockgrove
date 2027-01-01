@@ -1,5 +1,4 @@
 import {
-  type ArtifactStore,
   AuthorizationRefusedError,
   BranchRefusedError,
   branchTimelineId,
@@ -52,7 +51,7 @@ import {
   type PreviewPairHandles,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { PostgreSqlArtifactStore } from "./postgres-artifacts.js";
+import type { PostgreSqlArtifactStore } from "./postgres-artifacts.js";
 import { decodePartitionCognitionRow } from "./postgres-partition-cognition.js";
 import { decodePendingScheduleRow } from "./postgres-schedules.js";
 import {
@@ -155,7 +154,9 @@ function publicationRefusal(error: unknown): ForkRefusalCode {
 export class PostgreSqlTimelineForks {
   constructor(
     private readonly client: PostgreSqlClient,
-    private readonly ports: { readonly artifacts: ArtifactStore },
+    private readonly ports: {
+      readonly artifacts: Pick<PostgreSqlArtifactStore, "putForkArtifacts">;
+    },
   ) {}
 
   async fork(
@@ -680,13 +681,10 @@ export class PostgreSqlTimelineForks {
         earlier.push(read);
       }
     }
-    const { artifacts } = this.ports;
-    if (artifacts instanceof PostgreSqlArtifactStore)
-      await artifacts.putForkArtifacts(
-        fork.own,
-        prepared.map((item) => item.artifact),
-      );
-    else await Promise.all(prepared.map(({ artifact }) => artifacts.put(fork.own, artifact)));
+    await this.ports.artifacts.putForkArtifacts(
+      fork.own,
+      prepared.map((item) => item.artifact),
+    );
     const { tenantId, worldId, parentTimelineId: timelineId } = fork.request;
     return new PostgreSqlSnapshotStore(this.client).recordHeads(
       fork.own,

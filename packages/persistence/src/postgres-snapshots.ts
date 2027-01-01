@@ -34,7 +34,8 @@ const REF_COLUMNS = `tenant_id, world_id, timeline_id, partition_id, space_id, s
 // Undo retains snapshots pinned by a branch. Only a manifest read may use a
 // retained base from a stretch that is no longer in play.
 const inPlay = `NOT EXISTS (SELECT FROM clockgrove.taken_back gone
-  WHERE (gone.tenant_id,gone.timeline_id,gone.partition_id) = ($1,$3,$4)
+  WHERE (gone.tenant_id,gone.timeline_id,gone.partition_id) =
+        (snapshots.tenant_id,snapshots.timeline_id,snapshots.partition_id)
     AND gone.after_sequence < snapshots.covered_partition_sequence
     AND gone.through_sequence >= snapshots.covered_partition_sequence)`;
 

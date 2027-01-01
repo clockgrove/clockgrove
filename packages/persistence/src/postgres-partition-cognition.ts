@@ -172,18 +172,9 @@ export async function readSnapshotCognition(
 }
 
 /**
- * Writes a snapshot's cognition record in the caller's open transaction, which must have inserted the
- * snapshot row itself: the writer policy (migration 0094) admits no other.
+ * The caller's open transaction must have inserted every corresponding snapshot row
+ * under the writer policy (migration 0094).
  */
-export async function insertSnapshotCognition(
-  client: PostgreSqlClient,
-  tenantId: string,
-  snapshotId: string,
-  cognition: EncodedPartitionCognition,
-): Promise<void> {
-  await insertSnapshotCognitions(client, tenantId, [{ snapshotId, cognition }]);
-}
-
 export async function insertSnapshotCognitions(
   client: PostgreSqlClient,
   tenantId: string,
