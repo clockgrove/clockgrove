@@ -11,7 +11,7 @@ import { collectRuntime, nightlyShares } from "../../scripts/ci/qualification-ru
 
 const command = ["pnpm", "run", "test:runtime"];
 
-it("partitions the whole nightly runtime suite exactly once", () => {
+it("partitions the whole nightly runtime suite exactly once", async () => {
   const env = { ...process.env };
   delete env.CLOCKGROVE_TEST_TIER;
   delete env.CLOCKGROVE_RUNTIME_FILES;
@@ -32,7 +32,8 @@ it("partitions the whole nightly runtime suite exactly once", () => {
     return JSON.parse(stdout.slice(stdout.indexOf("["))).map(({ file }) => file);
   };
   const shares = nightlyShares();
-  expect(shares).toHaveLength(3);
+  const workflow = await readFile(path.join(root, ".github/workflows/qualification.yml"), "utf8");
+  expect(workflow).toContain(`share: [${shares.map(([name]) => `"${name}"`).join(", ")}]`);
   const actual = shares.flatMap(([, argv]) => {
     expect(argv.slice(0, 3)).toEqual(command);
     const list = files(...argv.slice(3));
@@ -50,14 +51,14 @@ it("collects one runtime receipt and refuses missing, failed or foreign shares",
   const inputs = await mkdtemp(path.join(os.tmpdir(), "nightly-runtime-"));
   const output = path.join(inputs, "collected");
   const put = async (index, changes = {}) => {
-    const label = ["runtime", "runtime-2", "runtime-3"][index - 1];
+    const label = `runtime-${index}`;
     const log = "transcript " + index;
     await writeFile(path.join(inputs, label + ".log"), log);
     await writeFile(
       path.join(inputs, label + ".result.json"),
       JSON.stringify({
         ...candidate,
-        command: [...command, "--shard=" + index + "/3"],
+        command: [...command, "--shard=" + index + "/6"],
         exitCode: 0,
         status: "passed",
         signal: null,
@@ -71,13 +72,13 @@ it("collects one runtime receipt and refuses missing, failed or foreign shares",
   };
   try {
     await put(1);
-    await put(3);
+    for (const index of [3, 4, 5, 6]) await put(index);
     await expect(collectRuntime(inputs, output)).rejects.toThrow(/ENOENT/);
     await put(2, { status: "failed", exitCode: 1 });
     await expect(collectRuntime(inputs, output)).rejects.toThrow(/exit zero/);
     await put(2, { commit: "a".repeat(40) });
     await expect(collectRuntime(inputs, output)).rejects.toThrow(/candidate mismatch/);
-    await put(2, { command: [...command, "--shard=1/3"] });
+    await put(2, { command: [...command, "--shard=1/6"] });
     await expect(collectRuntime(inputs, output)).rejects.toThrow(/command mismatch/);
     await put(2);
     await collectRuntime(inputs, output);
@@ -94,9 +95,9 @@ it("collects one runtime receipt and refuses missing, failed or foreign shares",
     expect(manifest.tests).toEqual([receipt]);
     expect(manifest.extensions.missingCommands).not.toContain("test:runtime");
     expect(receipt.startedAt).toBe("2026-12-26T00:01:00.000Z");
-    expect(receipt.completedAt).toBe("2026-12-26T00:13:00.000Z");
+    expect(receipt.completedAt).toBe("2026-12-26T00:16:00.000Z");
     const log = await readFile(path.join(output, "test-runtime.log"), "utf8");
-    for (const i of [1, 2, 3]) expect(log).toContain("transcript " + i);
+    for (const i of [1, 2, 3, 4, 5, 6]) expect(log).toContain("transcript " + i);
   } finally {
     await rm(inputs, { recursive: true, force: true });
   }
