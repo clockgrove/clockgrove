@@ -1,4 +1,4 @@
-import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import type { RefereeAnswer, RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type DecisionCallRecord,
   httpFailureBilling,
@@ -9,17 +9,33 @@ import {
   joinsWorldCommandGroup,
   type PostgreSqlClient,
   type RefereeVisitor,
+  withClientStatement,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { NO_CALL, talkUsage } from "./cost-totals.js";
 import { logModelCall } from "./local-model-log.js";
-import { featureAccounting, recordModelCost } from "./model-accounting.js";
+import { featureAccounting, featureEntry, recordModelCost } from "./model-accounting.js";
 import { playWait } from "./play-metrics.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 import { admitSpaceSpend, type SpendAdmission, spaceAdmission } from "./usage-admission.js";
 
 type RecordOfCall = ModelCallRecord | DecisionCallRecord;
+export type FinishCall = (
+  receipt:
+    | {
+        kind: "choice" | "answer";
+        commandId: string;
+        commandBytes: Uint8Array;
+        answer: RefereeAnswer;
+      }
+    | {
+        kind: "hint";
+        screen: string;
+        answer: Parameters<typeof import("@clockgrove/persistence").recordHint>[1];
+      },
+) => Promise<void>;
 export interface Visit {
+  receipt?: { commandId: string; commandBytes: Uint8Array; recorded(): void };
   client: PostgreSqlClient;
   authorization: RuntimeAuthorizationContext;
   visitor: RefereeVisitor;
@@ -66,14 +82,14 @@ const withheld = (cause: string, claimed: boolean): Withheld => ({
 
 /** Commit both holds (and any hint claim) before asking the hook. Never hold locks across the network. */
 export async function runRefereeCall<T extends { record: RecordOfCall }>(
-  { client, authorization, visitor: v }: Visit,
+  { client, authorization, visitor: v, receipt }: Visit,
   feature: Feature,
   callId: string,
   call: { ceilingMicrousd: number; send(signal?: AbortSignal): Promise<T> },
   usageSecret?: string,
   signal?: AbortSignal,
   hint?: HintClaim,
-): Promise<{ answer: T } | Withheld> {
+): Promise<{ answer: T; finish?: FinishCall } | Withheld> {
   const ceiling = Math.max(1, Math.ceil(call.ceilingMicrousd));
   if (
     authorization.callerKind !== "person" ||
@@ -144,15 +160,49 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
   const { record } = answer;
   const { usage, cost, outcome } = billed(record);
   // A null cost leaves the whole ceiling spent but stays unknown in operator totals.
-  await settle(usage, cost);
   const id = featureCallId(record.callId);
   logModelCall(feature, id, outcome, cost);
+  const amounts = { callId: id, costMicrousd: cost, reservedMicrousd: ceiling };
+  if (receipt || hint) {
+    const { principalId, privacyCeiling } = authorization;
+    const { partitionId, worldMembershipId, personaId } = v;
+    const { sessionId, runId, actorId } = record.attribution;
+    const entry = featureEntry(scope, feature, { ...record, ...amounts }, modelTrace());
+    // The caller interprets the labels before saving the complete receipt.
+    const finish: FinishCall = async (target) => {
+      const values = [
+        { ...scope, principalId, privacyCeiling, partitionId, worldMembershipId, personaId },
+        { ...usage, cost, invocation },
+        { ...entry, sessionId, runId, actorId },
+        target.kind === "hint"
+          ? target
+          : { kind: target.kind, commandId: target.commandId, answer: target.answer },
+        target.kind === "hint" ? null : target.commandBytes,
+      ];
+      const write = () =>
+        withClientStatement(
+          client,
+          "SELECT clockgrove.finish_referee_call($1,$2,$3,$4,$5)",
+          values,
+        );
+      // Reuse the same feature invocation after an uncertain commit. A second
+      // failure must propagate so no caller saves an answer outside this write.
+      const { rows } = await write().catch(write);
+      if (
+        target.kind === "hint" &&
+        (rows[0] as { finish_referee_call: boolean })?.finish_referee_call !== true
+      )
+        throw Object.assign(new Error("hint refused"), { code: "42501" });
+    };
+    return { answer, finish };
+  }
+  // A standalone consultation has no command or hint receipt.
+  await settle(usage, cost);
   const sink = featureAccounting(
     (operation) => recordModelCost(feature, id, "accounting", cost, usage, () => operation(client)),
     scope,
     feature,
   );
-  const amounts = { callId: id, costMicrousd: cost, reservedMicrousd: ceiling };
   if ("attempts" in record) await sink.record({ ...record, ...amounts }, modelTrace());
   else await sink.recordDecision?.({ ...record, ...amounts }, modelTrace());
   return { answer };

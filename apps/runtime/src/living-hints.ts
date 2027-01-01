@@ -4,7 +4,7 @@ import { hintSpoilerDecision } from "@clockgrove/model-gateway";
 import { claimHint, type HintClaim, type HintProgress, recordHint } from "@clockgrove/persistence";
 import { hintKnowledge, knownNames } from "./hint-knowledge.js";
 import { modelPlayers } from "./model-players.js";
-import { runRefereeCall } from "./referee-spend.js";
+import { type FinishCall, runRefereeCall } from "./referee-spend.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import type { WordsModel } from "./visitor-referee.js";
 
@@ -54,7 +54,10 @@ function planScreen(read: SightedRead, text: string, knowledge: Knowledge, words
       );
       if ("ruling" in result)
         return { ruling: result.cause ?? result.ruling, ...(result.claimed && { claim }) };
-      return { claim, ruling: verdict(result.answer) };
+      return {
+        claim: { ...claim, ...(result.finish && { finish: result.finish }) },
+        ruling: verdict(result.answer),
+      };
     },
   };
   function verdict(answer: Awaited<ReturnType<typeof send>>) {
@@ -74,7 +77,7 @@ async function checkWords(
   text: string,
   model: (() => WordsModel | undefined) | undefined,
   knowledge = hintKnowledge(read),
-): Promise<{ ruling: string; claim?: HintClaim }> {
+): Promise<{ ruling: string; claim?: HintClaim & { finish?: FinishCall } }> {
   if (!knowledge) return { ruling: "no-view" };
   const words = model?.();
   const plan = planScreen(read, text, knowledge, words);
@@ -109,6 +112,15 @@ async function screen(
   return { ...result, cleared: result.ruling === "known" || result.ruling === "cleared" };
 }
 
+async function saveHint(
+  read: SightedRead,
+  answer: Parameters<typeof recordHint>[1],
+  claim?: HintClaim & { finish?: FinishCall },
+) {
+  if (claim?.finish) return claim.finish({ kind: "hint", screen: claim.screen, answer });
+  return recordHint(read, answer, claim);
+}
+
 /** Store only the words returned, never a withheld candidate. */
 export async function recordedHint(
   read: SightedRead,
@@ -126,7 +138,7 @@ export async function recordedHint(
         ? await screen(read, reason, model)
         : { ruling: code, claim: undefined, cleared: true };
     const text = !cleared && "fallback" in candidate ? candidate.fallback : reason;
-    await recordHint(read, { level, gameId, text, cost: 0, outcome: "refused", ruling }, claim);
+    await saveHint(read, { level, gameId, text, cost: 0, outcome: "refused", ruling }, claim);
     return { ok: false as const, code, reason: text };
   }
   const { reply, ruling, claim, cost, outcome } = await screenedHint(
@@ -136,7 +148,7 @@ export async function recordedHint(
     preview,
     current?.knowledge,
   );
-  await recordHint(
+  await saveHint(
     read,
     {
       gameId: reply.gameId,

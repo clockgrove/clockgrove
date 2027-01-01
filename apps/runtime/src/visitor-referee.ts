@@ -37,7 +37,7 @@ import { worldModelGateway } from "./model-gateway-choice.js";
 import { modelPlayers } from "./model-players.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 
-import { runRefereeCall, type Visit } from "./referee-spend.js";
+import { type FinishCall, runRefereeCall, type Visit } from "./referee-spend.js";
 
 interface ScriptedRefusal {
   readonly code: "referee-off" | "referee-budget" | "referee-unavailable";
@@ -372,7 +372,7 @@ async function answerWords(
   model: WordsModel,
   request: WordsRequest,
   { mask, json }: ReturnType<typeof modelPlayers>,
-  visit: Visit,
+  visit: Consultation,
   signal?: AbortSignal,
 ): Promise<RefereeAnswer> {
   const { action, callId, menu } = request;
@@ -408,6 +408,7 @@ async function answerWords(
       signal,
     );
     if ("ruling" in result) return refusal(result.ruling, result.cause);
+    if (result.finish) visit.finish = result.finish;
     const { answer } = result;
     // An answer outside the options is no answer.
     return answer.status === "completed" &&
@@ -440,6 +441,17 @@ async function answerWords(
   // Keep the original word numbers and offsets even for a multiword name or hyphenated id.
   const spans: { from: number; to: number; label: string }[] = [];
   mask(action, (from, to, label) => spans.push({ from, to, label }));
+  if (visit.finish && visit.receipt) {
+    const finish = visit.finish;
+    delete visit.finish;
+    await finish({
+      ...visit.receipt,
+      kind: "choice",
+      answer: completed({ kind: "act", offer: index }),
+    }).catch((cause) => {
+      throw new ChoiceWriteFailed("Could not save referee choice", { cause });
+    });
+  }
   const found = await ask({
     action,
     callId: `${callId}:operands`,
@@ -486,6 +498,7 @@ export async function dispatchVisitorReferee(
   },
   model: RefereeModel | undefined,
   signal?: AbortSignal,
+  receipt?: Consultation["receipt"],
 ): Promise<RefereeAnswer> {
   const { request } = prepared;
   if (
@@ -499,9 +512,30 @@ export async function dispatchVisitorReferee(
     visitor.personaId !== request.personaId
   )
     return { ok: false, reason: "This action is outside your current visit." } as const;
-  const visit = { client, authorization, visitor };
+  const visit: Consultation = { client, authorization, visitor, ...(receipt && { receipt }) };
   if (!model || (request.menu && !model.words))
     return { ok: false, code: "referee-off", reason: "The referee is off for this game." };
+  const answer = await decide(visit, request, model, signal);
+  if (receipt && visit.finish) {
+    await visit.finish({ ...receipt, kind: "answer", answer });
+    receipt.recorded();
+  }
+  return answer;
+}
+
+interface Consultation extends Visit {
+  finish?: FinishCall;
+}
+
+class ChoiceWriteFailed extends Error {}
+
+async function decide(
+  visit: Consultation,
+  request: VisitorRefereeRequest & { readonly menu?: VisitorWordsMenu },
+  model: RefereeModel,
+  signal?: AbortSignal,
+): Promise<RefereeAnswer> {
+  const { client, authorization, visitor } = visit;
   // Settle a failed dispatch once, even if admission or the provider threw.
   try {
     const identities = await withClientTransaction(client, { authorization }, () =>
@@ -536,11 +570,13 @@ export async function dispatchVisitorReferee(
       signal,
     );
     if ("ruling" in result) return refusal(result.ruling, result.cause);
+    if (result.finish) visit.finish = result.finish;
     const reply = result.answer;
     if (reply.status === "failed" && primaryFailure(reply.code, reply.record) !== reply.code)
       return { ok: true, reply: { ...reply, code: "unavailable" } };
     return { ok: true, reply };
-  } catch {
+  } catch (error) {
+    if (error instanceof ChoiceWriteFailed) throw error;
     return UNAVAILABLE;
   }
 }

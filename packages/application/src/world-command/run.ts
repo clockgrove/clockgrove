@@ -967,11 +967,19 @@ export async function runWorldCommand(
         throw error;
       // The committed pending receipt owns the call. Persist the answer before reacquiring
       // partition locks so a settlement conflict can resume without repeating inference.
+      let recorded = false;
       const answer = await ports.referee.dispatch(
         { ...error.prepared, partitionId: request.route.partitionId },
         error.anchor,
+        {
+          commandId: command.commandId,
+          commandBytes,
+          recorded() {
+            recorded = true;
+          },
+        },
       );
-      await ports.journal.recordRefereeAnswer(journalRequest, answer);
+      if (!recorded) await ports.journal.recordRefereeAnswer(journalRequest, answer);
       return execute();
     })
     .catch(async (error: unknown) => {

@@ -2157,7 +2157,10 @@ export class SpaceDO extends OwnerAdapter {
       await this.assertAlarmRoute(scope);
       const generation = await this.claimAlarmGeneration(scope);
       const plan = await this.withOwner(async (owner) => {
-        await this.keepPace(owner, scope, generation, { journal });
+        await this.keepPace(owner, scope, generation, {
+          journal,
+          meter: (client) => measured.counted(client),
+        });
         const next = await owner.clockAlarmPlan(scope, this.now(), generation, journal);
         const due = next.nextAlarmAt === null || next.nextAlarmAt <= clockNow();
         return due ||
@@ -3301,7 +3304,7 @@ export class SpaceDO extends OwnerAdapter {
               );
               try {
                 const plan = await this.withOwner((owner) =>
-                  this.pacedPlan(owner, input.scope, generation, { journal }),
+                  this.pacedPlan(owner, input.scope, generation, place),
                 );
                 this.hydrated([result]);
                 // An act that takes no time may still have run due work before it, whose rules now
