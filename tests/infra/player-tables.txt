@@ -77,6 +77,7 @@ clockgrove.ingestion_reconcile_picks
 clockgrove.ingestion_requests
 clockgrove.inspection_outcomes
 clockgrove.inspector_accesses
+clockgrove.journal_chains
 clockgrove.journal_events
 clockgrove.living_report_words
 clockgrove.living_reports

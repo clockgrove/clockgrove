@@ -4,7 +4,7 @@
 // test-claim: Retains moderation records in four tiers: judgements end with the conversation, case
 //   evidence sealed under its own key is shredded at dismissal, a year after the sanction is lifted
 //   or two years after opening, the contentless record is retired two years after the principal's
-//   life in the world, and a legal hold stops both
+//   life in the world, and a legal hold stops both. Player erasure waits only for active holds and sanctions.
 import {
   MODERATION_CATEGORY_CODES,
   ModerationRetentionRefusedError,
@@ -345,6 +345,72 @@ it.skipIf(!isNativeWorldOwnerChild())(
           "Threat confirmed on review.",
         );
         await expect(retention.dismiss(operator, tenantId, threat)).rejects.toThrow(REFUSED);
+        // Exercise erasure on the same sealed evidence, then roll back to test ordinary retention.
+        await owner.sql(`BEGIN;
+          SET LOCAL app.tenant_id='${tenantId}';
+          SET LOCAL app.principal_id='operator-a';
+          SET LOCAL app.privacy_ceiling='{"version":1,"allowedCategories":["operator_evidence"]}';
+          DO $test$
+          DECLARE h text; t text := '${tenantId}'; w text := '${worldId}'; p text := '${PRINCIPAL}';
+          BEGIN
+            h := clockgrove.place_moderation_legal_hold(t,'${threat}','legal_request',now()+interval '30 days');
+            INSERT INTO clockgrove.moderation_cases
+              SELECT (jsonb_populate_record(k, '{"case_id":"other","principal_id":"other"}')).*
+              FROM clockgrove.moderation_cases k WHERE case_id='${selfHarm}';
+            IF NOT clockgrove.erase_player_moderation(t,w,p) THEN RAISE EXCEPTION 'missing deferral'; END IF;
+            IF NOT clockgrove.erase_player_moderation(t,w,p) THEN RAISE EXCEPTION 'lost deferral'; END IF;
+            IF (SELECT count(*) FROM clockgrove.moderation_cases) <> 2
+              OR NOT EXISTS (SELECT FROM clockgrove.moderation_cases WHERE case_id='other' AND NOT erasure_pending)
+              OR NOT EXISTS (SELECT FROM clockgrove.moderation_cases WHERE case_id='${threat}' AND erasure_pending)
+              THEN RAISE EXCEPTION 'incorrect erasure scope'; END IF;
+            PERFORM clockgrove.release_moderation_legal_hold(t,h);
+            PERFORM clockgrove.retire_moderation_records();
+            IF NOT EXISTS (SELECT FROM clockgrove.moderation_case_keys WHERE case_id='${threat}')
+              THEN RAISE EXCEPTION 'lost sanctioned evidence'; END IF;
+          END $test$;
+          SAVEPOINT deadlines;
+          DO $test$
+          BEGIN
+            UPDATE clockgrove.moderation_cases SET opened_at=now()-interval '3 years' WHERE case_id='${threat}';
+            PERFORM clockgrove.retire_moderation_records();
+            IF NOT EXISTS (SELECT FROM clockgrove.moderation_cases WHERE case_id='${threat}'
+                            AND erasure_pending AND evidence_shredded_at IS NOT NULL)
+              OR EXISTS (SELECT FROM clockgrove.moderation_case_keys WHERE case_id='${threat}')
+              OR EXISTS (SELECT FROM clockgrove.moderation_case_evidence WHERE case_id='${threat}')
+              OR NOT EXISTS (SELECT FROM clockgrove.principal_sanctions WHERE principal_id='${PRINCIPAL}')
+              THEN RAISE EXCEPTION 'pending sanction changed evidence deadline'; END IF;
+            UPDATE clockgrove.world_memberships SET committed_at=now()-interval '3 years',
+              revoked_at=now()-interval '731 days' WHERE principal_id='${PRINCIPAL}';
+            PERFORM clockgrove.retire_moderation_records();
+            IF EXISTS (SELECT FROM clockgrove.moderation_cases WHERE principal_id='${PRINCIPAL}')
+              OR EXISTS (SELECT FROM clockgrove.principal_sanctions WHERE principal_id='${PRINCIPAL}')
+              OR EXISTS (SELECT FROM clockgrove.principal_sanction_journal WHERE principal_id='${PRINCIPAL}')
+              THEN RAISE EXCEPTION 'pending sanction blocked principal retirement'; END IF;
+          END $test$;
+          ROLLBACK TO deadlines;
+          DO $test$
+          DECLARE h text; t text := '${tenantId}'; w text := '${worldId}'; p text := '${PRINCIPAL}';
+          BEGIN
+            h := clockgrove.place_moderation_legal_hold(t,'${threat}','legal_request',now()+interval '30 days');
+            UPDATE clockgrove.moderation_cases SET opened_at=now()-interval '3 years' WHERE case_id='${threat}';
+            UPDATE clockgrove.world_memberships SET committed_at=now()-interval '3 years',
+              revoked_at=now()-interval '731 days' WHERE principal_id=p;
+            PERFORM clockgrove.lift_principal_sanction(t,w,p,'Appeal upheld.');
+            PERFORM clockgrove.retire_moderation_records();
+            IF NOT EXISTS (SELECT FROM clockgrove.moderation_case_evidence WHERE case_id='${threat}' AND flagged)
+              THEN RAISE EXCEPTION 'lost legally held evidence'; END IF;
+            UPDATE clockgrove.moderation_legal_holds SET held_until=now()-interval '1 minute' WHERE hold_id=h;
+            PERFORM clockgrove.retire_moderation_records();
+            IF EXISTS (SELECT FROM clockgrove.moderation_cases WHERE principal_id=p)
+              OR EXISTS (SELECT FROM clockgrove.moderation_case_keys)
+              OR EXISTS (SELECT FROM clockgrove.moderation_case_audit)
+              OR EXISTS (SELECT FROM clockgrove.moderation_legal_holds)
+              OR EXISTS (SELECT FROM clockgrove.principal_sanction_journal)
+              OR EXISTS (SELECT FROM clockgrove.moderation_eval_labels)
+              THEN RAISE EXCEPTION 'retained released evidence'; END IF;
+            IF clockgrove.erase_player_moderation(t,w,p) THEN RAISE EXCEPTION 'retry deferred'; END IF;
+          END $test$;
+          ROLLBACK`);
         const lifted = await sanctions.lift(
           operator,
           tenantId,
@@ -385,6 +451,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
         // The runtime role neither reads keys or sealed messages nor deletes any record.
         for (const sql of [
+          "SELECT clockgrove.erase_player_moderation('t','w','p')",
           "SELECT count(*) FROM clockgrove.moderation_case_keys",
           "SELECT count(*) FROM clockgrove.moderation_case_evidence",
           "DELETE FROM clockgrove.moderation_case_audit",
