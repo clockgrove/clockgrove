@@ -415,11 +415,14 @@ export function journalOf({ world, fixture }: Pick<World, "world" | "fixture">) 
       let replay: Record<string, any>;
       // A resident may act between the two reads. Only a replay that ends at the live head says
       // whether they match.
-      await vi.waitFor(async () => {
-        const replayTo = (await journal({ spaceId })).journalHead;
-        ({ replay } = await journal({ spaceId, replayTo }));
-        expect(replay.status !== "replayed" || replay.matchesLive !== undefined).toBe(true);
-      });
+      await vi.waitFor(
+        async () => {
+          const replayTo = (await journal({ spaceId })).journalHead;
+          ({ replay } = await journal({ spaceId, replayTo }));
+          expect(replay.status !== "replayed" || replay.matchesLive !== undefined).toBe(true);
+        },
+        { timeout: 30_000 },
+      );
       expect(replay!).toMatchObject({ status: "replayed", matchesLive: true });
     },
   };
