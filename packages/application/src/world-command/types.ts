@@ -701,6 +701,8 @@ export type WorldCommandValue =
       refereeToolId?: ObjectId;
       /** The act a player's own words became, which the owner's caller submits next. */
       chosen?: VisitorOffer;
+      /** An exact phrase needs no model disclosure. Confirmed model choices still do. */
+      directPhrase?: true;
       /** A digest of all they could do when it was chosen. */
       refereeOptions?: string;
       inventory?: readonly string[];

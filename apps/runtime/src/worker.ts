@@ -1001,7 +1001,7 @@ export class RuntimeWorker {
         await attempt.beforePick?.(value.chosen.type, value.chosen.payload);
         const played = await this.playChosen(request, note, attempt, {
           ask: ruled.ask,
-          direct: value.refereeOptions === undefined,
+          direct: value.directPhrase === true,
           attemptId: commandId,
           offer: value.chosen,
           spaceId: value.visitorSpaceId,

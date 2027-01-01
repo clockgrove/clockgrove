@@ -55,6 +55,12 @@ export interface RefereeVisitor {
 }
 
 export interface WordHistory {
+  warning?: {
+    commandId: string;
+    hash: string;
+    prepared: unknown;
+    answer: import("@clockgrove/application").RefereeAnswer;
+  };
   previous?: { act: Readonly<Record<string, unknown>>; words: string | null };
   question?: { command_id: string; names: string[]; words: string | null };
 }
@@ -115,7 +121,20 @@ const questionSql = `WITH latest AS (
           WHERE tstzrange(u.out_of_play[i],u.out_of_play[i+1], '[)') @> l.committed_at)
       )`;
 
+/** A confirmed pick reuses the warning receipt under the same caller as the act. */
+export function wordWarningSql(commandId: "$11" | "$12") {
+  return `SELECT jsonb_build_object('commandId',command_id,'hash',result#>>'{value,refusal,actHash}',
+      'prepared',referee_dispatch->'prepared','answer',referee_answer)
+    FROM clockgrove.command_receipts
+    WHERE tenant_id=$1 AND command_id=${commandId} AND status='rejected'
+      AND target_address->>'worldId'=$2 AND target_address->>'timelineId'=$3
+      AND attribution->>'principalId'=clockgrove.runtime_principal_id()
+      AND result#>>'{value,refusal,code}'='confirmation-required'
+      AND referee_dispatch->'prepared' IS NOT NULL AND referee_answer IS NOT NULL`;
+}
+
 export const wordHistorySql = `SELECT jsonb_build_object(
+  'warning', (${wordWarningSql("$11")}),
   'previous', (SELECT to_jsonb(p) FROM (${previousSql}) p),
   'question', (SELECT to_jsonb(q) FROM (${questionSql}) q))
   FROM (SELECT head.partition_id AS partition, $4::text AS space,

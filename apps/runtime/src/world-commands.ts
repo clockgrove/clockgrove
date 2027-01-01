@@ -1084,6 +1084,7 @@ export class PostgreSqlCommandOwner {
     revision = true,
     history?: HistoryRequest,
     forWords?: false | ((context: import("@clockgrove/persistence").WordContext) => void),
+    confirm?: string,
   ) {
     assertWorldCommandContext(context, scope);
     const { worldMembershipId, personaId } = context;
@@ -1104,6 +1105,7 @@ export class PostgreSqlCommandOwner {
         ? wordIntroductions(scope, { worldMembershipId, personaId }, authorization.principalId)
         : undefined,
       { worldMembershipId, personaId },
+      confirm,
     );
     const partitionId = route.partitionId;
     const sequence =
@@ -1794,11 +1796,16 @@ export class PostgreSqlCommandOwner {
     screening?: ActScreening,
   ): Promise<Omit<PreparedBuiltCommand, "input" | "storedPersonaId">> {
     const { commandId, context } = input.command;
+    const words = input.command.type === VISITOR_REFEREE;
+    const confirm = words
+      ? (input.command.payload as { confirmCommandId?: unknown }).confirmCommandId
+      : undefined;
     const asked = await askForWorldAct<WorldCommandValue>(this.client, {
       scope: input.scope,
       principalId,
       correlationId: context.correlationId,
-      words: input.command.type === VISITOR_REFEREE,
+      words,
+      ...(typeof confirm === "string" && { confirm }),
       ...(input.command.type === READ_HOLDINGS
         ? {}
         : { commandId, commandBytes: worldCommandBytes(input, principalId) }),

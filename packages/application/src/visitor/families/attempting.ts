@@ -917,7 +917,7 @@ function ask(
   const chosen = menu && act.referee?.words?.direct?.(named.action, menu.acts, act, confirm);
   if (chosen)
     return {
-      ...act.append(VISITOR_REFEREE, null, { receipt: { chosen } }),
+      ...act.append(VISITOR_REFEREE, null, { receipt: { chosen, directPhrase: true } }),
       takesNoTime: true as const,
     };
   if (confirm !== undefined)

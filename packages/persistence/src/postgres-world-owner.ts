@@ -479,6 +479,7 @@ export class PostgreSqlWorldOwnerReader {
       names: ReadonlySet<string>;
     },
     visitor?: { worldMembershipId: string; personaId: string },
+    confirm?: string,
   ): Promise<WorldOwnerRoute> {
     const stored = await withClientTransaction(
       this.client,
@@ -529,6 +530,7 @@ export class PostgreSqlWorldOwnerReader {
                   known?.sequence ?? null,
                   visitor?.worldMembershipId ?? null,
                   visitor?.personaId ?? null,
+                  confirm ?? null,
                 ]),
           ],
         );

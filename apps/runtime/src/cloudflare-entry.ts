@@ -3983,11 +3983,15 @@ export function answerPlaceTurn(
       const games = internalGuests(env, !!turn.member);
       const retrySecret = env.RUNTIME_SIGNING_SECRET;
       if (!games || !retrySecret) throw new WorldOwnerUnavailableError();
+      const action = args.action as { kind?: unknown; confirm?: unknown } | undefined;
+      const attempt = action?.kind === "attempt";
+      const confirm = attempt ? action.confirm : args.confirm;
       const worker = runtimeWorker(env, composeRuntime(env), {
         place,
         home: turn.home,
         consume,
-        words: typeof args.words === "string",
+        words: typeof args.words === "string" || attempt,
+        ...(typeof confirm === "string" && { confirm }),
       });
       const port = { games, retrySecret, operation: worker.playOperation.bind(worker) };
       const player = turn.member
@@ -4025,6 +4029,7 @@ function runtimeWorker(
   visit?: {
     place: SpaceDO;
     words: boolean;
+    confirm?: string;
     home: RuntimeScope;
     consume: <T>(read: () => Promise<T>) => Promise<T>;
   },
@@ -4774,6 +4779,7 @@ function runtimeWorker(
                 : first
                   ? false
                   : undefined,
+              visit?.confirm,
             )),
             ...(words && revision === false && { partitionRevision: words.revision }),
             // Acts are asked, and their caller checked, for the room this was asked of.

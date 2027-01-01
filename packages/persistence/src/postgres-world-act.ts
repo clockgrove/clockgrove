@@ -8,6 +8,7 @@ import type { CommandId, PrincipalId, WorldModeState } from "@clockgrove/contrac
 import type { PlayerMention } from "./postgres-actor-documents.js";
 import { decodeStoredOutcome, PostgreSqlJournal } from "./postgres-journal.js";
 import { heldContent, type PackIdentity } from "./postgres-pack-content.js";
+import { wordWarningSql } from "./postgres-referee.js";
 import {
   type PostgreSqlClient,
   withClientStatement,
@@ -24,6 +25,7 @@ import {
 /** Who asks what for one world act. */
 export interface WorldActQuestion {
   readonly words?: boolean;
+  readonly confirm?: string;
   readonly scope: RuntimeAuthorizationScope;
   readonly principalId: PrincipalId;
   readonly correlationId?: RuntimeAuthorizationContext["correlationId"];
@@ -70,6 +72,8 @@ export interface ActInstallation extends PackIdentity {
 }
 
 export interface PendingWords {
+  readonly hash?: string;
+  readonly commandId?: string;
   readonly prepared: unknown;
   readonly answer: import("@clockgrove/application").RefereeAnswer | null;
 }
@@ -123,12 +127,17 @@ export async function askForWorldAct<TResult>(
        'pack_id', pack_id, 'pack_version', pack_version, 'content_hash', content_hash,
        'shop_quote_salt', shop_quote_salt)
        FROM clockgrove_birth.pack_installations
-       WHERE act.tenant_member AND act.status IS NULL AND tenant_id=$1 AND world_id=$2) AS installation,
-      CASE WHEN $12 AND act.tenant_member AND act.status IS NULL THEN
-        (SELECT jsonb_build_object('prepared',referee_dispatch->'prepared','answer',referee_answer)
+       WHERE act.tenant_member AND act.status IS NULL AND tenant_id=$1 AND world_id=$2) AS installation${
+         question.words
+           ? `,
+      CASE WHEN act.tenant_member AND act.status IS NULL THEN
+        CASE WHEN $12::text IS NOT NULL THEN (${wordWarningSql("$12")})
+        ELSE (SELECT jsonb_build_object('prepared',referee_dispatch->'prepared','answer',referee_answer)
            FROM clockgrove.command_receipts
           WHERE tenant_id=$1 AND command_id=$7 AND command_bytes=$8 AND status='pending'
-            AND referee_dispatch->>'principalId'=$5) END AS pending_words
+            AND referee_dispatch->>'principalId'=$5) END END AS pending_words`
+           : ""
+       }
      FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10, $11, NULL::text[]) AS act`,
     [
       scope.tenantId,
@@ -142,7 +151,7 @@ export async function askForWorldAct<TResult>(
       question.neededCommandId ?? null,
       question.correlationId ?? null,
       question.judgeCall ?? null,
-      question.words === true,
+      ...(question.words ? [question.confirm ?? null] : []),
     ],
   );
   let rows: readonly unknown[];

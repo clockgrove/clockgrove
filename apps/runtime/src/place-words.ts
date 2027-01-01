@@ -46,10 +46,13 @@ export function placeWords(
     ...journal,
     async executeWorldCommand(request, step, ...rest) {
       if (resume && !resume.answer) return journal.executeWorldCommand(request, step, ...rest);
-      let decision: Decision | undefined = resume?.answer
+      const { confirmCommandId } = request.command.payload as { confirmCommandId?: string };
+      const prior = history?.warning ?? resume;
+      const savedDecision = prior?.commandId === confirmCommandId ? prior : undefined;
+      let decision: Decision | undefined = savedDecision?.answer
         ? {
-            prepared: decodeCanonicalNode(resume.prepared) as Decision["prepared"],
-            answer: resume.answer,
+            prepared: decodeCanonicalNode(savedDecision.prepared) as Decision["prepared"],
+            answer: savedDecision.answer,
           }
         : undefined;
       let askedAt: bigint | undefined;
@@ -85,6 +88,7 @@ export function placeWords(
             return {
               append: step({
                 ...locked,
+                ...(savedDecision?.hash && { warningActHash: savedDecision.hash }),
                 ...(decision && { refereeDecision: { ...decision, unchanged: askedAt === head } }),
               }),
             };
