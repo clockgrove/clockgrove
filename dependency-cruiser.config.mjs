@@ -176,7 +176,7 @@ export const forbidden = [
     name: "pure-packages-cannot-mint-trusted-context",
     severity: "error",
     comment:
-      "Only trusted gateway/application composition constructs or narrows a TrustedExecutionContext (Wave 0 plan §7.2); domain, kernel, the world-pack SDK and the simulator (src and cli) import only the public @clockgrove/contracts entry, never @clockgrove/contracts/trusted or a deep packages/contracts/src module.",
+      "Only trusted gateway/application composition constructs or narrows a TrustedExecutionContext; domain, kernel, the world-pack SDK and the simulator (src and cli) import only the public @clockgrove/contracts entry, never @clockgrove/contracts/trusted or a deep packages/contracts/src module.",
     from: {
       path: `^(?:${domainBoundarySource.slice(1)}|${kernelBoundarySource.slice(1)}|${worldPackSdkBoundarySource.slice(1)}|${simulatorBoundarySource.slice(1)}|${cliSource.slice(1)})`,
     },

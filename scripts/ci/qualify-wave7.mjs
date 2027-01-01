@@ -248,7 +248,7 @@ export async function run() {
       report: path.relative(out, report),
     });
   }
-  // Wave 7 §18 names these complete local qualification paths in addition to the exact cases.
+  // Run these complete local qualification paths in addition to the exact cases.
   for (const qualification of matrix.qualifications) {
     const result = await ownedSubprocess("pnpm", [qualification], {
       cwd: root,

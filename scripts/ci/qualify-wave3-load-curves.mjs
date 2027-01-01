@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Wave 3 load curves (plan §19; issue 851): the hot-space, busy-place (issue 1968) and
+// Wave 3 load curves (issue 851): the hot-space, busy-place (issue 1968) and
 // catch-up-storm curves of the native workerd/PostgreSQL owner path, and where each runtime budget trips.
 // Usage: pnpm run qualify:wave3:load-curves [<evidence-dir>]
 // It runs apps/runtime/test/load-curves.long-run.test.ts alone (vitest.load-curves.config.ts), so
@@ -9,7 +9,7 @@
 // takes `loadCurves` and `resourceCounters` as they are. Exit 0 only if the fixture passed within
 // its wall-time bound, which accounts for the host: a fixed CPU calibration timed before the run
 // scales the base bound on a host slower than the reference one (hostWallTimeBound). The curves are
-// read from the §20 metrics and the `*_answered` records; the fixture adds no instrumentation to
+// read from the runtime metrics and the `*_answered` records; the fixture adds no instrumentation to
 // the runtime.
 import { execFileSync } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -88,7 +88,7 @@ const labels = (points, name) =>
       .map((label) => [label, values(points, name, label).length]),
   );
 
-/** The activation resource counters (§20 `activation_*`) of one curve point, summed. */
+/** The activation resource counters (runtime `activation_*`) of one curve point, summed. */
 function counters(curve, key, points) {
   return {
     curve,
@@ -313,7 +313,7 @@ function budgetTrips(budgets, curves, raw) {
   ];
 }
 
-/** The thresholds at which the partition and promotion seams (§19) would be needed, as measured. */
+/** The thresholds at which the partition and promotion seams would be needed, as measured. */
 function seams(curves, trips) {
   const single = curves.hotSpace.find((point) => point.clients === 1);
   const full = trips.find((budget) => budget.name === "SPACE_MAILBOX_BOUNDS.maxDepth").tripsAt;
@@ -321,7 +321,7 @@ function seams(curves, trips) {
   return {
     spacePartition: {
       basis:
-        "one FIFO lane per SpaceDO (§8): a space whose sustained command rate reaches the lane's capacity, or whose bursts reach the depth bound, needs its partition seam",
+        "one FIFO lane per SpaceDO: a space whose sustained command rate reaches the lane's capacity, or whose bursts reach the depth bound, needs its partition seam",
       laneCapacityCommandsPerSecond: single?.serviceMs.p50
         ? Math.round(1000 / single.serviceMs.p50)
         : null,

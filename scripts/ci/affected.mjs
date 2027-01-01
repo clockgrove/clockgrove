@@ -4,7 +4,7 @@
 // affect what they read: a package they read, as `turbo ls --affected` decides between the base and
 // head commits, or a path outside the package tree that package tests read (the `$TURBO_ROOT$`
 // inputs of turbo.json's `test` task, issue 1141). A global input (turbo.json globalDependencies)
-// affects every package; a change no task reads (a workflow, an agent skill, a wave plan), none.
+// affects every package; a change no task reads (a workflow, an agent skill, a runbook), none.
 // Usage: node scripts/ci/affected.mjs <base> [<head>]; prints `<suite>=true|false` per suite.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";

@@ -88,7 +88,7 @@ export type ConversationStores = <T>(
 ) => Promise<T>;
 
 /**
- * The scripted model fixture's answer (Wave 5 §17: scripted models stay deterministic fixtures). It
+ * The scripted model fixture's answer (scripted models stay deterministic fixtures). It
  * depends only on its own session, so two sessions' answers show their histories are separate.
  *
  * The fixture is scripted by its input: a first line `fixture:propose <path>` makes it propose the

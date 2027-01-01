@@ -6295,7 +6295,7 @@ const HINT_CONNECTION_LINGER_MS = 1_000;
 
 /**
  * Post-commit wake for the actors whose enabled subscription or threshold names an event type the
- * commit wrote (Wave 5 §5.2: subscriptions wake on events). It reads only which actors those are
+ * commit wrote (subscriptions wake on events). It reads only which actors those are
  * and asks each actor's owner for a prompt check; the owner reads the journal itself. It is
  * scheduled with `waitUntil` and never awaited. A lost or failed hint costs latency only: the
  * actor's quiet poll still reads the journal. Hints coalesce per world timeline: a commit during a

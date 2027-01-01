@@ -4,7 +4,7 @@ import { expect } from "vitest";
 import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 
 /**
- * Wave 5 §18 measurement (issue 169). When CLOCKGROVE_WAVE5_EVIDENCE names a directory, which only
+ * Observability measurement (issue 169). When CLOCKGROVE_WAVE5_EVIDENCE names a directory, which only
  * `pnpm run qualify:wave5` sets, a native world-owner journey writes its database's cognition rows
  * as one sample before the database is reset or the owner stops. Rows carry safe metadata only:
  * statuses, phases, counts, tokens, cost, timestamps and durations, never message or model text. A NULL cost or
@@ -77,7 +77,7 @@ const SAMPLE_SQL = `SELECT jsonb_build_object(
 
 let samples = 0;
 
-/** Writes this database's §18 sample when qualify:wave5 asked for one; otherwise does nothing. */
+/** Writes this database's observability sample when qualify:wave5 asked for one; otherwise does nothing. */
 export async function recordWave5Observability(
   sql: (statement: string) => Promise<string>,
 ): Promise<void> {

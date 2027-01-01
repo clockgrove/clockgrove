@@ -1,8 +1,8 @@
 /**
- * A physical owner's application mailbox (Wave 3 plan §8): one lane per SpaceDO, FIFO, but that
+ * A physical owner's application mailbox: one lane per SpaceDO, FIFO, but that
  * waiting clock work lets waiting acts go first (issue 1971). A Durable Object runs one event at a time but interleaves at every await, so the owner
  * serializes its physical work here. Mailbox order is admission order only; PostgreSQL assigns
- * canonical order when the journal commits. Its state is runtime state (§7.2): held in memory,
+ * canonical order when the journal commits. Its state is runtime state: held in memory,
  * never persisted and never world truth.
  */
 
@@ -210,7 +210,7 @@ export class OwnerMailbox {
   constructor(private readonly options: OwnerMailboxOptions) {}
 
   /**
-   * Admits after the caller's authorization (§8); refuses a client request beyond the depth bound.
+   * Admits after the caller's authorization; refuses a client request beyond the depth bound.
    * The operation receives its entry as it starts, with its enqueue and start times. Clock work
    * joins a waiting entry with its key instead of queueing a second. A client operation may call
    * `release` to let the next entry start before it settles; it still counts toward the depth, and

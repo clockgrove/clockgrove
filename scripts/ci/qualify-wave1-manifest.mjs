@@ -36,7 +36,7 @@ export const RECEIPTS = [
 ];
 const REVIEW = "independent review of the exact candidate";
 
-/** The literal §13 checklist items of the Wave 1 plan, as frozen in CHECKLIST. */
+/** The qualification items frozen in CHECKLIST. */
 export async function literalChecklist(root) {
   return JSON.parse(await readFile(path.join(root, CHECKLIST), "utf8")).items;
 }
@@ -374,7 +374,7 @@ export function exitChecklist(manifest, items) {
       pending: "Quality on the main candidate and the Wave 0 hosted items establish deployability",
     },
   ];
-  assert.equal(rules.length, items.length, "a §13 item has no disposition rule");
+  assert.equal(rules.length, items.length, "a checklist item has no disposition rule");
   return items.map((item, index) => {
     const rule = rules[index];
     const disposition = rule.failed ? "failed" : rule.passed ? "passed" : "pending";
@@ -504,7 +504,7 @@ export async function validateWave1Manifest(manifest, root, qualificationDirecto
   assert.deepEqual(
     manifest.exitChecklist.map((entry) => entry.item),
     items,
-    "exactly one disposition per literal §13 item",
+    "exactly one disposition per literal checklist item",
   );
   assert.deepEqual(
     manifest.exitChecklist,

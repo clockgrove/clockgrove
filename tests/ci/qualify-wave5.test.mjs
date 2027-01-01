@@ -14,7 +14,7 @@ import { pilotFailure, runRubricPilot } from "../../scripts/ci/run-rubric-pilot.
 
 // Issue 169: qualify:wave5 is only as honest as its matrix. Every cited marker must still be in its
 // file, every cited file must be run by a suite of the run, each suite's files must be the ones its
-// package.json command runs, and every §17 suite and scenario, fiber phase and §17 wake kind, and
+// package.json command runs, and every suite and scenario, fiber phase and wake kind, and
 // security fixture must have its row.
 const root = new URL("../../", import.meta.url);
 const read = (file) => readFileSync(new URL(file, root), "utf8");
@@ -27,7 +27,7 @@ const suites = matrix.suites.map((suite) => ({
   ...suite,
   patterns: suite.files.map((pattern) => new RegExp(pattern, "u")),
 }));
-/** §17 lists 16 scenarios; pinned so a dropped scenario row fails. */
+/** The matrix lists 16 scenarios; pinned so a dropped scenario row fails. */
 const SCENARIOS = 16;
 const rows = [
   ...matrix.scenarios,
@@ -83,7 +83,7 @@ it("runs exactly the files each suite's package.json command names", () => {
   }
 });
 
-it("maps every §17 suite and scenario, fiber phase, wake kind and security fixture", () => {
+it("maps every suite and scenario, fiber phase, wake kind and security fixture", () => {
   const required = matrix.commands;
   // The browser suites are not the engine's: the engine has no user interface.
   const pending = matrix.notEngineSuites;

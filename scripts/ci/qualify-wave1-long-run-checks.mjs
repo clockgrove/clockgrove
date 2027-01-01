@@ -1,4 +1,4 @@
-// The Wave 1 plan §9.3 long-run invariants and the declared small-step versus aggregate equivalence,
+// The long-run invariants and the declared small-step versus aggregate equivalence,
 // read from one decoded summarised scenario bundle (packages/simulator/docs/scenarios.md). Pure: no
 // clock, I/O or randomness; bigints stay bigints.
 import { createHash } from "node:crypto";

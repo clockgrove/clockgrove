@@ -1048,7 +1048,7 @@ end (`deleted`, `superseded`, `retired`) and erases tombstoned bucket objects. I
 
 ## Failure and recovery matrix
 
-The [matrix](../../scripts/ci/wave3-fault-matrix.json) maps §17 faults to tests,
+The [matrix](../../scripts/ci/wave3-fault-matrix.json) maps runtime faults to tests,
 [hosted items](../../scripts/ci/wave3-exit-checklist.json) or deferrals (ActorAgentDO Wave 5, transfer Wave 11).
 `pnpm check` verifies coverage, files, commands and literal titles (retain `it.each` placeholders
 like `%s`). Vitest reports only native-harness parents.

@@ -32,7 +32,7 @@ import type { WaterReading } from "./water-reading.js";
 export type { WaterReading } from "./water-reading.js";
 
 /**
- * Private cognitive events (`docs/protocols/cognitive-events.md`, Wave 6 §3 and §16): what an actor
+ * Private cognitive events (`docs/protocols/cognitive-events.md`): what an actor
  * perceived, remembers, takes as evidence and believes. Each is private canonical cognition: class
  * `private_cognition`, stored on the actor's cognitive stream, never in a partition's shared sequence.
  */
@@ -93,7 +93,7 @@ export function isCognitiveEventType(type: string): type is CognitiveEventType {
   return Object.hasOwn(COGNITIVE_EVENT_SUBJECTS, type);
 }
 
-/** Wave 6 §9 acquisition methods. */
+/** Evidence acquisition methods. */
 export const COGNITIVE_ACQUISITION_METHODS = [
   "direct-perception",
   "testimony",

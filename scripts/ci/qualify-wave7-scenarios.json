@@ -751,9 +751,9 @@
   "checklist": [
     {
       "id": "landings",
-      "text": "RW-0701 through RW-0710 are merged.",
+      "text": "Changeset prerequisites and qualification are merged.",
       "cases": [],
-      "reason": "Predecessor dependencies are merged per the recorded maintainer release decision; RW-0710 is this qualification delivery and awaits its own final merge."
+      "reason": "Predecessor dependencies are merged per the recorded maintainer release decision; this qualification delivery is included and awaits its own final merge."
     },
     {
       "id": "exit-2",
@@ -903,7 +903,7 @@
     "pack": ["worlds"]
   },
   "deviations": [
-    "RW-0701 through RW-0709 dependencies were closed per the maintainer release decision; RW-0710 is this qualification Objective and its final PR cannot certify its own merge. The landings row remains pending merge.",
+    "Changeset dependencies were closed per the maintainer release decision; this qualification Objective’s final PR cannot certify its own merge. The landings row remains pending merge.",
     "Counterfactual Why performs one bounded deterministic evaluation with no model calls, future simulation or effect execution. Exhaustion proofs exercise the native preview model-call and kernel fast-forward budgets; no stochastic counterfactual search is claimed."
   ],
   "qualifications": [

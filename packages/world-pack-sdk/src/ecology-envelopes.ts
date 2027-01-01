@@ -3,7 +3,7 @@ import { fail, readTogether } from "./errors.js";
 import { exact, nonNegativeInteger } from "./validation/shape.js";
 
 export const ECOLOGY_ENVELOPE_POLICY_TYPE = "clockgrove.ecology-envelope-policy";
-/** The eight measures in Wave 8 §7.3; every declaration covers the complete set. */
+/** Every ecology declaration covers all eight measures. */
 export const ECOLOGY_ENVELOPE_MEASURES = Object.freeze([
   "population",
   "foodAvailability",

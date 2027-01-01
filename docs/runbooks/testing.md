@@ -135,7 +135,7 @@ A wave's qualification command runs its suites once on a frozen candidate and wr
 
 Run `pnpm eval:memory --suite learning [--out file]` for the paired Wave 6 decisions, testimony, and later observations. Default report: `.qualification/memory-learning.json`.
 
-For Wave 5, commit or stash changes. With the [PostgreSQL toolchain](development.md#tools), run `pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]...` (nine §17 suites and `test:db`). Use fresh, empty output (default `.qualification/wave5-<ms>/`). Read `wave5-manifest.json` and `evidence/` (suite logs, scripted evals, §18 samples).
+For Wave 5, commit or stash changes. With the [PostgreSQL toolchain](development.md#tools), run `pnpm run qualify:wave5 [--out <dir>] [--hosted-evidence <dir>]...` (nine scenario suites and `test:db`). Use fresh, empty output (default `.qualification/wave5-<ms>/`). Read `wave5-manifest.json` and `evidence/` (suite logs, scripted evals, observability samples).
 
 Pass `--hosted-evidence` per [staging artifact](development.md#wave-5-on-staging) (`qualify:wave5:staging`, `qualify:wave5:mcp:staging`) and `--pilot-evidence` per [scripted pilot](../../scripts/ci/run-rubric-pilot.mjs) file. Missing rows stay pending. Real providers remain separate (#3). Never edit manifests.
 

@@ -137,8 +137,7 @@ it("passes local items from receipts, defers and reviews by the plan, and keeps 
   ]);
   expect(manifest.exitChecklist[18].pending.issues).toEqual([2]);
   expect(manifest.exitChecklist[3].pending).toEqual({
-    missing:
-      "real Cloudflare staging qualification: plan §18.2 and the hosted rows of the §17 matrix",
+    missing: "real Cloudflare staging qualification: hosted checks and fault matrix cases",
     issues: [],
   });
   expect(manifest.exitDecision.status).toBe("not-qualified");
@@ -159,8 +158,8 @@ it("passes local items from receipts, defers and reviews by the plan, and keeps 
     [(m) => (m.tests[2].tree = "0".repeat(40)), "receipt tree mismatch"],
     [(m) => (m.scenarios.status = "passed"), "native scenario parity status"],
     [(m) => (m.scenarios.goldens = []), "committed goldens"],
-    [(m) => Object.assign(m.cloudQualification[0], { disposition: "deferred" }), "§18.2"],
-    [(m) => (m.cloudQualification[1].pending.issues = [3]), "§18.2"],
+    [(m) => Object.assign(m.cloudQualification[0], { disposition: "deferred" }), "hosted"],
+    [(m) => (m.cloudQualification[1].pending.issues = [3]), "hosted"],
     [
       (m) => (m.faults.cases = m.faults.cases.filter((e) => e.disposition !== "hosted")),
       "fault matrix",
@@ -353,7 +352,7 @@ it("cites the final staging run for all eight items and both loads without repla
   for (const [payload, override, reason] of [
     [result, { command: "qualify:wave3:start:staging" }, "another command"],
     [result, { failure: "failed" }, "did not pass"],
-    [{ ...result, items: checklist.hosted.slice(1) }, {}, "every §18.2 item"],
+    [{ ...result, items: checklist.hosted.slice(1) }, {}, "every hosted item"],
     [{ ...result, measurements: { hotSpace: measurements.hotSpace } }, {}, "catchUpStorm cpuMs"],
   ]) {
     await expect(build((await artifact(payload, override)).dir)).rejects.toThrow(reason);

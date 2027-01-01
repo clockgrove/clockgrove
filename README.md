@@ -88,7 +88,7 @@ CLOCKGROVE_CREDENTIAL=<player credential> pnpm text-client --tenant <id> --world
 - [CONTRIBUTING.md](CONTRIBUTING.md): how changes are made. No outside pull requests before 1.0; issues are welcome.
 - [SECURITY.md](SECURITY.md): report a vulnerability privately.
 - [BRAND.md](BRAND.md) and [STYLE.md](STYLE.md): brand and visual style.
-- [Wave plans](docs/waves/): planned work. [GitHub Issues](https://github.com/clockgrove/clockgrove/issues) hold live status.
+- [Clockgrove 1.0 release bar](docs/release-bar.md) lists the required evidence. [GitHub Issues](https://github.com/clockgrove/clockgrove/issues) hold live status.
 
 ## License
 

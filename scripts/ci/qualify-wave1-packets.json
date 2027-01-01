@@ -1,5 +1,5 @@
 {
-  "description": "Wave 1 work packets (plan §7, §8): what each consumes and the main merges that delivered it, in merge order. Corrections are later fixes to an already delivered packet; they do not count for dependency order. RW-0110 also owns the wave qualification, so it stays open until that is accepted.",
+  "description": "Wave 1 work packets: what each consumes and the main merges that delivered it, in merge order. Corrections are later fixes to an already delivered packet; they do not count for dependency order. RW-0110 also owns the wave qualification, so it stays open until that is accepted.",
   "packets": [
     {
       "id": "RW-0101",

@@ -10,21 +10,21 @@
 
 ## Context
 
-The original wave plans describe substantial cumulative capabilities. Foundation delivery now includes real contracts, a pure kernel seam, and a PostgreSQL journal; subsequent work should consume those accepted implementations rather than rebuild scaffolding. Product feedback must arrive before the complete neighborhood, and required cognitive documents, bounded compiled policies, external observations, and actor research need explicit implementation ownership.
+The engine combines substantial cumulative capabilities. Foundation delivery now includes real contracts, a pure kernel seam, and a PostgreSQL journal; subsequent work should consume those accepted implementations rather than rebuild scaffolding. Product feedback must arrive before the complete neighborhood, and required cognitive documents, bounded compiled policies, external observations, and actor research need explicit implementation ownership.
 
 Plans must also avoid two failures: comparisons that mistake incidental evidence differences for product failures, and release plans whose parallelism or expanding scope costs more than it proves.
 
 ## Decision
 
-### 1. Waves are substantial sequential workstreams
+### 1. Plan by capability
 
-Waves 0–9 remain the canonical sequence and retain their full exit obligations. A wave contains numerous Objectives, and an Objective contains the Work Items needed for one complete, testable capability. A wave is neither one giant Objective nor a release per Work Item.
+For 1.0 the [release bar](../release-bar.md) defines the required evidence. Wave numbers identify historical milestones and qualification suites. An Objective contains the Work Items needed for one complete, testable capability.
 
-The detailed work packets describe responsibility and dependencies. They are inputs to Objective planning, not an instruction to create one Objective per packet or to freeze the original packet boundaries forever. Group closely related implementation, tests, and integration into a capability with one owner and a declared acceptance surface. Split when ownership, evidence, resources, or a real dependency requires it.
+Group closely related implementation, tests and integration under one owner with a declared acceptance surface. Split when ownership, evidence, resources or a real dependency requires it.
 
-Advance the ordinary path first: deterministic world behavior, durable commits, runtime ownership, observation and Why, durable conversation, recognizable learning, and safe authoring. Complete broader scenarios within their owning wave. Do not promote unusual compounded outages, extra polish, or newly imagined cases into an earlier checkpoint's critical path.
+Advance the ordinary path first: deterministic world behavior, durable commits, runtime ownership, observation and Why, durable conversation, recognizable learning, and safe authoring. Complete broader scenarios within their Objective. Do not promote unusual compounded outages, extra polish, or newly imagined cases into an earlier checkpoint's critical path.
 
-GitHub Issues and PRs record current scheduling, approved Objective scope, dependencies, acceptance, and exact evidence. Repository plans describe contracts and delivery order, not a second live status board. Completed child Issues alone do not prove an Objective; an accepted Objective alone does not prove its whole wave.
+GitHub Issues and PRs record current scheduling, approved Objective scope, dependencies, acceptance, and exact evidence. Completed child Issues alone do not prove an Objective; an accepted Objective alone does not prove release readiness.
 
 ### 2. Early checkpoints expose the product thesis
 
@@ -36,19 +36,19 @@ GitHub Issues and PRs record current scheduling, approved Objective scope, depen
 | First safe authored change | Wave 7 | A hand-authored typed changeset is validated, previewed with effect isolation, compared, and reauthorized against the current live head before promotion; natural-language compilation follows |
 | Integrated neighborhood | Wave 8 | Earlier checkpoints combine with lifecycle, ecology, art, live external observation, governed actor research, and the complete causal learning/policy trace |
 
-These are intermediate acceptance checkpoints, not replacements for full wave exits or release gates. Extend the tiny non-raccoon, alternate spatial/scene, and `ActorProcess` conformance fixtures as their first consumers arrive; do not build a second engine or discover portability only at GA.
+These are intermediate acceptance checkpoints, not replacements for release gates. Extend the tiny non-raccoon, alternate spatial/scene, and `ActorProcess` conformance fixtures as their first consumers arrive; do not build a second engine or discover portability only at GA.
 
 At the first relevant checkpoint, declare the intended audience and hypothesis, evaluation rubric, recording/replay conditions, and cost envelope. Waves 4, 5, and 6 respectively measure understandable observation/Why, useful conversation with truthful disclosure, and recognizable behavior change. Pilot evidence informs scope and later evaluation; it does not silently redefine acceptance after results arrive.
 
 ### 3. Readiness and qualification are distinct
 
-Full preceding-wave qualification remains the default entry condition. The following bounded local-development exception is accepted: a named Objective may consume an already accepted subset of a preceding wave before that wave's remaining validation-deployment, load, or full release qualification finishes.
+Full prerequisite qualification remains the default entry condition. The following bounded local-development exception is accepted: a named Objective may consume an already accepted subset of a preceding wave before that wave's remaining validation-deployment, load, or full release qualification finishes.
 
-Before starting that consumer, its Issue must identify the exact prerequisite capabilities and evidence, the pending wave-exit obligations, the local or isolated test surface, the consumer's acceptance, and the owner of the remaining qualification. This permits only the named subset and does not authorize completing a later wave wholesale in parallel.
+Before starting that consumer, its Issue must identify the exact prerequisite capabilities and evidence, the pending qualification obligations, the local or isolated test surface, the consumer's acceptance, and the owner of the remaining qualification. This permits only the named subset and does not authorize completing a later wave wholesale in parallel.
 
 For example, pure kernel work can use accepted foundation contracts and deterministic tooling while deployment qualification remains pending. A local projection consumer can use accepted journal and runtime paths while broader runtime load/fault qualification remains pending. The selected path's authorization, privacy, RLS, journal integrity, ownership, and recovery requirements must already pass. A missing safety prerequisite is a blocker, not deferred qualification.
 
-A checkpoint may be implemented, integrated, or locally accepted while its wave remains unqualified. No public activation or release may claim readiness beyond its actual evidence. Full wave and GA requirements remain release blockers at their declared milestone. This decision creates no provider-spend, deployment, publication, or new-target authority.
+A checkpoint may be implemented, integrated, or locally accepted while its wave remains unqualified. No public activation or release may claim readiness beyond its actual evidence. Release bar requirements remain release blockers at their declared milestone. This decision creates no provider-spend, deployment, publication, or new-target authority.
 
 ### 4. Freeze a capability and verify proportionately
 
@@ -84,6 +84,6 @@ Human-owned choices remain explicit at the first consumer: pilot audience/rubric
 
 ## Consequences and retained obligations
 
-Waves remain substantial and mostly sequential, with multiple accepted capabilities before full qualification. Early feedback can change later Objective scope without creating a competing roadmap. The wave-local sequencing notes identify first and subsequent capabilities; detailed packets, failure matrices, full exits, and release requirements remain applicable at their stated milestone.
+Early feedback can change later Objective scope. Keep checkpoint results distinct from evidence for the full release.
 
-Waves 0–9 deliver technical/open-source GA. Hosted, multiuser and commercial work is out of scope: Clockgrove is an engine that developers deploy and host themselves, not a hosted service. Redis, money collection, and Stripe do not move onto the product path. No runtime behavior, provider configuration, existing Objective, or release validator changes merely because this planning decision is accepted.
+Developers deploy and host the engine themselves, including for multiplayer worlds. Operating a commercial service, collecting money and integrating Stripe remain outside this scope.

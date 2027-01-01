@@ -40,8 +40,8 @@ import {
 } from "./world-owner/native-harness.js";
 
 // pnpm run qualify:wave3:load-curves only (scripts/ci/qualify-wave3-load-curves.mjs), alone on the
-// host: the Wave 3 §19 hot-space, busy-place and catch-up-storm curves through the native
-// workerd/PostgreSQL owner path. Every value is read from the §20 metrics the owners record and the `*_answered`
+// host: the hot-space, busy-place and catch-up-storm curves through the native
+// workerd/PostgreSQL owner path. Every value is read from the runtime metrics the owners record and the `*_answered`
 // records the Worker writes; the curves and budget trips are assembled by that script.
 
 const FILE = "apps/runtime/test/load-curves.long-run.test.ts";

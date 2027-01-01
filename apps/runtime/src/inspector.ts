@@ -1201,8 +1201,8 @@ export interface OperationalValue<T> {
 }
 
 /**
- * What one `SpaceDO` incarnation holds about itself, in memory and local storage: never canonical
- * (Wave 3 plan §7.2), and gone with the incarnation. Times are epoch milliseconds.
+ * What one `SpaceDO` incarnation holds about itself, in memory and local storage: never canonical,
+ * and gone with the incarnation. Times are epoch milliseconds.
  */
 export interface OwnerRuntimeState {
   readonly observedAt: number;
@@ -1249,7 +1249,7 @@ export interface OwnerRuntimeState {
   };
 }
 
-/** The §14 runtime state of one scope that exists in Wave 3, each value labelled by evidence class. */
+/** The runtime state of one scope, each value labelled by evidence class. */
 export interface RuntimeStateView {
   readonly schemaVersion: 1;
   readonly scope: RuntimeScope;

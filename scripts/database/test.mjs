@@ -378,7 +378,7 @@ await withDisposableDatabase(
   },
 );
 
-// The crash windows of one journal transaction (Wave 2 plan §14), each injected server-side.
+// The crash windows of one journal transaction, each injected server-side.
 const FAULT_STAGES = [
   "after-receipt",
   "after-head-locks",

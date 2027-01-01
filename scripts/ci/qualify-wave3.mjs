@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds and validates the Wave 3 evidence manifest (plan §23).
+// Builds and validates the Wave 3 evidence manifest.
 // Usage: pnpm run qualify:wave3 [--qualification <dir>] [--load-curves <dir>] [--hosted <dir>] [--out <dir>]
 // --qualification is the Qualification job's evidence directory (the canonical, test:long-run and
 // qualify:wave0 receipts and their logs); --load-curves is the wave3-load-curves job's evidence
@@ -82,7 +82,7 @@ for (const entry of manifest.exitChecklist)
     `${entry.disposition.padEnd(8)} ${entry.item}${entry.pending?.issues.length ? ` (${entry.pending.issues.map((issue) => `#${issue}`).join(", ")})` : ""}\n`,
   );
 for (const entry of manifest.cloudQualification)
-  process.stdout.write(`${entry.disposition.padEnd(8)} §18.2 ${entry.item}\n`);
+  process.stdout.write(`${entry.disposition.padEnd(8)} hosted ${entry.item}\n`);
 const { scenarios, loadCurves } = manifest;
 process.stdout.write(
   `native scenario parity: ${scenarios.status}, ${scenarios.runs.filter((run) => run.matches).length}/${scenarios.goldens.length} golden runs and ${scenarios.soak.length} soak runs matched\n`,

@@ -13,7 +13,7 @@ import { canonicalBytes } from "../canonical.js";
 import { sha256Hex } from "../perception/sha256.js";
 
 /**
- * The versioned salience policy (Wave 6 §8, RW-0605): which perceptions of structured world events
+ * The versioned salience policy: which perceptions of structured world events
  * matter enough to become an episode. A perception scores its event type's weight, plus the
  * participant bonus when the actor was the event's actor or direct target, less the reduced-detail
  * penalty. At or above the threshold it forms an episode, `hearsay` for Tell and `direct` for

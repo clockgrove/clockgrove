@@ -21,7 +21,7 @@ import {
 } from "./validation.js";
 
 /**
- * Who is answering (Wave 5 §6.3): an actor's subjective communication, a narrated interpretation of
+ * Who is answering: an actor's subjective communication, a narrated interpretation of
  * modeled state, or an authorized explanation from world evidence. The Conversation mode component
  * (`clockgrove.conversation-mode`) holds one of these.
  */
@@ -53,8 +53,7 @@ export interface ConversationSessionParticipant {
 }
 
 /**
- * A private session with one addressed actor and its own history, scoped by its participant set
- * (Wave 5 §6.1). A Caretaker Talk session has exactly one participant.
+ * A private session with one addressed actor and its own history, scoped by its participant set. A Caretaker Talk session has exactly one participant.
  */
 export interface ConversationSession {
   readonly sessionId: string;

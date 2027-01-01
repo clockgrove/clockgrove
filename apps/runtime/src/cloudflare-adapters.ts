@@ -2647,7 +2647,7 @@ export class SpaceDO extends OwnerAdapter {
   /** The active entry's activation, while its work runs: the mailbox runs one entry at a time. */
   private activation: OwnerActivation | undefined;
   /**
-   * Admits `work` as one mailbox entry (§8) and records, once it settles, its mailbox wait and
+   * Admits `work` as one mailbox entry and records, once it settles, its mailbox wait and
    * service time and its resource counters (`OwnerActivation`) for `scope`, or for the scope the
    * work sets on the activation.
    */
@@ -3264,7 +3264,7 @@ export class SpaceDO extends OwnerAdapter {
     return this.#perceptions;
   }
 
-  /** The physical lane (§8): every SpaceDO operation that touches the partition is admitted here. */
+  /** The physical lane: every SpaceDO operation that touches the partition is admitted here. */
   private readonly mailbox = new OwnerMailbox({
     bounds: () => this.mailboxBounds(),
     failed: (error, entry, abandoned) => {
@@ -3290,7 +3290,7 @@ export class SpaceDO extends OwnerAdapter {
   protected mailboxBounds(): OwnerMailboxBounds {
     return SPACE_MAILBOX_BOUNDS;
   }
-  /** Runtime state for tests and the runtime inspector: in memory only, never canonical (§7.2). */
+  /** Runtime state for tests and the runtime inspector: in memory only, never canonical. */
   protected mailboxState(): OwnerMailboxState {
     return this.mailbox.state();
   }
@@ -3755,7 +3755,7 @@ export class SpaceDO extends OwnerAdapter {
             traceId,
           };
           return worldCommandRpc(this.logger, ids, async () => {
-            // Authorization precedes enqueue (§8): a refused request never occupies the lane.
+            // Authorization precedes enqueue: a refused request never occupies the lane.
             await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
             if (!input.previewStep) await this.assertTakesActs(input);
             if (
@@ -4075,7 +4075,7 @@ export class SpaceDO extends OwnerAdapter {
   /**
    * This incarnation's own state for the runtime-state inspector, under its grant and
    * `operator_evidence` ceiling: memory and local storage reads only, no PostgreSQL and no claim.
-   * It touches no partition, so it is not a mailbox entry (§8): a full or stuck mailbox stays
+   * It touches no partition, so it is not a mailbox entry: a full or stuck mailbox stays
    * inspectable, and the reading does not count itself.
    */
   async runtimeState(
@@ -4196,7 +4196,7 @@ export interface ActivationArming {
 export type ActivationArmingStep = "requested" | "started" | "settled";
 
 /**
- * The per-actor cognitive owner (Wave 5 §7, RW-0503 with RW-0307), on the pinned Agents SDK. It runs
+ * The per-actor cognitive owner, on the pinned Agents SDK. It runs
  * each Caretaker message as a turn fiber checkpointed in PostgreSQL, streams its reply, and resumes
  * open turns after eviction: through the SDK's fiber recovery when its local storage survives, and
  * from PostgreSQL at the participant's next call when it does not. Local storage holds only the

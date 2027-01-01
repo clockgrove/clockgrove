@@ -46,7 +46,7 @@ import {
 } from "./usage-admission.js";
 
 /**
- * The portable half of `ActorAgentDO` (Wave 5 §7, RW-0503 with RW-0307): logical session lanes,
+ * The portable half of `ActorAgentDO`: logical session lanes,
  * the perception inbox, the capability revision and the recovery metadata of one actor's owner,
  * and the turn fiber that runs each Caretaker message through its checkpointed phases. Every fact
  * it holds is rebuilt from PostgreSQL or is presentation; the owner keeps no world truth.
@@ -57,7 +57,7 @@ export type TurnOutcome =
   | { readonly receipt: TalkReceipt; readonly refused?: undefined }
   | { readonly refused: ConversationRefusedError["code"]; readonly receipt?: undefined };
 
-/** An activation the owner admits (Wave 5 §5.2); only direct messages have a producer today. */
+/** An activation the owner admits; only direct messages have a producer today. */
 export interface DirectMessageActivation {
   readonly kind: "direct_message";
   readonly sessionId: string;
