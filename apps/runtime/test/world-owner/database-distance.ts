@@ -13,6 +13,7 @@ export async function distantDatabase(
     readonly delayMs: number;
     /** Model a local pooler with a distant backend. Enabled per session from the first SQL write. */
     readonly distant?: (connection: number) => boolean;
+    readonly beforeSend?: (connection: number, send: () => void) => void;
     readonly beforeReply?: (send: () => void) => void;
     readonly sent?: (connection: number, chunk: Buffer) => void;
   },
@@ -58,6 +59,7 @@ export async function distantDatabase(
             if (!to.destroyed) to.write(chunk);
           };
           if (from === upstream && delay.beforeReply) delay.beforeReply(send);
+          else if (from === client && delay.beforeSend) delay.beforeSend(connection, send);
           else send();
         }),
       );

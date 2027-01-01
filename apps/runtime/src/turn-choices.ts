@@ -42,6 +42,8 @@ export function turnChoices(
 }
 
 export type TurnLook = {
+  /** PostgreSQL epoch seconds from the joined read, including fractional digits. */
+  observedAt?: string;
   answer: { guestId: string; moves: number };
   partitionId: string;
   doorSequence: string;
@@ -133,6 +135,7 @@ export async function rememberLook(
       picture === true,
       audio ?? "",
       picture === "shown",
+      look.observedAt ?? null,
     ],
     (read) => `, remembered AS (
       INSERT INTO clockgrove.turn_choices AS saved
@@ -160,8 +163,11 @@ export async function rememberLook(
 }
 
 function nextLook(row: string) {
-  return `SELECT json_object(
-      'answer' VALUE $5::jsonb,
+  // Render completion order can differ from observation order. A late turn
+  // still contributes sightings and consumes its cue, but cannot rewind the view.
+  return `SELECT CASE WHEN stale AND prior IS NULL THEN ${row} ELSE json_object(
+      'observedAt' VALUE CASE WHEN stale THEN prior->>'observedAt' ELSE observed END,
+      'answer' VALUE CASE WHEN stale THEN prior->'answer' ELSE $5::jsonb END,
       'doors' VALUE coalesce(prior->'doors','{}'::jsonb) ||
         CASE WHEN fresh THEN jsonb_build_object($6::text,$7::text) ELSE '{}'::jsonb END,
       'pendingDoor' VALUE CASE WHEN door AND $10 <> 'clip' AND NOT ($10='radio' AND radio)
@@ -175,11 +181,13 @@ function nextLook(row: string) {
           GROUP BY id
         ) unique_ids
       ) END,
-      'before' VALUE CASE WHEN NOT $11 THEN coalesce(prior->'before',CASE WHEN $9 THEN prior->'answer' END) END,
-      'known' VALUE CASE WHEN $11 THEN NULL WHEN prior ? 'before' THEN prior->'known'
+      'before' VALUE CASE WHEN stale THEN prior->'before' WHEN NOT $11 THEN coalesce(prior->'before',CASE WHEN $9 THEN prior->'answer' END) END,
+      'known' VALUE CASE WHEN stale THEN prior->'known' WHEN $11 THEN NULL WHEN prior ? 'before' THEN prior->'known'
         WHEN $9 THEN to_jsonb(jsonb_array_length(prior->'seen')) END
       ABSENT ON NULL RETURNING jsonb
-    )
+    ) END
     FROM (${priorLook(row)}) previous
+    CROSS JOIN LATERAL (SELECT coalesce($12::text,extract(epoch FROM statement_timestamp())::text) AS observed) observation
+    CROSS JOIN LATERAL (SELECT (${row}->>'observedAt')::numeric > observed::numeric AS stale) ordering
     ${doorSignals}`;
 }

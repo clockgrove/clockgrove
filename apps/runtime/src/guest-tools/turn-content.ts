@@ -5,6 +5,7 @@ import { type Fields, message } from "./schema.js";
 import type { SharedPlay } from "./shared-play.js";
 
 type Presentation = TurnChoices & {
+  observedAt?: string;
   previous?: import("../turn-choices.js").SavedLook | null;
   turn?: JoinedTurn | undefined;
 };

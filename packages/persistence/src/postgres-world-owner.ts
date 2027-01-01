@@ -750,6 +750,7 @@ export class PostgreSqlWorldOwnerReader {
           withWorld
             ? `coalesce((SELECT guest_assists FROM clockgrove.member_feed_cursors
            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()),true) AS assists,
+          extract(epoch FROM statement_timestamp())::text AS observed_at,
           (SELECT jsonb_build_object('pictures', pictures, 'sound', sound, 'previous', last_look) FROM clockgrove.turn_choices
            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND principal_id=clockgrove.runtime_principal_id()) AS turn_choices,
           clockgrove.look_company($1,$2,$3,head.partition_id,$4,$5,$6) AS company,
@@ -946,13 +947,16 @@ export class PostgreSqlWorldOwnerReader {
         world: withWorld
           ? {
               assists: row.assists === true,
-              turnChoices: (row.turn_choices as {
-                pictures: boolean;
-                sound: boolean;
-                previous?: unknown;
-              } | null) ?? {
-                pictures: false,
-                sound: false,
+              turnChoices: {
+                observedAt: text(row, "observed_at"),
+                ...((row.turn_choices as {
+                  pictures: boolean;
+                  sound: boolean;
+                  previous?: unknown;
+                } | null) ?? {
+                  pictures: false,
+                  sound: false,
+                }),
               },
               undo: (clockRunsOnItsOwn(clockPolicy) ? row.running_undo : row.stopped_undo) === true,
               restore: row.restore === null ? undefined : row.restore === true,

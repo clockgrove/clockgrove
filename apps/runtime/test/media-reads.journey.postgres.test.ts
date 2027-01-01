@@ -23,7 +23,24 @@ it.each(["town", "private", "own"])("counts factory turns in %s", async (mode) =
     // Hyperdrive accepts local connections. Put the distance on every SQL exchange,
     // including the first one, after the local session greeting (database runbook).
     const queries: RoundTrip[] = [];
+    const held = Promise.withResolvers<void>();
+    const writes: (() => void)[] = [];
+    let pause = false;
+    let paused: number | undefined;
     const distance = {
+      beforeSend(connection: number, send: () => void) {
+        if (
+          pause &&
+          queries.at(-1)?.connection === connection &&
+          queries.at(-1)?.statement.includes("INSERT INTO clockgrove.turn_choices")
+        ) {
+          paused = connection;
+          pause = false;
+          held.resolve();
+        }
+        if (connection === paused) writes.push(send);
+        else send();
+      },
       delayMs: 0,
       sent: wire(queries, undefined, executions),
       distant: (id: number) => queries.some((q) => q.connection === id),
@@ -112,7 +129,7 @@ it.each(["town", "private", "own"])("counts factory turns in %s", async (mode) =
                   "admit",
                   ...(name === "play_act" ? ["save"] : []),
                   "look",
-                  ...(pictures && !sound ? [] : ["remember"]),
+                  "remember",
                   ...(sound ? ["BEGIN", "authorize", "bill", "COMMIT"] : []),
                 ]);
               expect(logs).toHaveLength(1);
@@ -129,6 +146,30 @@ it.each(["town", "private", "own"])("counts factory turns in %s", async (mode) =
               });
             }
           }
+        }
+        if (mode === "town") {
+          // Hold A's post-render write so B can finish even with one local renderer slot.
+          await call("play_media", { token, pictures: true, sound: false });
+          await call("play_join", { name: "Ada" });
+          const picture = () => call("play_look", { token, presents: "pictures" });
+          pause = true;
+          const older = picture();
+          await Promise.race([
+            held.promise,
+            older.then(() => {
+              throw new Error("Missing history write");
+            }),
+          ]);
+          try {
+            await call("play_join", { name: "Bo" });
+            expect((await picture()).content[0]).toContain("Bo");
+          } finally {
+            paused = undefined;
+            for (const send of writes) send();
+          }
+          expect((await older).content[0]).not.toContain("Bo");
+          const next = await picture();
+          expect(next.content[0]).toContain("Since your last look: nothing changed.");
         }
       } finally {
         await close();

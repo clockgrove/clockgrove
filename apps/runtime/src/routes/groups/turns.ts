@@ -170,6 +170,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             if (asked === "radio" && (shows === "both" || shows === "sound")) audio = "radio";
             const look = {
               answer,
+              ...(saved?.choices?.observedAt && { observedAt: saved.choices.observedAt }),
               partitionId: turn.partitionId,
               doorSequence: turn.doorSequence,
               ids: idsShown(answer as unknown as TurnAnswer),
@@ -183,28 +184,24 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               (asked === "pictures" || asked === "both") &&
               factory &&
               server.bindings.rememberLook;
+            // An unchanged view already has a completed comparison. Advance its
+            // observation time alongside rendering, even if this render fails.
+            const previous = saved?.choices?.previous;
+            const unchanged =
+              drawing &&
+              !audio &&
+              previous &&
+              !previous.before &&
+              isDeepStrictEqual(previous.answer, JSON.parse(JSON.stringify(look.answer)));
             let pictured = false;
             let recorded = false;
             const finish = async () => {
               if (!drawing || recorded) return;
               recorded = true;
-              // PostgreSQL stored the JSON view, without optional undefined fields.
-              // An identical delivered picture already has its comparison and seen ids.
-              const previous = saved?.choices?.previous;
-              if (
-                pictured &&
-                !audio &&
-                previous &&
-                !previous.before &&
-                !previous.pendingDoor &&
-                BigInt(look.doorSequence) <= BigInt(previous.doors[look.partitionId] ?? "0") &&
-                isDeepStrictEqual(previous.answer, JSON.parse(JSON.stringify(look.answer)))
-              )
-                return;
               return drawing(
                 scope,
                 context,
-                { ...look, picture: pictured ? "shown" : true },
+                { ...look, picture: pictured || unchanged ? "shown" : true },
                 audio,
               );
             };
@@ -243,8 +240,8 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 ok: true,
               };
             if (textOnly) return { answer: { content: [] }, ok: true };
-            const media = factory
-              ? await worldTurn(
+            const rendering = factory
+              ? worldTurn(
                   factory,
                   {
                     scope,
@@ -279,6 +276,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     { type: "text", text: "Pictures and sound unavailable. Media is off." },
                   ],
                 };
+            const [media] = await Promise.all([rendering, unchanged ? finish() : undefined]);
             if (drawing) await finish();
             else if (pictured && prior?.before)
               await server.bindings.rememberLook!(

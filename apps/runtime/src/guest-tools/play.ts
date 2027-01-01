@@ -201,6 +201,7 @@ export async function tell(
       answerChoices.set(answer, {
         pictures: choices.pictures,
         sound: choices.sound,
+        ...(typeof choices.observedAt === "string" && { observedAt: choices.observedAt }),
         previous: choices.previous as import("../turn-choices.js").SavedLook | null,
         turn: world.turn as import("../visitor-turn.js").JoinedTurn | undefined,
       });
