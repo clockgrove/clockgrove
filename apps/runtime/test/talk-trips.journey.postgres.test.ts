@@ -16,15 +16,13 @@ import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
 function placeTrips(executions: readonly RoundTrip[]) {
   const sql = executions.map(({ statement }) => statement.trim().replaceAll(/\s+/gu, " "));
-  // Opening begins with the channel lock. The owner finishes by reading the answer artifacts.
-  // Count everything outside these transactions, including queries on new connections.
-  const open =
-    sql.findIndex((statement) => statement.includes("FROM clockgrove.channel_bindings b JOIN")) - 3;
+  // The owner opens the conversation with one statement and finishes by reading the answer artifacts.
+  // Count everything outside that span, including queries on new connections.
+  const open = sql.findIndex((statement) => statement.includes("clockgrove.talk_open("));
   const lastRead = sql.findLastIndex((statement) =>
     statement.includes("FROM clockgrove.artifact_references AS artifact"),
   );
-  expect(sql[open]).toBe("BEGIN");
-  expect(sql[open + 2]).toContain("pg_advisory_xact_lock");
+  expect(open).toBeGreaterThan(-1);
   expect(lastRead).toBeGreaterThan(open);
   expect(sql[lastRead + 1]).toBe("COMMIT");
   return [...sql.slice(0, open), ...sql.slice(lastRead + 2)].map((statement) => {

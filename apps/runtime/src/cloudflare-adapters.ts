@@ -2249,6 +2249,8 @@ export class SpaceDO extends OwnerAdapter {
   private async checkRest(scope: RuntimeScope): Promise<boolean> {
     await this.assertAlarmRoute(scope);
     await this.settleBeforeRead(scope);
+    // An act answers before the rules it set off. Where time moves with play they can move it on again.
+    if (this.movesWithPlay) await this.settledRules();
     return (
       this.played !== undefined ||
       (this.mayHaveRested && this.withOwner((owner) => this.rested(owner, scope)))

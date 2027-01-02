@@ -159,9 +159,10 @@ it("keeps refusals across places at rest and on either side of a crossing", asyn
         expect(moved.may?.undo).toBe(false);
         expect.soft(moved.time).toEqual({ moves: "play", running: true });
         const away = { token: moved.token };
+        // Until the walk is over the destination asks for the same call again and records nothing.
         expect((await call("play_undo", away)).value.outcome).toMatchObject({
-          status: "refused",
-          code: "other-place",
+          status: "pending",
+          code: "world_catching_up",
         });
         const dispatch = await sql(
           `SELECT command_id FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='place.departed'`,

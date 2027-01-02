@@ -5151,7 +5151,9 @@ function runtimeWorker(
           if (revision !== "stored" && scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           const checks = admissionChecks();
-          if (checks && !history && revision === false && !historyClient.getStore()) {
+          // A preview is read with its world's own authority, which a player's snapshot refuses.
+          const live = !scope.timelineId.startsWith("branch:");
+          if (live && checks && !history && revision === false && !historyClient.getStore()) {
             checks.historyRead = async (project) => {
               await livedThrough(scope, context);
               return withHyperdrivePostgreSqlClient(connection, (client) =>
@@ -5342,7 +5344,9 @@ function runtimeWorker(
           return current
             ? project(current)
             : withHyperdrivePostgreSqlClient(connection, (client) =>
-                withHistorySnapshot(client, worldAuthorization(context), project),
+                scope.timelineId.startsWith("branch:")
+                  ? project(client)
+                  : withHistorySnapshot(client, worldAuthorization(context), project),
               );
         },
         playerMentions: async (asked, caller) => {
