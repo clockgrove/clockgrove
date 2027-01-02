@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { installRuntimeClock } from "../src/clock.js";
 import { installEngineTelemetry, observePlay } from "../src/engine-telemetry.js";
 import {
+  actorModelProgress,
   identifyPlayTool,
   includeOwnerMetrics,
   measuredOwner,
@@ -83,10 +84,75 @@ it("exports timed acts without waiting for collector acknowledgement", async ({
       return Response.json({});
     }, observePlay);
   }
-  expect(pending).toHaveLength(10);
+  const cases = [
+    [503, { status: 503, error: "world_catching_up" }, "held"],
+    [403, { status: 403, error: "personal-details" }, "held"],
+    [503, { status: 503, error: "owner_mailbox_expired" }, "held"],
+    [200, { status: "pending", code: "owner_mailbox_full" }, "held"],
+    [200, { status: "pending", code: "action-unknown" }, "failed"],
+    [200, { status: "refused" }, "refused"],
+    [200, { status: "waiting" }, "held"],
+  ] as const;
+  for (const [index, [status, outcome]] of cases.entries()) {
+    await withPlayMetrics(async () => {
+      playWorld("case-" + index);
+      identifyPlayTool(status === 200 ? "play_sequence" : "play_look");
+      playAnswer(
+        status === 200
+          ? {
+              content: [],
+              structuredContent: {
+                results: [
+                  { outcome: { status: "committed" } },
+                  { outcome },
+                  { outcome: { status: "skipped" } },
+                ],
+              },
+            }
+          : { isError: true, content: [{ type: "text", text: JSON.stringify(outcome) }] },
+      );
+      return Response.json({}, { status });
+    }, observePlay);
+  }
+  const release = Promise.withResolvers<void>();
+  await withPlayMetrics(async () => {
+    playWorld("deadline");
+    identifyPlayTool("play_act", { action: { kind: "talk" } });
+    const owner = await measuredOwner(true, async () => {
+      const progress = actorModelProgress();
+      void measuredOwner(
+        true,
+        async () => {
+          await playWait("modelMs", () => release.promise);
+          return {};
+        },
+        progress.update,
+      );
+      time += 7000;
+      return {};
+    });
+    includeOwnerMetrics(owner);
+    time += 1000;
+    release.resolve();
+    return Response.json({}, { status: 503 });
+  }, observePlay);
+  expect(pending).toHaveLength(10 + cases.length + 1);
   finish.resolve();
   await Promise.all(pending);
-  expect(collector.calls).toHaveLength(10);
+  expect(collector.calls).toHaveLength(10 + cases.length + 1);
+  for (const [index, [, , expected]] of cases.entries()) {
+    expect(
+      collector.calls.find((c) => c.labels["clockgrove.world.id"] === "case-" + index)?.labels[
+        "clockgrove.play.outcome"
+      ],
+    ).toBe(expected);
+  }
+  const deadline = collector.calls.find((c) => c.labels["clockgrove.world.id"] === "deadline")!;
+  const timings = JSON.parse(deadline.body).resourceMetrics[0].scopeMetrics[0].metrics;
+  expect(
+    timings.find((m: { name: string }) => m.name === "clockgrove.play.model.duration").histogram
+      .dataPoints[0].sum,
+  ).toBe(7);
   const town = collector.calls.filter((c) => c.labels["clockgrove.world.id"] === "town");
   expect(town.map((c) => c.labels["clockgrove.play.kind"]).sort()).toEqual([
     "look",

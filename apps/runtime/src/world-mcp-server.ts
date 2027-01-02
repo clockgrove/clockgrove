@@ -20,7 +20,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
 import { McpBodyTooLargeError } from "./mcp-file.js";
 import { memberPlay } from "./member-play.js";
-import { playInputRefused } from "./play-metrics.js";
+import { playAnswer, playInputRefused } from "./play-metrics.js";
 import { withParentTrace } from "./request-trace.js";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
@@ -406,10 +406,10 @@ export async function handleWorldMcpRequest(
                   personId: args.personId,
                 },
               );
-              return {
-                content: [{ type: "text" as const, text: JSON.stringify(reply) }],
+              return playAnswer({
+                content: [{ type: "text", text: JSON.stringify(reply) }],
                 structuredContent: reply,
-              };
+              });
             }
             const result = await operateWorldMcpTool(
               application,
@@ -418,7 +418,11 @@ export async function handleWorldMcpRequest(
             );
             const text = JSON.stringify(result);
             if (!result.ok) fail(text);
-            return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
+            const answer = {
+              content: [{ type: "text" as const, text }],
+              ...(!result.ok && { isError: true }),
+            };
+            return name === "play_remove" ? playAnswer(answer) : answer;
           },
         );
       }

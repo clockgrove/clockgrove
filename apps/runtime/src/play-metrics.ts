@@ -26,6 +26,30 @@ function counters() {
 }
 
 type Counters = ReturnType<typeof counters>;
+export type ModelProgress = (index: number, start: number, end?: number) => Promise<void>;
+const progress = new WeakMap<Counters, ModelProgress>();
+
+// A place deadline can win before the actor returns its counters. Keep a live
+// copy until the final RPC snapshot replaces it, without awaiting telemetry.
+export function actorModelProgress() {
+  const call = current.getStore();
+  const slots = new Map<number, number>();
+  let finished = false;
+  return {
+    finish() {
+      finished = true;
+      if (call) for (const slot of slots.values()) call.modelIntervals[slot] = [0, 0];
+    },
+    async update(index: number, start: number, end = Infinity) {
+      if (finished) return;
+      if (!call) return;
+      const slot = slots.get(index) ?? call.modelIntervals.length;
+      slots.set(index, slot);
+      call.modelIntervals[slot] = [start, end];
+    },
+  };
+}
+
 const current = new AsyncLocalStorage<
   | (Counters & {
       tool?: string;
@@ -67,7 +91,7 @@ export async function withPlayMetrics(
         // Parallel calls and nested gateway instrumentation can cover the same wait.
         let through = start;
         let modelMs = 0;
-        for (const [from, to] of modelIntervals.sort(([a], [b]) => a - b)) {
+        for (const [from, to] of modelIntervals.slice().sort(([a], [b]) => a - b)) {
           modelMs += Math.max(0, Math.min(endMs, to) - Math.max(through, from));
           through = Math.max(through, to);
         }
@@ -78,7 +102,9 @@ export async function withPlayMetrics(
           startMs: start,
           endMs,
           modelMs,
-          outcome: response?.ok ? (outcome ?? "failed") : playOutcome(response?.status ?? 500),
+          outcome: response
+            ? (outcome ?? (response.ok ? "failed" : playOutcome(response.status)))
+            : "failed",
         });
       }
     }
@@ -209,13 +235,25 @@ export async function playWait<T>(
   const call = current.getStore();
   if (!call) return playStep(step, work);
   const start = now();
-  if (kind === "modelMs") call.modelCalls++;
+  const index = call.modelIntervals.length;
+  if (kind === "modelMs") {
+    call.modelCalls++;
+    call.modelIntervals.push([start, Infinity]);
+    void progress
+      .get(call)?.(index, start)
+      .catch(() => {});
+  }
   try {
     return await playStep(step, work);
   } finally {
     const end = now();
     call[kind] += end - start;
-    if (kind === "modelMs") call.modelIntervals.push([start, end]);
+    if (kind === "modelMs") {
+      call.modelIntervals[index] = [start, end];
+      void progress
+        .get(call)?.(index, start, end)
+        .catch(() => {});
+    }
   }
 }
 
@@ -230,11 +268,20 @@ export type OwnerMetrics = { playMetrics?: Counters };
 export async function measuredOwner<T extends object>(
   enabled: boolean,
   work: () => Promise<T>,
+  notify?: ModelProgress,
 ): Promise<T & OwnerMetrics> {
   if (!enabled) return work();
   const metrics = counters();
+  if (notify) progress.set(metrics, notify);
   const reply = await current.run(metrics, work);
-  return { ...reply, playMetrics: metrics };
+  // Freeze unfinished waits at the owner deadline. Late completions can
+  // still update the live context after the answer has left.
+  const end = now();
+  const modelIntervals = metrics.modelIntervals.map(([from, to]): [number, number] => [
+    from,
+    Math.min(to, end),
+  ]);
+  return { ...reply, playMetrics: { ...metrics, modelIntervals } };
 }
 
 export function includeOwnerMetrics({ playMetrics }: OwnerMetrics): void {
@@ -248,7 +295,7 @@ export function includeOwnerMetrics({ playMetrics }: OwnerMetrics): void {
   call.roundTrips += playMetrics.roundTrips;
   call.databaseMs += playMetrics.databaseMs;
   call.modelMs += playMetrics.modelMs;
-  call.modelIntervals.push(...playMetrics.modelIntervals);
+  if (playMetrics.modelIntervals) call.modelIntervals.push(...playMetrics.modelIntervals);
   call.modelCalls += playMetrics.modelCalls;
   call.usageHookMs += playMetrics.usageHookMs;
   call.retryMs += playMetrics.retryMs;

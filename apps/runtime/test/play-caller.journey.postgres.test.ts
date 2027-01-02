@@ -310,6 +310,22 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
           arguments: { token: signed.token, action: { kind: "sleep", minutes: 1 } },
         },
       });
+      await sql("UPDATE clockgrove.world_mcp_budgets SET calls=60");
+      expect(await unfinished(world.player.credential, act.padEnd(limit))).toBe(429);
+      await expect
+        .poll(
+          () =>
+            collector.calls.filter(
+              ({ labels }) =>
+                labels["clockgrove.play.kind"] === "act" &&
+                labels["clockgrove.play.outcome"] === "held" &&
+                labels["clockgrove.world.id"] === world.scope.worldId,
+            ).length,
+        )
+        .toBe(1);
+      await reset();
+      await sql("UPDATE clockgrove.world_mcp_budgets SET work_units=239");
+      trips.length = 0;
       expect(await unfinished(world.player.credential, act.padEnd(limit))).toBe(429);
       expect(trips).toHaveLength(1);
       expect(await budget()).toBe("1|240");

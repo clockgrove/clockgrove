@@ -63,7 +63,7 @@ const mostRead = ({ args }: FileCall) =>
   Math.ceil(MAX_SENT_BYTES[args.kind === "photo" ? "photo" : "sound"] / 3) * 4;
 
 /** The `tools/call` a body holds, by the MCP SDK's own schemas, when its arguments have an `upload`. */
-function fileCall(body: unknown): FileCall | undefined {
+export function fileCall(body: unknown): FileCall | undefined {
   if (!isJSONRPCRequest(body) || !isSpecType.CallToolRequest(body)) return undefined;
   const { name, arguments: args } = body.params;
   // This is the common parse for guests and members, before even a file can be refused.

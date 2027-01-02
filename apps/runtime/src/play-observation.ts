@@ -49,11 +49,27 @@ export function playKind(tool: string, args: Fields): PlayObservation["kind"] {
 }
 
 export function playOutcome(status: number, answer?: Fields): PlayObservation["outcome"] {
-  const outcome = message(answer?.outcome) ?? answer;
+  if (Array.isArray(answer?.results)) {
+    let result: PlayObservation["outcome"] = "done";
+    for (const step of answer.results) {
+      const value = message(message(step)?.outcome);
+      if (!value || value.status === "skipped") continue;
+      const state = classify(status, value);
+      if (state === "failed") return state;
+      if (state !== "done") result = state;
+    }
+    return result;
+  }
+  return classify(status, message(answer?.outcome) ?? answer);
+}
+
+function classify(status: number, outcome?: Fields): PlayObservation["outcome"] {
   const code = outcome?.code ?? outcome?.error;
   if (
     status === 429 ||
     code === "place_overloaded" ||
+    code === "owner_mailbox_full" ||
+    code === "owner_mailbox_expired" ||
     code === "world_catching_up" ||
     code === "runtime_action_rate_limited" ||
     code === "mcp_rate_limited" ||

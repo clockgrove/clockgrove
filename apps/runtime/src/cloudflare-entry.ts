@@ -263,7 +263,7 @@ import {
 } from "./local-clock.js";
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
-import { readMcpPrefix } from "./mcp-file.js";
+import { fileCall, readMcpPrefix } from "./mcp-file.js";
 import { checkSlot, containerFactory, type FactoryState, mediaSlot } from "./media-container.js";
 import { finishDue, type MediaGonePorts, resumeWithdrawals } from "./media-gone.js";
 import { mediaSearchIndex } from "./media-search-index.js";
@@ -320,6 +320,7 @@ import {
   withPlayAdmission,
 } from "./play-caller.js";
 import {
+  actorModelProgress,
   capturePlayMetrics,
   collectingPlayMetrics,
   countPlay,
@@ -1880,7 +1881,7 @@ export function composeTurnOwners(
   return {
     talk: async (actorId, participant, context, request) => {
       const actor = await owner(request.scope, actorId);
-      const args: Parameters<ActorAgentDO["talk"]> = [
+      const args = [
         request.scope,
         context,
         participant,
@@ -1888,9 +1889,11 @@ export function composeTurnOwners(
         request,
         currentTrace()?.traceId,
         currentTrace()?.spanId,
-      ];
+      ] satisfies Parameters<ActorAgentDO["talk"]>;
       if (!collectingPlayMetrics() || !actor.playTalk) return actor.talk(...args);
-      const result = await actor.playTalk(...args);
+      const progress = actorModelProgress();
+      const result = await actor.playTalk(...args, progress.update);
+      progress.finish();
       includeOwnerMetrics(result);
       return new Response(result.frame ?? "").body!;
     },
@@ -3056,6 +3059,7 @@ async function doorRequest(
       checks.prefix = await readMcpPrefix(request.body, WORLD_MCP_MAX_REQUEST_BYTES);
       bytes = checks.prefix.byteLength;
       const call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(checks.prefix));
+      fileCall(call);
       ({ token = "world" } = call?.params?.arguments ?? {});
       if (
         call?.method === "tools/call" &&
@@ -3896,6 +3900,7 @@ function defaultRuntimeComposition(
             },
           };
       }
+      if (checks) playWorld(target?.scope.worldId);
       return lookup(issuer, subject, target);
     };
     identityLinking = {
