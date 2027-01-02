@@ -2,13 +2,14 @@
 // test-seconds: 30
 // test-claim: Both local launchers draw a guest turn with a 2 MiB style read from disk.
 // test-reason: The OS launch boundary, installed renderer, workerd and PostgreSQL must all participate.
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 import { lighthouseSource, writePack } from "../../simulator/test/fixtures/winnability.js";
@@ -56,15 +57,18 @@ it("draws the lighthouse in a large local style through both launchers", async (
     [join(root, "scripts/dev-world.mjs")],
     ["node_modules/.bin/clockgrove", "dev"],
   ]) {
-    const invalid = spawnSync(
-      process.execPath,
-      [...launch, "--ephemeral", "--pack", "pack", "--media-file", "invalid.json"],
-      { cwd, env, encoding: "utf8" },
-    );
-    expect(invalid.status).toBe(2);
-    expect(invalid.stderr.split("\n")[0]).toBe(
-      'look.json font "missing.ttf": cannot read a single outline font',
-    );
+    await expect(
+      promisify(execFile)(
+        process.execPath,
+        [...launch, "--ephemeral", "--pack", "pack", "--media-file", "invalid.json"],
+        { cwd, env },
+      ),
+    ).rejects.toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining(
+        'look.json font "missing.ttf": cannot read a single outline font\n',
+      ),
+    });
     const world = spawn(
       process.execPath,
       [...launch, "--ephemeral", "--port", "0", "--pack", "pack", "--media-file", "style.json"],
