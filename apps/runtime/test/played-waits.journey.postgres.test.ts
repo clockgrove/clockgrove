@@ -228,6 +228,28 @@ it("saves each minute within the wait trip budgets", { timeout: 90000 }, async (
   expect(replay.mismatches).toEqual([]);
 });
 
+it("saves quiet minutes together in a world whose things are made of something", async (ctx) => {
+  const { call, fixture, trips, passes } = await startWait(ctx, undefined, [
+    { subject: lamp, fact: "material", value: "iron" },
+  ]);
+  const { token, world } = (await call("play_start", { entry: "one" })).value;
+  const sql = truthOf(fixture! as never);
+  await call("play_act", { token, action: { kind: "sleep", minutes: 5 } });
+  trips.length = 0;
+  const { value } = await call("play_act", { token, action: { kind: "sleep", minutes: 60 } });
+  expect(value.outcome.status).toBe("committed");
+  expect(trips).toHaveLength(1);
+  expect(trips[0]!.roundTrips).toBeLessThanOrEqual(20);
+  await covered(sql, world.worldId);
+  // Nobody noticed anything, so no minute needed a pass of its own after the answer.
+  expect(passes.length).toBeLessThanOrEqual(5);
+  // Each minute still looks at the materials once. The world is born at minute one.
+  expect(
+    await sql(`select count(*),max(simulation_time)/60000 from clockgrove.events
+      where world_id='${world.worldId}' and event_type='elements.changed'`),
+  ).toBe("65|66");
+});
+
 it("groups silent minutes around eligible decay and ignores permanent trust", async (ctx) => {
   const policy = DEFAULT_RELATIONSHIP_POLICY_RESOURCE;
   const { call, fixture, trips } = await startWait(ctx, {

@@ -1457,8 +1457,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       memory.locked.schedules.some((schedule) => BigInt(schedule.dueAt) <= at)
     )
       return false;
-    // Orders, rounds and other obligations share the due index with declared processes.
-    const other = processDeadline(memory.live.head, false);
+    // Orders, rounds and other obligations share the due index with declared processes. The
+    // materials' exposure interval does too: a step in which something changed ends its group.
+    const { elements: _materials, ...head } = memory.live.head;
+    const other = processDeadline(head, false);
     if (other !== null && other <= at) return false;
     const hash = memory.locked.packContentHash;
     return !!hash && !!heldContent(hash);

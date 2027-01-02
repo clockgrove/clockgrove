@@ -156,6 +156,8 @@ export async function startWorld(
     clashes?: Parameters<typeof comeInAmounts>[3];
     behavior?: object;
     ignoreFoodAndWater?: true;
+    /** Its people see and hear, but keep no routine: nobody decides anything as time passes. */
+    noRoutines?: true;
     tellDeeds?: boolean;
     perceive?: boolean;
     /** Put the pilot in sight of the keeper and install their relationship policy. */
@@ -234,6 +236,15 @@ export async function startWorld(
         schemaVersion: 1,
         encounters: ["tell"],
       });
+    }
+    if (extra.noRoutines) {
+      for (const { path } of manifest.cognitiveSeeds) delete resources[path];
+      manifest.cognitiveSeeds = [];
+      for (const { path } of manifest.archetypes) {
+        const kind = decodeResource(resources[path]!, path) as { traits: { id: string }[] };
+        kind.traits = kind.traits.filter(({ id }) => id !== "beacon.needs");
+        await rewrite(path, kind, manifest.archetypes);
+      }
     }
     if (extra.ignoreFoodAndWater) {
       const path = "traits/needs.json";
