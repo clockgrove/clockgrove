@@ -317,8 +317,9 @@ Four tiers (`packages/application/src/moderation-retention.ts`, `db/retention.js
    a case dismissed while held is shredded once the hold ends.
 
 Player erasure can shorten retention for cases about the subject in that world.
-Only a legal hold pauses both deadlines. A sanction can defer immediate erasure, but
-the sweep still shreds evidence on schedule and retires the sanction with the record.
+For pending player erasure, both deadlines yield to a legal hold or an active sanction.
+Reviewers can read only positions already sealed under the case key. Widening a grant
+cannot recover additional conversation text.
 The internal database operation `erase_player_moderation` deletes each case and its review
 and sanction records immediately unless a legal hold or the sanction currently in force
 protects it. It returns only whether deletion was deferred. The case carries that decision
