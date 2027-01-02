@@ -810,7 +810,7 @@ export class RuntimeWorker {
         traceId: currentTrace()?.traceId,
         authorization: note.authorization,
         outcome: note.outcome ?? (note.code === undefined ? undefined : CODE_OUTCOMES[note.code]),
-        code: note.outcome === "rejected" ? note.rejection : note.code,
+        code: note.rejection ?? note.code,
         status: response.status,
         routingEpoch: note.routingEpoch === undefined ? undefined : Number(note.routingEpoch),
         revision: note.revision === undefined ? undefined : Number(note.revision),

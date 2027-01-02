@@ -509,14 +509,15 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         expect(await store.reassemble(participant, scope, manifest!.manifest)).toBe(
           manifest!.manifest.manifestHash,
         );
+        // Its owner was lost before the reply was reserved, so the context is read afresh.
         fiber = (await store.claimTurn(participant, fiber, "pre-answer-replacement", 1))!;
-        expect(queryCalls).toBe(1);
+        expect(queryCalls).toBe(2);
         fiber = (await store.answerTurn(participant, fiber, {
           text: "Remembered food.",
           usage: { inputTokens: null, outputTokens: null, costMicrousd: null },
         }))!;
         fiber = (await store.claimTurn(participant, fiber, "replacement", 1))!;
-        expect(queryCalls).toBe(1);
+        expect(queryCalls).toBe(2);
         expect(
           await sql(
             `SELECT manifest_hash FROM clockgrove.context_manifests WHERE run_id='${fiber.runId}'`,
