@@ -2087,7 +2087,10 @@ export class SpaceDO extends OwnerAdapter {
   }
 
   /** Someone came to a private world: an alarm in a second starts its clock's work again. */
-  async attend(scope: RuntimeScope): Promise<void> {
+  async attend(scope: RuntimeScope, recovered = false): Promise<void> {
+    // A refused join may have loaded paused genesis before the door started the clock
+    // directly in PostgreSQL. Drain that place and plan from the committed policy.
+    if (recovered) return this.reconcileAlarm(scope);
     await this.assertAlarmRoute(scope);
     this.restCheckAt = clockNow() + REST_CHECK_MS;
     await this.retainAlarm(scope, await this.claimAlarmGeneration(scope));

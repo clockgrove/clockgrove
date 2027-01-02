@@ -21,9 +21,14 @@ import {
 } from "../../../packages/simulator/test/fixtures/winnability.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as deploy from "../../../scripts/ci/deploy.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { requestLimits } from "../../../scripts/ci/deployment-authority.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import staging from "../../../worlds/fixture/deploy/environments/staging.json" with {
+  type: "json",
+};
 import {
   hostedGuestDefinition,
   literal,
@@ -42,6 +47,19 @@ const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(
   require.resolve("wrangler/package.json"),
 )("miniflare");
+
+// Walk the input schema so transforms (including database role removal) cannot hide a setting.
+interface Setting {
+  properties?: Record<string, Setting>;
+  items?: Setting;
+}
+function missingSettings(schema: Setting, value: unknown, path = ""): string[] {
+  if (value === undefined || value === false) return [path];
+  if (schema.items) return missingSettings(schema.items, (value as unknown[])[0], path + "[]");
+  return Object.entries(schema.properties ?? {}).flatMap(([key, child]) =>
+    missingSettings(child, (value as Record<string, unknown>)[key], path ? path + "." + key : key),
+  );
+}
 
 it("starts deployed private worlds within five database flights", async () => {
   const root = await mkdtemp(join(tmpdir(), "deployed-"));
@@ -78,19 +96,19 @@ it("starts deployed private worlds within five database flights", async () => {
           (id) => connections.add(id),
         ),
       });
-      const connection = (role: string) =>
+      // The bridge speaks TCP even when the fixture behind it uses an abstract socket.
+      // Hyperdrive requires a password even when the bridge authenticates by socket.
+      const connection = (role: string, tcpPort = proxy.port) =>
         connectionString(
-          { ...environment, PGPORT: String(proxy.port) },
-          environment.PGDATABASE!,
+          {
+            ...environment,
+            PGPORT: String(tcpPort),
+            PGPASSWORD: environment.PGPASSWORD ?? ["local", "fixture"].join("-"),
+          },
+          environment.PGDATABASE,
           role,
         );
-      const admin = new URL(
-        connectionString(
-          { ...environment, PGPORT: String(port) },
-          environment.PGDATABASE!,
-          "clockgrove_admin",
-        ),
-      );
+      const admin = new URL(connection("clockgrove_admin", port));
       admin.searchParams.set("options", "-c role=clockgrove_migrator");
       const pack = join(root, "pack");
       const source = await buildVisitorWorldSource();
@@ -119,8 +137,33 @@ it("starts deployed private worlds within five database flights", async () => {
         },
       }));
       await writePack(pack, source);
-      await provisionHostedWorld(pack, admin.toString());
+      const { issuer } = staging.authentication.testOwner;
+      const media = recordedFactory({ clips: true }).factory.mediaFactory;
+      Object.assign(media.paid.making.reader, { model: "google/gemini-3-flash" });
+      const origins = ["https://app.example"];
+      const permissions = { camera: {}, microphone: {} };
+      const csp = {
+        connectDomains: origins,
+        resourceDomains: origins,
+        frameDomains: origins,
+        baseUriDomains: origins,
+      };
+      const allow = { permissions, csp };
+      const relay = { issuer, subject: "relay", requestsPerMinute: 120 };
+      const claims = { role: "role", ageVerified: "adult", region: "region", media: "media" };
       const settings = {
+        ...staging,
+        domains: { ...staging.domains, runtime: "start.example" },
+        authentication: {
+          ...staging.authentication,
+          trustedIssuers: staging.authentication.trustedIssuers.map((key) => ({
+            ...key,
+            callerKind: "service",
+            claims,
+          })),
+          safetyRules: ["adults-only-free-text-chat"],
+        },
+        budgets: { ...staging.budgets, relay },
         disposableData: true,
         privateWorlds: { worldsPerPerson: 20, guestIdleDays: 7, personIdleDays: 7, guestLimit: 20 },
         playerWords: { allowanceMicrousd: 1000000 },
@@ -131,15 +174,21 @@ it("starts deployed private worlds within five database flights", async () => {
           photograph: { perVisitor: 10, worldTotal: 20 },
           recording: { perVisitor: 10, worldTotal: 20 },
         },
-        mcpApps: [{ package: "@example/where-am-i", version: "1.2.0" }],
-        moderationJudge: { modelAlias: "judge", model: "j/j" },
+        mcpApps: [{ package: "@example/where-am-i", version: "1.2.0", allow }],
+        moderationJudge: {
+          modelAlias: "judge",
+          model: "j/j",
+          policyVersion: "1",
+          confidenceThreshold: 9000,
+          maxCostMicrousd: 10000,
+        },
         mediaSearch: "https://media.example",
-        mediaFactory: { ...recordedFactory({ clips: true }).factory.mediaFactory, maxInstances: 1 },
+        mediaFactory: { ...media, maxInstances: 1, set: { place: "place.wav" } },
         playerMedia: {
-          allowanceMicrousd: 1000000,
           limitMicrousd: 10000,
           rekognitionRegion: "us-east-1",
           providers: {
+            allowUnmatchedPhotos: true,
             describe: { model: "recorded", inputMicrousdPerToken: 1, outputMicrousdPerToken: 2 },
             judge: { model: "recorded", input: 1, output: 2 },
             transcribe: "deepgram/nova-3",
@@ -147,16 +196,26 @@ it("starts deployed private worlds within five database flights", async () => {
           },
         },
       };
-      const { environmentSchema } = (await import(
+      const { worldEnvironmentSchema } = (await import(
         new URL("../../../infra/environment-schema.ts", import.meta.url).href
       )) as {
-        environmentSchema: {
-          shape: Record<string, { isOptional(): boolean; parse(input: unknown): unknown }>;
+        worldEnvironmentSchema(world: string): {
+          parse(input: unknown): unknown;
+          toJSONSchema(options: { io: "input" }): Setting;
         };
       };
-      const features = Object.entries(environmentSchema.shape).filter(([, v]) => v.isOptional());
-      expect(features.map(([key]) => key).sort()).toEqual(Object.keys(settings).sort());
-      for (const [key, schema] of features) schema.parse(settings[key as keyof typeof settings]);
+      const scope = { world: "clockgrove-test-world", environment: staging.environment };
+      const environmentSchema = worldEnvironmentSchema(scope.world);
+      environmentSchema.parse(settings);
+      expect(
+        missingSettings(environmentSchema.toJSONSchema({ io: "input" }), settings).sort(),
+      ).toEqual([
+        // Paid media shares one allowance. Guest admission no longer has its own role.
+        "playerMedia.allowanceMicrousd",
+        "resources.database.roles.guestAdmission",
+      ]);
+      const { ratelimits, vars } = requestLimits(settings, scope);
+      await provisionHostedWorld(pack, admin.toString(), settings.authentication.testOwner);
       await setHostedWorldStarts(pack, admin.toString(), settings.privateWorlds);
       await setHostedPlayerWords(pack, admin.toString(), settings.playerWords);
       const { bytes, digest } = (await hostedGuestDefinition(pack))!;
@@ -181,7 +240,7 @@ it("starts deployed private worlds within five database flights", async () => {
           modulesRoot: dirname(script),
           modules: true,
           scriptPath: script,
-          compatibilityDate: "2026-10-01",
+          compatibilityDate: settings.compatibilityDate,
           compatibilityFlags: ["nodejs_compat"],
           cf: false,
           handleStructuredLogs: ({ message }: { message: string }) => logs.push(message),
@@ -231,21 +290,15 @@ it("starts deployed private worlds within five database flights", async () => {
               return new Response(null, { status: 502 });
             },
           },
+          ratelimits: Object.fromEntries(
+            ratelimits.map(({ name, ...limit }: { name: string }) => [name, limit]),
+          ),
           bindings: deploy.guestVariables(
             {
-              ...deploy.workerVariables(
-                {
-                  ...settings,
-                  domains: { runtime: "start.example" },
-                  authentication: {
-                    providerEnvironment: "staging",
-                    trustedIssuers: [],
-                    clientOrigins: [],
-                    safetyRules: [],
-                  },
-                },
-                {},
-              ),
+              ...deploy.workerVariables(settings, vars),
+              TRUSTED_ISSUER_KEYS: JSON.stringify({
+                [issuer]: randomBytes(32).toString("base64url"),
+              }),
               MODEL_GATEWAY: settings.modelGateway,
               WORLD_MEDIA: JSON.stringify(settings.mediaFactory),
               PLAYER_MEDIA: JSON.stringify(settings.playerMedia),
@@ -262,7 +315,7 @@ it("starts deployed private worlds within five database flights", async () => {
                   title: "Map",
                   uri: "ui://example/where-am-i/1.2.0/app.html",
                   html: htmlDigest,
-                  ui: {},
+                  ui: app.allow,
                 })),
               ),
 

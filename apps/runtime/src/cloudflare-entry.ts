@@ -4397,10 +4397,10 @@ function runtimeWorker(
     );
   const privateWorlds = privateWorldsPort(
     (operation) => withHyperdrivePostgreSqlClient(connection, operation),
-    async (scope) => {
+    async (scope, recovered) => {
       const stub = place ?? ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
       if (stub.attend === undefined) throw new Error("the world's clock is unavailable");
-      await stub.attend(scope);
+      await stub.attend(scope, recovered);
     },
     async (scope, context) => {
       const route = await runtimeRouteName("space", scope);
