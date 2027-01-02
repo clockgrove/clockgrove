@@ -306,6 +306,38 @@ export function worldMediaStore(
   }
 
   return Object.assign(requestMedia, {
+    async beginTurn(timeline: string, holder: string, clip: string, things: readonly string[]) {
+      await transaction("SELECT * FROM clockgrove.turn_media_request($1,$2,$3,$4,'begin',$5,$6)", [
+        timeline,
+        holder,
+        clip,
+        things,
+      ]);
+    },
+    async finishTurn(timeline: string, holder: string, clip: string, content: string) {
+      await transaction(
+        "SELECT * FROM clockgrove.turn_media_request($1,$2,$3,$4,'finish',$5,'{}',$6)",
+        [timeline, holder, clip, content],
+      );
+    },
+    async collectTurn(timeline: string, holder: string, clip: string) {
+      const row = (await transaction(
+        "SELECT * FROM clockgrove.turn_media_request($1,$2,$3,$4,'collect',$5)",
+        [timeline, holder, clip],
+      )) as { result: string | null } | undefined;
+      return row?.result;
+    },
+    async readyTurn(timeline: string, holder: string, after: string | undefined) {
+      const [row, more] = (await query(
+        "SELECT * FROM clockgrove.turn_media_request($1,$2,$3,$4,'ready',$5)",
+        [timeline, holder, after ?? null],
+      )) as { result: string | null; checkpoint: string }[];
+      return {
+        hasMore: !!more,
+        position: row?.checkpoint ?? after ?? "0",
+        ...(row?.result && { clip: row.result }),
+      };
+    },
     async shipped(kind: "painting" | "sound", cost: number | null) {
       await transaction("SELECT clockgrove.shipped_media($1,$2,$3,$4)", [kind, cost]);
     },

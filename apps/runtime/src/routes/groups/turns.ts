@@ -8,6 +8,7 @@ import {
   record,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { now } from "../../clock.js";
 import { guestTurns } from "../../guest-tools/turn-content.js";
 import { notice } from "../../media-failure.js";
 import { placeRead } from "../../play-metrics.js";
@@ -77,6 +78,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
           name: "visitorTurn",
           scopeApart: true,
           ask: async (read, scope, context, body, conversationReader) => {
+            const started = now();
             const { turnMedia, presents = "text" } = body;
             if (turnMedia === "board" || turnMedia === "review" || turnMedia === "memory")
               return recollection(
@@ -141,8 +143,11 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               "turn",
             );
             const clip = body.clip;
-            if (clip !== undefined && (typeof clip !== "string" || !/^[0-9a-f]{64}$/u.test(clip)))
-              throw new ContractDecodeError("clip", "expected a radio id");
+            if (
+              clip !== undefined &&
+              (typeof clip !== "string" || !/^(?:[0-9a-f]{64}|turn-[0-9a-f]{32})$/u.test(clip))
+            )
+              throw new ContractDecodeError("clip", "expected a turn media or radio id");
             const saved = guestTurns.get(request);
             const joined =
               !saved?.replay && asked !== "painting" ? saved?.choices?.turn : undefined;
@@ -252,6 +257,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                   factory,
                   {
                     scope,
+                    started,
                     ...(turn.focus && { focus: turn.focus }),
                     shelfPrivacy: turn.shelfPrivacy,
                     holder: JSON.stringify([context.principalId, context.personaId]),

@@ -6,8 +6,8 @@ import { PassThrough } from "node:stream";
 import { FrameTooLarge, frameLimit, isJob, jobTimeout, runCheck, runMedia } from "./runner.mjs";
 
 // A separate process per form isolates native crashes and lets the other form finish.
-// Keep the runtime's ten second deadline even when the caller disappears.
-const freeTimeout = 10_000;
+// Give a delayed turn twice the 15 s hold in #3680, even after readiness.
+const freeTimeout = 30_000;
 function renderer() {
   let child;
   let digest;

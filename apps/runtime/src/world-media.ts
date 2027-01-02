@@ -14,6 +14,7 @@ import {
 } from "@clockgrove/contracts";
 import { turnNarrator } from "@clockgrove/contracts/client";
 import { broughtObjectId } from "@clockgrove/kernel";
+import { now } from "./clock.js";
 import { actSubjects, type PaintingLayout, paintingSubject } from "./close-up.js";
 import {
   admissionCause,
@@ -104,6 +105,7 @@ const lettered = (moments: readonly object[], players: readonly string[]) =>
       : moment,
   );
 type Turn = {
+  started?: number;
   scope: RuntimeScope;
   holder: string;
   grant(): Promise<Grant>;
@@ -814,15 +816,108 @@ async function turnBand(factory: WorldMedia, turn: Turn) {
 const drawn = (content: Awaited<ReturnType<typeof render>>) =>
   content.some((part) => part.type === "text" && !!part._meta && "alt" in part._meta);
 
-/** Independent deadlines. Preserve picture-first presentation regardless of completion order. */
-export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
-  if (asked === "both") {
-    const [picture, sound] = await Promise.all([
-      oneForm(factory, turn, "pictures"),
-      oneForm(factory, turn, "sound"),
-    ]);
-    return { content: [...picture.content, ...sound.content] };
+type FreeForm = "pictures" | "sound";
+type TurnPart = { form: FreeForm; content: MediaContent };
+
+function pendingTurn(clip: string) {
+  return {
+    clip,
+    content: [
+      text(
+        `Your media is still being made, so call play_look with your token and clip "${clip}" to collect it.`,
+      ),
+    ],
+  };
+}
+
+function present({ form, content }: TurnPart, presents: ClientPresents): MediaContent {
+  if (presents === "both" || presents === form || !content.some((block) => block.type !== "text"))
+    return content;
+  return [...content.slice(0, 1), notice(labels[form], "client_cannot")];
+}
+
+async function collectTurn(factory: WorldMedia, turn: Turn, clip: string) {
+  const { scope, holder } = turn;
+  const saved = await factory.store(scope).collectTurn(scope.timelineId, holder, clip);
+  if (saved === undefined) return { content: [notice("Media", "unavailable")] };
+  if (saved === null) return pendingTurn(clip);
+  const grant = await turn.grant();
+  const parts = JSON.parse(saved) as TurnPart[];
+  return {
+    content: parts.flatMap((part) =>
+      gate(part.form, grant).allowed
+        ? present(part, turn.presents)
+        : [notice(labels[part.form], "not_granted")],
+    ),
+  };
+}
+
+/** A single cutoff for both forms. Only the unfinished parts go on the player's shelf. */
+async function freeTurn(factory: WorldMedia, turn: Turn, forms: FreeForm[]) {
+  // Leave the final 100 ms of #3680's budget for the pending row and response.
+  const wait = foregroundMs - 100 - (now() - (turn.started ?? now()));
+  const controller = new AbortController();
+  // Container readiness, art installation and final frame allowances (media-container.ts).
+  const limit = setTimeout(() => controller.abort(), 30_000 + 10_000 + 40_000);
+  const ready = new Map<FreeForm, TurnPart>();
+  const tasks = forms.map((form) =>
+    factory.retain(async () => {
+      const failed = [notice(labels[form], "unavailable")];
+      const content = await Promise.race([
+        render(factory, { ...turn, presents: "both" }, form, controller).catch(() => failed),
+        new Promise<typeof failed>((resolve) =>
+          controller.signal.addEventListener("abort", () => resolve(failed)),
+        ),
+      ]);
+      const part = { form, content };
+      ready.set(form, part);
+      return part;
+    }),
+  );
+  const complete = Promise.all(tasks).finally(() => clearTimeout(limit));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    complete,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, Math.max(0, wait));
+    }),
+  ]);
+  clearTimeout(timer);
+  const content: MediaContent = [];
+  const late: Promise<TurnPart>[] = [];
+  for (const [index, form] of forms.entries()) {
+    const part = ready.get(form);
+    if (!part) late.push(tasks[index]!);
+    else {
+      if (form === "pictures" && drawn(part.content)) turn.pictured?.();
+      content.push(...present(part, turn.presents));
+    }
   }
+  if (!late.length) return { content };
+  const clip = "turn-" + crypto.randomUUID().replaceAll("-", "");
+  const { scope, holder } = turn;
+  const store = factory.store(scope);
+  const things = new Set(turn.shelfPrivacy?.things);
+  JSON.stringify([turn.answer, turn.before], (key, value: unknown) => {
+    if (typeof value === "string") {
+      if (key === "mediaId") things.add(broughtObjectId(value));
+      else if (/^brought\.[a-f0-9]{32}$/u.test(value)) things.add(value);
+    }
+    return value;
+  });
+  await store.beginTurn(scope.timelineId, holder, clip, [...things]);
+  factory.retain(async () => {
+    const parts = await Promise.all(late);
+    await store.finishTurn(scope.timelineId, holder, clip, JSON.stringify(parts));
+  });
+  return { clip, content: [...content, ...pendingTurn(clip).content] };
+}
+
+export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
+  if (turn.clip?.startsWith("turn-")) return collectTurn(factory, turn, turn.clip);
+  if (asked === "both") return freeTurn(factory, turn, ["pictures", "sound"]);
+  if (!turn.board && (asked === "pictures" || asked === "sound"))
+    return freeTurn(factory, turn, [asked]);
   return oneForm(factory, turn, asked);
 }
 
@@ -843,8 +938,7 @@ async function oneForm(
         ? text(paintingPending)
         : notice(labels[form], "timeout", free ? discarded : undefined),
     ];
-    // Free results have no shelf. Allow cold starts up to the cold command bound
-    // (10 s total per form), even if the host never signals readiness. Paid jobs are collectible.
+    // A recollection board has no turn handle. Paid jobs are collectible.
     timer = setTimeout(() => controller.abort(), free ? freeCommandMs : foregroundMs);
     let painted = false;
     let drawFallback = false;

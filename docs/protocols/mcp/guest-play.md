@@ -50,6 +50,12 @@ Choose `pictures` for a drawing, `sound` for a place clip or `both`. On request,
 from that player's answer. Keep files and words private. Refused acts make no pictures
 or sound, even on replay.
 
+Show the words first. If a drawing or place clip takes longer than two seconds,
+collect the late parts with `play_look {token, clip, presents: "both"}` using the
+returned `clip`. A [visitor.media](visitor-events.md) subscription signals readiness.
+Without one, ask again with that id. Collection keeps the original moment and
+checks current access. The id expires after ten minutes.
+
 For a pending radio play, call `play_look {token, clip, presents?}` until ready.
 Collection leaves perceptions unread. Apps get a transcript and, where supported,
 audio. A refused or expired clip gets one line instead.

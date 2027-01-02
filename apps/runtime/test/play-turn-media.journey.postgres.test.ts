@@ -4,7 +4,6 @@
 // test-claim: A player of a living world gets the pictures and sound they asked for with play_look and play_act, made
 //  by the media factory from their own turn alone, and no media for a refused act.
 // Issue 2187. Real dev:world: PostgreSQL, workerd and /mcp; real command with recorded providers.
-import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
@@ -17,33 +16,15 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
   const command = factory.mediaCommand;
   const started: string[] = [];
   let stall = false;
-  let slowWork = true;
+  const stalled = Promise.withResolvers<void>();
   let stalledSignal: AbortSignal | undefined;
   factory.mediaCommand = async (...args) => {
-    if (stall) {
+    if (stall && args[0] === "sound") {
       stalledSignal = args[2].signal;
       args[2].ready?.();
-      return new Promise<Buffer>(() => {});
+      await stalled.promise;
     }
-    // Both programs in the first turn start after the old two-second deadline.
-    if (inputs.length < 2) {
-      await delay(2100);
-      const [verb, frame, options] = args;
-      return command(verb, frame, {
-        ...options,
-        ready() {
-          started.push(verb);
-          options.ready?.();
-        },
-      });
-    }
-    // One later picture also works for longer than two seconds.
-    if (args[0] === "draw" && slowWork) {
-      slowWork = false;
-      const drawn = await command(...args);
-      await delay(2100);
-      return drawn;
-    }
+    if (inputs.length < 2) started.push(args[0]);
     if (args[0] === "sound" && JSON.parse(args[1].toString()).kind === "play")
       await provider.promise;
     return command(...args);
@@ -230,15 +211,19 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(turn()).toContainEqual(IMAGE);
 
       stall = true;
-      const stalled = await tool("play_look", { token, turnMedia: "sound", presents: "sound" });
-      expect(stalledSignal?.aborted).toBe(true);
-      expect(stalled.look.place).toEqual(plain.look.place);
+      const delayed = await tool("play_look", { token, turnMedia: "both", presents: "both" });
+      expect(stalledSignal?.aborted).toBe(false);
+      expect(delayed.look.place).toEqual(plain.look.place);
+      expect(delayed.clip).toMatch(/^turn-/u);
       expect(turn()).toEqual([
-        {
-          type: "text",
-          _meta: { reason: "timeout" },
-          text: "Sound clip unavailable. The world took too long. Nothing was kept.",
-        },
+        expect.objectContaining({ type: "text" }),
+        IMAGE,
+        { type: "text", text: expect.stringContaining(delayed.clip) },
+      ]);
+      stalled.resolve();
+      expect(await collect(delayed.clip, "sound")).toMatchObject([
+        { type: "text" },
+        { type: "audio" },
       ]);
     },
     { hum: true, factory },

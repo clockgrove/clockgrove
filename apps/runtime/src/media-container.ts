@@ -155,9 +155,9 @@ function commandSlot(
             }
             await installed.work;
           }
-          // The factory kills the command after 190 s. Leave ten more for the final frame.
+          // The factory kills the command after 30 s (free) or 190 s. Leave ten more for the final frame.
           const send = async (body: string | ReadableStream<Uint8Array>) => {
-            const timeout = AbortSignal.timeout(free ? 10_000 : 200_000);
+            const timeout = AbortSignal.timeout(free ? 40_000 : 200_000);
             const reply = await port.fetch(`http://factory/${job}`, {
               method: "POST",
               body,

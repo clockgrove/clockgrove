@@ -159,6 +159,7 @@ clockgrove.tenants
 clockgrove.timeline_partitions
 clockgrove.timelines
 clockgrove.turn_choices
+clockgrove.turn_media
 clockgrove.turn_memory_selections
 clockgrove.undo_images
 clockgrove.undo_lines

@@ -26,6 +26,11 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   BEGIN
+    PERFORM clockgrove.turn_media_request('tenant-a','world-a','timeline-a','player','collect','clip');
+    RAISE EXCEPTION 'player read turn media directly';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
     PERFORM clockgrove.begin_world_media('tenant-a','world-a','player','picture','turn',
       '00000000-0000-0000-0000-000000000001',1000,1,false);
     RAISE EXCEPTION 'player admitted media directly';
@@ -238,6 +243,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'document_change_sets', 'participant'),
   ('clockgrove', 'context_manifests', 'participant'),
   ('clockgrove', 'conversation_turn_fibers', 'participant'),
+  ('clockgrove', 'turn_media', 'none'),
   ('clockgrove', 'turn_choices', 'player_choices'),
   ('clockgrove', 'turn_memory_selections', 'none'),
   ('clockgrove', 'media_deletions', 'none'),

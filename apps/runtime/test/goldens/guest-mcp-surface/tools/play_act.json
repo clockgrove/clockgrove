@@ -1661,7 +1661,7 @@
           "radio",
           "available"
         ],
-        "description": "Ask for available to list this player’s media options. With `presents`, ask for a painting, a private strip of three to six perceptions or a radio play. Sound is a clip of the place. Override the player’s settings for this turn with pictures, sound or both. The answer includes the media or explains why it is unavailable."
+        "description": "Ask for available to list this player’s media options. With `presents`, ask for a painting, a private strip of three to six perceptions or a radio play. Sound is a clip of the place. Override the player’s settings for this turn with pictures, sound or both. Show the words first. If the answer gives a clip id, fetch the pending picture or sound afterwards with play_look using the same token, clip and presents."
       },
       "key": {
         "type": "string",
