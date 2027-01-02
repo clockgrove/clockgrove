@@ -530,7 +530,7 @@ function placeFacts(state: WorldState, focus: PerceptionFocus): ActorScene["plac
   if (day !== undefined && state.environment) {
     const minutes = (state.simulationTime % day) / 60_000n;
     const phase = state.environment.phase;
-    const morning = environment.phases?.some((p) => p.name === phase && p.morning);
+    const morning = environment?.phases?.some((p) => p.name === phase && p.morning);
     facts.push(
       `Time of day: ${phase}${morning ? " (morning)" : ""}, ${minutes / 60n}:${String(minutes % 60n).padStart(2, "0")} into the day.`,
     );
