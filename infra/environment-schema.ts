@@ -122,11 +122,9 @@ const manifestShape = z.strictObject({
           support: z.literal("clockgrove_support"),
           backup: z.literal("clockgrove_backup"),
           management: z.literal("clockgrove_management_reader"),
-          // Strip the retired credential before a previously deployed manifest reaches OpenTofu.
-          guestAdmission: z.literal("clockgrove_guest_admission").optional(),
           mcpSecrets: z.literal("clockgrove_mcp_secrets").optional(),
           researchExecutor: z.literal("clockgrove_research_executor").optional(),
-        }).transform(({ guestAdmission: _, ...roles }) => roles),
+        }),
         region: z.enum(["aws-us-west-2"]),
       }),
     }),

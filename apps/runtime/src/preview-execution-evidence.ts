@@ -17,9 +17,16 @@ export function recordedExecutionWork(
   };
 }
 
-/** Only paired physical advances record these counters. Earlier receipts retain their original bytes. */
-export function recordedWindowDraws(commandId: CommandId, delta: unknown): string | null {
-  if (!delta || typeof delta !== "object" || !("previewRandomDraws" in delta)) return null;
+/** Independent advances may have no counters. A completed paired step always records them. */
+export function recordedWindowDraws(
+  commandId: CommandId,
+  delta: unknown,
+  paired: boolean,
+): string | null {
+  if (!delta || typeof delta !== "object" || !("previewRandomDraws" in delta)) {
+    if (paired) throw new InspectionIntegrityError(commandId, "traces");
+    return null;
+  }
   const pair = delta.previewRandomDraws;
   if (
     pair &&
@@ -40,8 +47,12 @@ export function recordedWindowDraws(commandId: CommandId, delta: unknown): strin
 export function recordedDispatchIntents(
   commandId: CommandId,
   delta: unknown,
+  paired: boolean,
 ): PreviewDispatchIntents | null {
-  if (!delta || typeof delta !== "object" || !("previewDispatchIntents" in delta)) return null;
+  if (!delta || typeof delta !== "object" || !("previewDispatchIntents" in delta)) {
+    if (paired) throw new InspectionIntegrityError(commandId, "events");
+    return null;
+  }
   const saved = delta.previewDispatchIntents;
   if (!saved || typeof saved !== "object") throw new InspectionIntegrityError(commandId, "events");
   const count = (key: keyof PreviewDispatchIntents) => {

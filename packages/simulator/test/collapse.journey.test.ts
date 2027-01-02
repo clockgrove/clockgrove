@@ -8,9 +8,9 @@ it("refuses a structure whose parts hold themselves up or name a part it lacks",
   const entities = [{ id: "a" }, { id: "b" }] as never;
   const part = (id: string, restsOn: string[]) => ({ id, part: "post", bears: 1, restsOn });
   expect(() =>
-    parseStructure([part("a", ["b"]), part("b", ["a"])], "game.structure", { entities }),
+    parseStructure([part("a", ["b"]), part("b", ["a"])], "visitorPolicy.structure", { entities }),
   ).toThrow(/holds itself up/u);
-  expect(() => parseStructure([part("a", ["c"])], "game.structure", { entities })).toThrow(
+  expect(() => parseStructure([part("a", ["c"])], "visitorPolicy.structure", { entities })).toThrow(
     /unknown part/u,
   );
 });

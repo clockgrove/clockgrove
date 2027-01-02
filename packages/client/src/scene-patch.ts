@@ -131,7 +131,7 @@ export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): Scen
   });
 }
 
-/** Renderer-neutral committed projection boundary; the legacy view retains semantic fields. */
+/** Renderer-neutral committed projection boundary; the semantic view retains semantic fields. */
 export function livingSceneOf(next: SceneProjection): LivingScene {
   return {
     version: 1,

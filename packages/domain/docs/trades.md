@@ -56,7 +56,7 @@ that is not walking.
   third's inside it needs that owner's leave. Nothing is poured into what its receiver hands over.
 - `trade.settled@1` is `{tradeId, actorId, offererActorId, receiveObjectId?, moves}`. `moves` is
   `{changes, hands, passes?}`: the amounts divided or poured, whose hands each thing is now in, and what
-  became whose. In older journals two `resource.transferred@1` stand before it instead of `moves`.
+  became whose.
 - Settling, declining or withdrawing removes the offer. Only the offerer withdraws.
 
 ## When an offer lapses
@@ -109,6 +109,8 @@ replays a `VisitorTradeFact` without policy.
   of it in their hands; of a resident, the first store it carries. Or they are the thing the amount comes
   from, such as a satchel in the hands of a visitor with a plot. Without a quantity they are a whole
   thing. The visitor names things by the handles it knows.
+- For a visitor accepting a store-to-store exchange, `receiveObjectId` and the offer specify both transfers.
+  A visitor trading by hand records `moves`.
 - Only the offerer withdraws. Only a `toPersonaId` visitor accepts or declines, a resident's offer too.
 - A resident answers an offer made to it only with its own `trade.accept` or `trade.decline`, as its
   [work](work.md#trading) or through its Talk: the world command route refuses `trade.accept`,

@@ -186,30 +186,15 @@ export const DEFAULT_BELIEF_POLICY: BeliefPolicy = decodeBeliefPolicy(
   "clockgrove.default-belief-policy@1",
 );
 
-/** The policy a journal recorded before this Objective replays with: no belief-policy version, so learning off. */
-export const UNRECORDED_BELIEF_POLICY: BeliefPolicy = decodeBeliefPolicy(
-  { ...DEFAULT_BELIEF_POLICY_RESOURCE, learning: "off" },
-  "none",
-);
-
-/**
- * The world's one installed belief policy, versioned `<id>@<version>`, else the default. A replay
- * passes `recordedVersion`, the belief-policy version its journal recorded: `null`, a journal
- * recorded before this Objective, replays with learning off (`UNRECORDED_BELIEF_POLICY`), and so does
- * `"none"`, the version such a replay records in its turn, so a recorded version can always be passed
- * back as read; any other version must name the policy the world resolves to, else the replay is
- * refused. A live run passes nothing.
- */
+/** Replay must name the installed policy or the default used by this world. */
 export function beliefPolicyOf(
   installed: readonly {
     readonly id: string;
     readonly version: number;
     readonly value: unknown;
   }[],
-  recordedVersion?: string | null,
+  recordedVersion?: string,
 ): BeliefPolicy {
-  if (recordedVersion === null || recordedVersion === UNRECORDED_BELIEF_POLICY.policyVersion)
-    return UNRECORDED_BELIEF_POLICY;
   const policy = installedBeliefPolicy(installed);
   if (recordedVersion !== undefined && recordedVersion !== policy.policyVersion)
     throw new BeliefPolicyError(

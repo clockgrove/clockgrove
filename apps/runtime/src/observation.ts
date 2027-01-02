@@ -41,7 +41,7 @@ import {
   SCENE_CLIENT_VERSION,
   SCENE_PROJECTION_VERSION,
   type SceneActivity,
-  type SceneConnectionAttachment,
+  type SceneConnectionView,
   type SceneProjection,
   type SceneRoute,
   SELECTION_EVIDENCE,
@@ -1523,7 +1523,7 @@ export class PostgreSqlSceneStreamReader {
   ) {}
 
   async read(
-    attachment: SceneConnectionAttachment,
+    attachment: SceneConnectionView,
     fromRevision: bigint | null,
     context: TrustedExecutionContext,
     facts: SceneAuthorityFacts,

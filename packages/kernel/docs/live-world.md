@@ -155,12 +155,7 @@ digest replaced by the digest of that row without the private members, so readin
 row. The simulator and application record the same value. The header retains at most two household
 names, preserving the recorded reference worlds. Larger rosters use keyed rows, even when a place
 sees only one home. In the same way the header holds at most 32 materials, and a world with more has
-`fuel`, `reading` and `mass` rows. A migration gave stored partitions this layout
-([ADR](../../../docs/adr/clockgrove-adr-sql-canonical-encoder.md)), so a partition in another one is
-refused. Replays, branch manifests and snapshots recorded before it can't be rewritten, so checking
-them also accepts the fingerprint with both inline.
-A partition state stored before #1964 carries the SHA-256 of the canonical bytes of its physical
-part; `worldStateHashMatches` still accepts that form, and its next command records the new one.
+`fuel`, `reading` and `mass` rows. Partition reads, replay, snapshots and branch checks all require this fingerprint.
 
 - The input's `partition.state` must be the live state itself, otherwise the act is refused with
   `invalid-input` at `partition.state`. The partition is not decoded again, and the mutation

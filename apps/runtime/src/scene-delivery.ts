@@ -351,7 +351,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
   /** A socket acts for its joining Caller only while that Caller's token is unexpired. */
   private expired(socket: SceneSocket, attachment: SceneConnectionAttachment): boolean {
     const authentication = attachment.authentication;
-    if (authentication?.method !== "issuer-token" || this.now() < authentication.expiresAt)
+    if (authentication.method !== "issuer-token" || this.now() < authentication.expiresAt)
       return false;
     this.disconnect(socket, "authentication_expired");
     return true;

@@ -103,7 +103,8 @@ export function livingHallAuthentication(
 ) {
   const { authorization, partition } = provisioned;
   const scope = { ...partition.target, spaceId: partition.route.spaceId };
-  const provider = new DeterministicTestAuthProvider(() => 100);
+  const now = () => 100;
+  const provider = new DeterministicTestAuthProvider(now);
   const identity = { provider: "test-auth", environment: "local", subject: "hall-observer" };
   provider.linkAccount(
     identity,
@@ -163,6 +164,7 @@ export function livingHallAuthentication(
   };
   return {
     scope,
+    now,
     revoke: () => {
       world = { ...world, grants: [] };
     },

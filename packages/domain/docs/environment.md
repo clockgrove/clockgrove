@@ -26,7 +26,7 @@ and zero for the inactive segment index. Without an environment, encodings and h
 | `validateEnvironmentPolicy`, `validateEnvironmentState` | throw `EnvironmentValidationError` at `policy.environment...` or `state.environment...` |
 | `deriveEnvironmentState(policy, time)` | the state the policy implies at `time` |
 | `environmentDisagreement(policy, state)` | the first differing path |
-| `shelterReflexThreshold(environment)` | the declared threshold, or 9000 |
+| `shelterReflexThreshold(environment)` | wetness in basis points that forces shelter, defaulting to 9000 when omitted |
 
 `reduceWorldEvent` applies three version-1 events. `environment.phase-changed` and
 `weather.transitioned` update the record at its boundary; `weather.transitioned` also sets

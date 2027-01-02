@@ -56,7 +56,6 @@ export const LIFECYCLE_MATERIAL_TYPES = [
   "weather.transitioned",
   "exposure.threshold-crossed",
   "resource.spoiled",
-  "resource.appeared",
   "growth.stage-changed",
   "needs.threshold-crossed",
   "comfort.changed",
@@ -71,7 +70,6 @@ export const LIFECYCLE_RANK: Readonly<Record<string, number>> = {
   "weather.transitioned": 1,
   "exposure.threshold-crossed": 2,
   "resource.spoiled": 3,
-  "resource.appeared": 4,
   "growth.stage-changed": 5,
   "needs.threshold-crossed": 6,
   "comfort.changed": 7,
@@ -865,7 +863,6 @@ function resourceChanges(events: readonly WorldSemanticEvent[]): Record<string, 
         if (payload.kind !== null) changes[payload.kind]! -= BigInt(payload.quantityRemoved);
         break;
       case "resource.offered":
-      case "resource.appeared":
         changes[payload.kind]! += BigInt(payload.quantity);
         break;
       case "resource.consumed":

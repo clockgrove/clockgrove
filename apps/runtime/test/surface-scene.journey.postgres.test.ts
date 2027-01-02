@@ -66,8 +66,10 @@ it("projects a scratched zone's settled channels, bands and marks from state, th
             "runtime:world-observe",
           ),
         );
-      const attachment = {
+      const attachment: SceneConnectionAttachment = {
         principalId: provisioned.authorization.principalId,
+        callerKind: context.callerKind,
+        authentication: context.authentication,
         acknowledgedRevision: null,
         connectionVersion: 1,
         audience: {
@@ -75,7 +77,7 @@ it("projects a scratched zone's settled channels, bands and marks from state, th
           privacyClass: "public_scene",
           interest: { selection: null, conversation: false, operator: false },
         },
-      } as SceneConnectionAttachment;
+      };
       const facts: SceneAuthorityFacts = {
         categories: ["public_scene"],
         command: false,
@@ -103,6 +105,8 @@ it("projects a scratched zone's settled channels, bands and marks from state, th
         (error) => {
           throw error;
         },
+        undefined,
+        auth.now,
       );
       const resume = {
         protocolVersion: 1,

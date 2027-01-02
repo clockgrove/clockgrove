@@ -1,6 +1,5 @@
 import type { SpaceId, TimelineId } from "@clockgrove/contracts";
 import { physicalWorldState, type WorldState } from "@clockgrove/domain";
-import { canonicalSerialize } from "@clockgrove/kernel";
 
 import {
   type PartitionReplayResult,
@@ -18,10 +17,7 @@ import {
 } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import {
-  compatibilityBeforeVisitors,
-  isSnapshotCompatible,
   loadPartitionSnapshot,
-  matchesBeforeVisitors,
   type PartitionSnapshotPorts,
   type PartitionSnapshotStore,
   type SnapshotRef,
@@ -171,17 +167,6 @@ export interface BranchBaseState {
   readonly resumable?: PartitionStateDocument;
 }
 
-/**
- * Whether a state has a hash the manifest records. One cut before a state held its visitors (issue
- * 2170) records the hashes of a state without them, and the journal of its parent still tells of them.
- */
-function manifestMatcher({ pack, policyVersions }: ForkManifest) {
-  const { packContentHash: _pack, ...before } = compatibilityBeforeVisitors(pack.contentHash);
-  return canonicalSerialize(policyVersions.compatibility) === canonicalSerialize(before)
-    ? matchesBeforeVisitors
-    : worldStateHashMatches;
-}
-
 /** Read the branch's physical starting state without creating a branch partition. */
 export async function branchBaseState(
   authorization: RuntimeAuthorizationContext,
@@ -195,7 +180,6 @@ export async function branchBaseState(
   const head = manifest.partitionHeads.find(({ partitionId }) => partitionId === scope.partitionId);
   if (head === undefined || (scope.spaceId !== undefined && head.spaceId !== scope.spaceId))
     throw new BranchRefusedError("branch_partition_missing");
-  const matches = manifestMatcher(manifest);
   const parentStateScope = { ...parent, partitionId: head.statePartitionId };
   const to = BigInt(head.headSequence);
   const pinned = manifest.baseSnapshots.find(
@@ -228,22 +212,7 @@ export async function branchBaseState(
     )
       throw new BranchRefusedError("branch_base_mismatch");
     const { contentHash } = manifest.pack;
-    const before = compatibilityBeforeVisitors(contentHash);
-    if (isSnapshotCompatible(ref.compatibility, before)) {
-      // It lacks its visitors: the state comes from birth, and the snapshot's queue and draws with it.
-      const { document } = await loadPartitionSnapshot(
-        authorization,
-        ref,
-        contentHash,
-        ports,
-        before,
-      );
-      const birth = await replayBirth(authorization, parent, ports);
-      const { state } = await replayPartition(parent, birth, at, ports);
-      if (!matchesBeforeVisitors(state, ref.stateHash))
-        throw new BranchRefusedError("branch_base_mismatch");
-      snapshot = { ref, document: { ...document, state } };
-    } else snapshot = await loadPartitionSnapshot(authorization, ref, contentHash, ports);
+    snapshot = await loadPartitionSnapshot(authorization, ref, contentHash, ports);
     start = {
       state: snapshot.document.state,
       coveredPartitionSequence: ref.coveredPartitionSequence,
@@ -252,7 +221,7 @@ export async function branchBaseState(
   }
   const result = await replayPartition(parent, start, to, ports);
   if (
-    !matches(result.state, head.stateHash) ||
+    result.stateHash !== head.stateHash ||
     result.state.revision !== BigInt(head.stateRevision) ||
     result.state.simulationTime !== BigInt(head.simulationTime)
   )
@@ -271,11 +240,11 @@ export async function branchBaseState(
   }
   const branchState =
     resumable?.state ?? readdressBranchState(result.state, parentStateScope, scope.timelineId);
-  if (!matches(branchState, head.branchStateHash))
+  if (!worldStateHashMatches(branchState, head.branchStateHash))
     throw new BranchRefusedError("branch_base_mismatch");
   return {
     head,
-    base: { ...result, state: physicalWorldState(result.state), stateHash: head.stateHash },
+    base: { ...result, state: physicalWorldState(result.state) },
     branchState,
     ...(snapshot === undefined ? {} : { snapshot: snapshot.ref }),
     ...(resumable === undefined ? {} : { resumable }),
@@ -324,9 +293,7 @@ export async function verifyBranchReplay(
     target,
     ports,
   );
-  // Hashes this branch took from its cut; those of its own partition are today's.
-  const cutMatches = manifestMatcher(record.manifest);
-  const matchesHead = (own ? worldStateHashMatches : cutMatches)(replay.state, expectedHeadHash);
+  const matchesHead = replay.stateHash === expectedHeadHash;
   const checkpoints: BranchReplayCheckpoint[] = [];
   if (mode === "diagnostic") {
     const parent = { ...scope, timelineId: record.manifest.parentTimelineId };
@@ -338,32 +305,29 @@ export async function verifyBranchReplay(
         snapshot.coveredPartitionSequence,
         ports,
       );
-      checkpoints.push(
-        checkpoint("base_snapshot", snapshot.stateHash, reached, matchesBeforeVisitors),
-      );
+      checkpoints.push(checkpoint("base_snapshot", snapshot.stateHash, reached));
       start = reached;
     }
     const cut = await replayPartition(parent, start, base.coveredPartitionSequence, ports);
-    checkpoints.push(checkpoint("manifest_head", base.stateHash, cut, cutMatches));
+    checkpoints.push(checkpoint("manifest_head", base.stateHash, cut));
     const diagnosticBranch = readdressBranchState(
       cut.state,
       { ...parent, partitionId: head.statePartitionId },
       scope.timelineId,
     );
     checkpoints.push(
-      checkpoint(
-        "branch_base",
-        head.branchStateHash,
-        { ...cut, state: diagnosticBranch, stateHash: worldStateHash(diagnosticBranch) },
-        cutMatches,
-      ),
+      checkpoint("branch_base", head.branchStateHash, {
+        ...cut,
+        state: diagnosticBranch,
+        stateHash: worldStateHash(diagnosticBranch),
+      }),
     );
-    checkpoints.push(checkpoint("branch_head", expectedHeadHash, replay, () => matchesHead));
+    checkpoints.push(checkpoint("branch_head", expectedHeadHash, replay));
   }
   return {
     verified: matchesHead && checkpoints.every(({ expected, replayed }) => expected === replayed),
     expectedHeadHash,
-    replay: matchesHead ? { ...replay, stateHash: expectedHeadHash } : replay,
+    replay,
     checkpoints,
   };
 }
@@ -372,12 +336,11 @@ function checkpoint(
   kind: BranchReplayCheckpoint["kind"],
   expected: string,
   result: PartitionReplayResult,
-  matches: (state: WorldState, recorded: string) => boolean,
 ): BranchReplayCheckpoint {
   return {
     kind,
     coveredPartitionSequence: result.coveredPartitionSequence,
     expected,
-    replayed: matches(result.state, expected) ? expected : result.stateHash,
+    replayed: result.stateHash,
   };
 }

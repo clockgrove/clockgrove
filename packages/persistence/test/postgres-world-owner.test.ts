@@ -78,7 +78,12 @@ describe("native owner's transactional epoch fence", () => {
 
   it("returns an exact decided receipt without checking current epochs or running the step", async () => {
     const statements: string[] = [];
-    const stored = { value: { complete: false }, events: [], projectionDelta: null };
+    const stored = {
+      receiptVersion: 2,
+      value: { complete: false },
+      events: [],
+      projectionDelta: null,
+    };
     const client: PostgreSqlClient = {
       async query(sql) {
         statements.push(sql);

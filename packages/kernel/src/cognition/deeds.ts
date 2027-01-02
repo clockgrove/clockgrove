@@ -170,28 +170,6 @@ export function thingsInside(
 }
 
 /**
- * The IDs of the transfers among `events` that settled a trade, which both sides agreed to: the two
- * its `trade.settled` follows in the same command. Only a journal from before a settlement held all that
- * moved has such transfers (`packages/domain/src/trades.ts`).
- */
-export function agreedTransfers(
-  events: readonly {
-    readonly eventId: string;
-    readonly commandId: string;
-    readonly kernelEvent: WorldEvent;
-  }[],
-): ReadonlySet<string> {
-  const agreed = new Set<string>();
-  for (const [index, settled] of events.entries()) {
-    if (settled.kernelEvent.type !== "trade.settled") continue;
-    for (const { eventId, commandId, kernelEvent } of events.slice(Math.max(0, index - 2), index))
-      if (commandId === settled.commandId && kernelEvent.type === "resource.transferred")
-        agreed.add(eventId);
-  }
-  return agreed;
-}
-
-/**
  * The deeds a committed event did: what it did to the thing it names, then to each thing that went
  * along inside it, for a bag that is nobody's can hold what is another's, or that was used up with
  * it. A gift is of the whole.
@@ -220,8 +198,7 @@ export function deedsOfEvent(
 /**
  * The deed a committed event did, or undefined: a character ate of, took from, took away or did
  * away with what is another's, gave another something, or put another's thing back where that
- * other keeps things. `before` is the state the event met. The caller passes over a trade's
- * transfers (`agreedTransfers`). With `alongId`, the deed done to that thing beside the first.
+ * other keeps things. `before` is the state the event met. With `alongId`, the deed done to that thing beside the first.
  */
 function deedOfEvent(
   before: WorldState,

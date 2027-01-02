@@ -9,7 +9,7 @@
   "streamId": "stream-weather",
   "streamSequence": "8",
   "partitionSequence": "12",
-  "journalPosition": "30",
+  "envelopeVersion": 3,
   "simulationTime": "1800100",
   "recordedAt": "2026-08-18T12:00:01.000Z",
   "commandId": "command-weather-2",

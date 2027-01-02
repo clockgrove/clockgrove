@@ -96,6 +96,9 @@ Never put tickets in URLs. Tokens, `Authorization` and cookies cannot authorize 
 Unless the server selects `clockgrove.scene.v1`, close as unavailable. Require exact-scope
 `runtime:world-observe` and `public_scene`. Server waits for `resume` before sending.
 
+The server stores the joining caller’s `callerKind` and `authentication` in each socket
+attachment. Restoring a socket requires both fields.
+
 ### A socket that fails before it opens
 
 - **Creation failure** (constructor throws or connect errors, e.g. bad URL): final `unavailable`.

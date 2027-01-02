@@ -71,9 +71,10 @@ const reduce: SectionReducer<"trades"> = (state, event, advanced) => {
               : "personaId" in open && open.personaId === settled.offererPersonaId);
       if (open === undefined || !party || event.attribution.effectiveActorId !== payload.actorId)
         throw new DomainValidationError("event.tradeId", "invalid trade settlement");
-      const moves = event.type === "trade.settled" ? event.payload.moves : undefined;
       return {
-        ...(moves === undefined ? advanced : applyTradeMoves(advanced, moves)),
+        ...(event.type === "trade.settled"
+          ? applyTradeMoves(advanced, event.payload.moves)
+          : advanced),
         trades: state.trades!.filter((entry) => entry !== open),
       };
     }

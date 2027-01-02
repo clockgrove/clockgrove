@@ -57,7 +57,6 @@ Use these fields alongside `entrySpaceId`, `spaces` and `entities`. A path with
 | `allowRestore` | Set to `false` to disable [restoration](../../kernel/docs/breakage.md). |
 | `games` | [Living games, points and endings](visitor-policy/games.md) |
 | `holdings`, `fixedPrivateSeed` | [Private pieces and repeatable deals](visitor-policy/holdings.md) |
-| `game` | [Single-player game](visitor-policy/single-player-game.md) |
 | `entities[].manner`, `entities[].unavailable` | [Character behaviour and fallback replies](visitor-policy/manner.md) |
 | `entities[].pursuitMs`, `entities[].cover`, `entities[].smell` | [Pursuit, hiding and scent](../../kernel/docs/pursuit.md) |
 | `entities[].discoverBy`, `entities[].group` | [How visitors find and distinguish things](visitor-policy/discovery.md) |

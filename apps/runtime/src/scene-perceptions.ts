@@ -46,7 +46,7 @@ import {
   type JournaledSource,
   type PartitionId,
   type PrincipalId,
-  type SceneConnectionAttachment,
+  type SceneConnectionView,
   type SceneCueKind,
   type ScenePerception,
   type ScenePerceptionGap,
@@ -876,7 +876,7 @@ export async function readScenePerceptions(
   client: PostgreSqlClient,
   reader: PostgreSqlWorldOwnerReader,
   context: TrustedExecutionContext,
-  attachment: SceneConnectionAttachment,
+  attachment: SceneConnectionView,
   request: SceneFeedRequest & {
     readonly inputs?: import("./stay-history.js").SceneInputs;
     readonly stay?: import("./stay-history.js").StayHistory;
@@ -1369,7 +1369,7 @@ export async function readScenePerceptions(
             (await unlessRefused(visitorHeard(client, caller, visitorScope, last)))));
   const describe =
     sensing && heard?.length && request.guestEvidence?.describeHearings
-      ? describeHearing(sensing, state)
+      ? describeHearing(sensing)
       : undefined;
   for (const row of heard ?? []) {
     const { change, sequence, simulationTime, spaceId } = row;

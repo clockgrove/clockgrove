@@ -235,10 +235,8 @@ describe("belief update policy", () => {
     expect(refs).not.toContain("learned:episode:63");
   });
 
-  it("replays a journal without a recorded belief-policy version with learning off", () => {
-    const off = beliefPolicyOf([], null);
-    expect(off).toMatchObject({ policyVersion: "none", learning: false });
-    expect(fold([], first, 2, off)).toBeUndefined();
+  it("requires the recorded belief policy to match the installed policy", () => {
+    expect(() => beliefPolicyOf([], "none")).toThrow("recordedVersion");
     expect(beliefPolicyOf([], "clockgrove.default-belief-policy@1")).toBe(POLICY);
     expect(beliefPolicyOf([])).toBe(POLICY);
     expect(() => beliefPolicyOf([], "fixture.belief@1")).toThrow(

@@ -29,7 +29,7 @@ it("rejects invalid fastenings and checks both sides of a door", async () => {
   const parse = (fastenings: object[]) => () =>
     parseVisitorPolicy({
       ...parseVisitorPolicyFixture,
-      game: { fastenings },
+      fastenings,
     });
   const invalid = (fastening: object, path: string) => {
     expect(parse([fastening])).toThrow(

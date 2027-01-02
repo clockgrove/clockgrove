@@ -3,8 +3,6 @@ import {
   type CallerAuthentication,
   type CallerKind,
   ContractDecodeError,
-  decodeCallerAuthentication,
-  decodeCallerKind,
   decodeSceneConnectionAttachment,
   exactKeys,
   nonNegativeInteger,
@@ -137,6 +135,8 @@ export async function verifySceneJoin(
     const attachment = decodeSceneConnectionAttachment({
       principalId: input.principalId,
       audience: input.audience,
+      callerKind: input.callerKind,
+      authentication: input.authentication,
       acknowledgedRevision: null,
       connectionVersion: 1,
     });
@@ -146,8 +146,8 @@ export async function verifySceneJoin(
       audience: attachment.audience,
       protocol: SCENE_PROTOCOL,
       authorityEpoch: decodeAuthorityEpoch(input.authorityEpoch),
-      callerKind: decodeCallerKind(input.callerKind, "join.callerKind"),
-      authentication: decodeCallerAuthentication(input.authentication, "join.authentication"),
+      callerKind: attachment.callerKind,
+      authentication: attachment.authentication,
       ...(input.talkRefused === undefined
         ? {}
         : { talkRefused: decodeTalkRefused(input.talkRefused) }),

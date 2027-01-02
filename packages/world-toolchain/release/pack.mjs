@@ -61,7 +61,10 @@ try {
   const trie = createRequire(import.meta.resolve("fontkit")).resolve(
     "unicode-properties/data.trie",
   );
-  for (const dir of ["bin", "bin/local"]) await copyFile(trie, path.join(stage, dir, "data.trie"));
+  for (const dir of ["bin", "bin/local"]) {
+    await mkdir(path.join(stage, dir), { recursive: true });
+    await copyFile(trie, path.join(stage, dir, "data.trie"));
+  }
   const play = await buildNode("src/play.ts", "bin/play.mjs");
   await copyFile(path.join(directory, "src/play-api.d.ts"), path.join(stage, "bin/play.d.ts"));
   const web = await build({
@@ -169,7 +172,7 @@ try {
     clockgroveProtocolVersion: SCENE_PROTOCOL_VERSION,
     files: [
       "bin",
-      "db/migrations",
+      "db/upgrades",
       "db/schema",
       "examples/reference",
       "examples/fixture",

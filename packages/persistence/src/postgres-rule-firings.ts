@@ -92,7 +92,6 @@ export class PostgreSqlRuleFiringStore {
     authorization: RuntimeAuthorizationContext,
     scope: RulePassScope,
     ruleIds: readonly string[],
-    position: bigint | undefined,
     covered: bigint,
   ): Promise<readonly RuleControl[]> {
     return withClientTransaction(
@@ -106,11 +105,11 @@ export class PostgreSqlRuleFiringStore {
              SELECT payload FROM clockgrove.events
               WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
                 AND event_type = 'RuleControlChanged' AND coalesce(payload->>'ruleId', '') = target.rule_id
-                AND journal_position <= coalesce($5::bigint, (
+                AND journal_position <= (
                   SELECT journal_position FROM clockgrove.events
                    WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
-                     AND partition_id = $6 AND partition_sequence = $7
-                ))
+                     AND partition_id = $5 AND partition_sequence = $6
+                )
               ORDER BY journal_position DESC LIMIT 1
            ) AS control`,
           [
@@ -118,7 +117,6 @@ export class PostgreSqlRuleFiringStore {
             scope.worldId,
             scope.timelineId,
             ["", ...new Set(ruleIds)],
-            position?.toString() ?? null,
             scope.partitionId,
             covered.toString(),
           ],
@@ -166,7 +164,6 @@ export class PostgreSqlRuleFiringStore {
   async authoredRulesBefore(
     authorization: RuntimeAuthorizationContext,
     scope: RulePassScope,
-    position: bigint | undefined,
     firstSequence: bigint,
   ): Promise<readonly AuthoredRuleChange[]> {
     return withClientTransaction(
@@ -176,15 +173,14 @@ export class PostgreSqlRuleFiringStore {
         const result = await this.client.query(
           `SELECT DISTINCT ON (payload->>'ruleId') payload->'kernelEvent' AS event
          FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
-            AND event_type='rule.authored' AND journal_position < coalesce($4::bigint,(
+            AND event_type='rule.authored' AND journal_position < (
               SELECT journal_position FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2
-                AND timeline_id=$3 AND partition_id=$5 AND partition_sequence=$6))
+                AND timeline_id=$3 AND partition_id=$4 AND partition_sequence=$5)
          ORDER BY payload->>'ruleId',journal_position DESC`,
           [
             scope.tenantId,
             scope.worldId,
             scope.timelineId,
-            position?.toString() ?? null,
             scope.partitionId,
             firstSequence.toString(),
           ],

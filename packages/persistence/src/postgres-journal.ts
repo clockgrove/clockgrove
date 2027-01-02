@@ -144,10 +144,6 @@ export class PostgreSqlJournalEventReader implements JournalEventReader {
     private readonly authorization: import("@clockgrove/application").RuntimeAuthorizationContext,
   ) {}
 
-  async *readEventBytes(scope: JournalReplayScope): AsyncIterable<Uint8Array> {
-    for await (const row of this.readPositionedEvents(scope)) yield row.bytes;
-  }
-
   async *readPositionedEvents(scope: JournalReplayScope): AsyncIterable<PositionedJournalEvent> {
     const result = await withClientTransaction(
       this.client,
@@ -250,27 +246,22 @@ export function decodeResult<TResult>(rowValue: unknown): JournalExecuteResult<T
   if ("outcome" in value && value.outcome !== "rejected") {
     throw new TypeError("PostgreSQL returned a malformed journal result");
   }
-  const versioned = "receiptVersion" in value;
-  if (versioned && value.receiptVersion !== 2) {
+  if (value.receiptVersion !== 2) {
     throw new TypeError("PostgreSQL returned an unsupported journal receipt version");
   }
   return {
-    ...(versioned ? { receiptVersion: 2 as const } : {}),
+    receiptVersion: 2,
     ...(value.outcome === "rejected" ? { outcome: "rejected" as const } : {}),
     value: value.value as TResult,
     projectionDelta: value.projectionDelta,
     events: value.events.map((event, index) => {
       const actorBinding = actorBindingFromEvent(event);
-      const decoded = decodeEventEnvelope(
+      return decodeEventEnvelope(
         event,
         (payload) => payload,
         actorBinding === undefined ? {} : { actorBinding },
         `journalResult.events[${index}]`,
       );
-      if (versioned !== (decoded.envelopeVersion === 3)) {
-        throw new TypeError("PostgreSQL returned an event incompatible with its receipt version");
-      }
-      return decoded;
     }),
   };
 }

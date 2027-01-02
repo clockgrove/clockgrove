@@ -262,7 +262,7 @@ and payload), except `resource.consumed`. `movement.scope@5` refuses:
 | Event | Owns field of its `objectId` |
 | --- | --- |
 | `needs.changed`, `needs.relieved` | `needs` |
-| `resource.appeared`, `resource.spoiled`, `resource.consumed` | `resource` |
+| `resource.spoiled`, `resource.consumed` | `resource` |
 | `routine.selected` | `selectedAction` |
 | `location.changed` | `locationId` |
 | `lifecycle.died` | `lifecycle` |

@@ -52,7 +52,6 @@ import type { VisitorMap } from "../visitor/map.js";
 import { visitorSoundComesBy } from "../visitor/sounds.js";
 import { residentUses } from "../visitor/witnesses.js";
 import {
-  agreedTransfers,
   audibleDeed,
   type DoneDeed,
   deedIdOf,
@@ -261,12 +260,10 @@ export function foldWorldPerceptions(
 ): { readonly perceptions: RecordedPerception[]; readonly state: WorldState } {
   const declared = declaredActors(policy);
   const perceptions: RecordedPerception[] = [];
-  const agreed = agreedTransfers(events);
+
   let state = stateBefore;
   for (const source of events) {
-    const done = agreed.has(source.eventId)
-      ? []
-      : deedsOfEvent(state, source.kernelEvent, policy.ownership);
+    const done = deedsOfEvent(state, source.kernelEvent, policy.ownership);
     const before = state;
     state = replayWorldEvents(state, [source.kernelEvent]);
     const perceived = perceiveWorldEvent(state, source, policy, declared, done, before);

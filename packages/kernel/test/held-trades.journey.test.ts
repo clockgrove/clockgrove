@@ -29,7 +29,6 @@ import {
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
-  applyVisitorAmountFact,
   applyVisitorTradeFact,
   decideVisitorTrade,
   LiveWorld,
@@ -546,6 +545,12 @@ it("settles food for water between two residents' stores as one event", async ()
   const settled = act(room, made.state!, PEER, accept);
   expect(settled.events).toEqual(["trade.settled"]);
   expect(stores.map(({ objectId }) => holds(settled.state!, objectId))).toEqual([5, 4, 5, 6]);
+  const event = settled.told![0]!;
+  if (event.type !== "trade.settled") throw new Error("expected the settlement");
+  const { moves: _moves, ...payload } = event.payload;
+  expect(() => reduceWorldEvent(made.state!, { ...event, payload } as typeof event)).toThrow(
+    "invalid trade settlement",
+  );
 });
 
 it("takes an amount into the store it names, whatever its id, unless that store is handed over", async () => {
@@ -650,25 +655,22 @@ it("lets a visitor name which of two piles they trade from", async () => {
   expect([holds(settled.state!, "logs"), holds(settled.state!, "twigs")]).toEqual([20, 1]);
 });
 
-it("replays how a journal from before offers lapsed settled and dropped them", async () => {
+it("leaves offers open on release until their own lapse and refuses a settlement in amounts", async () => {
   const room = await roomOf(ADA, BEN);
   const made = offered(room, ADA, BEN, LOGS, COINS) as { state: WorldState };
   const [open] = made.state.trades!;
-  // A trade by hand was recorded as a change of amounts that names the offer it settled.
-  const fact = parseVisitorAmountFact({
-    ...{ action: "amounts", personaId: "ben", changes: [], tradeId: open!.tradeId },
-  })!;
-  expect(applyVisitorAmountFact(made.state, fact).trades).toEqual([]);
-  expect(() => applyVisitorAmountFact(room.state, fact)).toThrow("unknown offer");
-
-  // The end of a claim took its holder's offers of food or water with it, and no others.
+  expect(
+    parseVisitorAmountFact({
+      action: "amounts",
+      personaId: "ben",
+      changes: [],
+      tradeId: open!.tradeId,
+    }),
+  ).toBeUndefined();
   const plots = [{ plotId: "bed", grants: [], holderPersonaId: "ada" }];
   const poured = { ...open!, tradeId: "poured", give: { ...FOOD } };
   const before = { ...made.state, plots, trades: [open!, poured] } as unknown as WorldState;
-  const left = (offersStand: boolean) =>
-    endPlotClaim(before, "bed", "plant", "stays", offersStand).trades!.map((one) => one.tradeId);
-  expect(left(false)).toEqual([open!.tradeId]);
-  expect(left(true)).toEqual([open!.tradeId, "poured"]);
+  expect(endPlotClaim(before, "bed", "plant", "stays").trades).toEqual([open, poured]);
 });
 
 it("checks resident loads including stores before settling a hand trade", async () => {

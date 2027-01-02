@@ -81,7 +81,6 @@ const COLUMNS = `tenant_id, world_id, timeline_id, partition_id, space_id, snaps
 interface SnapshotWrite {
   readonly covering: SnapshotRef;
   readonly cognition: EncodedPartitionCognition | undefined;
-  readonly acceptsPrevious?: (ref: SnapshotRef) => boolean;
 }
 
 function snapshotRow({ covering: ref }: SnapshotWrite) {
@@ -192,7 +191,7 @@ export function committedPartitionOf(
 }
 
 /**
- * PartitionSnapshotStore over `clockgrove.snapshots` (migration 0013). Each call is one short authorized
+ * PartitionSnapshotStore over `clockgrove.snapshots`. Each call is one short authorized
  * transaction under RLS, never inside a journal transaction; rows are only appended, and a snapshot's
  * cognition record only by the transaction that appends its row.
  */
@@ -298,13 +297,8 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
             refs.set(item.covering.scope.partitionId, item.covering);
             pending.delete(id);
           }
-          for (const { covering, acceptsPrevious } of pending.values()) {
-            if (!acceptsPrevious) throw new SnapshotConflictError(covering.snapshotId);
-            missing.push({
-              part: covering.scope.partitionId,
-              through: covering.coveredPartitionSequence.toString(),
-            });
-          }
+          const conflict = pending.keys().next().value;
+          if (conflict !== undefined) throw new SnapshotConflictError(conflict);
         }
       }
       if (missing.length) {
@@ -321,11 +315,6 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
         for (const row of latest.rows) {
           const ref = decodeRef(row as Row);
           refs.set(ref.scope.partitionId, ref);
-        }
-        for (const { covering, acceptsPrevious } of pending.values()) {
-          const kept = refs.get(covering.scope.partitionId);
-          if (!kept || !acceptsPrevious?.(kept))
-            throw new SnapshotConflictError(covering.snapshotId);
         }
       }
       return refs;
@@ -398,7 +387,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
   }
 
   /**
-   * Up to `limit` partitions due for a snapshot (migration 0030): no compatible one yet, or the head
+   * Up to `limit` partitions due for a snapshot: no compatible one yet, or the head
    * at least `interval` events past the latest compatible one; least recently attempted first, then
    * most behind. Listing them stamps each as attempted. Each comes with its world's system principal
    * and a `public_scene` ceiling, the class of snapshots and of the events they copy.
@@ -412,7 +401,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
       readonly scope: WorldPartitionScope;
     }[]
   > {
-    // The current compatibility set but the pack hash, which 0030 takes from each world's installation.
+    // snapshot_due_partitions adds the pack hash from each world's installation.
     const { packContentHash: _pack, ...current } = snapshotCompatibility("");
     return withClientTransaction(this.client, {}, async () => {
       const result = await this.client.query(

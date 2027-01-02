@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { parse } from "libpg-query";
 import { baseCommit } from "../check-test-budget.mjs";
-import { namedUpgrade } from "./lib.mjs";
+import { namedUpgrade, schemaStamp } from "./lib.mjs";
 
-const migrations = "db/migrations";
-const registry = `${migrations}/releases.json`;
+const migrations = "db/upgrades";
+const anchor = "baseline.sha256";
 const naming = `name an upgrade ${migrations}/<UTC time as YYYYMMDDHHMM>-<what-it-does>.sql`;
 // Decision (#2129): a name may run ahead by a day, which covers a clock in any time zone. Further
 // ahead, every later upgrade would run before it.
@@ -55,7 +54,11 @@ export async function checkSchemaReleases(root) {
   for (const name of schema) assert(name.endsWith(".sql"), `unexpected db/schema/${name}`);
   const read = (name) => readFile(path.join(root, migrations, name));
 
-  // The numbered releases are closed: open pull requests could each take the next number (#2129).
+  const released = new Set(
+    git("ls-tree", "-z", "--name-only", base, "--", migrations + "/").map((name) =>
+      path.basename(name),
+    ),
+  );
   const changed = git(
     "diff",
     "--name-only",
@@ -68,22 +71,22 @@ export async function checkSchemaReleases(root) {
     migrations,
   );
   assert(changed.length === 0, `released schema history changed: ${changed.join(", ")}; ${naming}`);
-  const released = new Set(git("ls-tree", "-z", "--name-only", `${base}:${migrations}`));
-  assert(released.has("releases.json"), `missing ${registry}`);
-  const releases = JSON.parse((await read("releases.json")).toString());
-  const numbered = releases.slice(1).map((_, index) => `${index + 1}.sql`);
-  for (const [index, name] of numbered.entries()) {
-    const sql = await read(name);
-    await parseUpgrade(name, sql);
-    assert.equal(
-      releases[index + 1].upgrade,
-      createHash("sha256").update(sql).digest("hex"),
-      `${migrations}/${name} checksum changed`,
+  assert(files.includes(anchor), "missing baseline.sha256");
+  if (!released.has(anchor)) {
+    const baseline = await Promise.all(
+      schema.map(async (name) => [name, await readFile(path.join(root, "db/schema", name))]),
     );
+    assert.equal(
+      schemaStamp(baseline),
+      `clockgrove baseline sha256:${(await read(anchor)).toString().trim()}`,
+      "incorrect starting baseline",
+    );
+    assert.equal(released.size, 0);
+    assert.equal(files.length, 1);
+    return;
   }
-
   const named = files.filter((name) => namedUpgrade.test(name));
-  const known = new Set(["releases.json", ...numbered, ...named]);
+  const known = new Set([anchor, ...named]);
   const strays = files.filter((name) => !known.has(name));
   assert(strays.length === 0, `unexpected files in ${migrations}: ${strays.join(", ")}; ${naming}`);
   const added = named.filter((name) => !released.has(name));
