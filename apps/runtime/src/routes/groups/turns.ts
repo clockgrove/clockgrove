@@ -29,6 +29,8 @@ import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
   interface RouteBindings {
+    readonly deferTextLook?: (scope: RuntimeScope, context: TrustedContext, look: TurnLook) => void;
+    readonly comparisonPending?: () => boolean;
     readonly rememberLook?: (
       scope: RuntimeScope,
       context: TrustedContext,
@@ -175,10 +177,15 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               doorSequence: turn.doorSequence,
               ids: idsShown(answer as unknown as TurnAnswer),
             };
+            if (textOnly && !saved?.replay && factory && server.bindings.deferTextLook) {
+              server.bindings.deferTextLook(scope, context, look);
+              return { answer: { content: [] }, ok: true };
+            }
             // With both forms, consume the cue and open the comparison together below.
             // Only picture-only turns can defer the write until rendering completes.
             const drawing =
               joined &&
+              !server.bindings.comparisonPending?.() &&
               !painting &&
               !textOnly &&
               asked === "pictures" &&

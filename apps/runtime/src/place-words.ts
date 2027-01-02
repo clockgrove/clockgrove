@@ -20,6 +20,7 @@ import {
   pendingAsk,
   saveAsk,
 } from "@clockgrove/persistence";
+import { playChecks } from "./play-caller.js";
 import { recognisesVisitorsAt } from "./scene-perceptions.js";
 import type { Look } from "./visitor-looks/family.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
@@ -105,6 +106,7 @@ export function placeWords(
         if (result.append) {
           const { append } = result;
           const chosen = (append.stableResult as { chosen?: unknown })?.chosen;
+          if (!chosen) await playChecks()?.settlement?.finish();
           if (append.outcome === "committed" && !chosen)
             return journal.executeWorldCommand(request, step, ...rest);
           const ask = pendingAsk(

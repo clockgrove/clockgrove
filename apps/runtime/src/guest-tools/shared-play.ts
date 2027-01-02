@@ -849,11 +849,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         );
         if (saved.recorded) checks.recorded = id;
       }
-      if (checks?.act?.token === token && typeof current === "string" && consumes) {
+      if (checks?.act?.token === token && consumes) {
+        // A listed wait advances the feed without submitting a physical command.
+        const id = typeof current === "string" ? current : crypto.randomUUID();
         const { action } = checks.act;
         checks.history = {
-          id: current,
-          summary: actSummary(action, current, enrichOutcome(outcome, { performed })),
+          id,
+          summary: actSummary(action, id, enrichOutcome(outcome, { performed })),
         };
       }
       const look = await lookForPlay(
