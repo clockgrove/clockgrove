@@ -84,8 +84,23 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
       const lines = () =>
         logs.filter((line) => line.includes('"database_work"')).map((line) => JSON.parse(line));
       const outside = await (await fetch(world.origin + "/untracked")).text();
-      expect(outside).toContain("PostgreSQL send outside counted Worker work");
-      expect(outside).toContain("execute");
+      expect(outside).toBe("guarded at execute");
+      for (const [path, length] of [
+        ["/buffered", 7],
+        ["/media", 1000],
+      ] as const) {
+        const response = await fetch(world.origin + path);
+        expect(response.headers.get("content-length")).toBe(String(length));
+        expect((await response.arrayBuffer()).byteLength).toBe(length);
+      }
+      expect(await (await fetch(world.origin + "/delayed")).json()).toEqual({ stalled: [] });
+      expect(await (await fetch(world.origin + "/hints")).json()).toBe(1);
+      const tripsFor = (name: string) =>
+        lines()
+          .filter((line) => line.name === name)
+          .map((line) => line.roundTrips);
+      await expect.poll(() => tripsFor("hints")).toEqual([1, 1]);
+      expect(tripsFor("delayed")).toEqual([1]);
       expect(await (await fetch(world.origin + "/parallel")).text()).toBe("done");
       await expect
         .poll(() => lines().filter((line) => line.name === "SpaceDO.parallelStatements"))

@@ -2916,7 +2916,10 @@ export class SpaceDO extends OwnerAdapter {
           );
         const send = async () => {
           const waitUntil = (work: Promise<unknown>) => keepWork(this.state, work);
-          const hint = () => activationHintNotifier(this.environment, waitUntil).notify(result);
+          const hint = () =>
+            activationHintNotifier(this.environment, (loop) => this.state.waitUntil(loop)).notify(
+              result,
+            );
           if (timelineKind !== "branch" && (transition?.facts.hints ?? true))
             waitUntil(act ? act.answer.promise.then(hint) : hint());
           await Promise.allSettled([
@@ -3000,11 +3003,13 @@ export class SpaceDO extends OwnerAdapter {
         try {
           await tracedPass("consolidation", hint.trace, hint.commit.scope.worldId, () =>
             Promise.race([
-              startDueConsolidation(
-                this.environment,
-                runtimeConnection(this.environment, "dedicated"),
-                hint.commit,
-                controller.signal,
+              retainWork(
+                startDueConsolidation(
+                  this.environment,
+                  runtimeConnection(this.environment, "dedicated"),
+                  hint.commit,
+                  controller.signal,
+                ),
               ),
               deadline,
             ]),
@@ -4006,7 +4011,7 @@ export class SpaceDO extends OwnerAdapter {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         return await Promise.race([
-          settled(),
+          retainWork(settled()),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(timeout), Math.max(0, deadlineAt - clockNow()));
           }),

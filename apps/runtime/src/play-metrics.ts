@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { now } from "./clock.js";
-import { captureDatabaseWork, databaseWork } from "./database-work.js";
+import { captureDatabaseWork, databaseWork, retainWork } from "./database-work.js";
 import { SharedRefusal } from "./guest-tools/accepted.js";
 import { type PlayObservation, playKind, playOutcome, toolOutcome } from "./play-observation.js";
 
@@ -223,7 +223,7 @@ export async function unstalled<T>(ms: number, work: () => Promise<T>) {
     timer = setTimeout(() => resolve({ stalled: [...open].map(({ step }) => step) }), ms);
   });
   try {
-    return await Promise.race([waits.run(open, work), deadline]);
+    return await Promise.race([retainWork(waits.run(open, work)), deadline]);
   } finally {
     clearTimeout(timer);
   }

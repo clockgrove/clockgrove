@@ -57,7 +57,7 @@ export function captureDatabaseWork() {
 
 export function retainWork<T>(promise: Promise<T>) {
   const work = databaseWork();
-  if (work) {
+  if (work?.pending) {
     work.pending++;
     const release = () => work.release();
     void promise.then(release, release);
@@ -84,7 +84,7 @@ export function checkDatabaseWork() {
 // A flight extends only paths already completed at send time, even across connections.
 export function databaseFlight(client: object, statements: string[]) {
   const work = databaseWork();
-  if (!work) return;
+  if (!work?.pending) return;
   const { local, inclusive, frequencies, clients } = work;
   const opening = !clients.has(client);
   clients.add(client);
@@ -113,8 +113,13 @@ function observeStream(stream: ReadableStream) {
 }
 
 function answer(value: unknown) {
-  if (value instanceof Response && value.body && value.status !== 101)
-    return new Response(observeStream(value.body), value);
+  // Preserve workerd's implicit length for buffered bodies and downloads. Only
+  // the streaming HTTP transports produce more work while the answer is read.
+  if (value instanceof Response && value.body && value.status !== 101) {
+    const type = value.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+    if (type === "text/event-stream" || type === "application/x-ndjson")
+      return new Response(observeStream(value.body), value);
+  }
   if (value instanceof ReadableStream) return observeStream(value);
   return value;
 }
