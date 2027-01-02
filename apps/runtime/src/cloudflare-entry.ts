@@ -1551,6 +1551,16 @@ function keyringOf(secret: string): Promise<WebCryptoKeyring> {
 export const newsKeys = ({ ARTIFACT_KEYRING }: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING">) =>
   ARTIFACT_KEYRING === undefined ? undefined : () => keyringOf(ARTIFACT_KEYRING);
 
+function playerJournalAccess(env: RuntimeEnvironment, authorize?: () => Promise<TrustedContext>) {
+  const secret = env.ARTIFACT_KEYRING;
+  return secret && authorize
+    ? async () => ({
+        authorization: worldAuthorization(await authorize()),
+        keys: await keyringOf(secret),
+      })
+    : undefined;
+}
+
 /** The same encrypted private store used by conversations and deterministic policy evidence. */
 export async function composePrivateArtifactStore(
   env: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS">,
@@ -5480,7 +5490,7 @@ function runtimeWorker(
             );
           return consume && (!again || "entering" in again) ? consume(read) : read();
         },
-        prepare: (input, principalId, screening) =>
+        prepare: (input, principalId, screening, authorize) =>
           input.freshWords &&
           words &&
           !screening?.sensitive &&
@@ -5492,7 +5502,7 @@ function runtimeWorker(
           words.installation.tenantId === input.scope.tenantId
             ? Promise.resolve({ tenantMember: true, ready: true, ...words })
             : withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-                owner.prepare(input, principalId, screening),
+                owner.prepare(input, principalId, screening, playerJournalAccess(env, authorize)),
               ),
         deny: (input, principalId, denial) =>
           withCommandOwner(
@@ -5500,9 +5510,16 @@ function runtimeWorker(
             (owner) => owner.deny(input, principalId, denial),
             analyticsEngineMetrics(env.METRICS),
           ),
-        prepareBuilt: (scope, principalId, commandId, build, options) =>
+        prepareBuilt: (scope, principalId, commandId, build, options, authorize) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.prepareBuilt(scope, principalId, commandId, build, options),
+            owner.prepareBuilt(
+              scope,
+              principalId,
+              commandId,
+              build,
+              options,
+              playerJournalAccess(env, authorize),
+            ),
           ),
         previewVisitor: async (input, context, placed) => {
           const { scope } = input;

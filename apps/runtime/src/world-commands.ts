@@ -185,6 +185,7 @@ import {
   rememberVisitorLook,
   visitorsWhoMay,
   type WorldActAnswer,
+  type WorldActQuestion,
   type WorldActResource,
   WorldModeRefusedError,
   withAtomicWorldCommands,
@@ -2079,6 +2080,7 @@ export class PostgreSqlCommandOwner {
     input: WorldCommandInput,
     principalId: import("@clockgrove/contracts").PrincipalId,
     screening?: ActScreening,
+    playerAccess?: WorldActQuestion["playerAccess"],
   ): Promise<Omit<PreparedBuiltCommand, "input" | "storedPersonaId">> {
     const { commandId, context } = input.command;
     const words = input.command.type === VISITOR_REFEREE;
@@ -2102,6 +2104,7 @@ export class PostgreSqlCommandOwner {
     const asked =
       prior ??
       (await askForWorldAct<WorldCommandValue>(this.client, {
+        playerAccess,
         scope: input.scope,
         principalId,
         correlationId: context.correlationId,
@@ -2164,6 +2167,7 @@ export class PostgreSqlCommandOwner {
     commandId: CommandId,
     buildCommand: (fields: PreparedCommandFields) => WorldCommandInput,
     options: PrepareBuiltOptions = {},
+    playerAccess?: WorldActQuestion["playerAccess"],
   ): Promise<PreparedBuiltCommand> {
     const { correlationId, needs, screening } = options;
     const checks = playChecks();
@@ -2209,6 +2213,7 @@ export class PostgreSqlCommandOwner {
     const asked =
       prior ??
       (await askForWorldAct<WorldCommandValue>(this.client, {
+        playerAccess,
         scope,
         principalId,
         ...(correlationId === undefined ? {} : { correlationId }),
