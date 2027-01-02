@@ -7,7 +7,7 @@ See [Staging evidence](#staging-evidence) for Cloudflare checks.
 
 ## Request admission
 
-A conversation turn moves from `accepted` directly to `model_running` when its owner claims it. The run and context manifest are durable at this boundary. To investigate an interrupted turn, compare the fiber’s lease epoch and run ID with the [recovery protocol](../protocols/conversation-fibers.md). Model dispatch still requires admission.
+A conversation turn moves from `accepted` directly to `model_running` when its owner claims it. The run and context manifest are durable at this boundary. To investigate an interrupted turn, compare the fiber’s lease epoch and run ID with the [recovery protocol](../protocols/conversation-fibers.md). The owner uses the prepared prompt directly on the first model step. Expect a prompt lookup after a tool result or for an independent reader. Model dispatch still requires admission.
 
 A world's protections live in its own Worker; its deploy owns no zone-wide rule. Every request,
 after a CORS preflight is answered and before any route, passes `request-admission.ts`:
@@ -433,13 +433,13 @@ Cloudflare places an owner once, when it is first asked for, and never moves it.
   creates eight owners each way and prints each one's data center and median round trip, then the
   better setting (`owner-placement.json`). The Worker's own round trip, printed first, is
   Hyperdrive's part. If it says `hint`, set that in staging's Wrangler file and deploy.
-- **Far owners.** Each space and actor owner measures itself once a day: the
+- **Far owners.** Each space and actor owner records its placement daily. Private entry waits for the answer before recording. Owners in the same tenant and data center share the UTC day’s sample, the
   median of seven `SELECT 1`, `near` under `NEAR_DATABASE_MS` (10 ms). A far one logs
   `owner_far_from_database`. One whose data center can't be read logs `owner_measurement_failed` and
   measures again within the hour. All
   are in `clockgrove.owner_placements`, `runtime-state`'s `owners` and `owner_db_round_trip_ms`.
 - **Replacing one.** Send `replace-owner` with its `route` from `owners`; for a space, in that
-  space's scope. It tries four new objects and moves to the nearest, if nearer. The old owner
+  space's scope. It measures four new objects independently and moves to the nearest, if nearer. The old owner
   finishes what it is deciding and gives the seat up in one transaction that also ends its clock
   generation, so only one owner can ever write. Calls that wait go on to the new owner; scene
   sockets reconnect. An actor in the middle of a turn answers `owner_busy`, and so does an owner
@@ -884,7 +884,7 @@ Below, **response** means authorization, outcome, code, status and failure class
 | `world_command_answered` | Worker | scope, correlation, request and command IDs once decoded; response, routing epoch, revision |
 | `noop_command_answered` | Worker | as above, without revision |
 | `causal_chain_inspection_answered` | Worker | scope, inspected command ID, correlation once authorized; response |
-| `world_owner_failed` | catching `WorldDO` or `SpaceDO` | scope, correlation and request IDs, command ID (none for alarms); failure class, error |
+| `world_owner_failed` | catching `WorldDO` or `SpaceDO`, or a caller that could not reach one (`owner_unavailable`) | scope, correlation and request IDs, command ID (none for alarms); failure class, error |
 | `world_command_failed`, `noop_command_failed`, `causal_chain_inspection_failed` | Worker outside owners | answered fields plus error |
 | `runtime_state_inspection_answered` / `_failed` | Worker | scope, correlation once authorized; response (and error) |
 | `runtime_action_answered` / `_failed` | Worker, per operator action, actor-document change, actor mute, ingestion request or deletion | scope, `messageId` for an operator action; response (and error) |

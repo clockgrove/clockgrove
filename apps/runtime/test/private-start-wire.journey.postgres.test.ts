@@ -25,13 +25,14 @@ const signature = ({ statement }: RoundTrip) => {
 const admit = "a89eb99cb143d1d8763e1e2886792c13242bb50dc1c1544daf9cbcb1370825cd";
 const coldCaller = "7b91b0e27c3c3bd486e1de31e1bcc2b5850ae0d3da1e9a27897868434bcbe8b6";
 const createWorld = "6b10080df2ce3ccf8386f945171bf52551a9c45dac89d89999a85d03bd0430da";
-const warmCaller = "f1258309ad2e80f494e7064ea70d53c66857e37c31e560b16ab246a55452f478";
+const guestCaller = "8249bb8b3139372aa7947b3ae1df78eff9109a23a1cf4bcd35ef5815b2bc53fd";
 const returnCaller = "e6db6685c0e8589b2a7b54a008f309cff82bdabf347912d354b32c3c1ec9a829";
 const enter = "d69123ea40cf6a113458bdc59f1cbd30183ee19b8ce47211a35364bb21c90dad";
-const load = "SELECT clockgrove.load_first_place($1,$2,$3,$4,$5,$6,$7,$8) AS place";
+const load =
+  "WITH loaded AS MATERIALIZED ( SELECT clockgrove.load_first_place($1,$2,$3,$4,$5,$6,$7,$8) AS place ) SELECT place, clockgrove.world_unattended($1,$2) IS NOT NULL AS kept FROM loaded";
 const save =
   "SELECT clockgrove.place_pass_facts($1::jsonb, clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::json, $5::text)) AS written";
-const read = "a5fb4617ddeeb36cee9d611af97520976475f2f35ca699eadb886543cfd9d2f6";
+const read = "fe28315029293e6afc9eed3fe28e7d5b95250605a265c545fcd54af98caad8f1";
 
 it.for(["single", "several"])(
   "measures private world entry in %s",
@@ -99,7 +100,7 @@ it.for(["single", "several"])(
             label === "first"
               ? [admit, coldCaller, createWorld]
               : label === "join"
-                ? [admit, warmCaller, enter]
+                ? [guestCaller, enter]
                 : [returnCaller, createWorld];
           // The first player’s rule now runs in the same live place. An invited player reuses it.
           const place = label === "join" ? [save, read] : [load, save, read];

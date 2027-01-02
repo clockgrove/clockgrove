@@ -63,6 +63,11 @@ export const ONCE = {
   ],
 };
 
+export async function quietWire(trips: readonly RoundTrip[]) {
+  // The act before this one is answered while work its commit started still asks PostgreSQL.
+  for (let seen = -1; seen !== trips.length; await setTimeout(QUIET_MS)) seen = trips.length;
+}
+
 /** What an act sent before the statement that writes it, and `apart` from the connection it is on. */
 export async function before(
   trips: RoundTrip[],
@@ -70,8 +75,7 @@ export async function before(
   writes: string,
   apart = false,
 ) {
-  // The act before this one is answered while work its commit started still asks PostgreSQL.
-  for (let seen = -1; seen !== trips.length; await setTimeout(QUIET_MS)) seen = trips.length;
+  await quietWire(trips);
   trips.length = 0;
   await act();
   const write = trips.findIndex(({ statement }) => statement.includes(writes));

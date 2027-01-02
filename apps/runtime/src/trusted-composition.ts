@@ -18,7 +18,7 @@ import {
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
 
-import type { CallerTarget, CheckedCaller } from "@clockgrove/persistence";
+import { type CallerTarget, type CheckedCaller, callerWorld } from "@clockgrove/persistence";
 import { isGuestCredentialPrincipal } from "./guest-shared.js";
 
 import { readBoundedJson } from "./routes/requests.js";
@@ -298,7 +298,8 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
           workspace: { resolveWorkspace: async () => facts.workspace },
           world: {
             resolveWorld: async () =>
-              facts.world(
+              callerWorld(
+                facts,
                 branchWorld ? branchUse : undefined,
                 requiredGrant === "runtime:private-world-entry",
               ),

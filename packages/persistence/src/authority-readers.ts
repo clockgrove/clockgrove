@@ -170,8 +170,19 @@ function stands({ refusal, membership, physical, recorded, conversation }: Row):
 
 // Materialize each effect once, in order, in the runtime role. The caller function installs
 // the mapped principal locally. A refused body still consumes the exchange reservation.
-const budgetStatement = (mcp: boolean) => `WITH checked AS MATERIALIZED (
-  SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts
+const guestStatement = (privateEntry: string, activity: string) => `WITH settings AS MATERIALIZED (
+    SELECT set_config('app.private_guest_entry',${privateEntry},true) AS private_entry,
+      set_config('app.guest_activity',${activity},true) AS activity
+  )
+  SELECT admitted_principal_id, admitted_persona_id FROM settings,
+    LATERAL clockgrove_management.admit_world_guest(
+      $1,$2,$3,$4,CASE WHEN settings.activity IS NOT NULL THEN $5::text END)`;
+
+const budgetStatement = (
+  mcp: boolean,
+  guest = false,
+) => `WITH ${guest ? `guest AS MATERIALIZED (${guestStatement("'on'", "'off'")}), ` : ""}checked AS MATERIALIZED (
+  SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts${guest ? " FROM guest" : ""}
 ), charged AS MATERIALIZED (
   SELECT facts, CASE WHEN facts ? 'principal_id' THEN
     ${mcp ? "clockgrove.reserve_world_mcp_request('exchange',1)" : "true"} END AS exchange FROM checked
@@ -457,29 +468,36 @@ export async function decodeEntryPlay(
     refusal: facts.refusal,
     /** False for a caller with no standing in the scope: a join, a pass or an invitation can give it. */
     stands: !scope || stands(facts),
-    // Select the applicable projection only after the route has chosen its grant and branch use.
-    world(
-      use: "read" | "command" | "conversation" | "recorded-read" | "usage-callback" | undefined,
-      privateEntry: boolean,
-    ) {
-      if (!scope) return undefined;
-      const key =
-        use === "recorded-read"
-          ? "recorded"
-          : use === "conversation" || use === "usage-callback"
-            ? "conversation"
-            : "membership";
-      return decodeAuthority(() => {
-        const own = membershipOf(facts[key] as Row | null, { privateEntry });
-        return (
-          own ??
-          (use === "read" || use === "command"
-            ? physicalOf(facts.physical as Row | null, principalId, scope, use)
-            : undefined)
-        );
-      });
+    /** What `callerWorld` reads. A caller crosses to its place's owner, so it holds only data. */
+    memberships: {
+      recorded: facts.recorded as Row | null,
+      conversation: facts.conversation as Row | null,
+      membership: facts.membership as Row | null,
+      physical: facts.physical as Row | null,
     },
   };
+}
+
+/** Selects the applicable projection once the route has chosen its grant and branch use. */
+export function callerWorld(
+  { scope, principalId, memberships }: CheckedCaller,
+  use: "read" | "command" | "conversation" | "recorded-read" | "usage-callback" | undefined,
+  privateEntry: boolean,
+) {
+  if (!scope) return undefined;
+  const key =
+    use === "recorded-read"
+      ? "recorded"
+      : use === "conversation" || use === "usage-callback"
+        ? "conversation"
+        : "membership";
+  return decodeAuthority(
+    () =>
+      membershipOf(memberships[key], { privateEntry }) ??
+      (use === "read" || use === "command"
+        ? physicalOf(memberships.physical, principalId, scope, use)
+        : undefined),
+  );
 }
 export type CheckedCaller = NonNullable<Awaited<ReturnType<typeof checkCaller>>>;
 
@@ -665,6 +683,7 @@ export class PostgreSqlGuestAdmission {
       readonly activityOnly?: boolean;
       readonly privateEntry?: boolean;
     },
+    entry?: { target: CallerTarget; install: (caller: CheckedCaller) => void },
   ): Promise<
     | { readonly principalId: PrincipalId; readonly personaId: string }
     | "world-full"
@@ -674,26 +693,29 @@ export class PostgreSqlGuestAdmission {
     try {
       const row = await one(
         this.client,
-        `WITH settings AS MATERIALIZED (
-           SELECT set_config('app.private_guest_entry',$6,true) AS private_entry,
-             set_config('app.guest_activity',$7,true) AS activity
-         )
-         SELECT admitted_principal_id, admitted_persona_id FROM settings,
-           LATERAL clockgrove_management.admit_world_guest(
-             $1,$2,$3,$4,CASE WHEN settings.activity IS NOT NULL THEN $5::text END)`,
+        entry
+          ? `${budgetStatement(true, true)} SELECT budget.*, guest.* FROM budget CROSS JOIN guest`
+          : guestStatement("$6", "$7"),
         [
           issuer,
           subject,
           scope.tenantId,
           scope.worldId,
           scope.timelineId,
-          scope.privateEntry ? "on" : "off",
-          scope.activityOnly ? "on" : "off",
+          ...(entry
+            ? [entry.target.scope.spaceId, null, null, null, entry.target.play!.work]
+            : [scope.privateEntry ? "on" : "off", scope.activityOnly ? "on" : "off"]),
         ],
       );
       if (row === undefined) throw new Error("malformed guest admission");
+      const principalId = decodeOpaqueId(row.admitted_principal_id, "PrincipalId");
+      if (entry) {
+        const caller = await decodeEntryPlay(this.client, row, entry.target);
+        if (caller?.principalId !== principalId) throw new Error("guest identity mismatch");
+        entry.install(caller);
+      }
       return {
-        principalId: decodeOpaqueId(row.admitted_principal_id, "PrincipalId"),
+        principalId,
         personaId: decodeOpaqueId(row.admitted_persona_id, "WorldPersonaId"),
       };
     } catch (error) {

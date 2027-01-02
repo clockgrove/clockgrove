@@ -143,8 +143,8 @@ export const BANS = new Map([
 // statement's digest.
 export const PINNED = new Map([
   [
-    "bcad554c4391519eebb235f14d0dfa53",
-    "guard_visitor_admission locks and checks the joining principal for active removal.",
+    "8a3552ccd4ef92d09526336584b556fc",
+    "guard_visitor_admission locks and checks the joining principal for active removal and pending family erasure.",
   ],
   [
     "06522534bd6b51ac49771c202090d350",

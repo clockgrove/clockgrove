@@ -134,6 +134,10 @@ it("counts executions from a place alarm", async () => {
           });
 
         await resume(provisioned);
+        // A refused join can leave paused genesis in this owner while the door resumes
+        // the world directly. Recovery must plan from the newly committed clock.
+        await owner.attend(scope, true);
+        expect(await state.storage.get("clock-alarm-at")).toMatchObject({ label: "planned" });
         // Drain the fixture’s already overdue minute before measuring a single new deadline.
         owner = makeOwner();
         // Hold the resumed policy uncommitted until the cold claim is waiting for the row.

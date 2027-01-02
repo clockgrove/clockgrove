@@ -129,6 +129,8 @@ it("confirms lasting steps only after warning the guest", async ({ onTestFinishe
   const journal = journalOf(host);
   const { token } = (await host.call("play_join")).value;
   const act = player(host.call, token);
+  // The join's own rules run after its answer.
+  await expect.poll(journal.ruled).toBe(true);
   const before = await journal.events();
   const warning = await act({ kind: "lasting" });
   expect(warning.outcome).toMatchObject({
