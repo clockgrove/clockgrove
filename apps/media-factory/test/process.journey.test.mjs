@@ -75,7 +75,7 @@ async function invoke(job, body, bytes = Buffer.alloc(0), recording) {
     .split("\n")
     .filter((line) => line.startsWith("CALL "))
     .map((line) => line.slice(5));
-  return { meta, bytes: stdout.subarray(end + 1), stdout, calls, ms };
+  return { meta, bytes: stdout.subarray(end + 1), stdout, stderr: stderr.toString(), calls, ms };
 }
 function fails(name) {
   return (error) => error.code !== 0 && error.stdout.length === 0 && error.stderr.includes(name);
@@ -174,6 +174,10 @@ const cases = [
       const wrong = await invoke("paint", { answer, ...paid }, undefined, "wrong");
       assert.equal(wrong.meta.painted, false);
       assert.ok(wrong.meta.why);
+      assert.deepEqual(
+        wrong.stderr.split("\n").filter((line) => line.startsWith("clockgrove-media:")),
+        ["clockgrove-media: painting refused fact=number expected=2 read=3"],
+      );
       assert.deepEqual(wrong.bytes, (await invoke("draw", { answer })).bytes);
     },
   ],

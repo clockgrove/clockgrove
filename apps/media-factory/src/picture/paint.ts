@@ -6,6 +6,7 @@
 import type { PaintingScene } from "@clockgrove/contracts";
 import { paintingFit } from "@clockgrove/contracts";
 import sharp from "sharp";
+import type { Report } from "../diagnostics.js";
 import type { MakeReference, MakeRequest, ReadRequest } from "../ports.js";
 import { sceneLayout } from "./draw.js";
 import type { Look } from "./look.js";
@@ -35,10 +36,12 @@ export type Form =
   | {
       readonly light: Light | typeof CANT_TELL;
       readonly pieces: readonly Observed[];
-      readonly cantTell: boolean;
+      readonly cantTell: keyof Observed | "pieces" | undefined;
     };
 
 export const CANT_TELL = "cant-tell";
+
+const PIECE_FIELDS = ["kind", "words", "sample", "states", "number", "holder"] as const;
 
 const order = (pieces: readonly Observed[]) =>
   [...pieces].sort((a, b) => {
@@ -105,6 +108,12 @@ export async function paintRequest(
 
 const READ_PROMPT = [
   'Read the picture. JSON only: {"light":"daylight"|"illuminated"|"dark"|"cant-tell","pieces":[piece,...]|"nothing"|"cant-tell"}.',
+  "daylight: Light from the sky, directly visible or entering through a window or opening, even when lamps or fires burn.",
+  "illuminated: Light comes only from lamps or fires.",
+  "dark: Neither sky light nor light from lamps or fires.",
+  "Daylight window and a lit lantern: daylight.",
+  "Daylight window and an unlit lantern: daylight.",
+  "Only a lit lantern in a windowless hut: illuminated.",
   'Each piece: {"kind":"place"|"way"|"thing"|"person","words":exact label,"number":whole number painted with it,"holder":exact label of what it rests in or on,"states":list of exact captions under its label}.',
   "Keep spelling, punctuation and all captions (including place conditions) with their own piece. Omit absent number, holder and states. Holder requires contact, never mere proximity.",
   'Exclude the grey sample key below the picture. For every piece of a kind in that key add "sample": the integer under the matching art of that kind. Match the image at the label, ignoring what its words mean. Samples can repeat. Use 0 for no matching art. Omit sample for kinds without a key. Report "cant-tell" if you cannot verify which art belongs to a particular label.',
@@ -122,11 +131,11 @@ export function decodeForm(value: unknown): Form {
     throw new Error("The form is an object");
   const { light, pieces, ...extra } = value as Record<string, unknown>;
   if (Object.keys(extra).length) return "unexpected";
-  let cantTell = false;
+  let cantTell: keyof Observed | "pieces" | undefined;
   const read = field(light, LIGHTS, "light");
 
   const list: Observed[] = [];
-  if (pieces === CANT_TELL) cantTell = true;
+  if (pieces === CANT_TELL) cantTell = "pieces";
   else if (pieces !== "nothing") {
     if (!Array.isArray(pieces)) throw new Error("The form's pieces are a list");
     for (const entry of pieces) {
@@ -140,8 +149,11 @@ export function decodeForm(value: unknown): Form {
       // response that the making service could retry and replace with a pass.
       if (kind === "carried" || kind === "gauge") return "unexpected";
       const k = field(kind, KINDS, "kind");
-      if (k === CANT_TELL || [words, number, holder, states, sample].includes(CANT_TELL)) {
-        cantTell = true;
+      const uncertain = PIECE_FIELDS.find(
+        (key) => (entry as Record<string, unknown>)[key] === CANT_TELL,
+      );
+      if (k === CANT_TELL || uncertain) {
+        cantTell ??= uncertain ?? "kind";
         continue;
       }
       if (typeof words !== "string") throw new Error("A piece's words are text");
@@ -202,12 +214,36 @@ export function readRequest(
   return { picture, prompt, maxOutputTokens: READ_TOKENS, decode: decodeForm };
 }
 
+type DiagnosticValue =
+  | number
+  | PieceKind
+  | ReturnType<typeof lightCategory>
+  | typeof CANT_TELL
+  | "valid"
+  | "missing"
+  | "unexpected"
+  | "known"
+  | "absent"
+  | "present"
+  | "different";
+
 export type Verdict = "match" | "mismatch" | "cant-tell";
 
 /** Code, not a model, decides: the form must hold exactly the facts, no piece more or less. */
-export function compare(facts: Expected, form: Form | null): Verdict {
-  if (form === null || form === "unexpected") return "mismatch";
-  if (form.cantTell || (!facts.captionedLight && form.light === CANT_TELL)) return "cant-tell";
+export function compare(facts: Expected, form: Form | null, report?: Report): Verdict {
+  function refuse(
+    fact: keyof Observed | "form" | "pieces" | "light",
+    expected: DiagnosticValue,
+    read: DiagnosticValue,
+  ): Verdict {
+    report?.(`clockgrove-media: painting refused fact=${fact} expected=${expected} read=${read}`);
+    return read === CANT_TELL ? "cant-tell" : "mismatch";
+  }
+  if (form === null || form === "unexpected") return refuse("form", "valid", form ?? "missing");
+  const light = lightCategory(facts.light);
+  if (!facts.captionedLight && form.light === CANT_TELL) return refuse("light", light, form.light);
+  if (form.cantTell) return refuse(form.cantTell, "known", CANT_TELL);
+  if (!facts.captionedLight && form.light !== light) return refuse("light", light, form.light);
   const pieces = form.pieces.filter(
     (piece) =>
       !facts.backdropLettering?.includes(tidy(piece.words)) ||
@@ -217,15 +253,25 @@ export function compare(facts: Expected, form: Form | null): Verdict {
       piece.holder !== undefined ||
       (piece.sample !== undefined && piece.sample !== 0),
   );
-  const want = JSON.stringify({
-    light: lightCategory(facts.light),
-    pieces: order(facts.pieces).map(canonical),
-  });
-  const got = JSON.stringify({
-    light: facts.captionedLight ? lightCategory(facts.light) : form.light,
-    pieces: order(pieces).map(canonical),
-  });
-  return want === got ? "match" : "mismatch";
+  if (facts.pieces.length !== pieces.length)
+    return refuse("pieces", facts.pieces.length, pieces.length);
+  const want = order(facts.pieces).map(canonical);
+  const got = order(pieces).map(canonical);
+  for (const [i, piece] of want.entries()) {
+    const observed = got[i]!;
+    for (const key of PIECE_FIELDS) {
+      if (JSON.stringify(piece[key]) === JSON.stringify(observed[key])) continue;
+      if (key === "number" || key === "sample" || key === "kind")
+        return refuse(key, piece[key] ?? "absent", observed[key] ?? "absent");
+      // Labels, captions and holders can all contain player text.
+      return refuse(
+        key,
+        piece[key] === undefined ? "absent" : "present",
+        observed[key] === undefined ? "absent" : piece[key] === undefined ? "present" : "different",
+      );
+    }
+  }
+  return "match";
 }
 
 const escapeXml = (text: string) =>

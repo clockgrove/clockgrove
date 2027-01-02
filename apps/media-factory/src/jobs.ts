@@ -78,6 +78,7 @@ async function picture(
   look: Look | undefined,
   factory?: MakingJobs,
   ready?: () => void,
+  report?: Report,
 ): Promise<Answer> {
   // Sound commands share this entry point and have a short foreground deadline.
   const { altText, createPaintings, createPictures, draw } = await import("./picture/index.js");
@@ -148,6 +149,7 @@ async function picture(
     look,
     shelf,
     qualification,
+    ...(report && { report }),
     captionChanges: body.living === true,
   });
   const result =
@@ -349,7 +351,7 @@ export async function run(
   if (job === "paint" && body.making === undefined) throw new ConfigError("making");
   const answer =
     job === "paint"
-      ? await picture(body, look, await makers(body, account))
+      ? await picture(body, look, await makers(body, account), undefined, report)
       : job === "sound"
         ? await sound(body, look, account, read, ready, installed)
         : undefined;
