@@ -6,7 +6,6 @@ export async function startWait(ctx: TestContext) {
   const start = await guestWorlds(ctx.onTestFinished);
   const { call, fixture, world } = await start("wait", true, undefined, {
     time: "play",
-    steadyWeather: true,
     modelsOff: true,
     onRuntimeLog(line) {
       if (line.includes('"play_call"')) {

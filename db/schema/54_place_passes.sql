@@ -23,6 +23,9 @@ DECLARE
   authored jsonb;
 BEGIN
   IF clockgrove.has_runtime_context(t) IS NOT TRUE OR actor IS NULL THEN
+    IF place ? 'quietThrough' THEN
+      RAISE EXCEPTION 'no ready played owner' USING ERRCODE='CG040';
+    END IF;
     IF jsonb_array_length(place->'firings') > 0 THEN
       RAISE EXCEPTION 'no ready rule owner' USING ERRCODE='CG041';
     END IF;
@@ -42,14 +45,30 @@ BEGIN
   changes := EXISTS (SELECT FROM clockgrove.events WHERE tenant_id=t AND world_id=w
     AND timeline_id=tl AND event_type IN ('rule.authored','RuleControlChanged')
     AND journal_position >= cutoff);
-  SELECT jsonb_agg(event) INTO authored FROM (
-    SELECT DISTINCT ON (payload->>'ruleId') payload->'kernelEvent' AS event
+  SELECT jsonb_agg(event ORDER BY id) INTO authored FROM (
+    SELECT DISTINCT ON (payload->>'ruleId') payload->>'ruleId' AS id, payload->'kernelEvent' AS event
     FROM clockgrove.events WHERE tenant_id=t AND world_id=w AND timeline_id=tl
       AND event_type='rule.authored' ORDER BY payload->>'ruleId',journal_position DESC) r;
   -- Another place may have authored the timeline's first rule since this owner loaded.
   -- Roll back the whole optimistic batch so the visitor's pass runs before its advance.
   IF place->>'idleAdvance' = 'true' AND authored IS NOT NULL THEN
     RAISE EXCEPTION 'authored rules changed before idle advance' USING ERRCODE='CG040';
+  END IF;
+  -- A played stretch checked every transition up to this sequence. Preserve cooldowns;
+  -- causal depth at an earlier instant expires when time moves on. Never skip a held group.
+  IF place ? 'quietThrough' THEN
+    IF changes OR place->'authored' IS DISTINCT FROM coalesce(authored,'null'::jsonb)
+       OR EXISTS (SELECT FROM clockgrove.rule_firings WHERE tenant_id=t AND timeline_id=tl
+          AND partition_id=part AND disposition='pending') THEN
+      RAISE EXCEPTION 'rule cut changed before played advance' USING ERRCODE='CG040';
+    END IF;
+    UPDATE clockgrove.rule_pass_cursors SET covered_sequence=(place->>'quietThrough')::bigint,
+      carry=carry-'depth', updated_at=statement_timestamp()
+      WHERE tenant_id=t AND timeline_id=tl AND partition_id=part
+        AND covered_sequence=(place->>'headSequence')::bigint AND NOT carry ? 'held';
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'rule cursor changed before played advance' USING ERRCODE='CG040';
+    END IF;
   END IF;
   IF place->>'hasRules' = 'false' AND NOT changes AND authored IS NULL
     AND NOT EXISTS (SELECT FROM clockgrove.rule_firings WHERE tenant_id=t AND timeline_id=tl
@@ -65,7 +84,7 @@ BEGIN
       'principal',actor,'hints',clockgrove.place_has_hints(t,w,tl),'skip',true));
   END IF;
   RETURN written || jsonb_build_object('passes', jsonb_build_object(
-    'changes',changes,
+    'changes',changes,'skippedThrough',place->>'quietThrough',
     'principal',actor,'hints',clockgrove.place_has_hints(t,w,tl),
     'line',(SELECT line::text FROM clockgrove.undo_lines WHERE tenant_id=t AND timeline_id=tl),
     'cursor',(SELECT jsonb_build_object('covered',covered_sequence::text,'carry',carry)

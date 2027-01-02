@@ -170,7 +170,8 @@ interface PlaceMemory {
   /** Whether another place has said that two players have been in the world, which holds until an undo ends this memory. */
   sharedWorld: boolean;
   emptyWorld: boolean;
-  authoredRules: boolean;
+  /** Undefined until a committed pass supplies the authored cut. Null means no authored rules. */
+  authoredRules: readonly unknown[] | null | undefined;
   /** The learned cognition acts have read, by actor, each fenced by its version. */
   readonly learned: Map<string, HeldLearnedCognition>;
   /** The same place with its world live, which `locked` hands each act's step. */
@@ -240,6 +241,7 @@ type PlaceClockState = Pick<
 interface PassFacts {
   readonly changes: boolean;
   readonly skip?: boolean;
+  readonly skippedThrough?: string;
   readonly principal: string;
   readonly hints: boolean;
   readonly pending: boolean;
@@ -279,6 +281,7 @@ interface QueuedAct {
   readonly after: WrittenPlace;
   readonly incarnation: number;
   readonly idleAdvance: boolean;
+  readonly quiet: boolean;
   /** Waits for the act that follows it: no write takes it while nothing is queued behind it. */
   awaited: boolean;
   /** The trace the act arrived in, which its rows and what follows its commit carry as a lone command's
@@ -356,8 +359,17 @@ export interface PlaceActGroup {
    * nothing of the group is written apart from the act, whose batch looks.
    */
   speculative: boolean;
-  /** A stretch of deadlines with no intervening rule pass. Fence the absence of authored rules. */
-  readonly quiet?: boolean;
+  /** Check the draft before allowing the next deadline to step on it. */
+  readonly quiet?: (
+    pack: NonNullable<PlaceTransition["pack"]>,
+    authored: readonly unknown[] | null,
+    before: LockedPartitionState,
+    from: bigint,
+    through: bigint,
+    events: WorldCommandAppend["events"],
+    commandId: CommandId,
+  ) => boolean;
+  barrier?: boolean;
   /** Due steps of the group were lost before they were written: their caller steps them again. */
   dropped?: boolean;
 }
@@ -983,6 +995,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         continue;
       }
       const locked = memory.locked;
+      const from = memory.simulationTime;
       const visiting =
         asked.caller !== undefined
           ? memory.visitors.visitorFacts(
@@ -1130,13 +1143,37 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         !after.clock.continuation &&
         (after.clock.nextDueAt === null ||
           after.clock.nextDueAt > append.clockPolicy.simulationAnchor) &&
-        !memory.authoredRules &&
+        memory.authoredRules === null &&
         act.canAdvance?.(
           locked.packContentHash ? heldContent(locked.packContentHash) : undefined,
           append.events,
         )
           ? act.settlePlayed
           : undefined;
+      let quiet = false;
+      if (group?.quiet) {
+        const pack = locked.packContentHash && heldContent(locked.packContentHash);
+        try {
+          quiet =
+            !!pack &&
+            !after.clock.continuation &&
+            after.clock.simulationTime > from &&
+            memory.authoredRules !== undefined &&
+            group.quiet(
+              pack,
+              memory.authoredRules,
+              locked,
+              from,
+              after.clock.simulationTime,
+              append.events,
+              request.command.commandId,
+            );
+        } catch {
+          // An inconclusive preview leaves the transition to the ordinary committed pass.
+          quiet = false;
+        }
+        if (!quiet) group.barrier = true;
+      }
       const queued = new Promise<JournalExecuteResult>((resolve, reject) => {
         (line?.batch ?? this.#queue).push({
           // The preceding writer may pump this batch while reading its own answer.
@@ -1150,7 +1187,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           basisRevision: locked.revision,
           after,
           incarnation: memory.incarnation,
-          idleAdvance: settlePlayed !== undefined || group?.quiet === true,
+          idleAdvance: settlePlayed !== undefined,
+          quiet,
           awaited: settlePlayed !== undefined || (act.followed === true && group !== undefined),
           trace: currentTrace(),
           unshown: unshownCommit(request, append, locked),
@@ -1388,7 +1426,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     if (
       !memory ||
       memory.incarnation !== facts.incarnation ||
-      memory.authoredRules ||
+      memory.authoredRules === undefined ||
       at === null ||
       facts.continuation ||
       memory.live.visitors.instructed?.() ||
@@ -1399,9 +1437,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const other = processDeadline(memory.live.head, false);
     if (other !== null && other <= at) return false;
     const hash = memory.locked.packContentHash;
-    return (
-      !!hash && heldContent(hash)?.resources.some((resource) => resource.kind === "rules") === false
-    );
+    return !!hash && !!heldContent(hash);
   }
 
   /**
@@ -2008,7 +2044,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       ),
       sharedWorld: false,
       emptyWorld: row.empty_world === true,
-      authoredRules: row.authored_rules !== false,
+      authoredRules: row.authored_rules === false ? null : undefined,
       learned: new Map(),
       rows: () => decodeStateRows((row.aggregate as { rows: unknown }).rows),
       admittedHorizon: BigInt(row.horizon as string),
@@ -2222,10 +2258,16 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
                $6::jsonb->>'timelineId',$6::jsonb->>'spaceId'))
            SELECT mode, reason, CASE WHEN mode NOT IN ('read_only','paused') THEN ${save} END AS written FROM paid`
         : `SELECT ${save} AS written`;
+      const barrier = live.findIndex((act) => !act.quiet);
+      const prefix = barrier < 0 ? live.at(-1) : live[barrier - 1];
       const [acts, writes, captures, committed] = encodeBatch(memory.scope, live, this.#captures);
       const { rows } = await connect((client) =>
         statementInParts(meter?.(client) ?? client, statement, [
           JSON.stringify({
+            ...(prefix && {
+              quietThrough: prefix.after.headSequence.toString(),
+              authored: memory.authoredRules,
+            }),
             idleAdvance: live.some((act) => act.idleAdvance),
             hasRules: memory.locked.packContentHash
               ? heldContent(memory.locked.packContentHash)?.resources.some(
@@ -2269,6 +2311,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       }
       committed();
       const written = record(record(rows[0], "place batch").written, "written batch");
+      const passes = written.passes as PassFacts | undefined;
+      if (passes?.authored) memory.authoredRules = passes.authored;
       results = storedAnswers(live, memory.written.headSequence, written);
       if (typeof written.lockWaitMs === "number") lockWaitMs = written.lockWaitMs;
     } catch (error) {
@@ -2890,7 +2934,7 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend): void {
     memory.live.settle(false);
     return;
   }
-  if (append.events.some(({ type }) => type === "rule.authored")) memory.authoredRules = true;
+  if (append.events.some(({ type }) => type === "rule.authored")) memory.authoredRules = undefined;
   memory.visitors.apply(append.events);
   memory.headSequence += BigInt(append.events.length);
   memory.streamSequence += BigInt(append.events.length);
@@ -3040,7 +3084,10 @@ function storedAnswers(
     if (passes && act.notifier) {
       const facts = passes as PassFacts;
       act.transition = {
-        facts,
+        facts:
+          facts.skippedThrough && partition <= BigInt(facts.skippedThrough)
+            ? { ...facts, skip: true }
+            : facts,
         before: act.before,
         events,
         commandType: command.type,

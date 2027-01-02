@@ -38,6 +38,22 @@ it("saves each minute within the wait trip budgets", { timeout: 90000 }, async (
     expect.soft(trips).toHaveLength(1);
     expect.soft(trips[0]).toBeLessThanOrEqual(minutes === 60 ? 20 : 60);
   }
+  // The tide and its reaction must land before the process takes another minute.
+  expect(
+    JSON.parse(
+      await sql(
+        "select json_agg(event_type order by partition_sequence) from clockgrove.events " +
+          where +
+          " and simulation_time between 1440*60000 and 1441*60000" +
+          " and event_type in ('weather.changed','process.command-attempted')",
+      ),
+    ),
+  ).toEqual([
+    "process.command-attempted",
+    "weather.changed",
+    "weather.changed",
+    "process.command-attempted",
+  ]);
   const picked = await call("play_act", {
     token,
     action: { kind: "carry", act: "pickup", thingId: lamp },
