@@ -89,8 +89,13 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         ["/buffered", 7],
         ["/media", 1000],
       ] as const) {
-        const response = await fetch(world.origin + path);
-        expect(response.headers.get("content-length")).toBe(String(length));
+        const response = await fetch(world.origin + path, {
+          headers: { "accept-encoding": "identity" },
+        });
+        expect(
+          response.headers.get("content-length"),
+          path + " " + response.status + " " + response.headers.get("content-encoding"),
+        ).toBe(String(length));
         expect((await response.arrayBuffer()).byteLength).toBe(length);
       }
       expect(await (await fetch(world.origin + "/delayed")).json()).toEqual({ stalled: [] });
