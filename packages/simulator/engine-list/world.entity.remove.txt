@@ -1,0 +1,1 @@
+command world.entity.remove 1

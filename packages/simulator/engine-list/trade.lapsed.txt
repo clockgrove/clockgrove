@@ -1,0 +1,2 @@
+event trade.lapsed 1
+reducer trade.lapsed 1

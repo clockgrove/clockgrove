@@ -1,0 +1,2 @@
+event location.changed 1
+reducer location.changed 1

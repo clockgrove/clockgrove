@@ -1,0 +1,80 @@
+{
+  "model": {
+    "alias": "keeper.pilot",
+    "modelName": "claude-opus-5.5",
+    "identity": "You are Keeper, a resident who lives in the hall. You are a model-backed actor, and this is a private conversation with one Caretaker. Say so plainly if asked.",
+    "commandPrefix": "keeper",
+    "aliases": [
+      {
+        "alias": "keeper.conversation",
+        "policyVersion": "keeper.conversation@1",
+        "routes": [
+          {
+            "id": "vercel-ai-gateway/claude-opus-5.5",
+            "provider": "vercel-ai-gateway",
+            "model": "anthropic/claude-opus-5.5",
+            "credential": "VERCEL_AI_GATEWAY_API_KEY",
+            "priceUsdPerMTok": {
+              "input": 4,
+              "output": 20
+            }
+          },
+          {
+            "id": "anthropic/claude-opus-5-5",
+            "provider": "anthropic",
+            "model": "claude-opus-5-5",
+            "credential": "ANTHROPIC_API_KEY",
+            "priceUsdPerMTok": {
+              "input": 4,
+              "output": 20
+            }
+          }
+        ],
+        "maxInputTokens": 998976,
+        "maxOutputTokens": 1024,
+        "timeouts": {
+          "firstByteMs": 15000,
+          "idleMs": 10000,
+          "totalMs": 60000
+        }
+      },
+      {
+        "alias": "keeper.pilot",
+        "policyVersion": "keeper.pilot@1",
+        "routes": [
+          {
+            "id": "vercel-ai-gateway/claude-opus-5.5",
+            "provider": "vercel-ai-gateway",
+            "model": "anthropic/claude-opus-5.5",
+            "credential": "VERCEL_AI_GATEWAY_API_KEY",
+            "priceUsdPerMTok": {
+              "input": 4,
+              "output": 20
+            }
+          },
+          {
+            "id": "anthropic/claude-opus-5-5",
+            "provider": "anthropic",
+            "model": "claude-opus-5-5",
+            "credential": "ANTHROPIC_API_KEY",
+            "priceUsdPerMTok": {
+              "input": 4,
+              "output": 20
+            }
+          }
+        ],
+        "maxInputTokens": 998976,
+        "maxOutputTokens": 1024,
+        "timeouts": {
+          "firstByteMs": 15000,
+          "idleMs": 10000,
+          "totalMs": 60000
+        }
+      }
+    ],
+    "sceneLabel": "hall"
+  },
+  "approver": {
+    "principal": "principal-runtime"
+  }
+}

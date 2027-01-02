@@ -1,0 +1,2 @@
+event trade.withdrawn 1
+reducer trade.withdrawn 1

@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "adapterId": "fixture.weather-capture",
+  "sourceId": "fixture.weather-mast",
+  "observedAt": "2026-01-01T00:00:04.000Z",
+  "rainIntensity": 7200
+}

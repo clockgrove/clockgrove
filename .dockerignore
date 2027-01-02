@@ -1,0 +1,2 @@
+# Never send a repository checkout to Docker. The media image uses a private staged directory.
+*

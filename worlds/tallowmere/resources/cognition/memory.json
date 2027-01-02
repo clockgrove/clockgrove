@@ -1,0 +1,1 @@
+{"entries":[{"actorId":"tallowmere.cooper","effectiveAt":{"$bigint":"0"},"kind":"belief","ref":"scripted:oak","targetObjectId":"tallowmere.oak","value":4000},{"actorId":"tallowmere.cat","effectiveAt":{"$bigint":"1000"},"kind":"memory","ref":"scripted:trough-memory","targetObjectId":"tallowmere.trough","value":4000}],"schemaVersion":1,"type":"clockgrove.scripted-cognition"}

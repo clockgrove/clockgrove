@@ -1,0 +1,2 @@
+event lift.carried 1
+reducer lift.carried 1

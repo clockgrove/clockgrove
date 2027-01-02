@@ -1,0 +1,145 @@
+{
+  "status": "applicable",
+  "changeset": {
+    "changesetId": "cs.add-pond",
+    "source": {
+      "kind": "hand-authored",
+      "authorRef": "creator-1"
+    },
+    "base": {
+      "timelineId": "timeline-live",
+      "heads": [
+        {
+          "partitionId": "partition-a",
+          "revision": "41n"
+        },
+        {
+          "partitionId": "partition-b",
+          "revision": "7n"
+        }
+      ]
+    },
+    "intentSummary": "Add a small pond to the meadow.",
+    "assumptions": [
+      {
+        "id": "a1",
+        "text": "The pond starts full."
+      }
+    ],
+    "questions": [
+      {
+        "id": "q-size",
+        "text": "How large is the pond?",
+        "options": [
+          {
+            "id": "small",
+            "label": "Small"
+          },
+          {
+            "id": "large",
+            "label": "Large"
+          }
+        ],
+        "answer": {
+          "optionId": "small",
+          "note": null
+        }
+      }
+    ],
+    "operations": [
+      {
+        "opId": "op-2",
+        "action": "create",
+        "target": "entity",
+        "id": "pond-1",
+        "symbol": "pond",
+        "archetypeId": "pack.pond@1",
+        "spaceId": {
+          "id": "pond-area"
+        },
+        "locationId": null
+      },
+      {
+        "opId": "op-1",
+        "action": "create",
+        "target": "space",
+        "id": "pond-area",
+        "symbol": "pond-area",
+        "region": {
+          "regionId": "pond-area",
+          "version": 1,
+          "frameId": "frame.ground",
+          "frameVersion": 1,
+          "shape": {
+            "kind": "circle",
+            "center": [
+              "50n",
+              "50n"
+            ],
+            "radius": "10n"
+          },
+          "parent": {
+            "regionId": "meadow",
+            "version": 1
+          }
+        }
+      },
+      {
+        "opId": "op-3",
+        "action": "create",
+        "target": "asset-binding",
+        "id": "binding.pond",
+        "symbol": null,
+        "subjectId": {
+          "id": "pond-1"
+        },
+        "assetId": "asset.pond-still"
+      },
+      {
+        "opId": "op-4",
+        "action": "seed",
+        "kind": "resource",
+        "entityId": {
+          "id": "pond-1"
+        },
+        "quantity": "500n"
+      }
+    ],
+    "requiredGrants": [
+      {
+        "grant": "world.author.entities"
+      },
+      {
+        "grant": "world.author.spaces"
+      },
+      {
+        "grant": "world.author.resources"
+      },
+      {
+        "grant": "world.author.assets"
+      }
+    ],
+    "expectedEffects": [
+      {
+        "id": "e1",
+        "summary": "Animals can drink at the pond.",
+        "operationIds": [
+          "op-4"
+        ]
+      }
+    ],
+    "risks": [
+      {
+        "id": "r1",
+        "level": "low",
+        "summary": "Traffic paths may bend around the pond."
+      }
+    ],
+    "compiler": {
+      "name": "hand",
+      "version": "1"
+    }
+  },
+  "changesetHash": "sha256:247669817619f19b6dc8ffdf9fd773794b716ac13aeec626148e9b4ccc796963",
+  "unanswered": []
+}

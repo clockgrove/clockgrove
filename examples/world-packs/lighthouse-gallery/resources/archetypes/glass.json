@@ -1,0 +1,1 @@
+{"components":{"clockgrove.containment":{"state":{"capacity":1,"kind":"object"},"type":"clockgrove.containment","version":1},"clockgrove.physics":{"state":{"breakable":true,"mass":200,"material":"glass","movable":true,"shape":"box"},"type":"clockgrove.physics","version":1}},"id":"beacon.glass-kind","traits":[],"version":1}

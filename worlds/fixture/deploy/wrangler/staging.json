@@ -1,0 +1,181 @@
+{
+  "$schema": "../../../../node_modules/wrangler/config-schema.json",
+  "name": "clockgrove-clockgrove-test-world--staging--runtime",
+  "main": "../../../../apps/runtime/src/cloudflare-entry.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "version_metadata": { "binding": "QUALIFICATION_VERSION" },
+  "placement": {
+    "region": "aws:us-west-2"
+  },
+  "limits": { "cpu_ms": 300000 },
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "WORLD_DO",
+        "class_name": "WorldDO"
+      },
+      {
+        "name": "SPACE_DO",
+        "class_name": "SpaceDO"
+      },
+      {
+        "name": "ACTOR_AGENT_DO",
+        "class_name": "ActorAgentDO"
+      },
+      {
+        "name": "MCP_OPERATOR_DO",
+        "class_name": "McpOperatorDO"
+      },
+      {
+        "name": "GUEST_DO",
+        "class_name": "GuestDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["WorldDO", "SpaceDO", "ActorAgentDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["McpOperatorDO"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["PrivateGameDO"]
+    },
+{"tag": "v4", "renamed_classes": [{"from": "PrivateGameDO", "to": "GuestDO"}]}],
+  "workflows": [
+    {
+      "binding": "WORLD_PROVISIONING_WORKFLOW",
+      "name": "clockgrove-clockgrove-test-world--staging--provisioning",
+      "class_name": "WorldProvisioningWorkflow"
+    },
+    {
+      "binding": "WORLD_READINESS_WORKFLOW",
+      "name": "clockgrove-clockgrove-test-world--staging--readiness",
+      "class_name": "WorldReadinessWorkflow"
+    },
+    {
+      "binding": "WORLD_CATCH_UP_WORKFLOW",
+      "name": "clockgrove-clockgrove-test-world--staging--catch-up",
+      "class_name": "WorldCatchUpWorkflow"
+    },
+    {
+      "binding": "WORLD_PACK_UPGRADE_WORKFLOW",
+      "name": "clockgrove-clockgrove-test-world--staging--pack-upgrade",
+      "class_name": "WorldPackUpgradeWorkflow"
+    },
+    {
+      "binding": "INGESTION_WORKFLOW",
+      "name": "clockgrove-clockgrove-test-world--staging--ingestion",
+      "class_name": "IngestionWorkflow"
+    },
+    {
+      "binding": "CONSOLIDATION_WORKFLOW",
+      "name": "clockgrove-clockgrove-test-world--staging--consolidation",
+      "class_name": "ConsolidationWorkflow"
+    },
+    {
+      "binding": "AUTHORING_WORKFLOW",
+      "name": "clockgrove-clockgrove-test-world--staging--authoring",
+      "class_name": "AuthoringWorkflow"
+    },
+    {
+      "binding": "AGENT_JOB_WORKFLOW",
+      "name": "clockgrove-clockgrove-test-world--staging--agent-job",
+      "class_name": "AgentJobWorkflow"
+    },
+    {
+      "binding": "TRANSFER_RECOVERY_WORKFLOW",
+      "name": "clockgrove-clockgrove-test-world--staging--transfers",
+      "class_name": "TransferRecoveryWorkflow"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "WORLD_REACTIONS_QUEUE",
+        "queue": "clockgrove-clockgrove-test-world--staging--reactions"
+      },
+      {
+        "binding": "COGNITIVE_INDEXING_QUEUE",
+        "queue": "clockgrove-clockgrove-test-world--staging--indexing"
+      },
+      {
+        "binding": "EXTERNAL_EFFECTS_QUEUE",
+        "queue": "clockgrove-clockgrove-test-world--staging--effects"
+      },
+      {
+        "binding": "WORLD_REACTIONS_DLQ",
+        "queue": "clockgrove-clockgrove-test-world--staging--reactions-dlq"
+      },
+      {
+        "binding": "COGNITIVE_INDEXING_DLQ",
+        "queue": "clockgrove-clockgrove-test-world--staging--indexing-dlq"
+      },
+      {
+        "binding": "EXTERNAL_EFFECTS_DLQ",
+        "queue": "clockgrove-clockgrove-test-world--staging--effects-dlq"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "clockgrove-clockgrove-test-world--staging--reactions",
+        "dead_letter_queue": "clockgrove-clockgrove-test-world--staging--reactions-dlq",
+        "max_retries": 30,
+        "max_batch_timeout": 0
+      },
+      {
+        "queue": "clockgrove-clockgrove-test-world--staging--indexing",
+        "dead_letter_queue": "clockgrove-clockgrove-test-world--staging--indexing-dlq",
+        "max_retries": 30,
+        "max_batch_timeout": 0
+      },
+      {
+        "queue": "clockgrove-clockgrove-test-world--staging--effects",
+        "dead_letter_queue": "clockgrove-clockgrove-test-world--staging--effects-dlq",
+        "max_retries": 30,
+        "max_batch_timeout": 0
+      }
+    ]
+  },
+  "vars": {
+    "WORLD_REACTIONS_QUEUE_NAME": "clockgrove-clockgrove-test-world--staging--reactions",
+    "COGNITIVE_INDEXING_QUEUE_NAME": "clockgrove-clockgrove-test-world--staging--indexing",
+    "EXTERNAL_EFFECTS_QUEUE_NAME": "clockgrove-clockgrove-test-world--staging--effects",
+    "RUNTIME_ORIGIN": "https://staging.clockgrove.dev",
+    "PROVIDER_ENVIRONMENT": "staging",
+    "TRUSTED_ISSUERS": "[{\"kind\":\"shared-key\",\"issuer\":\"https://staging.clockgrove.dev/fixture-test-issuer\",\"audience\":\"clockgrove-staging-fixture\"}]",
+    "CLIENT_ORIGINS": "[\"http://localhost:5173\"]",
+    "SAFETY_RULES": "[]",
+    "DURABLE_OBJECT_LOCATION_HINT": "wnam"
+  },
+  "analytics_engine_datasets": [
+    {
+      "binding": "METRICS",
+      "dataset": "clockgrove-clockgrove-test-world--staging--metrics"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ARTIFACTS_BUCKET",
+      "bucket_name": "clockgrove-clockgrove-test-world--staging--artifacts"
+    },
+    {
+      "binding": "ASSETS_BUCKET",
+      "bucket_name": "clockgrove-clockgrove-test-world--staging--assets"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "triggers": {
+    "crons": ["*/5 * * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"]
+  }
+}

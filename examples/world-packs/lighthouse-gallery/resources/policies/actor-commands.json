@@ -1,0 +1,1 @@
+{"actorId":"beacon.pilot","callsPerTurn":1,"commands":["world.weather.set"],"schemaVersion":1,"type":"clockgrove.actor-command-policy"}

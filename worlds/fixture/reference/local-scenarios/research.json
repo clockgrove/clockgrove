@@ -1,0 +1,153 @@
+{
+  "scenarioVersion": 1,
+  "description": "The owner reviewed the world's MCP lookup tool as a read and bound it to the keeper, whose due heartbeat called it; the world holds external effects, so the call stays queued and the keeper's turn waits for it.",
+  "externalEffects": "held",
+  "steps": [
+    {
+      "as": "owner",
+      "post": "/v1/runtime/mcp/connect-static",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "research-install",
+        "installationId": "fixture",
+        "url": "https://mcp.fixture.clockgrove.test/static",
+        "token": "local-mcp-fixture-token"
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/mcp/list",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "research-list"
+      },
+      "save": {
+        "tool": "installations.0.snapshot.candidates.0.id",
+        "hash": "installations.0.snapshot.candidates.0.schemaHash"
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/mcp/review",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "research-review",
+        "installationId": "fixture",
+        "candidateId": "${tool}",
+        "schemaHash": "${hash}",
+        "protocolVersion": "2025-11-25",
+        "effectClass": "read",
+        "enabled": true
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/mcp/bind",
+      "body": {
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "commandId": "research-bind",
+        "installationId": "fixture",
+        "binding": {
+          "bindingId": "research-keeper",
+          "installationId": "fixture",
+          "candidateId": "${tool}",
+          "schemaHash": "${hash}",
+          "protocolVersion": "2025-11-25",
+          "scopeType": "actor",
+          "scopeId": "fixture.keeper",
+          "effect": "allow",
+          "enabled": true,
+          "constraints": {
+            "callsPerTurn": 1,
+            "effectClasses": [
+              "read"
+            ],
+            "budgetMicrousd": 250000
+          }
+        }
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/conversations/create",
+      "body": {
+        "version": 1,
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "actorId": "fixture.keeper"
+      },
+      "save": {
+        "session": "sessionId"
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/activations/configure",
+      "body": {
+        "version": 1,
+        "scope": "${scope}",
+        "actorId": "fixture.keeper",
+        "configuration": {
+          "id": "research-lookup",
+          "sessionId": "${session}",
+          "kind": "heartbeat",
+          "nextWakeAt": 1,
+          "intervalMs": null,
+          "input": "fixture:use mcp:fixture:${tool}:2025-11-25:${hash} {\"query\":\"cedar\"}",
+          "priority": 1,
+          "enabled": true,
+          "compiledRoutine": "escalate"
+        },
+        "policy": {
+          "allowModel": true,
+          "modelBudget": 10
+        }
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/activations/inspect",
+      "body": {
+        "version": 1,
+        "scope": "${scope}",
+        "actorId": "fixture.keeper"
+      },
+      "save": {
+        "wake": "activations.0.sessionId",
+        "turn": "activations.0.messageId"
+      },
+      "poll": true
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/turns/status",
+      "body": {
+        "version": 1,
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "sessionId": "${wake}",
+        "messageId": "${turn}"
+      },
+      "save": {
+        "call": "toolCallId"
+      },
+      "poll": true
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+event movement.interrupted 1
+reducer movement.interrupted 1

@@ -1,0 +1,2 @@
+event ownership.passed 1
+reducer ownership.passed 1

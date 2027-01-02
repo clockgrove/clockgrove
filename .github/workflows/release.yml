@@ -1,0 +1,41 @@
+name: Guarded release
+
+# Clockgrove is the fixture world's repository; this is that world's deploy, the same reusable path
+# every world repository calls (issue 402).
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: An environment worlds/fixture declares, e.g. development or staging
+        required: true
+        type: string
+      candidate:
+        description: The exact commit worlds/fixture is pinned to, a qualified main commit
+        required: true
+        type: string
+      quality_run_id:
+        description: Its successful dispatched Quality run
+        required: true
+        type: string
+      artifact_id:
+        description: Quality evidence artifact ID (leave blank to select the only eligible artifact)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  deploy:
+    name: ${{ inputs.environment }}
+    uses: ./.github/workflows/deploy.yml
+    with:
+      world: worlds/fixture
+      environment: ${{ inputs.environment }}
+      candidate: ${{ inputs.candidate }}
+      quality_run_id: ${{ inputs.quality_run_id }}
+      artifact_id: ${{ inputs.artifact_id }}
+    # A called workflow sees no secrets, its job's environment secrets included, unless the
+    # caller passes them. deploy.yml maps only the environment's five deploy secrets into one step.
+    secrets: inherit

@@ -1,0 +1,44 @@
+name: Pendulum Objective
+description: Describe a product outcome for Pendulum to plan and build
+type: Feature
+title: "Objective: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for work Pendulum builds: features, bugs, regressions, maintenance and cleanup. File very small fixes, plan amendments and qualification runs as plain issues instead (see AGENTS.md).
+
+        Describe the outcome in your own words: a teammate should understand what success looks like without first reading every linked document. Filing this does not start Pendulum; a maintainer applies the `pendulum:objective` label when it is ready.
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What should exist or work when this Objective is complete?
+      placeholder: Explain the result as you would to a developer joining the project today.
+    validations:
+      required: true
+  - type: textarea
+    id: experience
+    attributes:
+      label: Completion experience
+      description: Who should be able to do what, and what should they observe?
+      placeholder: A new contributor can clone the repository, run ..., and observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: What must be true
+      description: Observable acceptance criteria, including the tests or evidence that would prove the outcome.
+      placeholder: |
+        - The supported workflow completes from a clean checkout.
+        - Existing behavior remains covered by the repository checks.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: The relevant release requirement and any documents, issues or constraints a planner needs.
+    validations:
+      required: false

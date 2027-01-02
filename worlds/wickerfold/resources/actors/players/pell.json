@@ -1,0 +1,1 @@
+{"archetype":{"id":"wick.grower","version":1},"capabilities":[{"id":"wick.tend","version":1}],"id":"wick.pell","overrides":[],"placement":{"coordinates":[{"$bigint":"8000"},{"$bigint":"16000"}],"space":{"id":"wick.village","version":1}},"traits":[]}

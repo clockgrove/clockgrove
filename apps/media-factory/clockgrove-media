@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+import { registerHooks } from "node:module";
+import { fileURLToPath } from "node:url";
+import { buildSync } from "esbuild";
+import "../../packages/client/conformance/typescript-hooks.mjs";
+
+// A fresh command has only the turn's foreground wait. Compile the SDK in one
+// pass instead of making a synchronous compiler round trip for every module.
+const bundled = new Set(
+  ["@clockgrove/client", "@clockgrove/contracts"].map((name) => import.meta.resolve(name)),
+);
+registerHooks({
+  load(url, context, nextLoad) {
+    if (!bundled.has(url)) return nextLoad(url, context);
+    const result = buildSync({
+      entryPoints: [fileURLToPath(url)],
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      target: "esnext",
+      write: false,
+    });
+    return { format: "module", source: result.outputFiles[0].contents, shortCircuit: true };
+  },
+});
+const { main } = await import("./src/command.ts");
+await main();

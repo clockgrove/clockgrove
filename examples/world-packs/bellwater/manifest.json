@@ -1,0 +1,265 @@
+{
+  "actors": [
+    {
+      "id": "bellwater.bell",
+      "path": "actors/bell.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.chalk",
+      "path": "actors/chalk.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.drover",
+      "path": "actors/drover.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.fork",
+      "path": "actors/fork.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.hermit",
+      "path": "actors/hermit.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.hooks",
+      "path": "actors/hooks.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.key",
+      "path": "actors/key.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.lantern",
+      "path": "actors/lantern.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.latch",
+      "path": "actors/latch.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.pin",
+      "path": "actors/pin.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.stone",
+      "path": "actors/stone.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.tinker",
+      "path": "actors/tinker.json",
+      "version": 1
+    }
+  ],
+  "archetypes": [
+    {
+      "id": "bellwater.fixed",
+      "path": "archetypes/fixed.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.lamp-kind",
+      "path": "archetypes/lamp-kind.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.latch-kind",
+      "path": "archetypes/latch-kind.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.portable",
+      "path": "archetypes/portable.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.resident",
+      "path": "archetypes/resident.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.walker",
+      "path": "archetypes/walker.json",
+      "version": 1
+    }
+  ],
+  "assets": [],
+  "capabilities": [],
+  "cognitiveSeeds": [],
+  "components": [
+    {
+      "type": "clockgrove.containment",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.conversation-mode",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.physics",
+      "version": 1
+    }
+  ],
+  "dependencies": [],
+  "engineCompatibility": ">=1.0.0 <2.0.0",
+  "facts": [
+    {
+      "fact": "mass",
+      "status": "sealed",
+      "subject": "bellwater.bell",
+      "value": 2000
+    },
+    {
+      "fact": "mass",
+      "status": "sealed",
+      "subject": "bellwater.chalk",
+      "value": 1000
+    },
+    {
+      "fact": "mass",
+      "status": "sealed",
+      "subject": "bellwater.fork",
+      "value": 1000
+    },
+    {
+      "fact": "mass",
+      "status": "sealed",
+      "subject": "bellwater.key",
+      "value": 1000
+    },
+    {
+      "fact": "mass",
+      "status": "sealed",
+      "subject": "bellwater.lantern",
+      "value": 1000
+    },
+    {
+      "fact": "mass",
+      "status": "sealed",
+      "subject": "bellwater.pin",
+      "value": 1000
+    },
+    {
+      "fact": "mass",
+      "status": "sealed",
+      "subject": "bellwater.stone",
+      "value": 2000
+    }
+  ],
+  "id": "sample.bellwater",
+  "migrations": [],
+  "policies": [
+    {
+      "id": "bellwater.behavior",
+      "path": "policies/behavior.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.clock",
+      "path": "policies/clock.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.perception",
+      "path": "policies/perception.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.visitors",
+      "path": "policies/visitors.json",
+      "version": 1
+    }
+  ],
+  "randomStreams": [
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "weather",
+      "seed": "bellwater-weather",
+      "state": [
+        -1,
+        5,
+        -6,
+        7
+      ]
+    }
+  ],
+  "rules": [],
+  "schemaVersion": 2,
+  "seedCommands": [],
+  "spaces": [
+    {
+      "id": "bellwater.base",
+      "path": "spaces/hut.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.choir",
+      "path": "spaces/choir.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.gallery",
+      "path": "spaces/gallery.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.kiln",
+      "path": "spaces/kiln.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.ledge",
+      "path": "spaces/ledge.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.mouth",
+      "path": "spaces/mouth.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.roost",
+      "path": "spaces/roost.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.seep",
+      "path": "spaces/seep.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.span",
+      "path": "spaces/span.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.stairs",
+      "path": "spaces/stairs.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.vault",
+      "path": "spaces/vault.json",
+      "version": 1
+    },
+    {
+      "id": "bellwater.well",
+      "path": "spaces/well.json",
+      "version": 1
+    }
+  ],
+  "traits": [],
+  "version": "1.5.0"
+}

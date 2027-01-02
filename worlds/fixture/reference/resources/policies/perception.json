@@ -1,0 +1,1 @@
+{"actors":["fixture.companion","fixture.dependent","fixture.keeper"],"modalities":{},"modality":"sight","policy":{"access":[{"effect":"reduce","observerId":"fixture.dependent"}],"attention":[],"modalities":[{"modality":"sight","range":20000}],"occlusions":[],"subscribers":[],"version":3,"viewers":[]},"schemaVersion":1,"type":"clockgrove.perception-policy"}

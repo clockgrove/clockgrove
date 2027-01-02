@@ -1,0 +1,1320 @@
+{
+  "actors": [
+    {
+      "id": "wick.ansel",
+      "path": "actors/players/ansel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.barrel-lane",
+      "path": "actors/barrel-lane.json",
+      "version": 1
+    },
+    {
+      "id": "wick.barrel-row",
+      "path": "actors/barrel-row.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-ansel",
+      "path": "actors/baskets/ansel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-bettany",
+      "path": "actors/baskets/bettany.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-corwin",
+      "path": "actors/baskets/corwin.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-dellis",
+      "path": "actors/baskets/dellis.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-emmeline",
+      "path": "actors/baskets/emmeline.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-fennick",
+      "path": "actors/baskets/fennick.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-garnet",
+      "path": "actors/baskets/garnet.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-green-1",
+      "path": "actors/baskets/green-1.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-green-2",
+      "path": "actors/baskets/green-2.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-green-3",
+      "path": "actors/baskets/green-3.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-green-4",
+      "path": "actors/baskets/green-4.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-hollis",
+      "path": "actors/baskets/hollis.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-isolde",
+      "path": "actors/baskets/isolde.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-jory",
+      "path": "actors/baskets/jory.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-kestrel",
+      "path": "actors/baskets/kestrel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-linnet",
+      "path": "actors/baskets/linnet.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-merrow",
+      "path": "actors/baskets/merrow.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-nell",
+      "path": "actors/baskets/nell.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-orrin",
+      "path": "actors/baskets/orrin.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-pell",
+      "path": "actors/baskets/pell.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-quill",
+      "path": "actors/baskets/quill.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-rowan",
+      "path": "actors/baskets/rowan.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-sorrel",
+      "path": "actors/baskets/sorrel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-tamsin",
+      "path": "actors/baskets/tamsin.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-ulla",
+      "path": "actors/baskets/ulla.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-wren",
+      "path": "actors/baskets/wren.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-yarrow",
+      "path": "actors/baskets/yarrow.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-zeb",
+      "path": "actors/baskets/zeb.json",
+      "version": 1
+    },
+    {
+      "id": "wick.bettany",
+      "path": "actors/players/bettany.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-ansel",
+      "path": "actors/cans/ansel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-bettany",
+      "path": "actors/cans/bettany.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-corwin",
+      "path": "actors/cans/corwin.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-dellis",
+      "path": "actors/cans/dellis.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-emmeline",
+      "path": "actors/cans/emmeline.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-fennick",
+      "path": "actors/cans/fennick.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-garnet",
+      "path": "actors/cans/garnet.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-green-1",
+      "path": "actors/cans/green-1.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-green-2",
+      "path": "actors/cans/green-2.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-green-3",
+      "path": "actors/cans/green-3.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-green-4",
+      "path": "actors/cans/green-4.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-hollis",
+      "path": "actors/cans/hollis.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-isolde",
+      "path": "actors/cans/isolde.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-jory",
+      "path": "actors/cans/jory.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-kestrel",
+      "path": "actors/cans/kestrel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-linnet",
+      "path": "actors/cans/linnet.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-merrow",
+      "path": "actors/cans/merrow.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-nell",
+      "path": "actors/cans/nell.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-orrin",
+      "path": "actors/cans/orrin.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-pell",
+      "path": "actors/cans/pell.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-quill",
+      "path": "actors/cans/quill.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-rowan",
+      "path": "actors/cans/rowan.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-sorrel",
+      "path": "actors/cans/sorrel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-tamsin",
+      "path": "actors/cans/tamsin.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-ulla",
+      "path": "actors/cans/ulla.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-wren",
+      "path": "actors/cans/wren.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-yarrow",
+      "path": "actors/cans/yarrow.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-zeb",
+      "path": "actors/cans/zeb.json",
+      "version": 1
+    },
+    {
+      "id": "wick.corwin",
+      "path": "actors/players/corwin.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-ansel",
+      "path": "actors/crops/ansel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-bettany",
+      "path": "actors/crops/bettany.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-corwin",
+      "path": "actors/crops/corwin.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-dellis",
+      "path": "actors/crops/dellis.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-emmeline",
+      "path": "actors/crops/emmeline.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-fennick",
+      "path": "actors/crops/fennick.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-garnet",
+      "path": "actors/crops/garnet.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-green-1",
+      "path": "actors/crops/green-1.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-green-2",
+      "path": "actors/crops/green-2.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-green-3",
+      "path": "actors/crops/green-3.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-green-4",
+      "path": "actors/crops/green-4.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-hollis",
+      "path": "actors/crops/hollis.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-isolde",
+      "path": "actors/crops/isolde.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-jory",
+      "path": "actors/crops/jory.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-kestrel",
+      "path": "actors/crops/kestrel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-linnet",
+      "path": "actors/crops/linnet.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-merrow",
+      "path": "actors/crops/merrow.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-nell",
+      "path": "actors/crops/nell.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-orrin",
+      "path": "actors/crops/orrin.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-pell",
+      "path": "actors/crops/pell.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-quill",
+      "path": "actors/crops/quill.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-rowan",
+      "path": "actors/crops/rowan.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-sorrel",
+      "path": "actors/crops/sorrel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-tamsin",
+      "path": "actors/crops/tamsin.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-ulla",
+      "path": "actors/crops/ulla.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-wren",
+      "path": "actors/crops/wren.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-yarrow",
+      "path": "actors/crops/yarrow.json",
+      "version": 1
+    },
+    {
+      "id": "wick.crop-zeb",
+      "path": "actors/crops/zeb.json",
+      "version": 1
+    },
+    {
+      "id": "wick.dellis",
+      "path": "actors/players/dellis.json",
+      "version": 1
+    },
+    {
+      "id": "wick.emmeline",
+      "path": "actors/players/emmeline.json",
+      "version": 1
+    },
+    {
+      "id": "wick.fennick",
+      "path": "actors/players/fennick.json",
+      "version": 1
+    },
+    {
+      "id": "wick.flask",
+      "path": "actors/flask.json",
+      "version": 1
+    },
+    {
+      "id": "wick.garnet",
+      "path": "actors/players/garnet.json",
+      "version": 1
+    },
+    {
+      "id": "wick.hollis",
+      "path": "actors/players/hollis.json",
+      "version": 1
+    },
+    {
+      "id": "wick.isolde",
+      "path": "actors/players/isolde.json",
+      "version": 1
+    },
+    {
+      "id": "wick.jory",
+      "path": "actors/players/jory.json",
+      "version": 1
+    },
+    {
+      "id": "wick.kestrel",
+      "path": "actors/players/kestrel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.larder",
+      "path": "actors/larder.json",
+      "version": 1
+    },
+    {
+      "id": "wick.linnet",
+      "path": "actors/players/linnet.json",
+      "version": 1
+    },
+    {
+      "id": "wick.merrow",
+      "path": "actors/players/merrow.json",
+      "version": 1
+    },
+    {
+      "id": "wick.nell",
+      "path": "actors/players/nell.json",
+      "version": 1
+    },
+    {
+      "id": "wick.orrin",
+      "path": "actors/players/orrin.json",
+      "version": 1
+    },
+    {
+      "id": "wick.pell",
+      "path": "actors/players/pell.json",
+      "version": 1
+    },
+    {
+      "id": "wick.quill",
+      "path": "actors/players/quill.json",
+      "version": 1
+    },
+    {
+      "id": "wick.rowan",
+      "path": "actors/players/rowan.json",
+      "version": 1
+    },
+    {
+      "id": "wick.satchel",
+      "path": "actors/satchel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.sorrel",
+      "path": "actors/players/sorrel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.tamsin",
+      "path": "actors/players/tamsin.json",
+      "version": 1
+    },
+    {
+      "id": "wick.ulla",
+      "path": "actors/players/ulla.json",
+      "version": 1
+    },
+    {
+      "id": "wick.weathervane",
+      "path": "actors/weathervane.json",
+      "version": 1
+    },
+    {
+      "id": "wick.well",
+      "path": "actors/well.json",
+      "version": 1
+    },
+    {
+      "id": "wick.whistle",
+      "path": "actors/whistle.json",
+      "version": 1
+    },
+    {
+      "id": "wick.wren",
+      "path": "actors/players/wren.json",
+      "version": 1
+    },
+    {
+      "id": "wick.yarrow",
+      "path": "actors/players/yarrow.json",
+      "version": 1
+    },
+    {
+      "id": "wick.zeb",
+      "path": "actors/players/zeb.json",
+      "version": 1
+    }
+  ],
+  "archetypes": [
+    {
+      "id": "wick.barrel-kind",
+      "path": "archetypes/barrel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.basket-kind",
+      "path": "archetypes/basket.json",
+      "version": 1
+    },
+    {
+      "id": "wick.can-kind",
+      "path": "archetypes/can.json",
+      "version": 1
+    },
+    {
+      "id": "wick.copperbean-kind",
+      "path": "archetypes/copperbean.json",
+      "version": 1
+    },
+    {
+      "id": "wick.flask-kind",
+      "path": "archetypes/flask.json",
+      "version": 1
+    },
+    {
+      "id": "wick.grower",
+      "path": "archetypes/grower.json",
+      "version": 1
+    },
+    {
+      "id": "wick.larder-kind",
+      "path": "archetypes/larder.json",
+      "version": 1
+    },
+    {
+      "id": "wick.moonmarrow-kind",
+      "path": "archetypes/moonmarrow.json",
+      "version": 1
+    },
+    {
+      "id": "wick.quickcress-kind",
+      "path": "archetypes/quickcress.json",
+      "version": 1
+    },
+    {
+      "id": "wick.satchel-kind",
+      "path": "archetypes/satchel.json",
+      "version": 1
+    },
+    {
+      "id": "wick.vane-kind",
+      "path": "archetypes/vane.json",
+      "version": 1
+    },
+    {
+      "id": "wick.well-kind",
+      "path": "archetypes/well.json",
+      "version": 1
+    },
+    {
+      "id": "wick.whistle-kind",
+      "path": "archetypes/whistle.json",
+      "version": 1
+    }
+  ],
+  "assets": [],
+  "capabilities": [
+    {
+      "commands": [
+        {
+          "type": "world.weather.set",
+          "version": 2
+        }
+      ],
+      "id": "wick.sky-reading",
+      "kind": "interpreted-perspective",
+      "version": 1
+    },
+    {
+      "commands": [
+        {
+          "actorField": "actorId",
+          "type": "boundary.exchange",
+          "version": 1
+        },
+        {
+          "actorField": "actorId",
+          "type": "plot.claim",
+          "version": 1
+        },
+        {
+          "actorField": "actorId",
+          "type": "plot.clear",
+          "version": 1
+        },
+        {
+          "actorField": "actorId",
+          "type": "plot.grant",
+          "version": 1
+        },
+        {
+          "actorField": "actorId",
+          "type": "plot.harvest",
+          "version": 1
+        },
+        {
+          "actorField": "actorId",
+          "type": "plot.plant",
+          "version": 1
+        },
+        {
+          "actorField": "actorId",
+          "type": "plot.release",
+          "version": 1
+        },
+        {
+          "actorField": "actorId",
+          "type": "plot.water",
+          "version": 1
+        },
+        {
+          "actorField": "actorId",
+          "type": "trade.accept",
+          "version": 1
+        },
+        {
+          "actorField": "actorId",
+          "type": "trade.decline",
+          "version": 1
+        },
+        {
+          "actorField": "actorId",
+          "type": "trade.offer",
+          "version": 1
+        },
+        {
+          "actorField": "actorId",
+          "type": "trade.withdraw",
+          "version": 1
+        },
+        {
+          "actorField": "actorId",
+          "type": "water.draw",
+          "version": 1
+        }
+      ],
+      "id": "wick.tend",
+      "kind": "influence",
+      "version": 1
+    }
+  ],
+  "cognitiveSeeds": [
+    {
+      "id": "wick.cognition-well",
+      "path": "cognition/well.json",
+      "version": 1
+    }
+  ],
+  "components": [
+    {
+      "type": "clockgrove.actor",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.containment",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.conversation-mode",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.resource",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.weather-exposure",
+      "version": 1
+    }
+  ],
+  "dependencies": [],
+  "engineCompatibility": ">=1.0.0 <2.0.0",
+  "facts": [
+    { "subject": "wick.village", "fact": "sky", "value": "clear", "status": "confirmed" }
+  ],
+  "id": "sample.wickerfold",
+  "migrations": [],
+  "policies": [
+    {
+      "id": "wick.actor-commands",
+      "path": "policies/actor-commands.json",
+      "version": 1
+    },
+    {
+      "id": "wick.behavior",
+      "path": "policies/behavior.json",
+      "version": 1
+    },
+    {
+      "id": "wick.clock",
+      "path": "policies/clock.json",
+      "version": 1
+    },
+    {
+      "id": "wick.perception",
+      "path": "policies/perception.json",
+      "version": 1
+    },
+    {
+      "id": "wick.visitors",
+      "path": "policies/visitors.json",
+      "version": 1
+    }
+  ],
+  "randomStreams": [
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "weather",
+      "seed": "wickerfold-weather",
+      "state": [
+        -1,
+        5,
+        -6,
+        7
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "wick.cloudburst-eases",
+      "path": "rules/cloudburst-eases.json",
+      "version": 1
+    }
+  ],
+  "schemaVersion": 2,
+  "seedCommands": [
+    {
+      "key": "wick.carry-can-bettany",
+      "payload": {
+        "containerId": "wick.bettany",
+        "objectId": "wick.can-bettany",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-bettany",
+      "payload": {
+        "containerId": "wick.bettany",
+        "objectId": "wick.basket-bettany",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-corwin",
+      "payload": {
+        "containerId": "wick.corwin",
+        "objectId": "wick.can-corwin",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-corwin",
+      "payload": {
+        "containerId": "wick.corwin",
+        "objectId": "wick.basket-corwin",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-dellis",
+      "payload": {
+        "containerId": "wick.dellis",
+        "objectId": "wick.can-dellis",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-dellis",
+      "payload": {
+        "containerId": "wick.dellis",
+        "objectId": "wick.basket-dellis",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-emmeline",
+      "payload": {
+        "containerId": "wick.emmeline",
+        "objectId": "wick.can-emmeline",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-emmeline",
+      "payload": {
+        "containerId": "wick.emmeline",
+        "objectId": "wick.basket-emmeline",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-fennick",
+      "payload": {
+        "containerId": "wick.fennick",
+        "objectId": "wick.can-fennick",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-fennick",
+      "payload": {
+        "containerId": "wick.fennick",
+        "objectId": "wick.basket-fennick",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-garnet",
+      "payload": {
+        "containerId": "wick.garnet",
+        "objectId": "wick.can-garnet",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-garnet",
+      "payload": {
+        "containerId": "wick.garnet",
+        "objectId": "wick.basket-garnet",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-hollis",
+      "payload": {
+        "containerId": "wick.hollis",
+        "objectId": "wick.can-hollis",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-hollis",
+      "payload": {
+        "containerId": "wick.hollis",
+        "objectId": "wick.basket-hollis",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-isolde",
+      "payload": {
+        "containerId": "wick.isolde",
+        "objectId": "wick.can-isolde",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-isolde",
+      "payload": {
+        "containerId": "wick.isolde",
+        "objectId": "wick.basket-isolde",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-jory",
+      "payload": {
+        "containerId": "wick.jory",
+        "objectId": "wick.can-jory",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-jory",
+      "payload": {
+        "containerId": "wick.jory",
+        "objectId": "wick.basket-jory",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-kestrel",
+      "payload": {
+        "containerId": "wick.kestrel",
+        "objectId": "wick.can-kestrel",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-kestrel",
+      "payload": {
+        "containerId": "wick.kestrel",
+        "objectId": "wick.basket-kestrel",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-linnet",
+      "payload": {
+        "containerId": "wick.linnet",
+        "objectId": "wick.can-linnet",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-linnet",
+      "payload": {
+        "containerId": "wick.linnet",
+        "objectId": "wick.basket-linnet",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-merrow",
+      "payload": {
+        "containerId": "wick.merrow",
+        "objectId": "wick.can-merrow",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-merrow",
+      "payload": {
+        "containerId": "wick.merrow",
+        "objectId": "wick.basket-merrow",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-nell",
+      "payload": {
+        "containerId": "wick.nell",
+        "objectId": "wick.can-nell",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-nell",
+      "payload": {
+        "containerId": "wick.nell",
+        "objectId": "wick.basket-nell",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-orrin",
+      "payload": {
+        "containerId": "wick.orrin",
+        "objectId": "wick.can-orrin",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-orrin",
+      "payload": {
+        "containerId": "wick.orrin",
+        "objectId": "wick.basket-orrin",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-pell",
+      "payload": {
+        "containerId": "wick.pell",
+        "objectId": "wick.can-pell",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-pell",
+      "payload": {
+        "containerId": "wick.pell",
+        "objectId": "wick.basket-pell",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-quill",
+      "payload": {
+        "containerId": "wick.quill",
+        "objectId": "wick.can-quill",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-quill",
+      "payload": {
+        "containerId": "wick.quill",
+        "objectId": "wick.basket-quill",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-rowan",
+      "payload": {
+        "containerId": "wick.rowan",
+        "objectId": "wick.can-rowan",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-rowan",
+      "payload": {
+        "containerId": "wick.rowan",
+        "objectId": "wick.basket-rowan",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-sorrel",
+      "payload": {
+        "containerId": "wick.sorrel",
+        "objectId": "wick.can-sorrel",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-sorrel",
+      "payload": {
+        "containerId": "wick.sorrel",
+        "objectId": "wick.basket-sorrel",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-tamsin",
+      "payload": {
+        "containerId": "wick.tamsin",
+        "objectId": "wick.can-tamsin",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-tamsin",
+      "payload": {
+        "containerId": "wick.tamsin",
+        "objectId": "wick.basket-tamsin",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-ulla",
+      "payload": {
+        "containerId": "wick.ulla",
+        "objectId": "wick.can-ulla",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-ulla",
+      "payload": {
+        "containerId": "wick.ulla",
+        "objectId": "wick.basket-ulla",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-wren",
+      "payload": {
+        "containerId": "wick.wren",
+        "objectId": "wick.can-wren",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-wren",
+      "payload": {
+        "containerId": "wick.wren",
+        "objectId": "wick.basket-wren",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-yarrow",
+      "payload": {
+        "containerId": "wick.yarrow",
+        "objectId": "wick.can-yarrow",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-yarrow",
+      "payload": {
+        "containerId": "wick.yarrow",
+        "objectId": "wick.basket-yarrow",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-zeb",
+      "payload": {
+        "containerId": "wick.zeb",
+        "objectId": "wick.can-zeb",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-zeb",
+      "payload": {
+        "containerId": "wick.zeb",
+        "objectId": "wick.basket-zeb",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-can-ansel",
+      "payload": {
+        "containerId": "wick.ansel",
+        "objectId": "wick.can-ansel",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    },
+    {
+      "key": "wick.carry-basket-ansel",
+      "payload": {
+        "containerId": "wick.ansel",
+        "objectId": "wick.basket-ansel",
+        "schemaVersion": 1
+      },
+      "type": "containment.put",
+      "version": 1
+    }
+  ],
+  "spaces": [
+    {
+      "id": "wick.village",
+      "path": "spaces/village.json",
+      "version": 1
+    }
+  ],
+  "traits": [
+    {
+      "id": "wick.needs",
+      "path": "traits/needs.json",
+      "version": 1
+    }
+  ],
+  "version": "1.3.0"
+}

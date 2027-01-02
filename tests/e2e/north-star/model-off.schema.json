@@ -1,0 +1,279 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "draft": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["label", "trace"],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "trace": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["objectId", "draftIndex", "selectedAction"],
+          "properties": {
+            "objectId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "draftIndex": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "selectedAction": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "route",
+    "timelineId",
+    "provenance",
+    "observationId",
+    "weatherEventId",
+    "why",
+    "sourceEventId",
+    "perceptionId",
+    "episodeId",
+    "beliefEventId",
+    "beliefId",
+    "revision",
+    "abstentions",
+    "preview",
+    "counterfactual"
+  ],
+  "properties": {
+    "route": {
+      "const": "model-off"
+    },
+    "timelineId": {
+      "$ref": "#/definitions/id"
+    },
+    "provenance": {
+      "const": "captured"
+    },
+    "observationId": {
+      "$ref": "#/definitions/id"
+    },
+    "weatherEventId": {
+      "$ref": "#/definitions/id"
+    },
+    "why": {
+      "type": "object",
+      "required": ["commandId", "drafts"],
+      "properties": {
+        "commandId": {
+          "$ref": "#/definitions/id"
+        },
+        "drafts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["objectId", "draftIndex", "selectedAction", "candidates"],
+            "properties": {
+              "objectId": {
+                "const": "fixture.keeper"
+              },
+              "draftIndex": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "selectedAction": {
+                "type": "object"
+              },
+              "candidates": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "sourceEventId": {
+      "$ref": "#/definitions/id"
+    },
+    "perceptionId": {
+      "$ref": "#/definitions/id"
+    },
+    "episodeId": {
+      "$ref": "#/definitions/id"
+    },
+    "beliefEventId": {
+      "$ref": "#/definitions/id"
+    },
+    "beliefId": {
+      "$ref": "#/definitions/id"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "abstentions": {
+      "type": "array",
+      "minItems": 8,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": ["step", "activity", "status", "reason"],
+        "properties": {
+          "step": {
+            "enum": [6, 7, 8, 9, 13, 14, 15, 16]
+          },
+          "activity": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "const": "abstained"
+          },
+          "reason": {
+            "const": "model-off"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "contains": {
+            "properties": {
+              "step": {
+                "const": 6
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "contains": {
+            "properties": {
+              "step": {
+                "const": 7
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "contains": {
+            "properties": {
+              "step": {
+                "const": 8
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "contains": {
+            "properties": {
+              "step": {
+                "const": 9
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "contains": {
+            "properties": {
+              "step": {
+                "const": 13
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "contains": {
+            "properties": {
+              "step": {
+                "const": 14
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "contains": {
+            "properties": {
+              "step": {
+                "const": 15
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "contains": {
+            "properties": {
+              "step": {
+                "const": 16
+              }
+            },
+            "type": "object"
+          }
+        }
+      ]
+    },
+    "preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["branchTimelineId", "selectedEventId", "sequence", "parentHash", "branchHash"],
+      "properties": {
+        "branchTimelineId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "selectedEventId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sequence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parentHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "branchHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "counterfactual": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["previewTimelineId", "actual", "hypothetical", "status"],
+      "properties": {
+        "previewTimelineId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "actual": {
+          "$ref": "#/definitions/draft"
+        },
+        "hypothetical": {
+          "$ref": "#/definitions/draft"
+        },
+        "status": {
+          "const": "compared"
+        }
+      }
+    }
+  }
+}

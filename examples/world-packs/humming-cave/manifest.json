@@ -1,0 +1,132 @@
+{
+  "actors": [
+    {
+      "id": "cave.hermit",
+      "path": "actors/hermit.json",
+      "version": 1
+    },
+    {
+      "id": "cave.lantern",
+      "path": "actors/lantern.json",
+      "version": 1
+    },
+    {
+      "id": "cave.shelf",
+      "path": "actors/shelf.json",
+      "version": 1
+    },
+    {
+      "id": "cave.stone",
+      "path": "actors/stone.json",
+      "version": 1
+    }
+  ],
+  "archetypes": [
+    {
+      "id": "cave.portable",
+      "path": "archetypes/portable.json",
+      "version": 1
+    },
+    {
+      "id": "cave.resident",
+      "path": "archetypes/resident.json",
+      "version": 1
+    },
+    {
+      "id": "cave.shelf-kind",
+      "path": "archetypes/shelf.json",
+      "version": 1
+    }
+  ],
+  "assets": [],
+  "capabilities": [],
+  "cognitiveSeeds": [],
+  "components": [
+    {
+      "type": "clockgrove.containment",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.conversation-mode",
+      "version": 1
+    }
+  ],
+  "dependencies": [],
+  "engineCompatibility": ">=1.0.0 <2.0.0",
+  "id": "clockgrove.humming-cave",
+  "migrations": [],
+  "policies": [
+    {
+      "id": "cave.clock",
+      "path": "policies/clock.json",
+      "version": 1
+    },
+    {
+      "id": "cave.perception",
+      "path": "policies/perception.json",
+      "version": 1
+    },
+    {
+      "id": "cave.visitors",
+      "path": "policies/visitors.json",
+      "version": 1
+    },
+    {
+      "id": "lamp.behavior",
+      "path": "policies/behavior.json",
+      "version": 1
+    }
+  ],
+  "randomStreams": [
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "weather",
+      "seed": "expedition-weather",
+      "state": [
+        -1,
+        5,
+        -6,
+        7
+      ]
+    }
+  ],
+  "rules": [],
+  "schemaVersion": 2,
+  "seedCommands": [],
+  "spaces": [
+    {
+      "id": "cave.gallery",
+      "path": "spaces/gallery.json",
+      "version": 1
+    },
+    {
+      "id": "cave.hut",
+      "path": "spaces/hut.json",
+      "version": 1
+    },
+    {
+      "id": "cave.ledge",
+      "path": "spaces/ledge.json",
+      "version": 1
+    },
+    {
+      "id": "cave.mouth",
+      "path": "spaces/mouth.json",
+      "version": 1
+    },
+    {
+      "id": "cave.seep",
+      "path": "spaces/seep.json",
+      "version": 1
+    },
+    {
+      "id": "cave.stairs",
+      "path": "spaces/stairs.json",
+      "version": 1
+    }
+  ],
+  "traits": [],
+  "version": "1.1.0"
+}

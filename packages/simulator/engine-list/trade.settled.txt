@@ -1,0 +1,2 @@
+event trade.settled 1
+reducer trade.settled 1

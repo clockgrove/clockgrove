@@ -1,0 +1,73 @@
+{
+  "environment": "local",
+  "resources": {
+    "worker": "clockgrove-local-runtime",
+    "queues": {
+      "worldReactions": {
+        "name": "clockgrove-local-world-reactions",
+        "deadLetter": "clockgrove-local-world-reactions-dlq"
+      },
+      "cognitiveIndexing": {
+        "name": "clockgrove-local-cognitive-indexing",
+        "deadLetter": "clockgrove-local-cognitive-indexing-dlq"
+      },
+      "externalEffects": {
+        "name": "clockgrove-local-external-effects",
+        "deadLetter": "clockgrove-local-external-effects-dlq"
+      }
+    },
+    "buckets": {
+      "artifacts": "clockgrove-local-artifacts",
+      "assets": "clockgrove-local-assets",
+      "backups": "clockgrove-local-backups"
+    },
+    "hyperdrive": "clockgrove-local-postgres",
+    "analytics": "clockgrove-local-metrics",
+    "aiGateway": "clockgrove-local-models",
+    "serviceToken": "clockgrove-local-operations",
+    "turnstile": "clockgrove-local-public",
+    "database": {
+      "project": "clockgrove-local-postgres",
+      "branch": "clockgrove-local-main",
+      "database": "clockgrove-local-world",
+      "roles": {
+        "migrations": "clockgrove_migrator",
+        "runtime": "clockgrove_runtime",
+        "support": "clockgrove_support",
+        "backup": "clockgrove_backup",
+        "management": "clockgrove_management_reader"
+      },
+      "region": "aws-us-west-2"
+    }
+  },
+  "domains": {
+    "runtime": "local.runtime.example.org",
+    "dnsTarget": "runtime.example.org"
+  },
+  "safeIds": {
+    "cloudflareAccountId": "00000000000000000000000000000000",
+    "cloudflareZoneId": "00000000000000000000000000000000"
+  },
+  "retention": {
+    "queueSeconds": 86400,
+    "databaseSeconds": 0,
+    "artifactDays": 30
+  },
+  "budgets": {
+    "modelMonthlyUsd": 0,
+    "requestsPerMinute": 60,
+    "databaseMinCu": 0.25,
+    "databaseMaxCu": 1
+  },
+  "compatibilityDate": "2026-10-01",
+  "modelAliases": {
+    "default": "fixture",
+    "background": "fixture"
+  },
+  "authentication": {
+    "providerEnvironment": "local",
+    "trustedIssuers": [],
+    "clientOrigins": [],
+    "safetyRules": []
+  }
+}

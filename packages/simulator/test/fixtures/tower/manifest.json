@@ -1,0 +1,51 @@
+{
+  "actors": [],
+  "archetypes": [
+    {
+      "id": "tower.thing",
+      "path": "archetypes/thing.json",
+      "version": 1
+    }
+  ],
+  "assets": [],
+  "capabilities": [],
+  "cognitiveSeeds": [],
+  "components": [],
+  "dependencies": [],
+  "engineCompatibility": ">=1.0.0 <2.0.0",
+  "id": "fixture.tower",
+  "migrations": [],
+  "policies": [
+    {
+      "id": "tower.clock",
+      "path": "policies/clock.json",
+      "version": 1
+    },
+    {
+      "id": "tower.maker",
+      "path": "policies/generator.json",
+      "version": 1
+    }
+  ],
+  "randomStreams": [
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "weather",
+      "seed": "tower-weather",
+      "state": [
+        -1,
+        5,
+        -6,
+        7
+      ]
+    }
+  ],
+  "rules": [],
+  "schemaVersion": 2,
+  "seedCommands": [],
+  "spaces": [],
+  "traits": [],
+  "version": "1.1.0"
+}

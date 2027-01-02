@@ -1,0 +1,1 @@
+{"archetype":{"id":"cave.resident","version":1},"capabilities":[],"id":"cave.hermit","overrides":[],"placement":{"coordinates":[{"$bigint":"10"},{"$bigint":"20"}],"space":{"id":"cave.hut","version":1}},"traits":[]}

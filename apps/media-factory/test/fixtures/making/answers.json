@@ -1,0 +1,28 @@
+{
+  "picture": {
+    "requestId": "gen-picture-1",
+    "costUsd": 0.037,
+    "media": {
+      "mediaType": "image/png",
+      "base64": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAGUlEQVQokWO4ubmHJMQwqmHzaCjdHK5JAwBAKxgfqa6TJgAAAABJRU5ErkJggg=="
+    }
+  },
+  "sound": {
+    "requestId": "gen-sound-1",
+    "costUsd": 0.012,
+    "media": {
+      "mediaType": "audio/wav",
+      "base64": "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"
+    }
+  },
+  "reading": {
+    "requestId": "read-1",
+    "costUsd": 0.0021,
+    "text": "{\"sign\":\"Lantern Hal\"}"
+  },
+  "misreading": {
+    "requestId": "read-0",
+    "costUsd": 0.0019,
+    "text": "The sign says Lantern Hal"
+  }
+}

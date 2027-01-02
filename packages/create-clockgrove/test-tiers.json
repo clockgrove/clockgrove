@@ -1,0 +1,79 @@
+{
+  "test/text-world.journey.test.ts": {
+    "tier": 1,
+    "claim": "Installed skill turns recorded text drafts into checked games and rejects unwinnable edits",
+    "seconds": 4,
+    "limit": 30,
+    "reason": "Starts an installed package"
+  },
+  "test/capabilities.journey.test.ts": {
+    "tier": 1,
+    "claim": "Runtime catalogue CLI filters declarations and rejects incomplete client metadata",
+    "seconds": 1,
+    "limit": 30,
+    "reason": "Starts an installed package"
+  },
+  "test/scaffold.journey.test.ts": {
+    "tier": 1,
+    "claim": "Packed CLI scaffolds a checked Git/LFS world through real Assetgrove and browser replay",
+    "seconds": 15,
+    "limit": 30,
+    "reason": "Starts an installed package"
+  },
+  "test/publish.journey.test.ts": {
+    "tier": 1,
+    "claim": "Packed publisher uses official SDK against fake HTTP and real Git/LFS, preserving authors and filing feedback once across interruptions",
+    "seconds": 3,
+    "limit": 30,
+    "reason": "Starts an installed package"
+  },
+  "test/plugin.journey.test.ts": {
+    "tier": 1,
+    "claim": "Installed tarball exposes real CLIs and each harness discovery layout without overwriting skills",
+    "seconds": 3,
+    "limit": 30,
+    "reason": "Starts an installed package"
+  },
+  "test/skill.journey.test.ts": {
+    "tier": 1,
+    "claim": "World-local session CLI persists triggered offers, bounded reminders and actual use",
+    "seconds": 3,
+    "limit": 30,
+    "reason": "Starts an installed package"
+  },
+  "test/qualify-skill.journey.test.ts": {
+    "tier": 1,
+    "claim": "Qualification driver asserts recorded harness outputs and selects each harness independently",
+    "seconds": 3,
+    "limit": 30,
+    "reason": "Starts an installed package"
+  },
+  "test/key-recipe.journey.test.ts": {
+    "tier": 1,
+    "claim": "Packed key recipes preserve separate current-developer protections after equal or nested scaffolding settings paths",
+    "seconds": 6,
+    "limit": 30,
+    "reason": "Starts an installed package"
+  },
+  "test/key-budget.journey.test.ts": {
+    "tier": 1,
+    "claim": "Real scaffold preserves the project budget and resolves current-developer key protections with an installed pinned Assetgrove binary",
+    "seconds": 15,
+    "limit": 30,
+    "reason": "Starts an installed package"
+  },
+  "test/requests.journey.test.ts": {
+    "tier": 1,
+    "claim": "World-local request CLI preserves private asks, validated publication links and one-time completed notices",
+    "seconds": 3,
+    "limit": 30,
+    "reason": "Starts an installed package"
+  },
+  "test/optional-packs.journey.test.ts": {
+    "tier": 1,
+    "claim": "Second free scaffold tolerates a developer-enabled optional add-on installed only in a previous world",
+    "seconds": 20,
+    "limit": 30,
+    "reason": "Starts an installed package"
+  }
+}

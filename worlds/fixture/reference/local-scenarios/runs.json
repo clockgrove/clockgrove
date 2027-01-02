@@ -1,0 +1,17 @@
+{
+  "scenarioVersion": 1,
+  "description": "The keeper offers water to the water bowl in a conversation, so its run records the context, the model step and the world command proposal the closed world refuses.",
+  "steps": [
+    {
+      "as": "owner",
+      "post": "/v1/runtime/conversations/create",
+      "body": { "version": 1, "tenantId": "${tenantId}", "worldId": "${worldId}", "timelineId": "${timelineId}", "spaceId": "${spaceId}", "actorId": "fixture.keeper" },
+      "save": { "session": "sessionId" }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/talk",
+      "body": { "version": 1, "tenantId": "${tenantId}", "worldId": "${worldId}", "timelineId": "${timelineId}", "spaceId": "${spaceId}", "sessionId": "${session}", "messageId": "runs-1", "text": "fixture:offer fixture.water-bowl water" }
+    }
+  ]
+}

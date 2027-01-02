@@ -1,0 +1,12 @@
+[
+  {"kind": "pickup", "objectId": "cave.lantern", "player": 1},
+  {"exit": "mouth", "kind": "move", "player": 1},
+  {"act": {"kind": "light", "target": "cave.lantern"}, "kind": "offer", "player": 1},
+  {"exit": "seep", "kind": "move", "player": 1},
+  {"act": {"kind": "extinguish", "target": "cave.lantern"}, "kind": "offer", "player": 1},
+  {"act": {"kind": "touch"}, "kind": "offer", "player": 1},
+  {"kind": "pickup", "objectId": "visitor-object-1", "player": 1},
+  {"exit": "mouth", "kind": "move", "player": 1},
+  {"exit": "hut", "kind": "move", "player": 1},
+  {"act": {"containerId": "cave.shelf", "kind": "put", "objectId": "visitor-object-1"}, "kind": "offer", "player": 1}
+]

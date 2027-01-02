@@ -1,0 +1,116 @@
+# Session contract
+
+At session start read `.clockgrove/make-a-world.json` in the world. Only the bundled
+helper writes it. Run one writer at a time so concurrent replies cannot lose a count.
+Repair malformed records from Git with the person because resetting them loses offer
+history. Keep personal notes in world-local files and keys and reference bytes out of
+the record. No background jobs or retries.
+
+`scripts/session.mjs` runs from the world's Git root:
+
+```sh
+node <skill>/scripts/session.mjs start
+node <skill>/scripts/session.mjs begin-reply
+node <skill>/scripts/session.mjs offer notes first-play
+node <skill>/scripts/session.mjs use notes
+node <skill>/scripts/session.mjs offer-trigger placeholder-art
+node <skill>/scripts/session.mjs read
+```
+
+`start` creates a missing record or increments `session` and `reply`. Use `read` to
+inspect it without advancing either counter. Commit each mutation in its turn.
+
+Run `offer` before presenting an offer in the same reply. Give exactly the recorded
+offer on success and omit it on failure so the record stays accurate. Failed operations
+write nothing. Run `use` in the turn a capability succeeds, even on a direct request
+without an offer. Answer direct requests regardless of past offers.
+
+```json
+{
+  "format": "make-a-world/1",
+  "session": 1,
+  "reply": 1,
+  "offeredThisReply": null,
+  "offers": {
+    "notes": {"presentations": 0, "used": false, "lastSession": null},
+    "pictures": {"presentations": 0, "used": false, "lastSession": null},
+    "art": {"presentations": 0, "used": false, "lastSession": null},
+    "sound": {"presentations": 0, "used": false, "lastSession": null},
+    "github": {"presentations": 0, "used": false, "lastSession": null},
+    "pendulum": {"presentations": 0, "used": false, "lastSession": null}
+  }
+}
+```
+
+`offer-trigger <trigger>` resolves the trigger to its capability and records that offer using
+the same bounds as `offer`. In particular, `offer-trigger placeholder-art` records `art` even
+when `pictures.used` is already true and the person has not accepted paid work. Run it in the
+placeholder-replacement reply, then present its returned offer without beginning paid setup.
+
+To avoid nagging, offer each capability once and remind once only if the person moves
+on without using it and the same trigger occurs again. That can happen in the same
+session. Starting another session or reply is never a trigger. The `first-play` trigger
+includes later successful plays. Never offer a used capability again.
+If triggers coincide, pick the one that best serves the immediate goal.
+One reply may present at most one offer, including reminders. Name the benefit first:
+
+| ID | Trigger argument | When it is relevant | Suggested answer and reason |
+| --- | --- | --- | --- |
+| notes | first-play | Person reports a successful play after version 0; first for the initial offer, later for its reminder | “Save a note while playing? I suggest yes, so we can keep the exact moment you want changed.” |
+| pictures | look-refinement | A request to refine the look after play; first for the initial offer, later for its reminder | “A picture can help tune the colours. I suggest using it locally, so we can measure it without paying.” |
+| art | placeholder-art | Person wants to replace a specific graybox/placeholder | “Paint this one object first? I suggest that small test before commissioning the whole scene.” |
+| sound | silent-scene | Person asks for a sound or notices missing sound | “Try one sound candidate? I suggest the cue you just noticed, so you can judge it before more work.” |
+| github | keep-backup | Person wants backup/sharing, or publication is needed for paid art | “Keep a private backup? I suggest the world's name for a private repository so it is easy to find.” |
+| pendulum | multi-step-change | Requested change needs several coordinated coding steps | “Have Pendulum work through that change? I suggest one small Objective so you can review a playable result.” |
+
+If backup is needed after you already used the current reply's
+offer slot, explain the paid-step prerequisite and wait until the next reply to offer publication.
+
+## Look and private pictures
+
+Inspect the image yourself because version 0 must stay free and private. Never call an
+image or vision model through AI Gateway. If you cannot see the picture, say so and use
+the person's description only with their agreement. Never claim to have seen it.
+
+When ownership is uncertain, treat a picture as not owned. Say: “I can see it and measure it
+locally; it will never be sent to the image model.” Keep retained source images under ignored
+`reference-images/`. Use `--segment none` for every reference measurement so sampling never writes
+mask or preview derivatives beside the source. Use the source suffix `#use=local` on every measurement and anchor input;
+that suffix protects only the current command, not future reads of the retained file.
+
+After init, mandatory for every retained non-owned source: add an entry to the project's
+`.assetgrove/art-direction/BIBLE.md` front matter under `anchors.positive` with `path` pointing
+to that exact source relative to the bible directory, `role: positive` and `use: local`.
+For `reference-images/source.png` at the world root, the entry is:
+
+```yaml
+- path: ../../reference-images/source.png
+  role: positive
+  use: local
+```
+
+Preserve existing anchors and other bible fields. This is a local-use record, not permission to
+send the image. Do not leave any retained original or duplicate without its own persistent
+`use: local` path entry. If also using `assetgrove bible anchor add --bible
+.assetgrove/art-direction/BIBLE.md --image <file>#use=local --role positive --json`, it writes only
+once the person runs the confirm command it returns. Follow the
+installed command's license requirements and inspect the resulting path: the copied anchor must
+also retain `use: local`, in addition to the original's entry. A copy's mark does not protect the
+original. Prefer retaining just the source with its direct entry to avoid unnecessary copies.
+
+Validate with `assetgrove bible describe --bible .assetgrove/art-direction/BIBLE.md` and inspect
+all retained paths and their `use: local` entries before proceeding. Add every image's exact path
+to the world's `.gitignore` and verify `git check-ignore <path>` for each, including anchor copies
+beside the bible; `reference-images/` alone does not cover those copies. Commit only safe bible
+text metadata and ignore rules, never reference image bytes. Repeat these checks at session start
+before later image commands. If a path is renamed or copied, mark its new path before use.
+
+Run later Assetgrove commands from this world with its marked project bible loaded; marks are
+scoped to the current project/loaded bible. Never send a retained reference from another project
+or a command scope that does not load those marks. Keep `#use=local` on explicit image inputs
+as well. Do not add these pictures to `styleReferences` or any provider input. Assetgrove enforces
+the loaded local marks and refuses a provider send; never remove a mark to get past a refusal.
+
+The local picture may guide your words and measured palette. It does not grant permission to
+copy protected characters or to send the source to a provider. Original words and a local palette
+remain usable for the free world.

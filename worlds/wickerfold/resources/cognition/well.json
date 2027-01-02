@@ -1,0 +1,1 @@
+{"entries":[{"actorId":"wick.bettany","effectiveAt":{"$bigint":"1000"},"kind":"memory","ref":"scripted:bettany-knows-the-well","targetObjectId":"wick.well","value":4000}],"schemaVersion":1,"type":"clockgrove.scripted-cognition"}

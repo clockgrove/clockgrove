@@ -1,0 +1,1 @@
+{"archetype":{"id":"wick.vane-kind","version":1},"capabilities":[{"id":"wick.sky-reading","version":1}],"id":"wick.weathervane","overrides":[],"placement":{"coordinates":[{"$bigint":"24000"},{"$bigint":"28000"}],"space":{"id":"wick.village","version":1}},"traits":[]}

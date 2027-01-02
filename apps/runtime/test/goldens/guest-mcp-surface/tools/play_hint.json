@@ -1,0 +1,50 @@
+{
+  "name": "play_hint",
+  "description": "Pass assists alone to switch hints, directions and suggested acts on or off for yourself in this world. Ask for help with a game the player is in, only when they want it. Omit level to start with a nudge and progress through pointer to answer. Pass preview to see the price without taking the hint. gameId, from play_games, says which game. For directions instead, pass only backTo with the id of a place you visited, to get the shortest known sequence of exits. If hint.cost is quoted, tell the player the cost. Only if they agree, submit hint.action with play_act and ask again for the same gameId and level. Returns hint, or a refused outcome when nobody here has one to give. Pass history alone to read past replies newest first, or include before with the earlier cursor. Owners see all players. It takes no time.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "level": {
+        "type": "string",
+        "enum": [
+          "nudge",
+          "pointer",
+          "answer"
+        ]
+      },
+      "gameId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "backTo": {
+        "type": "string",
+        "minLength": 1
+      },
+      "preview": {
+        "type": "boolean"
+      },
+      "history": {
+        "type": "boolean"
+      },
+      "before": {
+        "type": "string",
+        "minLength": 1
+      },
+      "assists": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  }
+}

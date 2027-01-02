@@ -1,0 +1,2 @@
+event resource.consumed 1
+reducer resource.consumed 1

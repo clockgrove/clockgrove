@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { canonicalCommands } from "./ci/canonical-commands.mjs";
+import { digest, recordCommand, root } from "./ci/evidence.mjs";
+import { discoverPostgresTools } from "./database/lib.mjs";
+
+export { canonicalCommands };
+export async function verifyLfs(directory = root) {
+  const names = execFileSync("git", ["lfs", "ls-files", "--name-only"], {
+    cwd: directory,
+    encoding: "utf8",
+  })
+    .trim()
+    .split("\n")
+    .filter(Boolean);
+  assert(names.length, "required LFS inventory missing");
+  for (const name of names) {
+    assert.equal(
+      execFileSync("git", ["check-attr", "filter", "--", name], {
+        cwd: directory,
+        encoding: "utf8",
+      }).trim(),
+      `${name}: filter: lfs`,
+      "required LFS attribute changed",
+    );
+    const pointer = execFileSync("git", ["show", `HEAD:${name}`], {
+      cwd: directory,
+      encoding: "utf8",
+    });
+    const oid = pointer.match(/^oid sha256:([a-f0-9]{64})$/mu)?.[1];
+    const size = pointer.match(/^size (\d+)$/mu)?.[1];
+    const bytes = await readFile(path.join(directory, name));
+    assert.equal(digest(bytes), `sha256:${oid}`, `hydrate required LFS input: ${name}`);
+    assert.equal(bytes.length, Number(size), `LFS size mismatch: ${name}`);
+    if (name === "assets/brand/clockgrove/master/clockgrove-approved-original.png") {
+      assert.equal(
+        digest(bytes),
+        "sha256:d6608b8fcc0b6710a4be3195235d84398a4795f6ced6b16cd4c14392df51225a",
+      );
+      assert.equal(bytes.length, 2238479);
+    }
+  }
+}
+export async function prerequisites() {
+  assert.equal(process.platform, "linux", "supported Linux host required");
+  // The repository's one Node pin is package.json `engines.node`, and its pnpm pin `packageManager`.
+  const { engines, packageManager } = JSON.parse(
+    await readFile(path.join(root, "package.json"), "utf8"),
+  );
+  assert.equal(process.versions.node, engines.node, `Node ${engines.node} required`);
+  const pnpm = execFileSync("pnpm", ["--version"], { encoding: "utf8" }).trim();
+  assert.equal(`pnpm@${pnpm}`, packageManager, `${packageManager} required`);
+  for (const [tool, args] of [
+    ["corepack", ["--version"]],
+    ["python3", ["--version"]],
+    ["git", ["--version"]],
+    ["git-lfs", ["--version"]],
+    ["curl", ["--version"]],
+  ])
+    execFileSync(tool, args, { stdio: "pipe" });
+  assert.match(execFileSync("tofu", ["version"], { encoding: "utf8" }), /^OpenTofu v1\.13\.1\b/u);
+  await discoverPostgresTools();
+  await verifyLfs();
+}
+// `names` selects a share of the canonical commands, in canonical order. Quality's parallel jobs
+// each record one share; its quality job merges every share's receipts into one manifest.
+export async function bootstrap(directory, names = canonicalCommands.map(([name]) => name)) {
+  assert(path.isAbsolute(directory), "explicit absolute evidence directory required");
+  for (const name of names)
+    assert(
+      canonicalCommands.some(([canonical]) => canonical === name),
+      `unknown canonical command: ${name}`,
+    );
+  await mkdir(directory, { recursive: true });
+  await prerequisites();
+  let failure = 0;
+  for (const [name, command] of canonicalCommands.filter(([name]) => names.includes(name))) {
+    // Preserve Quality's always-run runtime and supply-chain failure evidence.
+    if (failure !== 0 && !["test-runtime", "supply-chain"].includes(name)) continue;
+    const code = await recordCommand(directory, name, command);
+    if (code !== 0 && failure === 0) failure = code;
+  }
+  return failure;
+}
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const directory = process.argv[2] ?? process.env.CI_EVIDENCE_DIR;
+  assert(directory, "supply an owned absolute evidence directory");
+  const only = process.argv[3] === "--only" ? process.argv[4]?.split(",") : undefined;
+  assert(process.argv[3] !== "--only" || only?.length, "--only requires command names");
+  process.exitCode = await bootstrap(directory, only);
+}

@@ -1,0 +1,4 @@
+[
+  {"exit": "north", "kind": "move", "player": 1},
+  {"exit": "up", "kind": "move", "player": 1}
+]

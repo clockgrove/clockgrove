@@ -1,0 +1,644 @@
+[
+  {
+    "look": {
+      "place": {
+        "id": "cave.hut",
+        "name": "hut",
+        "description": "A dry hut shelters the trailhead."
+      },
+      "light": "ambient",
+      "moves": 0,
+      "burning": ["cave.lantern"],
+      "visibleFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "burning",
+          "value": "burning",
+          "words": "It is burning.",
+          "senses": ["sight"]
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "material",
+          "value": "wood",
+          "words": "It is made of wood.",
+          "senses": ["sight"]
+        }
+      ],
+      "heard": [
+        {
+          "distanceM": 2,
+          "sound": "A low hum.",
+          "text": "A low hum.",
+          "exit": "mouth"
+        }
+      ],
+      "exits": [
+        {
+          "id": "mouth"
+        }
+      ],
+      "things": [
+        {
+          "id": "cave.lantern",
+          "name": "lantern",
+          "description": "lantern",
+          "lit": true
+        },
+        {
+          "id": "cave.key",
+          "name": "key",
+          "description": "key"
+        }
+      ],
+      "elements": [
+        {
+          "id": "cave.lantern",
+          "heat": "burning",
+          "wetness": "dry"
+        }
+      ],
+      "people": [],
+      "elementFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "wetness",
+          "value": "dry",
+          "senses": ["touch"],
+          "words": "It feels dry."
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "heat",
+          "value": "burning",
+          "senses": ["sight", "touch", "smell"],
+          "words": "It is burning."
+        }
+      ],
+      "fireCues": [
+        {
+          "cue": "firelight"
+        },
+        {
+          "cue": "smoke"
+        },
+        {
+          "cue": "crackling"
+        }
+      ]
+    },
+    "perceived": ["Flames cast a flickering light. You smell smoke. You hear fire crackling."],
+    "time": {
+      "moves": "play",
+      "running": true
+    },
+    "undo": false
+  },
+  {
+    "look": {
+      "place": {
+        "id": "cave.hut",
+        "name": "hut",
+        "description": "A dry hut shelters the trailhead."
+      },
+      "light": "ambient",
+      "moves": 0,
+      "burning": ["cave.lantern"],
+      "visibleFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "burning",
+          "value": "burning",
+          "words": "It is burning.",
+          "senses": ["sight"]
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "material",
+          "value": "wood",
+          "words": "It is made of wood.",
+          "senses": ["sight"]
+        }
+      ],
+      "heard": [
+        {
+          "distanceM": 2,
+          "sound": "A low hum.",
+          "text": "A low hum.",
+          "exit": "mouth"
+        }
+      ],
+      "exits": [
+        {
+          "id": "mouth"
+        }
+      ],
+      "things": [
+        {
+          "id": "cave.lantern",
+          "name": "lantern",
+          "description": "lantern",
+          "lit": true
+        },
+        {
+          "id": "cave.key",
+          "name": "key",
+          "description": "key"
+        }
+      ],
+      "elements": [
+        {
+          "id": "cave.lantern",
+          "heat": "burning",
+          "wetness": "dry"
+        }
+      ],
+      "people": [],
+      "elementFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "wetness",
+          "value": "dry",
+          "senses": ["touch"],
+          "words": "It feels dry."
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "heat",
+          "value": "burning",
+          "senses": ["sight", "touch", "smell"],
+          "words": "It is burning."
+        }
+      ],
+      "fireCues": [
+        {
+          "cue": "firelight"
+        },
+        {
+          "cue": "smoke"
+        },
+        {
+          "cue": "crackling"
+        }
+      ]
+    },
+    "perceived": [],
+    "time": {
+      "moves": "play",
+      "running": true
+    },
+    "undo": false
+  },
+  {
+    "look": {
+      "place": {
+        "id": "cave.hut",
+        "name": "hut",
+        "description": "A dry hut shelters the trailhead."
+      },
+      "light": "ambient",
+      "moves": 0,
+      "burning": ["cave.lantern"],
+      "visibleFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "burning",
+          "value": "burning",
+          "words": "It is burning.",
+          "senses": ["sight"]
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "material",
+          "value": "wood",
+          "words": "It is made of wood.",
+          "senses": ["sight"]
+        }
+      ],
+      "heard": [
+        {
+          "distanceM": 2,
+          "sound": "A low hum.",
+          "text": "A low hum.",
+          "exit": "mouth"
+        }
+      ],
+      "exits": [
+        {
+          "id": "mouth"
+        }
+      ],
+      "things": [
+        {
+          "id": "cave.lantern",
+          "name": "lantern",
+          "description": "lantern",
+          "lit": true
+        }
+      ],
+      "carried": [
+        {
+          "id": "cave.key",
+          "name": "key",
+          "description": "key"
+        }
+      ],
+      "inventory": ["cave.key"],
+      "elements": [
+        {
+          "id": "cave.lantern",
+          "heat": "burning",
+          "wetness": "dry"
+        }
+      ],
+      "people": [],
+      "elementFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "wetness",
+          "value": "dry",
+          "senses": ["touch"],
+          "words": "It feels dry."
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "heat",
+          "value": "burning",
+          "senses": ["sight", "touch", "smell"],
+          "words": "It is burning."
+        }
+      ],
+      "fireCues": [
+        {
+          "cue": "firelight"
+        },
+        {
+          "cue": "smoke"
+        },
+        {
+          "cue": "crackling"
+        }
+      ]
+    },
+    "perceived": [],
+    "time": {
+      "moves": "play",
+      "running": true
+    },
+    "undo": true
+  },
+  {
+    "look": {
+      "place": {
+        "id": "cave.mouth",
+        "name": "mouth",
+        "description": "A cool draft slips through the cave mouth."
+      },
+      "light": "ambient",
+      "moves": 1,
+      "heard": [
+        {
+          "sound": "A low hum.",
+          "text": "A low hum."
+        }
+      ],
+      "exits": [
+        {
+          "id": "hut",
+          "name": "hut",
+          "to": "cave.hut"
+        },
+        {
+          "id": "seep"
+        }
+      ],
+      "things": [
+        {
+          "id": "cave.stone",
+          "name": "singing stone",
+          "description": "stone"
+        },
+        {
+          "id": "cave.slate",
+          "name": "grey stone",
+          "description": "slate"
+        },
+        {
+          "id": "cave.pin",
+          "name": "pin",
+          "description": "pin"
+        }
+      ],
+      "carried": [
+        {
+          "id": "cave.key",
+          "name": "key",
+          "description": "key"
+        }
+      ],
+      "inventory": ["cave.key"],
+      "people": [],
+      "fireCues": [
+        {
+          "cue": "firelight",
+          "exit": "hut"
+        },
+        {
+          "cue": "smoke",
+          "exit": "hut"
+        },
+        {
+          "cue": "crackling",
+          "exit": "hut"
+        }
+      ]
+    },
+    "perceived": [
+      "Firelight flickers through the hut exit. Smoke drifts in through the hut exit. You hear fire crackling through the hut exit."
+    ],
+    "time": {
+      "moves": "play",
+      "running": true
+    },
+    "undo": true
+  },
+  {
+    "look": {
+      "place": {
+        "id": "cave.mouth",
+        "name": "mouth",
+        "description": "A cool draft slips through the cave mouth."
+      },
+      "light": "ambient",
+      "moves": 1,
+      "heard": [
+        {
+          "sound": "A low hum.",
+          "text": "A low hum."
+        }
+      ],
+      "exits": [
+        {
+          "id": "hut",
+          "name": "hut",
+          "to": "cave.hut"
+        },
+        {
+          "id": "seep"
+        }
+      ],
+      "things": [
+        {
+          "id": "cave.slate",
+          "name": "grey stone",
+          "description": "slate"
+        },
+        {
+          "id": "cave.pin",
+          "name": "pin",
+          "description": "pin"
+        }
+      ],
+      "carried": [
+        {
+          "id": "cave.key",
+          "name": "key",
+          "description": "key"
+        },
+        {
+          "id": "cave.stone",
+          "name": "singing stone",
+          "description": "stone"
+        }
+      ],
+      "inventory": ["cave.key", "cave.stone"],
+      "people": [],
+      "fireCues": [
+        {
+          "cue": "firelight",
+          "exit": "hut"
+        },
+        {
+          "cue": "smoke",
+          "exit": "hut"
+        },
+        {
+          "cue": "crackling",
+          "exit": "hut"
+        }
+      ]
+    },
+    "perceived": [],
+    "time": {
+      "moves": "play",
+      "running": true
+    },
+    "undo": true
+  },
+  {
+    "look": {
+      "place": {
+        "id": "cave.hut",
+        "name": "hut",
+        "description": "A dry hut shelters the trailhead."
+      },
+      "light": "ambient",
+      "moves": 2,
+      "burning": ["cave.lantern"],
+      "visibleFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "burning",
+          "value": "burning",
+          "words": "It is burning.",
+          "senses": ["sight"]
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "material",
+          "value": "wood",
+          "words": "It is made of wood.",
+          "senses": ["sight"]
+        }
+      ],
+      "heard": [
+        {
+          "sound": "A low hum.",
+          "text": "A low hum."
+        }
+      ],
+      "exits": [
+        {
+          "id": "mouth",
+          "name": "mouth",
+          "to": "cave.mouth"
+        }
+      ],
+      "things": [
+        {
+          "id": "cave.lantern",
+          "name": "lantern",
+          "description": "lantern",
+          "lit": true
+        }
+      ],
+      "carried": [
+        {
+          "id": "cave.key",
+          "name": "key",
+          "description": "key"
+        },
+        {
+          "id": "cave.stone",
+          "name": "singing stone",
+          "description": "stone"
+        }
+      ],
+      "inventory": ["cave.key", "cave.stone"],
+      "elements": [
+        {
+          "id": "cave.lantern",
+          "heat": "burning",
+          "wetness": "dry"
+        }
+      ],
+      "people": [],
+      "elementFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "wetness",
+          "value": "dry",
+          "senses": ["touch"],
+          "words": "It feels dry."
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "heat",
+          "value": "burning",
+          "senses": ["sight", "touch", "smell"],
+          "words": "It is burning."
+        }
+      ],
+      "fireCues": [
+        {
+          "cue": "firelight"
+        },
+        {
+          "cue": "smoke"
+        },
+        {
+          "cue": "crackling"
+        }
+      ]
+    },
+    "perceived": ["Flames cast a flickering light. You smell smoke. You hear fire crackling."],
+    "time": {
+      "moves": "play",
+      "running": true
+    },
+    "undo": true
+  },
+  {
+    "look": {
+      "place": {
+        "id": "cave.hut",
+        "name": "hut",
+        "description": "A dry hut shelters the trailhead."
+      },
+      "light": "ambient",
+      "moves": 2,
+      "burning": ["cave.lantern"],
+      "visibleFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "burning",
+          "value": "burning",
+          "words": "It is burning.",
+          "senses": ["sight"]
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "material",
+          "value": "wood",
+          "words": "It is made of wood.",
+          "senses": ["sight"]
+        }
+      ],
+      "heard": [
+        {
+          "sound": "A low hum.",
+          "text": "A low hum."
+        }
+      ],
+      "exits": [
+        {
+          "id": "mouth",
+          "name": "mouth",
+          "to": "cave.mouth"
+        }
+      ],
+      "things": [
+        {
+          "id": "cave.lantern",
+          "name": "lantern",
+          "description": "lantern",
+          "lit": true
+        },
+        {
+          "id": "cave.stone",
+          "name": "singing stone",
+          "description": "stone"
+        }
+      ],
+      "carried": [
+        {
+          "id": "cave.key",
+          "name": "key",
+          "description": "key"
+        }
+      ],
+      "inventory": ["cave.key"],
+      "elements": [
+        {
+          "id": "cave.lantern",
+          "heat": "burning",
+          "wetness": "dry"
+        }
+      ],
+      "people": [],
+      "elementFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "wetness",
+          "value": "dry",
+          "senses": ["touch"],
+          "words": "It feels dry."
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "heat",
+          "value": "burning",
+          "senses": ["sight", "touch", "smell"],
+          "words": "It is burning."
+        }
+      ],
+      "fireCues": [
+        {
+          "cue": "firelight"
+        },
+        {
+          "cue": "smoke"
+        },
+        {
+          "cue": "crackling"
+        }
+      ]
+    },
+    "perceived": [],
+    "time": {
+      "moves": "play",
+      "running": true
+    },
+    "undo": true
+  }
+]

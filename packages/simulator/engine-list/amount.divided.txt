@@ -1,0 +1,2 @@
+event amount.divided 1
+reducer amount.divided 1

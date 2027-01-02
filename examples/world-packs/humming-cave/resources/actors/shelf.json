@@ -1,0 +1,1 @@
+{"archetype":{"id":"cave.shelf-kind","version":1},"capabilities":[],"id":"cave.shelf","overrides":[],"placement":{"coordinates":[{"$bigint":"10"},{"$bigint":"20"}],"space":{"id":"cave.hut","version":1}},"traits":[]}

@@ -1,0 +1,2 @@
+event growth.stage-changed 1
+reducer growth.stage-changed 1

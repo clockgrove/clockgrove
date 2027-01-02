@@ -1,0 +1,2 @@
+event entity.retyped 1
+reducer entity.retyped 1

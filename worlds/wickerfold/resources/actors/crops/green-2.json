@@ -1,0 +1,1 @@
+{"archetype":{"id":"wick.quickcress-kind","version":1},"capabilities":[],"id":"wick.crop-green-2","overrides":[],"placement":{"coordinates":[{"$bigint":"10000"},{"$bigint":"26000"}],"space":{"id":"wick.village","version":1}},"traits":[]}

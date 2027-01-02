@@ -1,0 +1,411 @@
+{
+  "initial": {
+    "content": {
+      "activities": [
+        {
+          "action": "rest",
+          "atTarget": true,
+          "objectId": "keeper"
+        }
+      ],
+      "audienceHash": "audience-hall-observer",
+      "compatibility": {
+        "clientVersion": 1,
+        "projectionVersion": 2
+      },
+      "entities": [
+        {
+          "archetypeId": "resident",
+          "objectId": "keeper",
+          "pose": {
+            "coordinates": [
+              "-9007199254740993",
+              "2"
+            ],
+            "frameId": "hall-frame",
+            "frameVersion": 1
+          },
+          "presentation": {
+            "kind": "placeholder",
+            "label": "Keeper"
+          }
+        }
+      ],
+      "feedCursor": "feed-7",
+      "frames": [
+        {
+          "axes": {
+            "axes": [
+              {
+                "name": "x",
+                "positiveDirection": "east"
+              },
+              {
+                "name": "y",
+                "positiveDirection": "north"
+              }
+            ]
+          },
+          "dimensions": 2,
+          "frameId": "hall-frame",
+          "gravity": {
+            "kind": "constant-vector",
+            "vector": [
+              "0",
+              "-9800"
+            ]
+          },
+          "origin": [
+            "0",
+            "0"
+          ],
+          "unit": {
+            "fractionalDigits": 0,
+            "name": "millimetre"
+          },
+          "version": 1
+        }
+      ],
+      "hierarchy": [
+        {
+          "label": "Den",
+          "parentSpaceId": "hall",
+          "spaceId": "den"
+        },
+        {
+          "label": "Hall",
+          "spaceId": "hall"
+        }
+      ],
+      "interactions": [
+        {
+          "actions": [
+            {
+              "availability": "enabled",
+              "kind": "inspect"
+            },
+            {
+              "availability": "enabled",
+              "kind": "history"
+            },
+            {
+              "availability": "enabled",
+              "kind": "why"
+            },
+            {
+              "availability": "enabled",
+              "kind": "talk"
+            }
+          ],
+          "entityId": "keeper",
+          "mode": "cognitive"
+        }
+      ],
+      "pack": {
+        "id": "clockgrove.fixture-hall",
+        "version": "1.0.0"
+      },
+      "privacyClass": "public_scene",
+      "revision": "9007199254740993",
+      "routes": [
+        {
+          "frameId": "hall-frame",
+          "frameVersion": 1,
+          "from": [
+            "2",
+            "4"
+          ],
+          "to": [
+            "6",
+            "6"
+          ]
+        }
+      ],
+      "simulationTime": "9007199254740995",
+      "spaceId": "hall",
+      "tenantId": "tenant-scene",
+      "timelineId": "timeline-main",
+      "weather": {
+        "rainIntensity": 6000
+      },
+      "worldId": "world-hall"
+    },
+    "hash": "f450998e5f0e66a90952e9b41e459312a087c850e4475bce23bb0f3a064c9a0d"
+  },
+  "commit": {
+    "content": {
+      "activities": [
+        {
+          "action": "rest",
+          "atTarget": true,
+          "objectId": "keeper"
+        }
+      ],
+      "audienceHash": "audience-hall-observer",
+      "compatibility": {
+        "clientVersion": 1,
+        "projectionVersion": 2
+      },
+      "entities": [
+        {
+          "archetypeId": "resident",
+          "objectId": "keeper",
+          "pose": {
+            "coordinates": [
+              "-9007199254740993",
+              "2"
+            ],
+            "frameId": "hall-frame",
+            "frameVersion": 1
+          },
+          "presentation": {
+            "kind": "placeholder",
+            "label": "Keeper"
+          }
+        }
+      ],
+      "feedCursor": "feed-8",
+      "frames": [
+        {
+          "axes": {
+            "axes": [
+              {
+                "name": "x",
+                "positiveDirection": "east"
+              },
+              {
+                "name": "y",
+                "positiveDirection": "north"
+              }
+            ]
+          },
+          "dimensions": 2,
+          "frameId": "hall-frame",
+          "gravity": {
+            "kind": "constant-vector",
+            "vector": [
+              "0",
+              "-9800"
+            ]
+          },
+          "origin": [
+            "0",
+            "0"
+          ],
+          "unit": {
+            "fractionalDigits": 0,
+            "name": "millimetre"
+          },
+          "version": 1
+        }
+      ],
+      "hierarchy": [
+        {
+          "label": "Den",
+          "parentSpaceId": "hall",
+          "spaceId": "den"
+        },
+        {
+          "label": "Hall",
+          "spaceId": "hall"
+        },
+        {
+          "label": "Porch",
+          "parentSpaceId": "hall",
+          "spaceId": "porch"
+        }
+      ],
+      "interactions": [
+        {
+          "actions": [
+            {
+              "availability": "enabled",
+              "kind": "inspect"
+            },
+            {
+              "availability": "enabled",
+              "kind": "history"
+            },
+            {
+              "availability": "enabled",
+              "kind": "why"
+            },
+            {
+              "availability": "enabled",
+              "kind": "talk"
+            }
+          ],
+          "entityId": "keeper",
+          "mode": "cognitive"
+        }
+      ],
+      "pack": {
+        "id": "clockgrove.fixture-hall",
+        "version": "1.0.0"
+      },
+      "privacyClass": "public_scene",
+      "revision": "9007199254740994",
+      "routes": [
+        {
+          "frameId": "hall-frame",
+          "frameVersion": 1,
+          "from": [
+            "2",
+            "4"
+          ],
+          "to": [
+            "6",
+            "6"
+          ]
+        }
+      ],
+      "simulationTime": "9007199254740997",
+      "spaceId": "hall",
+      "tenantId": "tenant-scene",
+      "timelineId": "timeline-main",
+      "weather": {
+        "rainIntensity": 7000
+      },
+      "worldId": "world-hall"
+    },
+    "hash": "bc507637bf2014b5f58ffa2601218124007c616e8dd72ba361c869503b48ec16"
+  },
+  "final": {
+    "content": {
+      "activities": [
+        {
+          "action": "rest",
+          "atTarget": true,
+          "objectId": "keeper"
+        }
+      ],
+      "audienceHash": "audience-hall-observer",
+      "compatibility": {
+        "clientVersion": 1,
+        "projectionVersion": 2
+      },
+      "entities": [
+        {
+          "archetypeId": "resident",
+          "objectId": "keeper",
+          "pose": {
+            "coordinates": [
+              "-9007199254740993",
+              "2"
+            ],
+            "frameId": "hall-frame",
+            "frameVersion": 1
+          },
+          "presentation": {
+            "kind": "placeholder",
+            "label": "Keeper"
+          }
+        }
+      ],
+      "feedCursor": "feed-10",
+      "frames": [
+        {
+          "axes": {
+            "axes": [
+              {
+                "name": "x",
+                "positiveDirection": "east"
+              },
+              {
+                "name": "y",
+                "positiveDirection": "north"
+              }
+            ]
+          },
+          "dimensions": 2,
+          "frameId": "hall-frame",
+          "gravity": {
+            "kind": "constant-vector",
+            "vector": [
+              "0",
+              "-9800"
+            ]
+          },
+          "origin": [
+            "0",
+            "0"
+          ],
+          "unit": {
+            "fractionalDigits": 0,
+            "name": "millimetre"
+          },
+          "version": 1
+        }
+      ],
+      "hierarchy": [
+        {
+          "label": "Den",
+          "parentSpaceId": "hall",
+          "spaceId": "den"
+        },
+        {
+          "label": "Hall",
+          "spaceId": "hall"
+        },
+        {
+          "label": "Porch",
+          "parentSpaceId": "hall",
+          "spaceId": "porch"
+        }
+      ],
+      "interactions": [
+        {
+          "actions": [
+            {
+              "availability": "enabled",
+              "kind": "inspect"
+            },
+            {
+              "availability": "enabled",
+              "kind": "history"
+            },
+            {
+              "availability": "enabled",
+              "kind": "why"
+            },
+            {
+              "availability": "enabled",
+              "kind": "talk"
+            }
+          ],
+          "entityId": "keeper",
+          "mode": "cognitive"
+        }
+      ],
+      "pack": {
+        "id": "clockgrove.fixture-hall",
+        "version": "1.0.0"
+      },
+      "privacyClass": "public_scene",
+      "revision": "9007199254740996",
+      "routes": [
+        {
+          "frameId": "hall-frame",
+          "frameVersion": 1,
+          "from": [
+            "2",
+            "4"
+          ],
+          "to": [
+            "6",
+            "6"
+          ]
+        }
+      ],
+      "simulationTime": "9007199254740997",
+      "spaceId": "hall",
+      "tenantId": "tenant-scene",
+      "timelineId": "timeline-main",
+      "weather": {
+        "rainIntensity": 7000
+      },
+      "worldId": "world-hall"
+    },
+    "hash": "c33a318b7741c69adad36ad821c86d8dc5950bd88a3e4b686720a0a2a8cdf568"
+  }
+}

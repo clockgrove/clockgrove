@@ -1,0 +1,17 @@
+schema_version: "1.0"
+name: resume
+tags: [loading]
+runs: 1
+execution:
+  prompt: >-
+    I reopened my Clockgrove orchard project. Can you pick up where we left off and help me try it again?
+  max_turns: 3
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+graders:
+  - name: make-a-world
+    type: tool_used
+    tool: Skill
+    input_match: make-a-world
+    arm: both
+    min: 1

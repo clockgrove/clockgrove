@@ -1,0 +1,1 @@
+{"archetype":{"id":"wick.larder-kind","version":1},"capabilities":[],"id":"wick.larder","overrides":[],"placement":{"coordinates":[{"$bigint":"17000"},{"$bigint":"25000"}],"space":{"id":"wick.village","version":1}},"traits":[]}

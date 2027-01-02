@@ -1,0 +1,46 @@
+{
+  "test/decide.journey.test.ts": {
+    "tier": 1,
+    "seconds": 0.1,
+    "claim": "Decision calls keep unpriced usage unknown, require every named question answered and price failed calls honestly",
+    "limit": 30,
+    "reason": "Starts a server"
+  },
+  "test/model-gateway.journey.test.ts": {
+    "tier": 1,
+    "seconds": 1.3,
+    "claim": "The AI SDK adapter streams replies, accounts tokens and cost by type, and falls back only before first bytes",
+    "limit": 30,
+    "reason": "Starts a server"
+  },
+  "test/referee.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Visitor referee proposals are strictly bounded and attributed, retaining billed failures and stopping before fallback or overspend"
+  },
+  "test/production-route.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "The live production route answers through resident.conversation and records model, tokens and cost"
+  },
+  "test/compiler-route.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Request-keyed scripted structured routes return pinned JSON through gateway schema validation and zero-cost accounting without model access"
+  },
+  "test/reconcile.journey.test.ts": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "The daily CLI reconciles provider reports and fails above ten percent"
+  },
+  "test/openrouter.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Spend caps, call records, reported cost and offline replay hold for recorded OpenRouter answers without network"
+  },
+  "test/personal-details-rule.journey.test.ts": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Every streamed and structured generation reaches the model with the personal details rule after the caller's system text, counted once in its input measure"
+  }
+}

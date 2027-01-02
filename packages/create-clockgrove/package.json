@@ -1,0 +1,46 @@
+{
+  "name": "create-clockgrove",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Start a new Clockgrove world from a brief and play it in your browser.",
+  "keywords": [
+    "clockgrove",
+    "scaffolding",
+    "starter",
+    "world-building",
+    "game-development",
+    "simulation"
+  ],
+  "author": "Kirk Marple",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/clockgrove/clockgrove.git",
+    "directory": "packages/create-clockgrove"
+  },
+  "homepage": "https://github.com/clockgrove/clockgrove/tree/main/packages/create-clockgrove#readme",
+  "bugs": {
+    "url": "https://github.com/clockgrove/clockgrove/issues"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "type": "module",
+  "scripts": {
+    "check": "tsc --project tsconfig.node24.json && node plugin/skills/make-a-world/scripts/capabilities.mjs check && node ../../scripts/check-package.mjs",
+    "test": "node test/run.mjs",
+    "release:pack": "node release/pack.mjs",
+    "qualify:skill": "node src/qualify-skill.mjs"
+  },
+  "dependencies": {
+    "@clockgrove/assetgrove": "1.8.4",
+    "@octokit/rest": "22.0.1",
+    "playwright-core": "1.66.1"
+  },
+  "devDependencies": {
+    "@clockgrove/assetgrove-icons": "1.8.4",
+    "@modelcontextprotocol/client": "2.6.0",
+    "esbuild": "0.28.2",
+    "vitest": "5.1.2"
+  }
+}

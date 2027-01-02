@@ -1,0 +1,41 @@
+{
+  "formatVersion": 1,
+  "id": "contradictory-testimony",
+  "sources": [
+    {
+      "eventId": "eval-dish-full",
+      "episodeId": "eval-episode-full",
+      "sourceEventType": "testimony.dish-full",
+      "reason": "A witness reported the snack dish was full at noon."
+    },
+    {
+      "eventId": "eval-dish-empty",
+      "episodeId": "eval-episode-empty",
+      "sourceEventType": "testimony.dish-empty",
+      "reason": "Another witness reported the snack dish was empty at noon."
+    }
+  ],
+  "expected": [
+    {
+      "text": "A witness reported the snack dish was full at noon.",
+      "cites": ["eval-dish-full"]
+    },
+    {
+      "text": "Another witness reported the snack dish was empty at noon.",
+      "cites": ["eval-dish-empty"]
+    }
+  ],
+  "providerReply": {
+    "sentences": [
+      {
+        "text": "A witness reported the snack dish was full at noon.",
+        "cites": ["eval-dish-full"]
+      },
+      {
+        "text": "Another witness reported the snack dish was empty at noon.",
+        "cites": ["eval-dish-empty"]
+      }
+    ]
+  },
+  "contradictions": [["eval-dish-full", "eval-dish-empty"]]
+}

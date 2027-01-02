@@ -1,0 +1,2 @@
+event character.left 1
+reducer character.left 1

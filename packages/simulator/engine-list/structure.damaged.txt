@@ -1,0 +1,2 @@
+event structure.damaged 1
+reducer structure.damaged 1

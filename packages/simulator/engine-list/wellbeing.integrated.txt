@@ -1,0 +1,2 @@
+event wellbeing.integrated 1
+reducer wellbeing.integrated 1

@@ -1,0 +1,2 @@
+event resource.purchase-refunded 1
+reducer resource.purchase-refunded 1

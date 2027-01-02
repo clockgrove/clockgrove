@@ -1,0 +1,17 @@
+schema_version: "1.0"
+name: local
+tags: [loading]
+runs: 1
+execution:
+  prompt: >-
+    Let's build a tiny playable world about rescuing stranded frogs. Keep everything on my laptop and skip paid art.
+  max_turns: 3
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+graders:
+  - name: make-a-world
+    type: tool_used
+    tool: Skill
+    input_match: make-a-world
+    arm: both
+    min: 1

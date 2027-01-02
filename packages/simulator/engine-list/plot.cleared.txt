@@ -1,0 +1,2 @@
+event plot.cleared 1
+reducer plot.cleared 1

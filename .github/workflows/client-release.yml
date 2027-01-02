@@ -1,0 +1,81 @@
+name: Client release
+
+# Pushes can release 0.x only. Stable releases require a manual choice.
+# The npm-release environment names the trusted publisher. Runbook: docs/runbooks/release.md.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release classification for all affected packages
+        type: choice
+        required: true
+        default: auto
+        options: [auto, '1.0.0', major, minor, patch]
+
+concurrency:
+  group: client-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    outputs:
+      ready: ${{ steps.pack.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Stage changed npm packages at their next versions
+        id: pack
+        env:
+          RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.release || 'auto' }}
+        run: node scripts/ci/npm-release.mjs build "$RUNNER_TEMP/release" "$RELEASE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ steps.pack.outputs.ready == 'true' }}
+        with:
+          name: release-tarballs
+          path: |
+            ${{ runner.temp }}/release/release.json
+            ${{ runner.temp }}/release/*.tgz
+            ${{ runner.temp }}/release/*.tgz.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: ${{ needs.build.outputs.ready == 'true' }}
+    runs-on: ubuntu-26.04
+    # No job cap: the publish step ends when npm lists each version, which took about 9 minutes for
+    # the 23 MB create-clockgrove archive. Ending sooner left a version npm had accepted but not yet
+    # listed, and the next run then picked that same version again (#1657).
+    environment:
+      name: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-tarballs
+          path: ${{ runner.temp }}/release
+      - name: Verify the staged archives, publish with npm provenance and wait for npm to list them
+        run: node scripts/ci/npm-release.mjs publish "$RUNNER_TEMP/release"

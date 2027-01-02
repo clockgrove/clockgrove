@@ -1,0 +1,24 @@
+{
+  "order": 71,
+  "description": "; encounter a resident using the exact label offered here",
+  "acts": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "encounter"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "label"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

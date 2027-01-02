@@ -1,0 +1,94 @@
+{
+  "scenarioVersion": 1,
+  "description": "A keeper conversation with a deferred threshold activation and an offer the world refused as stale (revision_conflict), after a purchased bowl of water moved the world past revision 0.",
+  "steps": [
+    {
+      "as": "owner",
+      "post": "/v1/runtime/conversations/create",
+      "body": {
+        "version": 1,
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "actorId": "fixture.keeper"
+      },
+      "save": {
+        "session": "sessionId"
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/activations/configure",
+      "body": {
+        "version": 1,
+        "scope": "${scope}",
+        "actorId": "fixture.keeper",
+        "configuration": {
+          "id": "conversations-threshold",
+          "sessionId": "${session}",
+          "kind": "threshold",
+          "nextWakeAt": null,
+          "intervalMs": null,
+          "input": "Check the water bowl.",
+          "priority": 1,
+          "enabled": true,
+          "compiledRoutine": "escalate"
+        },
+        "policy": {
+          "allowModel": false,
+          "modelBudget": 10
+        }
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/activations/wake",
+      "body": {
+        "version": 1,
+        "scope": "${scope}",
+        "actorId": "fixture.keeper",
+        "wake": {
+          "configurationId": "conversations-threshold",
+          "causalRoot": "conversations-wake-1",
+          "reason": {
+            "kind": "threshold",
+            "conditionId": "conversations-threshold"
+          },
+          "evidence": "evidence:conversations-water-low"
+        }
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/purchases",
+      "body": {
+        "version": 1,
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "action": "grant",
+        "purchaseId": "conversations-water-1",
+        "principalId": "principal-player",
+        "objectId": "fixture.water-bowl",
+        "resourceKind": "water",
+        "quantity": 1
+      }
+    },
+    {
+      "as": "owner",
+      "post": "/v1/runtime/talk",
+      "body": {
+        "version": 1,
+        "tenantId": "${tenantId}",
+        "worldId": "${worldId}",
+        "timelineId": "${timelineId}",
+        "spaceId": "${spaceId}",
+        "sessionId": "${session}",
+        "messageId": "conversations-1",
+        "text": "fixture:stale-offer fixture.water-bowl water"
+      }
+    }
+  ]
+}

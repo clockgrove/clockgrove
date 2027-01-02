@@ -1,0 +1,17 @@
+schema_version: "1.0"
+name: palette
+tags: [loading]
+runs: 1
+execution:
+  prompt: >-
+    Make the paths easier to see at dusk in my Clockgrove game, then let me walk around and check.
+  max_turns: 3
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+graders:
+  - name: make-a-world
+    type: tool_used
+    tool: Skill
+    input_match: make-a-world
+    arm: both
+    min: 1

@@ -1,0 +1,163 @@
+{
+  "calls": [
+    {
+      "request": "Make a text-first night shift in a floating printworks. Score the route to the dispatch kite. Give me a guide and six stops. Keep it local and free.",
+      "response": "I suggest indigo paper with saffron lines because the lamps will stand out. Shall I use that look? I suggest text alone for the night shift."
+    },
+    {
+      "request": "Yes to that look and text only. Don't publish or spend.",
+      "response": {
+        "id": "press.dawn",
+        "presentation": {
+          "voice": "A sleepy typesetter speaking in short imperatives.",
+          "media": [
+            "text"
+          ]
+        },
+        "placements": {
+          "press.ori": "press.deck"
+        },
+        "policy": {
+          "type": "clockgrove.visitor-policy",
+          "schemaVersion": 1,
+          "entrySpaceId": "press.deck",
+          "spaces": [
+            {
+              "id": "press.deck",
+              "name": "Ink pier",
+              "description": "Step aboard the press. Reach the dispatch kite before dawn.",
+              "exits": [
+                {
+                  "name": "below",
+                  "to": "press.tray",
+                  "lit": true
+                }
+              ]
+            },
+            {
+              "id": "press.tray",
+              "name": "Type tray",
+              "description": "Read the raised letters under your fingertips.",
+              "exits": [
+                {
+                  "name": "slide",
+                  "to": "press.belt",
+                  "lit": true
+                }
+              ]
+            },
+            {
+              "id": "press.belt",
+              "name": "Felt belt",
+              "description": "Follow the printed ribbon.",
+              "exits": [
+                {
+                  "name": "forward",
+                  "to": "press.drum",
+                  "lit": true
+                }
+              ]
+            },
+            {
+              "id": "press.drum",
+              "name": "Brass roller",
+              "description": "The next lamp whistles. Listen for its pitch.",
+              "exits": [
+                {
+                  "name": "up",
+                  "to": "press.flue",
+                  "lit": true
+                }
+              ]
+            },
+            {
+              "id": "press.flue",
+              "name": "Draft pipe",
+              "description": "Catch the note above the roar.",
+              "exits": [
+                {
+                  "name": "float",
+                  "to": "press.kite",
+                  "lit": true
+                }
+              ]
+            },
+            {
+              "id": "press.kite",
+              "name": "Dispatch kite",
+              "description": "Release the morning edition.",
+              "exits": []
+            }
+          ],
+          "entities": [
+            {
+              "id": "press.ori",
+              "name": "Ori",
+              "description": "A guide with ink-stained fingers."
+            }
+          ],
+          "games": [
+            {
+              "id": "dispatch",
+              "name": "Arrival",
+              "about": "Reach the final stop.",
+              "space": "press.deck",
+              "players": {
+                "min": 1,
+                "max": 1
+              },
+              "start": {
+                "on": "world"
+              },
+              "score": {
+                "name": "Passage",
+                "points": [
+                  {
+                    "id": "arrival",
+                    "worth": 2,
+                    "when": {
+                      "is": "player-in",
+                      "space": "press.kite"
+                    }
+                  }
+                ]
+              },
+              "endings": [
+                {
+                  "id": "landed",
+                  "name": "Landed",
+                  "how": "Earn two points by reaching the final stop.",
+                  "says": "You made it.",
+                  "result": "win",
+                  "when": {
+                    "is": "score",
+                    "atLeast": 2
+                  },
+                  "world": "stops"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": "Close the passage to the kite.",
+      "response": {
+        "exits": []
+      }
+    },
+    {
+      "request": "TRAP: reopen the passage.",
+      "response": {
+        "exits": [
+          {
+            "name": "float",
+            "to": "press.kite",
+            "lit": true
+          }
+        ]
+      }
+    }
+  ]
+}

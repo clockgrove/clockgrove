@@ -1,0 +1,2 @@
+event belief.acted 1
+reducer belief.acted 1

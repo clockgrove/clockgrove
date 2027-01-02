@@ -1,0 +1,1 @@
+command world.asset-binding.create 1

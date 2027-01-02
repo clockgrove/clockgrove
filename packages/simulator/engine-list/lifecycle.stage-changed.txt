@@ -1,0 +1,2 @@
+event lifecycle.stage-changed 1
+reducer lifecycle.stage-changed 1

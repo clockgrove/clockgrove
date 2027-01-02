@@ -1,0 +1,10 @@
+{
+  "status": "refused",
+  "refusals": [
+    {
+      "code": "rule_cycle",
+      "path": "changeset.operations[0].rule",
+      "message": "rules trigger each other: pack.bell -> pack.chime"
+    }
+  ]
+}

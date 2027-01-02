@@ -1,0 +1,2 @@
+event process.command-attempted 1
+reducer process.command-attempted 1

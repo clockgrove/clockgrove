@@ -1,0 +1,172 @@
+import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  amountKind,
+  FIXED_ACT_LENGTHS,
+  isCharacter,
+  type UseCondition,
+  type WorldBehaviorPolicy,
+} from "@clockgrove/domain";
+import { takesLast, useTakes } from "../amounts.js";
+import { ashUseDenial, usableCondition, usableResource } from "../ash.js";
+import { personName, promisedDenial } from "../characters.js";
+import {
+  type RecordedUse,
+  replayVisitorUse,
+  type TendingUse,
+  visitorUseDenial,
+} from "../effects.js";
+import type { VisitorFamily } from "../family.js";
+import { type FedEvent, mealRelief } from "../feeding.js";
+import type { VisitorSenses } from "../knowledge.js";
+import { bodyKind, type CarryingMap, usableFact } from "../loads.js";
+import { consentDenial } from "../owning.js";
+import { PLAIN_FEEDS } from "../player-needs.js";
+import type { MobilityState } from "../possessions.js";
+import { visitorTargetDenial } from "../reach.js";
+import { visitorItemById } from "../things.js";
+
+/**
+ * Decides showing a held thing to a character or an animal, or feeding, leading or bandaging them
+ * with it. What each does is read from the thing's facts and the body's, so nothing is written for
+ * one creature: a dog that eats meat and comes on a lead is a kind of body that does.
+ */
+export function decideVisitorTending(
+  policy: CarryingMap,
+  behavior: WorldBehaviorPolicy,
+  { state, possessions }: MobilityState,
+  visitor: {
+    readonly personaId: WorldPersonaId;
+    readonly spaceId: SpaceId;
+    readonly senses: VisitorSenses;
+  },
+  action: { readonly toolId: ObjectId; readonly targetId: ObjectId; readonly use: TendingUse },
+) {
+  const { personaId, spaceId, senses } = visitor;
+  const { toolId, targetId, use } = action;
+  const refuse = <C extends string>(code: C, reason: string) =>
+    ({ ok: false, code, reason }) as const;
+  for (const id of [toolId, targetId]) {
+    const denial = visitorTargetDenial(policy, state, spaceId, id, { personaId, senses });
+    if (denial) return denial;
+  }
+  const target = state.entities.find(({ objectId }) => objectId === targetId);
+  if (
+    !target ||
+    target.spaceId !== spaceId ||
+    !visitorItemById(policy, targetId) ||
+    !isCharacter(target)
+  )
+    return refuse("target-unreachable", "Choose a character or an animal here.");
+  const who = personName(policy, targetId);
+  const was = usableCondition(state, target);
+  const settled = (
+    condition: UseCondition | undefined,
+    used: Pick<RecordedUse, "toolCondition" | "toolLost"> = {},
+    events: readonly FedEvent[] = [],
+  ) => {
+    const transition = {
+      spaceId,
+      toolId,
+      targetId,
+      use,
+      ...(condition && { condition }),
+      ...used,
+    } as const;
+    return { ok: true, transition, events, state: replayVisitorUse(state, transition) } as const;
+  };
+  if (use === "unlead") {
+    if (was?.lead !== toolId) return refuse("not-led", `${who} is not on that lead.`);
+    const { lead: _lead, ...rest } = was;
+    return settled(Object.keys(rest).length ? rest : undefined);
+  }
+  const tool = state.entities.find(({ objectId }) => objectId === toolId);
+  const holder = possessions.find(({ objectId }) => objectId === toolId)?.holder;
+  if (!tool || holder?.kind !== "persona" || holder.personaId !== personaId)
+    return refuse("tool-unreachable", "You need to hold it first.");
+  const ash = ashUseDenial(state, toolId);
+  if (ash) return ash;
+  if (use === "show") return settled(was);
+  const condition = usableCondition(state, tool);
+  if (condition?.broken || condition?.consumed)
+    return refuse("unusable", "Broken or consumed objects cannot be used.");
+  const kind = bodyKind(target);
+  // A part an act made of an amount has no facts of its own, only what its kind declares.
+  const supply = usableResource(state, tool);
+  const amount = amountKind(policy, supply?.kind);
+  const says = (fact: "food" | "feeds" | "serves") =>
+    usableFact(state, policy, toolId, fact) ?? amount?.[fact];
+  if (amount && supply?.quantity === 0) return refuse("unusable", "There is none left.");
+  const toolLost = useTakes(policy, "consume", tool);
+  const consumed = { ...condition, consumed: true as const };
+  const usedUp = {
+    ...(toolLost && { toolLost }),
+    ...((!toolLost || takesLast(tool, toolLost)) && { toolCondition: consumed }),
+  };
+  // Food eaten and a bandage bound on are consumed, under whatever the pack asks of that; of an
+  // amount, one is.
+  const spent = () =>
+    consentDenial(policy, state, visitor, [toolId], { kind: "character", objectId: targetId }) ??
+    visitorUseDenial(policy, state, senses, usableCondition(state, tool), {
+      targetId: toolId,
+      spaceId,
+      use: "consume",
+      ...(toolLost ? { lost: toolLost } : { condition: consumed }),
+    });
+  if (use === "feed") {
+    const food = says("food");
+    if (typeof food !== "string") return refuse("tool-unsupported", "That is not food.");
+    const eats = usableFact(state, policy, kind, "eats");
+    if (!Array.isArray(eats) || !eats.includes(food))
+      return refuse("declined", `${who} does not eat ${food}.`);
+    const feeds = says("feeds");
+    const events = mealRelief(
+      state,
+      behavior,
+      target,
+      toolId,
+      typeof feeds === "number" ? feeds : PLAIN_FEEDS,
+    );
+    if (!events) return refuse("declined", `${who} is not hungry.`);
+    const kept = spent();
+    if (kept) return kept;
+    return settled(was, usedUp, events);
+  }
+  const serves = says("serves");
+  if (use === "lead") {
+    if (serves !== "lead") return refuse("tool-unsupported", "That will not serve as a lead.");
+    // One amount can go into another, or be used up, and whoever was on it could not be let off.
+    if (amount) return refuse("tool-unsupported", "One of many will not serve as a lead.");
+    const theirs = consentDenial(policy, state, visitor, [targetId]);
+    if (theirs) return theirs;
+    if (was?.lead) return refuse("already-led", `${who} is on a lead already.`);
+    if (state.entities.some((entity) => usableCondition(state, entity)?.lead === toolId))
+      return refuse("unusable", "That lead is on another already.");
+    if (usableFact(state, policy, kind, "led") !== "comes")
+      return refuse("declined", `${who} will not come on a lead.`);
+    const promised = promisedDenial(policy, state, targetId);
+    if (promised) return refuse("declined", promised);
+    return settled({ ...was, lead: toolId });
+  }
+  if (serves !== "bandage") return refuse("tool-unsupported", "That will not bind a wound.");
+  if (!was?.mark) return refuse("no-wound", `${who} has no wound to bind.`);
+  if (was.bound) return refuse("already-bound", `${who} has that wound bound already.`);
+  return spent() ?? settled({ ...was, bound: true }, usedUp);
+}
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    tending: true;
+  }
+}
+
+export const tendingFamily: VisitorFamily<"tending"> = {
+  id: "tending",
+  timeless: Object.keys(FIXED_ACT_LENGTHS.tending),
+  lengths: {
+    ...FIXED_ACT_LENGTHS.tending,
+    feed: 10_000,
+    lead: 10_000,
+    unlead: 10_000,
+    bind: 60_000,
+  },
+};

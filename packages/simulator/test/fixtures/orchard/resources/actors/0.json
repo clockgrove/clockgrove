@@ -1,0 +1,1 @@
+{"archetype":{"id":"orchard.shears-kind","version":1},"capabilities":[],"id":"orchard.shears","overrides":[],"placement":{"coordinates":[{"$bigint":"0"},{"$bigint":"0"}],"space":{"id":"orchard.shed","version":1}},"traits":[]}

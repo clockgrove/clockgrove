@@ -1,0 +1,1 @@
+{"policy":{"decisionIntervalMs":{"$bigint":"60000"},"schemaVersion":1,"version":"bellwater-1"},"type":"clockgrove.world-behavior-policy"}

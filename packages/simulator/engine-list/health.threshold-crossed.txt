@@ -1,0 +1,2 @@
+event health.threshold-crossed 1
+reducer health.threshold-crossed 1

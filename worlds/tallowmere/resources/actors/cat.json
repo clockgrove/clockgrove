@@ -1,0 +1,1 @@
+{"archetype":{"id":"tallowmere.cat-kind","version":1},"capabilities":[],"id":"tallowmere.cat","overrides":[],"placement":{"coordinates":[{"$bigint":"10"},{"$bigint":"20"}],"space":{"id":"tallowmere.square","version":1}},"traits":[]}

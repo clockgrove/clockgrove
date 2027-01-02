@@ -1,0 +1,204 @@
+{
+  "actors": [
+    {
+      "id": "beacon.cistern",
+      "path": "actors/cistern.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.lamp",
+      "path": "actors/lamp.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.larder",
+      "path": "actors/larder.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.master",
+      "path": "actors/master.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.pilot",
+      "path": "actors/pilot.json",
+      "version": 1
+    }
+  ],
+  "archetypes": [
+    {
+      "id": "beacon.cistern-kind",
+      "path": "archetypes/cistern.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.keeper-kind",
+      "path": "archetypes/keeper.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.lamp-kind",
+      "path": "archetypes/lamp.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.larder-kind",
+      "path": "archetypes/larder.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.pilot-kind",
+      "path": "archetypes/pilot.json",
+      "version": 1
+    }
+  ],
+  "assets": [],
+  "capabilities": [
+    {
+      "commands": [
+        {
+          "type": "world.weather.set",
+          "version": 2
+        }
+      ],
+      "id": "beacon.speak",
+      "kind": "embodied-dialogue",
+      "version": 1
+    }
+  ],
+  "cognitiveSeeds": [
+    {
+      "id": "beacon.memory",
+      "path": "cognition/memory.json",
+      "version": 1
+    }
+  ],
+  "components": [
+    {
+      "type": "clockgrove.actor",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.conversation-mode",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.personality",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.resource",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.shelter",
+      "version": 1
+    }
+  ],
+  "dependencies": [],
+  "engineCompatibility": ">=1.0.0 <2.0.0",
+  "id": "clockgrove.shared-lighthouse",
+  "migrations": [],
+  "policies": [
+    {
+      "id": "beacon.actor-commands",
+      "path": "policies/actor-commands.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.ai-disclosure",
+      "path": "policies/ai-disclosure.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.behavior",
+      "path": "policies/behavior.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.clock",
+      "path": "policies/clock.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.crisis-referral",
+      "path": "policies/crisis-referral.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.visitors",
+      "path": "policies/visitors.json",
+      "version": 1
+    }
+  ],
+  "randomStreams": [
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "weather",
+      "seed": "beacon-weather-seed",
+      "state": [
+        -1,
+        5,
+        -6,
+        7
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "beacon.on-choice",
+      "path": "rules/on-choice.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.on-tide",
+      "path": "rules/on-tide.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.rain-fall",
+      "path": "rules/rain-fall.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.rain-rise",
+      "path": "rules/rain-rise.json",
+      "version": 1
+    }
+  ],
+  "schemaVersion": 2,
+  "seedCommands": [],
+  "spaces": [
+    {
+      "id": "beacon.hall",
+      "path": "spaces/hall.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.store",
+      "path": "spaces/beacon.store.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.tower",
+      "path": "spaces/beacon.tower.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.upper",
+      "path": "spaces/beacon.upper.json",
+      "version": 1
+    }
+  ],
+  "traits": [
+    {
+      "id": "beacon.needs",
+      "path": "traits/needs.json",
+      "version": 1
+    }
+  ],
+  "version": "1.1.0"
+}

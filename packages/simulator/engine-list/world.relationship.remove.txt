@@ -1,0 +1,1 @@
+command world.relationship.remove 1

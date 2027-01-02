@@ -1,0 +1,2942 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Clockgrove private conversations",
+    "version": "1.0.0",
+    "description": "Wave 5 RW-0501 local path. Every route needs `runtime:world-observe`; every route but `say` also needs the `conversation` privacy category and a resolved world persona. Contract: docs/protocols/conversations.md."
+  },
+  "paths": {
+    "/v1/runtime/conversations/create": {
+      "post": {
+        "summary": "Open a private session with an actor",
+        "description": "The actor must be an entity projected in the request's space that declares a Conversation mode (`clockgrove.conversation-mode`); the session opens in that voice: otherwise `409 talk_unavailable` or `409 selection_unavailable`. `409 conversation_limit_reached` past 100 sessions that are not deleted per participant and world timeline. Optional channel/threadId binds a private thread to one session; explicit thread retries return that session. Browser defaults remain unchanged.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "tenantId",
+                  "worldId",
+                  "timelineId",
+                  "spaceId",
+                  "actorId"
+                ],
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  },
+                  "worldId": {
+                    "type": "string"
+                  },
+                  "timelineId": {
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "type": "string"
+                  },
+                  "actorId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "No leading or trailing whitespace."
+                  },
+                  "channel": {
+                    "$ref": "#/components/schemas/ConversationChannel"
+                  },
+                  "threadId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "description": "Opaque ID, at most 1024 UTF-8 octets; no leading or trailing whitespace."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: `{\"error\": code}`, or `safety_claim_missing` with the rule and the missing claim when an enabled free-text safety rule refuses the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SafetyRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused: `{\"error\": code}`; `safety_rules_invalid` when the world's `SAFETY_RULES` setting names no rule it can apply (free text fails closed).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runtime/conversations/list": {
+      "post": {
+        "summary": "List the participant's sessions",
+        "description": "Sessions of the world timeline that are not deleted, newest update first, optionally for one actor. Another member's sessions are never listed.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "tenantId",
+                  "worldId",
+                  "timelineId",
+                  "spaceId"
+                ],
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  },
+                  "worldId": {
+                    "type": "string"
+                  },
+                  "timelineId": {
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "type": "string"
+                  },
+                  "actorId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runtime/conversations/read": {
+      "post": {
+        "summary": "Read a page of one session's history",
+        "description": "",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "tenantId",
+                  "worldId",
+                  "timelineId",
+                  "spaceId",
+                  "sessionId"
+                ],
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  },
+                  "worldId": {
+                    "type": "string"
+                  },
+                  "timelineId": {
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "type": "string"
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "afterSequence": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationTranscript"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runtime/conversations/title": {
+      "post": {
+        "summary": "Title a session",
+        "description": "",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "tenantId",
+                  "worldId",
+                  "timelineId",
+                  "spaceId",
+                  "sessionId",
+                  "title"
+                ],
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  },
+                  "worldId": {
+                    "type": "string"
+                  },
+                  "timelineId": {
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "type": "string"
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "description": "No leading or trailing whitespace."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runtime/conversations/archive": {
+      "post": {
+        "summary": "Archive or unarchive a session",
+        "description": "",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "tenantId",
+                  "worldId",
+                  "timelineId",
+                  "spaceId",
+                  "sessionId",
+                  "archived"
+                ],
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  },
+                  "worldId": {
+                    "type": "string"
+                  },
+                  "timelineId": {
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "type": "string"
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "archived": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runtime/conversations/delete": {
+      "post": {
+        "summary": "Delete a session",
+        "description": "Terminal: the session and its messages are no longer listed or readable and take no messages. Their ciphertext is retained until key destruction under issue #3569 (db/retention.json).",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "tenantId",
+                  "worldId",
+                  "timelineId",
+                  "spaceId",
+                  "sessionId"
+                ],
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  },
+                  "worldId": {
+                    "type": "string"
+                  },
+                  "timelineId": {
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "type": "string"
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "deleted"
+                  ],
+                  "properties": {
+                    "deleted": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runtime/talk": {
+      "post": {
+        "summary": "Private Caretaker Talk",
+        "description": "Accepts the participant's message as a recoverable turn in the session actor's owner (`ActorAgentDO`) and answers when it commits: the message and the actor's answer (the scripted model fixture) are appended together. Never spatial speech. The message ID is the turn's key: a retry or duplicate delivery joins, resumes or returns the same turn and never adds a message; other text under it answers `409 message_id_reused`. `409 conversation_busy` while another turn of the session is open, `conversation_not_active`, `conversation_full` (1,000 messages), `turn_cancelled`, `conversation_muted` (an operator muted the actor or the conversation; no turn starts), `world_mode_refused` (the developer set the space `read_only` or `paused`; no turn starts, see the usage protocol's World modes), `principal_warned` (the operator warned the principal; the first turn after it only), `403 principal_suspended` or `429 principal_rate_limited` (the operator sanctioned the principal; no turn starts). With `Accept: application/x-ndjson` the answer streams `TalkStreamFrame` lines: disposable `delta` tokens, then one `receipt` or `refused` frame. `503 turn_interrupted` (or a stream without a final frame) means the owner failed mid-turn: resend the same message ID. Optional ingress metadata is checked against the verified session identity. Changed normalized metadata under an existing messageId is refused as message_id_reused; reply metadata must name a message in this session.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "tenantId",
+                  "worldId",
+                  "timelineId",
+                  "spaceId",
+                  "sessionId",
+                  "messageId",
+                  "text"
+                ],
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  },
+                  "worldId": {
+                    "type": "string"
+                  },
+                  "timelineId": {
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "type": "string"
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "messageId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "description": "Must not end with \":reply\": the answer to message x is stored as x:reply."
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "At most 1024 UTF-8 octets, not blank."
+                  },
+                  "ingress": {
+                    "$ref": "#/components/schemas/ChannelIngressMetadata"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkReceipt"
+                }
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/TalkStreamFrame"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: `{\"error\": code}`, or `safety_claim_missing` with the rule and the missing claim when an enabled free-text safety rule refuses the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SafetyRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused: `{\"error\": code}`; `safety_rules_invalid` when the world's `SAFETY_RULES` setting names no rule it can apply (free text fails closed).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Refused: `{\"error\": \"principal_rate_limited\"}`: the operator rate limited the principal and it reached its turns this hour.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runtime/say": {
+      "post": {
+        "summary": "Public Say",
+        "description": "The addressed actor speaks a fixed scripted line aloud, attributed to the caller. Needs no `conversation` category and is never stored in a session.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "tenantId",
+                  "worldId",
+                  "timelineId",
+                  "spaceId",
+                  "actorId",
+                  "messageId",
+                  "text"
+                ],
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  },
+                  "worldId": {
+                    "type": "string"
+                  },
+                  "timelineId": {
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "type": "string"
+                  },
+                  "actorId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "messageId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "At most 1024 UTF-8 octets, not blank."
+                  },
+                  "channel": {
+                    "$ref": "#/components/schemas/ConversationChannel"
+                  },
+                  "threadId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "description": "Opaque ID, at most 1024 UTF-8 octets; no leading or trailing whitespace."
+                  },
+                  "ingress": {
+                    "$ref": "#/components/schemas/ChannelIngressMetadata"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SayReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: `{\"error\": code}`, or `safety_claim_missing` with the rule and the missing claim when an enabled free-text safety rule refuses the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SafetyRefusal"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused: `{\"error\": code}`; `safety_rules_invalid` when the world's `SAFETY_RULES` setting names no rule it can apply (free text fails closed).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runtime/turns/status": {
+      "post": {
+        "summary": "A turn's durable status",
+        "description": "What a reconnecting client reads instead of streamed tokens. Reading it also lets the actor's owner resume the participant's open turns.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "tenantId",
+                  "worldId",
+                  "timelineId",
+                  "spaceId",
+                  "sessionId",
+                  "messageId"
+                ],
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  },
+                  "worldId": {
+                    "type": "string"
+                  },
+                  "timelineId": {
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "type": "string"
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "messageId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`turn_not_found` or `conversation_not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runtime/turns/cancel": {
+      "post": {
+        "summary": "Cancel a turn",
+        "description": "Cancels a turn that has not started committing: it commits no message and its run ends `cancelled`. A turn already committing or finished answers its status unchanged.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "tenantId",
+                  "worldId",
+                  "timelineId",
+                  "spaceId",
+                  "sessionId",
+                  "messageId"
+                ],
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  },
+                  "worldId": {
+                    "type": "string"
+                  },
+                  "timelineId": {
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "type": "string"
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "messageId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`turn_not_found` or `conversation_not_found`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runtime/conversations/offers": {
+      "post": {
+        "summary": "Show the session actor's offers",
+        "description": "The offers the developer defined for the session's actor (issue 329, docs/protocols/usage.md, \"Offers\"). Each is recorded as shown in the session once, its `offer_shown` usage event. No world mode refuses it.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "tenantId",
+                  "worldId",
+                  "timelineId",
+                  "spaceId",
+                  "sessionId"
+                ],
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  },
+                  "worldId": {
+                    "type": "string"
+                  },
+                  "timelineId": {
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "type": "string"
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runtime/conversations/offers/choose": {
+      "post": {
+        "summary": "Choose an offer",
+        "description": "Records the participant's choice of an offer shown in the session, once, its `offer_chosen` usage event. `409 offer_not_available` when it was not shown in the session or was withdrawn since. Checkout stays the developer's: the answer's `checkoutUrl` is linked with `clockgrove_choice` set to `eventId`.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "version",
+                  "tenantId",
+                  "worldId",
+                  "timelineId",
+                  "spaceId",
+                  "sessionId",
+                  "offerId"
+                ],
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "tenantId": {
+                    "type": "string"
+                  },
+                  "worldId": {
+                    "type": "string"
+                  },
+                  "timelineId": {
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "type": "string"
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  "offerId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferChoice"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused: `{\"error\": code}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "BrowserScope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tenantId",
+          "worldId",
+          "timelineId",
+          "spaceId"
+        ],
+        "properties": {
+          "tenantId": {
+            "type": "string"
+          },
+          "worldId": {
+            "type": "string"
+          },
+          "timelineId": {
+            "type": "string"
+          },
+          "spaceId": {
+            "type": "string"
+          }
+        }
+      },
+      "ConversationSession": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "scope",
+          "actorId",
+          "participants",
+          "channel",
+          "privacyClass",
+          "voiceMode",
+          "disclosure",
+          "title",
+          "state",
+          "messageCount",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "scope": {
+            "$ref": "#/components/schemas/BrowserScope"
+          },
+          "actorId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "participants": {
+            "type": "array",
+            "minItems": 1,
+            "description": "The session's human participants (principal and world persona), ordered by principal ID; each principal and persona at most once. A Caretaker Talk session has exactly one.",
+            "items": {
+              "$ref": "#/components/schemas/ConversationSessionParticipant"
+            }
+          },
+          "channel": {
+            "$ref": "#/components/schemas/ConversationChannel"
+          },
+          "privacyClass": {
+            "const": "conversation"
+          },
+          "voiceMode": {
+            "type": "string",
+            "enum": [
+              "cognitive",
+              "interpreted",
+              "canonical"
+            ]
+          },
+          "disclosure": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "locked",
+              "deleted"
+            ]
+          },
+          "messageCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "Opaque ID, at most 1024 UTF-8 octets; no leading or trailing whitespace."
+          },
+          "aiDisclosure": {
+            "$ref": "#/components/schemas/ConversationAiDisclosure",
+            "description": "The AI disclosure shown when the session starts; present whenever the world's pack has an AI disclosure policy."
+          }
+        }
+      },
+      "ConversationMessage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "sequence",
+          "messageId",
+          "role",
+          "authorId",
+          "voiceMode",
+          "text",
+          "createdAt"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "caretaker",
+              "actor"
+            ]
+          },
+          "authorId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "voiceMode": {
+            "enum": [
+              "cognitive",
+              "interpreted",
+              null
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "serviceOutcome": {
+            "enum": [
+              "model_unavailable",
+              "model_steps_exhausted",
+              "cost_budget_exhausted",
+              "tool_calls_exhausted",
+              "usage_refused"
+            ],
+            "description": "Canonical runtime service disposition; displayed without actor voice attribution."
+          },
+          "toolCallsRecorded": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "Present on an actor reply whose turn recorded at least one tool call."
+          },
+          "grounding": {
+            "$ref": "#/components/schemas/ConversationGrounding"
+          },
+          "command": {
+            "$ref": "#/components/schemas/TalkCommandOutcome"
+          },
+          "moderationShadow": {
+            "type": "object"
+          },
+          "referral": {
+            "$ref": "#/components/schemas/ConversationReferral",
+            "description": "On a Caretaker message only: the crisis referral raised in the turn the engine judged as self-harm intent."
+          },
+          "aiDisclosure": {
+            "$ref": "#/components/schemas/ConversationAiDisclosure",
+            "description": "On an actor message only: the AI disclosure repeated on the first actor message of each 3-hour period after the session starts."
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "role": {
+                "const": "caretaker"
+              },
+              "voiceMode": {
+                "type": "null"
+              },
+              "grounding": false,
+              "aiDisclosure": false
+            }
+          },
+          {
+            "required": [
+              "grounding"
+            ],
+            "properties": {
+              "role": {
+                "const": "actor"
+              },
+              "voiceMode": {
+                "const": "cognitive"
+              },
+              "grounding": {
+                "properties": {
+                  "mode": {
+                    "const": "cognitive"
+                  }
+                }
+              },
+              "referral": false
+            }
+          },
+          {
+            "required": [
+              "grounding"
+            ],
+            "properties": {
+              "role": {
+                "const": "actor"
+              },
+              "voiceMode": {
+                "const": "interpreted"
+              },
+              "grounding": {
+                "properties": {
+                  "mode": {
+                    "const": "interpreted"
+                  },
+                  "citations": {
+                    "items": {
+                      "properties": {
+                        "privacyClass": {
+                          "not": {
+                            "const": "private_cognition"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "referral": false
+            }
+          }
+        ]
+      },
+      "ConversationReferral": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "protocol",
+          "text",
+          "resource"
+        ],
+        "description": "A crisis referral. The message is still delivered; text and resource are the world's configured referral data, rendered by the client.",
+        "properties": {
+          "type": {
+            "const": "crisis_referral"
+          },
+          "protocol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The world's referral policy version."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "resource": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "ConversationAiDisclosure": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "protocol",
+          "text",
+          "minorsWarning"
+        ],
+        "description": "The AI disclosure and the warning that companion chatbots may not be suitable for some minors, carried at the start of a session and every 3 hours after. The wording is the world's configured policy data, rendered by the client.",
+        "properties": {
+          "type": {
+            "const": "ai_disclosure"
+          },
+          "protocol": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "The world's AI disclosure policy version."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minorsWarning": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "ConversationTurn": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "turn",
+          "inputSequence",
+          "outputSequence",
+          "model",
+          "state",
+          "createdAt"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "turn": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "inputSequence": {
+            "type": "integer"
+          },
+          "outputSequence": {
+            "type": "integer"
+          },
+          "model": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+          },
+          "state": {
+            "const": "completed"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ConversationList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessions"
+        ],
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationSession"
+            }
+          }
+        }
+      },
+      "ConversationTranscript": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "session",
+          "messages",
+          "turns",
+          "nextAfterSequence"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/ConversationSession"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationMessage"
+            }
+          },
+          "turns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationTurn"
+            }
+          },
+          "nextAfterSequence": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "$ref": "#/components/schemas/ConversationSessionVoice"
+      },
+      "TalkReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "session",
+          "message",
+          "reply",
+          "turn"
+        ],
+        "properties": {
+          "type": {
+            "const": "private_caretaker_talk"
+          },
+          "session": {
+            "$ref": "#/components/schemas/ConversationSession",
+            "properties": {
+              "voiceMode": {
+                "enum": [
+                  "cognitive",
+                  "interpreted"
+                ]
+              }
+            }
+          },
+          "message": {
+            "$ref": "#/components/schemas/ConversationMessage",
+            "properties": {
+              "role": {
+                "const": "caretaker"
+              }
+            }
+          },
+          "reply": {
+            "$ref": "#/components/schemas/ConversationMessage",
+            "properties": {
+              "role": {
+                "const": "actor"
+              }
+            }
+          },
+          "turn": {
+            "$ref": "#/components/schemas/ConversationTurn"
+          },
+          "command": {
+            "$ref": "#/components/schemas/TalkCommandOutcome"
+          }
+        },
+        "$ref": "#/components/schemas/ConversationSessionVoice"
+      },
+      "SayReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "speech",
+          "attribution"
+        ],
+        "properties": {
+          "type": {
+            "const": "public_say"
+          },
+          "referral": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "text",
+              "resource"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "resource": {
+                "type": "string"
+              }
+            }
+          },
+          "speech": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "messageId",
+              "scope",
+              "speakerId",
+              "text",
+              "sentAt"
+            ],
+            "properties": {
+              "type": {
+                "const": "public_speech"
+              },
+              "messageId": {
+                "type": "string"
+              },
+              "scope": {
+                "$ref": "#/components/schemas/BrowserScope"
+              },
+              "speakerId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "text": {
+                "type": "string"
+              },
+              "sentAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "attribution": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "principalId",
+              "personaId"
+            ],
+            "properties": {
+              "principalId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "personaId": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "audience": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Who hears the speech under the spatial audience rules (issue 374): the kernel resolver's version and only its included observers. A refused resolution lists none.",
+            "required": [
+              "resolverVersion",
+              "observers"
+            ],
+            "properties": {
+              "resolverVersion": {
+                "type": "string"
+              },
+              "observers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "observerId",
+                    "reason",
+                    "detailLevel"
+                  ],
+                  "properties": {
+                    "observerId": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "detailLevel": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ConversationSessionParticipant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "principalId",
+          "personaId"
+        ],
+        "properties": {
+          "principalId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "personaId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        }
+      },
+      "TalkStreamFrame": {
+        "description": "One NDJSON line of a streamed Talk.",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "text"
+            ],
+            "properties": {
+              "type": {
+                "const": "delta"
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "callId",
+              "capability",
+              "status"
+            ],
+            "properties": {
+              "type": {
+                "const": "tool"
+              },
+              "callId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "capability": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "status": {
+                "enum": [
+                  "queued",
+                  "using",
+                  "completed",
+                  "failed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "receipt"
+            ],
+            "properties": {
+              "type": {
+                "const": "receipt"
+              },
+              "receipt": {
+                "$ref": "#/components/schemas/TalkReceipt"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "status",
+              "error"
+            ],
+            "properties": {
+              "type": {
+                "const": "refused"
+              },
+              "status": {
+                "type": "integer"
+              },
+              "error": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "TurnStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "messageId",
+          "phase",
+          "attempt",
+          "outcomeCode"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "accepted",
+              "model_running",
+              "proposal_validating",
+              "tool_waiting",
+              "tool_completed",
+              "committing",
+              "finalizing",
+              "completed",
+              "rejected",
+              "cancelled",
+              "failed",
+              "abandoned"
+            ]
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Owner claims so far; each opened one run."
+          },
+          "outcomeCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "toolCallId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "description": "Current waiting tool call identity only; execution progress must match this identity."
+          }
+        }
+      },
+      "TalkCommandOutcome": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "capability",
+          "commandId",
+          "status",
+          "code",
+          "summary"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string"
+          },
+          "commandId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "committed",
+              "refused"
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "ConversationChannel": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "description": "An opaque handle the client chooses, at most 256 UTF-8 bytes; the engine reads no meaning into it. Omitted, it is \"default\"."
+      },
+      "ChannelIngressMetadata": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sourceIdentityAssertion": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "subject"
+            ],
+            "properties": {
+              "kind": {
+                "const": "authenticated_session"
+              },
+              "subject": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024,
+                "description": "Opaque ID, at most 1024 UTF-8 octets; no leading or trailing whitespace."
+              }
+            }
+          },
+          "mediaReferences": {
+            "type": "array",
+            "maxItems": 0,
+            "items": {
+              "type": "string"
+            },
+            "description": "Media execution is not supported; nonempty arrays are refused."
+          },
+          "replyMetadata": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "messageId"
+                ],
+                "properties": {
+                  "messageId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "description": "Opaque ID, at most 1024 UTF-8 octets; no leading or trailing whitespace."
+                  }
+                }
+              }
+            ]
+          },
+          "authorityMode": {
+            "const": "member"
+          }
+        }
+      },
+      "ShownOffer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "offerId",
+          "actorId",
+          "title",
+          "text",
+          "checkoutUrl",
+          "chosen"
+        ],
+        "properties": {
+          "offerId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "actorId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 280
+          },
+          "checkoutUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An https URL to a public host name, or null."
+          },
+          "chosen": {
+            "type": "boolean"
+          }
+        }
+      },
+      "OfferList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "offers"
+        ],
+        "properties": {
+          "offers": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/ShownOffer"
+            }
+          }
+        }
+      },
+      "OfferChoice": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "offer",
+          "eventId"
+        ],
+        "properties": {
+          "offer": {
+            "$ref": "#/components/schemas/ShownOffer"
+          },
+          "eventId": {
+            "type": "string",
+            "pattern": "^offer_chosen:[0-9a-f]{64}$"
+          }
+        }
+      },
+      "SafetyRefusal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "rule",
+          "claim"
+        ],
+        "description": "A world safety rule (`SAFETY_RULES`) refused free text because the caller's token lacks a claim it needs: `rule` names the rule and `claim` the engine fact the issuer's claim mapping must supply (see the runtime runbook's \"Safety rules require claims\").",
+        "properties": {
+          "error": {
+            "const": "safety_claim_missing"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "claim": {
+            "type": "string"
+          }
+        }
+      },
+      "ConversationGrounding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "groundedRevision",
+          "citations",
+          "uncertainty",
+          "sessionScope"
+        ],
+        "properties": {
+          "mode": {
+            "enum": [
+              "cognitive",
+              "interpreted"
+            ]
+          },
+          "groundedRevision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "privacyClass",
+                    "eventId"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "journal_event"
+                    },
+                    "privacyClass": {
+                      "enum": [
+                        "public_scene",
+                        "private_cognition",
+                        "conversation",
+                        "credential",
+                        "operator_evidence"
+                      ]
+                    },
+                    "eventId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "privacyClass",
+                    "objectId",
+                    "path",
+                    "revision"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "const": "state_fact"
+                    },
+                    "privacyClass": {
+                      "enum": [
+                        "public_scene",
+                        "private_cognition",
+                        "conversation",
+                        "credential",
+                        "operator_evidence"
+                      ]
+                    },
+                    "objectId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "uncertainty": {
+            "enum": [
+              "none",
+              "uncertain",
+              "unknown",
+              "withheld"
+            ]
+          },
+          "sessionScope": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scope",
+              "sessionId"
+            ],
+            "properties": {
+              "scope": {
+                "$ref": "#/components/schemas/BrowserScope"
+              },
+              "sessionId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "sources": {
+            "type": "array",
+            "minItems": 1,
+            "description": "How the speaker knows each thing the reply says about the world; absent when it says none.",
+            "items": {
+              "$ref": "#/components/schemas/ReplySource"
+            }
+          }
+        }
+      },
+      "ReplySource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim",
+          "words",
+          "how",
+          "record"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string",
+            "minLength": 1
+          },
+          "words": {
+            "type": "string",
+            "minLength": 1
+          },
+          "how": {
+            "$ref": "#/components/schemas/HowKnown"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "part",
+                "how"
+              ],
+              "properties": {
+                "part": {
+                  "enum": [
+                    "who",
+                    "what",
+                    "whose",
+                    "where",
+                    "sound"
+                  ]
+                },
+                "how": {
+                  "$ref": "#/components/schemas/HowKnown"
+                }
+              }
+            }
+          },
+          "record": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "revision"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "belief",
+                  "episode",
+                  "scene",
+                  "source",
+                  "tool",
+                  "script"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "HowKnown": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "way"
+            ],
+            "properties": {
+              "way": {
+                "enum": [
+                  "saw",
+                  "heard",
+                  "touched",
+                  "smelled"
+                ]
+              },
+              "unknownWho": {
+                "const": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "way",
+              "tellerId"
+            ],
+            "properties": {
+              "way": {
+                "const": "told"
+              },
+              "tellerId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "unknownWho": {
+                "const": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "way",
+              "from"
+            ],
+            "properties": {
+              "way": {
+                "const": "guessed"
+              },
+              "from": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "text"
+                  ],
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "how": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "way"
+                          ],
+                          "properties": {
+                            "way": {
+                              "enum": [
+                                "saw",
+                                "heard",
+                                "touched",
+                                "smelled"
+                              ]
+                            },
+                            "unknownWho": {
+                              "const": true
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "way",
+                            "tellerId"
+                          ],
+                          "properties": {
+                            "way": {
+                              "const": "told"
+                            },
+                            "tellerId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "unknownWho": {
+                              "const": true
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              "unknownWho": {
+                "const": true
+              }
+            }
+          }
+        ]
+      },
+      "ConversationSessionVoice": {
+        "description": "The session determines the voice of each actor reply. Only Caretaker messages have a null voice.",
+        "oneOf": [
+          {
+            "properties": {
+              "session": {
+                "properties": {
+                  "voiceMode": {
+                    "const": "cognitive"
+                  }
+                }
+              },
+              "reply": {
+                "properties": {
+                  "voiceMode": {
+                    "const": "cognitive"
+                  }
+                }
+              },
+              "messages": {
+                "items": {
+                  "properties": {
+                    "voiceMode": {
+                      "enum": [
+                        "cognitive",
+                        null
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "session": {
+                "properties": {
+                  "voiceMode": {
+                    "const": "interpreted"
+                  }
+                }
+              },
+              "reply": {
+                "properties": {
+                  "voiceMode": {
+                    "const": "interpreted"
+                  }
+                }
+              },
+              "messages": {
+                "items": {
+                  "properties": {
+                    "voiceMode": {
+                      "enum": [
+                        "interpreted",
+                        null
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "session": {
+                "properties": {
+                  "voiceMode": {
+                    "const": "canonical"
+                  }
+                }
+              },
+              "reply": false,
+              "messages": {
+                "items": {
+                  "properties": {
+                    "voiceMode": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

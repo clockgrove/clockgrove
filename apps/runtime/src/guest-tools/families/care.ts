@@ -1,0 +1,33 @@
+import type { GuestFamily } from "../family.js";
+import { list, message } from "../schema.js";
+
+declare module "../family.js" {
+  interface GuestFamilies {
+    care: true;
+  }
+  interface GuestLook {
+    readonly condition?: unknown;
+    readonly care?: readonly unknown[];
+  }
+}
+
+export const careGuestFamily: GuestFamily<"care"> = {
+  id: "care",
+  look: {
+    fields: {
+      condition: { order: 38, value: (seen) => seen.condition },
+      care: { order: 39, value: (seen) => (Array.isArray(seen.care) ? seen.care : undefined) },
+    },
+    actions: [
+      {
+        order: 38,
+        actions: (seen) => list(list(seen.care).map((choice) => choice.act)),
+      },
+    ],
+  },
+  answered({ value }) {
+    const signs = message(value.signs);
+    if (!signs) return;
+    return { signs, text: value.observation };
+  },
+};

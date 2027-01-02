@@ -1,0 +1,1 @@
+{"archetype":{"id":"mirror-room.mirror-kind","version":1},"capabilities":[{"id":"mirror-room.touch","version":1}],"id":"mirror-room.mirror","initialGoals":"Preserve the account of what happened to the seal.","overrides":[],"placement":{"coordinates":[{"$bigint":"0"},{"$bigint":"0"}],"space":{"id":"mirror-room.chamber","version":1}},"traits":[]}

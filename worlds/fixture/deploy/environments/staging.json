@@ -1,0 +1,87 @@
+{
+  "environment": "staging",
+  "resources": {
+    "worker": "clockgrove-clockgrove-test-world--staging--runtime",
+    "queues": {
+      "worldReactions": {
+        "name": "clockgrove-clockgrove-test-world--staging--reactions",
+        "deadLetter": "clockgrove-clockgrove-test-world--staging--reactions-dlq"
+      },
+      "cognitiveIndexing": {
+        "name": "clockgrove-clockgrove-test-world--staging--indexing",
+        "deadLetter": "clockgrove-clockgrove-test-world--staging--indexing-dlq"
+      },
+      "externalEffects": {
+        "name": "clockgrove-clockgrove-test-world--staging--effects",
+        "deadLetter": "clockgrove-clockgrove-test-world--staging--effects-dlq"
+      }
+    },
+    "buckets": {
+      "artifacts": "clockgrove-clockgrove-test-world--staging--artifacts",
+      "assets": "clockgrove-clockgrove-test-world--staging--assets",
+      "backups": "clockgrove-clockgrove-test-world--staging--backups"
+    },
+    "hyperdrive": "clockgrove-clockgrove-test-world--staging--postgres",
+    "analytics": "clockgrove-clockgrove-test-world--staging--metrics",
+    "aiGateway": "clockgrove-clockgrove-test-world_staging_models",
+    "serviceToken": "clockgrove-clockgrove-test-world--staging--operations",
+    "turnstile": "clockgrove-clockgrove-test-world--staging--public",
+    "database": {
+      "project": "clockgrove-clockgrove-test-world--staging--postgres",
+      "branch": "clockgrove-clockgrove-test-world--staging--main",
+      "database": "clockgrove-clockgrove-test-world--staging--world",
+      "roles": {
+        "migrations": "clockgrove_migrator",
+        "runtime": "clockgrove_runtime",
+        "support": "clockgrove_support",
+        "backup": "clockgrove_backup",
+        "management": "clockgrove_management_reader",
+        "mcpSecrets": "clockgrove_mcp_secrets",
+        "researchExecutor": "clockgrove_research_executor"
+      },
+      "region": "aws-us-west-2"
+    }
+  },
+  "domains": {
+    "runtime": "staging.clockgrove.dev",
+    "dnsTarget": "runtime.clockgrove.dev"
+  },
+  "safeIds": {
+    "cloudflareAccountId": "615b168aa61f6905a475eba2eac9413d",
+    "cloudflareZoneId": "e18af0fcffa47500d76130f5a36d9cd3"
+  },
+  "retention": {
+    "queueSeconds": 86400,
+    "databaseSeconds": 21600,
+    "artifactDays": 30
+  },
+  "budgets": {
+    "modelMonthlyUsd": 100,
+    "requestsPerMinute": 60,
+    "databaseMinCu": 0.25,
+    "databaseMaxCu": 1
+  },
+  "privateWorlds": { "worldsPerPerson": 20 },
+  "compatibilityDate": "2026-10-01",
+  "personalDetails": "opt-out",
+  "modelAliases": {
+    "default": "interactive-standard",
+    "background": "background-standard"
+  },
+  "authentication": {
+    "providerEnvironment": "staging",
+    "trustedIssuers": [
+      {
+        "kind": "shared-key",
+        "issuer": "https://staging.clockgrove.dev/fixture-test-issuer",
+        "audience": "clockgrove-staging-fixture"
+      }
+    ],
+    "clientOrigins": ["http://localhost:5173"],
+    "safetyRules": [],
+    "testOwner": {
+      "issuer": "https://staging.clockgrove.dev/fixture-test-issuer",
+      "subject": "fixture-test-owner"
+    }
+  }
+}

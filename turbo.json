@@ -1,0 +1,815 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "globalDependencies": [
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "tsconfig.base.json",
+    "scripts/check-package.mjs",
+    "mise.toml"
+  ],
+  "globalPassThroughEnv": [
+    "TMPDIR",
+    "CLOCKGROVE_TEST_TIMINGS_DIR",
+    "CLOCKGROVE_TEST_TIMINGS_LANE",
+    "GITHUB_JOB",
+    "GITHUB_STEP_SUMMARY"
+  ],
+  "tasks": {
+    "transit": {
+      "dependsOn": ["^transit"]
+    },
+    "check": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts"
+      ],
+      "outputs": []
+    },
+    "test": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.workspace.ts",
+        "$TURBO_ROOT$/schemas/**",
+        "$TURBO_ROOT$/docs/protocols/conversations.openapi.json",
+        "$TURBO_ROOT$/docs/protocols/realtime-projection.md",
+        "$TURBO_ROOT$/docs/protocols/scene-connection.schema.json",
+        "$TURBO_ROOT$/docs/protocols/scene-protocol.md",
+        "$TURBO_ROOT$/docs/protocols/scene-semantic-examples.json",
+        "$TURBO_ROOT$/docs/protocols/shared-contracts.md",
+        "$TURBO_ROOT$/packages/contracts/schema/*.mjs"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "@clockgrove/client#test": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/LICENSE",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.workspace.ts",
+        "$TURBO_ROOT$/schemas/**",
+        "$TURBO_ROOT$/docs/protocols/conversations.openapi.json",
+        "$TURBO_ROOT$/docs/protocols/realtime-projection.md",
+        "$TURBO_ROOT$/docs/protocols/scene-connection.schema.json",
+        "$TURBO_ROOT$/docs/protocols/scene-protocol.md",
+        "$TURBO_ROOT$/docs/protocols/scene-semantic-examples.json",
+        "$TURBO_ROOT$/docs/protocols/shared-contracts.md",
+        "$TURBO_ROOT$/packages/contracts/schema/*.mjs"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "@clockgrove/domain#check": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/feature-lists.mjs",
+        "$TURBO_ROOT$/scripts/source-lists.d.mts",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts"
+      ],
+      "outputs": []
+    },
+    "@clockgrove/kernel#check": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/examples/world-packs/garden-rain-shelter.json",
+        "$TURBO_ROOT$/examples/world-packs/weather-rain-shelter.json",
+        "$TURBO_ROOT$/scripts/feature-lists.mjs",
+        "$TURBO_ROOT$/scripts/source-lists.d.mts",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts"
+      ],
+      "outputs": []
+    },
+    "@clockgrove/runtime#check": {
+      "dependsOn": ["transit", "@clockgrove/media-factory#transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/examples/world-packs/garden-rain-shelter.json",
+        "$TURBO_ROOT$/examples/world-packs/weather-rain-shelter.json",
+        "$TURBO_ROOT$/infra/mcp-apps-schema.ts",
+        "$TURBO_ROOT$/infra/media-factory.ts",
+        "$TURBO_ROOT$/infra/picture-font.ts",
+        "$TURBO_ROOT$/schemas/wave8-entry.schema.json",
+        "$TURBO_ROOT$/scripts/ci/food-public-command-reference.json",
+        "$TURBO_ROOT$/scripts/feature-lists.mjs",
+        "$TURBO_ROOT$/scripts/moderation-shadow-fixture.ts",
+        "$TURBO_ROOT$/scripts/product-eval/investigator.ts",
+        "$TURBO_ROOT$/scripts/product-eval/player.ts",
+        "$TURBO_ROOT$/scripts/product-eval/roles.ts",
+        "$TURBO_ROOT$/scripts/lib/free-memory.d.mts",
+        "$TURBO_ROOT$/scripts/source-lists.d.mts",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts",
+        "$TURBO_ROOT$/templates/play-view/index.ts",
+        "$TURBO_ROOT$/tests/ci/wave8-entry.json",
+        "$TURBO_ROOT$/tests/database/scenario-privacy.d.mts",
+        "$TURBO_ROOT$/tests/e2e/north-star/captured-rain.ts",
+        "$TURBO_ROOT$/tests/e2e/north-star/cognition-faults.ts",
+        "$TURBO_ROOT$/tests/e2e/north-star/durable-faults.ts",
+        "$TURBO_ROOT$/tests/e2e/north-star/manifest.schema.json",
+        "$TURBO_ROOT$/tests/e2e/north-star/manifest.ts",
+        "$TURBO_ROOT$/tests/e2e/north-star/model-off.schema.json",
+        "$TURBO_ROOT$/tests/e2e/north-star/model-off.ts",
+        "$TURBO_ROOT$/tests/e2e/north-star/owner-recovery.ts",
+        "$TURBO_ROOT$/tests/e2e/north-star/policy.ts",
+        "$TURBO_ROOT$/tests/e2e/north-star/record.ts",
+        "$TURBO_ROOT$/tests/e2e/north-star/research.ts",
+        "$TURBO_ROOT$/worlds/fixture/deploy/environments/staging.json",
+        "$TURBO_ROOT$/worlds/mirror-room/scenarios/mirror-room-traces.json"
+      ],
+      "outputs": []
+    },
+    "@clockgrove/runtime#test": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/client#transit",
+        "@clockgrove/media-factory#transit",
+        "clockgrove#transit",
+        "create-clockgrove#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.claude/**",
+        "$TURBO_ROOT$/.pnpmfile.mjs",
+        "$TURBO_ROOT$/.github/workflows/deploy.yml",
+        "$TURBO_ROOT$/.github/workflows/pendulum.yml",
+        "$TURBO_ROOT$/.github/workflows/qualification.yml",
+        "$TURBO_ROOT$/.github/workflows/quality.yml",
+        "$TURBO_ROOT$/.github/workflows/release.yml",
+        "$TURBO_ROOT$/provenance.json",
+        "$TURBO_ROOT$/README.md",
+        "$TURBO_ROOT$/LICENSES/**",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/docs/protocols/mcp/guest-play.md",
+        "$TURBO_ROOT$/docs/protocols/mcp/play/**",
+        "$TURBO_ROOT$/infra/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/docs/protocols/shadow-calibration-data.json",
+        "$TURBO_ROOT$/docs/protocols/undo.md",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/docs/runbooks/runtime.md",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.workspace.ts",
+        "$TURBO_ROOT$/schemas/**",
+        "$TURBO_ROOT$/docs/protocols/conversations.openapi.json",
+        "$TURBO_ROOT$/docs/protocols/realtime-projection.md",
+        "$TURBO_ROOT$/docs/protocols/scene-connection.schema.json",
+        "$TURBO_ROOT$/docs/protocols/scene-protocol.md",
+        "$TURBO_ROOT$/docs/protocols/scene-semantic-examples.json",
+        "$TURBO_ROOT$/docs/protocols/shared-contracts.md",
+        "$TURBO_ROOT$/packages/contracts/schema/*.mjs"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "@clockgrove/simulator#check": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/examples/world-packs/garden-rain-shelter.json",
+        "$TURBO_ROOT$/examples/world-packs/weather-rain-shelter.json",
+        "$TURBO_ROOT$/scripts/feature-lists.mjs",
+        "$TURBO_ROOT$/scripts/source-lists.d.mts",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts"
+      ],
+      "outputs": []
+    },
+    "@clockgrove/testkit#check": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/contracts#transit",
+        "@clockgrove/domain#transit",
+        "@clockgrove/kernel#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/feature-lists.mjs",
+        "$TURBO_ROOT$/scripts/source-lists.d.mts",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts"
+      ],
+      "outputs": []
+    },
+    "@clockgrove/world-pack-sdk#check": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/feature-lists.mjs",
+        "$TURBO_ROOT$/scripts/source-lists.d.mts",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts"
+      ],
+      "outputs": []
+    },
+    "@clockgrove/testkit#test": {
+      "dependsOn": ["transit"],
+      "cache": false,
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"]
+    },
+    "test:long-run": {
+      "dependsOn": ["transit"],
+      "cache": false,
+      "outputs": [],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "CLOCKGROVE_WAVE2_EVIDENCE",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT",
+        "TMPDIR"
+      ]
+    },
+    "test:db": {
+      "cache": false,
+      "inputs": ["$TURBO_DEFAULT$", "../../db/**", "../../scripts/database/**"],
+      "outputs": []
+    },
+    "test:replay": {
+      "cache": false,
+      "inputs": ["$TURBO_DEFAULT$", "../../tests/replay/**"]
+    },
+    "//#infra:validate": {
+      "cache": false,
+      "inputs": [
+        "infra/**",
+        "tests/infra/**",
+        "scripts/infra-validate.mjs",
+        "scripts/lib/opentofu.mjs",
+        "scripts/check-secrets.mjs",
+        "apps/runtime/src/**",
+        "vitest.workspace.ts",
+        "pnpm-lock.yaml"
+      ],
+      "outputs": []
+    },
+    "@clockgrove/application#check": {
+      "dependsOn": ["transit", "@clockgrove/simulator#transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/examples/world-packs/garden-rain-shelter.json",
+        "$TURBO_ROOT$/examples/world-packs/weather-rain-shelter.json",
+        "$TURBO_ROOT$/scripts/feature-lists.mjs",
+        "$TURBO_ROOT$/scripts/source-lists.d.mts",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts"
+      ],
+      "outputs": []
+    },
+    "@clockgrove/persistence#check": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/feature-lists.mjs",
+        "$TURBO_ROOT$/scripts/source-lists.d.mts",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts"
+      ],
+      "outputs": []
+    },
+    "clockgrove#check": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/media-factory#transit",
+        "@clockgrove/runtime#transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/client#transit",
+        "@clockgrove/contracts#transit",
+        "@clockgrove/domain#transit",
+        "@clockgrove/kernel#transit",
+        "@clockgrove/model-gateway#transit",
+        "@clockgrove/persistence#transit",
+        "@clockgrove/simulator#transit",
+        "@clockgrove/testkit#transit",
+        "@clockgrove/world-pack-sdk#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/infra/media-factory.ts",
+        "$TURBO_ROOT$/infra/picture-font.ts",
+        "$TURBO_ROOT$/scripts/database/lib.mjs",
+        "$TURBO_ROOT$/scripts/database/native-transport.mjs",
+        "$TURBO_ROOT$/scripts/database/test-context.mjs",
+        "$TURBO_ROOT$/scripts/database/world-settings.mjs",
+        "$TURBO_ROOT$/scripts/dev-world.mjs",
+        "$TURBO_ROOT$/scripts/feature-lists.mjs",
+        "$TURBO_ROOT$/scripts/lib/subprocess.mjs",
+        "$TURBO_ROOT$/scripts/source-lists.d.mts",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts"
+      ],
+      "outputs": []
+    },
+    "clockgrove#test": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/simulator#transit",
+        "@clockgrove/client#transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/runtime#transit",
+        "create-clockgrove#transit",
+        "@clockgrove/media-factory#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.claude/**",
+        "$TURBO_ROOT$/.pnpmfile.mjs",
+        "$TURBO_ROOT$/.gitattributes",
+        "$TURBO_ROOT$/.github/workflows/deploy.yml",
+        "$TURBO_ROOT$/.github/workflows/pendulum.yml",
+        "$TURBO_ROOT$/.github/workflows/qualification.yml",
+        "$TURBO_ROOT$/.github/workflows/quality.yml",
+        "$TURBO_ROOT$/.github/workflows/release.yml",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/docs/runbooks/runtime.md",
+        "$TURBO_ROOT$/docs/protocols/mcp/play/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/infra/**",
+        "$TURBO_ROOT$/provenance.json",
+        "$TURBO_ROOT$/README.md",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/LICENSE",
+        "$TURBO_ROOT$/LICENSES/**",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.workspace.ts",
+        "$TURBO_ROOT$/schemas/**",
+        "$TURBO_ROOT$/docs/protocols/conversations.openapi.json",
+        "$TURBO_ROOT$/docs/protocols/realtime-projection.md",
+        "$TURBO_ROOT$/docs/protocols/scene-connection.schema.json",
+        "$TURBO_ROOT$/docs/protocols/scene-protocol.md",
+        "$TURBO_ROOT$/docs/protocols/scene-semantic-examples.json",
+        "$TURBO_ROOT$/docs/protocols/shared-contracts.md",
+        "$TURBO_ROOT$/packages/contracts/schema/*.mjs"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "create-clockgrove#check": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/source-lists.d.mts",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts",
+        "$TURBO_ROOT$/templates/game-target/scripts/browser.mjs",
+        "$TURBO_ROOT$/templates/game-target/scripts/replay-world.mjs"
+      ],
+      "outputs": []
+    },
+    "create-clockgrove#test": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/simulator#transit",
+        "@clockgrove/client#transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/runtime#transit",
+        "clockgrove#transit",
+        "@clockgrove/media-factory#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.claude/**",
+        "$TURBO_ROOT$/.pnpmfile.mjs",
+        "$TURBO_ROOT$/.gitattributes",
+        "$TURBO_ROOT$/.github/workflows/deploy.yml",
+        "$TURBO_ROOT$/.github/workflows/pendulum.yml",
+        "$TURBO_ROOT$/.github/workflows/qualification.yml",
+        "$TURBO_ROOT$/.github/workflows/quality.yml",
+        "$TURBO_ROOT$/.github/workflows/release.yml",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/docs/runbooks/runtime.md",
+        "$TURBO_ROOT$/docs/protocols/mcp/play/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/infra/**",
+        "$TURBO_ROOT$/provenance.json",
+        "$TURBO_ROOT$/README.md",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/LICENSE",
+        "$TURBO_ROOT$/LICENSES/**",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.workspace.ts",
+        "$TURBO_ROOT$/schemas/**",
+        "$TURBO_ROOT$/docs/protocols/conversations.openapi.json",
+        "$TURBO_ROOT$/docs/protocols/realtime-projection.md",
+        "$TURBO_ROOT$/docs/protocols/scene-connection.schema.json",
+        "$TURBO_ROOT$/docs/protocols/scene-protocol.md",
+        "$TURBO_ROOT$/docs/protocols/scene-semantic-examples.json",
+        "$TURBO_ROOT$/docs/protocols/shared-contracts.md",
+        "$TURBO_ROOT$/packages/contracts/schema/*.mjs"
+      ],
+      "outputs": [],
+      "env": [
+        "CLOCKGROVE_TEST_TIER",
+        "CLOCKGROVE_TEST_DB_TRANSPORT",
+        "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH",
+        "PLAYWRIGHT_BROWSERS_PATH"
+      ],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "@clockgrove/media-factory#check": {
+      "dependsOn": ["transit", "clockgrove#transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/infra/media-factory.ts",
+        "$TURBO_ROOT$/infra/picture-font.ts",
+        "$TURBO_ROOT$/scripts/feature-lists.mjs",
+        "$TURBO_ROOT$/scripts/source-lists.d.mts",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts"
+      ],
+      "outputs": []
+    },
+    "@clockgrove/media-factory#test": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.dockerignore",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/packages/create-clockgrove/release/notices/**",
+        "$TURBO_ROOT$/LICENSES/**",
+        "$TURBO_ROOT$/provenance.json",
+        "$TURBO_ROOT$/docs/protocols/settings.md",
+        "$TURBO_ROOT$/infra/media-factory.ts",
+        "$TURBO_ROOT$/infra/picture-font.ts",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.workspace.ts",
+        "$TURBO_ROOT$/schemas/**",
+        "$TURBO_ROOT$/docs/protocols/conversations.openapi.json",
+        "$TURBO_ROOT$/docs/protocols/realtime-projection.md",
+        "$TURBO_ROOT$/docs/protocols/scene-connection.schema.json",
+        "$TURBO_ROOT$/docs/protocols/scene-protocol.md",
+        "$TURBO_ROOT$/docs/protocols/scene-semantic-examples.json",
+        "$TURBO_ROOT$/docs/protocols/shared-contracts.md",
+        "$TURBO_ROOT$/packages/contracts/schema/*.mjs"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "@clockgrove/application#test": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/simulator#transit",
+        "@clockgrove/runtime#transit",
+        "@clockgrove/media-factory#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.workspace.ts",
+        "$TURBO_ROOT$/schemas/**",
+        "$TURBO_ROOT$/docs/protocols/conversations.openapi.json",
+        "$TURBO_ROOT$/docs/protocols/realtime-projection.md",
+        "$TURBO_ROOT$/docs/protocols/scene-connection.schema.json",
+        "$TURBO_ROOT$/docs/protocols/scene-protocol.md",
+        "$TURBO_ROOT$/docs/protocols/scene-semantic-examples.json",
+        "$TURBO_ROOT$/docs/protocols/shared-contracts.md",
+        "$TURBO_ROOT$/packages/contracts/schema/*.mjs"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "@clockgrove/domain#test": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/kernel#transit",
+        "@clockgrove/simulator#transit",
+        "@clockgrove/runtime#transit",
+        "@clockgrove/media-factory#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.workspace.ts",
+        "$TURBO_ROOT$/schemas/**",
+        "$TURBO_ROOT$/docs/protocols/conversations.openapi.json",
+        "$TURBO_ROOT$/docs/protocols/realtime-projection.md",
+        "$TURBO_ROOT$/docs/protocols/scene-connection.schema.json",
+        "$TURBO_ROOT$/docs/protocols/scene-protocol.md",
+        "$TURBO_ROOT$/docs/protocols/scene-semantic-examples.json",
+        "$TURBO_ROOT$/docs/protocols/shared-contracts.md",
+        "$TURBO_ROOT$/packages/contracts/schema/*.mjs"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "@clockgrove/kernel#test": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/simulator#transit",
+        "@clockgrove/runtime#transit",
+        "@clockgrove/media-factory#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.workspace.ts",
+        "$TURBO_ROOT$/schemas/**",
+        "$TURBO_ROOT$/docs/protocols/conversations.openapi.json",
+        "$TURBO_ROOT$/docs/protocols/realtime-projection.md",
+        "$TURBO_ROOT$/docs/protocols/scene-connection.schema.json",
+        "$TURBO_ROOT$/docs/protocols/scene-protocol.md",
+        "$TURBO_ROOT$/docs/protocols/scene-semantic-examples.json",
+        "$TURBO_ROOT$/docs/protocols/shared-contracts.md",
+        "$TURBO_ROOT$/packages/contracts/schema/*.mjs"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "@clockgrove/persistence#test": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/simulator#transit",
+        "@clockgrove/runtime#transit",
+        "@clockgrove/media-factory#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.workspace.ts",
+        "$TURBO_ROOT$/schemas/**",
+        "$TURBO_ROOT$/docs/protocols/conversations.openapi.json",
+        "$TURBO_ROOT$/docs/protocols/realtime-projection.md",
+        "$TURBO_ROOT$/docs/protocols/scene-connection.schema.json",
+        "$TURBO_ROOT$/docs/protocols/scene-protocol.md",
+        "$TURBO_ROOT$/docs/protocols/scene-semantic-examples.json",
+        "$TURBO_ROOT$/docs/protocols/shared-contracts.md",
+        "$TURBO_ROOT$/packages/contracts/schema/*.mjs"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "@clockgrove/simulator#test": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/model-gateway#transit",
+        "@clockgrove/runtime#transit",
+        "@clockgrove/media-factory#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.workspace.ts",
+        "$TURBO_ROOT$/schemas/**",
+        "$TURBO_ROOT$/docs/protocols/conversations.openapi.json",
+        "$TURBO_ROOT$/docs/protocols/realtime-projection.md",
+        "$TURBO_ROOT$/docs/protocols/scene-connection.schema.json",
+        "$TURBO_ROOT$/docs/protocols/scene-protocol.md",
+        "$TURBO_ROOT$/docs/protocols/scene-semantic-examples.json",
+        "$TURBO_ROOT$/docs/protocols/shared-contracts.md",
+        "$TURBO_ROOT$/packages/contracts/schema/*.mjs"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "@clockgrove/world-pack-sdk#test": {
+      "dependsOn": [
+        "transit",
+        "@clockgrove/application#transit",
+        "@clockgrove/kernel#transit",
+        "@clockgrove/simulator#transit",
+        "@clockgrove/runtime#transit",
+        "@clockgrove/media-factory#transit"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.workspace.ts",
+        "$TURBO_ROOT$/schemas/**",
+        "$TURBO_ROOT$/docs/protocols/conversations.openapi.json",
+        "$TURBO_ROOT$/docs/protocols/realtime-projection.md",
+        "$TURBO_ROOT$/docs/protocols/scene-connection.schema.json",
+        "$TURBO_ROOT$/docs/protocols/scene-protocol.md",
+        "$TURBO_ROOT$/docs/protocols/scene-semantic-examples.json",
+        "$TURBO_ROOT$/docs/protocols/shared-contracts.md",
+        "$TURBO_ROOT$/packages/contracts/schema/*.mjs"
+      ],
+      "outputs": [],
+      "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"],
+      "passThroughEnv": [
+        "CI_EVIDENCE_DIR",
+        "GITHUB_SHA",
+        "GITHUB_ACTIONS",
+        "GITHUB_RUN_ID",
+        "GITHUB_RUN_ATTEMPT"
+      ]
+    },
+    "@clockgrove/game-target#check": {
+      "dependsOn": ["transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/source-lists.d.mts",
+        "$TURBO_ROOT$/scripts/test-tiers.d.mts",
+        "$TURBO_ROOT$/scripts/test-timings-config.d.mts"
+      ],
+      "outputs": []
+    }
+  }
+}

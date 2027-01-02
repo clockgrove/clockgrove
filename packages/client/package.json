@@ -1,0 +1,47 @@
+{
+  "name": "@clockgrove/client",
+  "version": "0.0.0",
+  "description": "Connect apps and games to a running Clockgrove world.",
+  "keywords": [
+    "clockgrove",
+    "sdk",
+    "typescript",
+    "websocket",
+    "game-development",
+    "simulation"
+  ],
+  "author": "Kirk Marple",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/clockgrove/clockgrove.git",
+    "directory": "packages/client"
+  },
+  "homepage": "https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme",
+  "bugs": {
+    "url": "https://github.com/clockgrove/clockgrove/issues"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "check": "tsc --project tsconfig.node24.json && node ../../scripts/check-package.mjs",
+    "test": "vitest run --config vitest.config.ts",
+    "release:pack": "node release/pack.mjs",
+    "release:verify": "node release/verify.mjs",
+    "release:check": "node release/check.mjs",
+    "prepublishOnly": "node release/check.mjs --refuse-source-publish"
+  },
+  "devDependencies": {
+    "@clockgrove/contracts": "workspace:*",
+    "vitest": "5.1.2",
+    "ws": "8.23.4"
+  }
+}

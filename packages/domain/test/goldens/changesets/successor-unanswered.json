@@ -1,0 +1,68 @@
+{
+  "status": "needs_answers",
+  "changeset": {
+    "changesetId": "cs.successor",
+    "source": {
+      "kind": "hand-authored",
+      "authorRef": "creator-1"
+    },
+    "base": {
+      "timelineId": "timeline-live",
+      "heads": [
+        {
+          "partitionId": "partition-a",
+          "revision": "41n"
+        },
+        {
+          "partitionId": "partition-b",
+          "revision": "7n"
+        }
+      ]
+    },
+    "intentSummary": "The eldest kin inherits on death.",
+    "assumptions": [],
+    "questions": [
+      {
+        "id": "q-existing",
+        "text": "Does the policy cover deaths already journaled?",
+        "options": [
+          {
+            "id": "future-only",
+            "label": "Future deaths only"
+          },
+          {
+            "id": "rewrite",
+            "label": "Rewrite history"
+          }
+        ],
+        "answer": null
+      }
+    ],
+    "operations": [
+      {
+        "opId": "op-1",
+        "action": "update",
+        "target": "policy-reference",
+        "id": {
+          "id": "lifecycle.successor"
+        },
+        "policyRef": "pack.successor-eldest@1"
+      }
+    ],
+    "requiredGrants": [
+      {
+        "grant": "world.author.policies"
+      }
+    ],
+    "expectedEffects": [],
+    "risks": [],
+    "compiler": {
+      "name": "hand",
+      "version": "1"
+    }
+  },
+  "changesetHash": "sha256:5ebce52e06e338917d7065bfd36720b8029122c70fbe6dd38a6d45fd61e25c04",
+  "unanswered": [
+    "q-existing"
+  ]
+}

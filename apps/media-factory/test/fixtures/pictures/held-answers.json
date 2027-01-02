@@ -1,0 +1,147 @@
+{
+  "before": {
+    "gameId": "0688c5c5-c725-477a-8a5b-36a4c3944383",
+    "guestId": "6958f23297310b7a08c80576e37187201ea04eaf2dd3cb0acc923fffe8c9a4d8",
+    "score": 0,
+    "turn": 3,
+    "outcome": "playing",
+    "look": {
+      "ok": true,
+      "name": "Lighthouse hall",
+      "description": "Wet coats hang beside the iron stairs. A blue door opens onto the gallery.",
+      "exits": [
+        {
+          "name": "north"
+        },
+        {
+          "name": "east"
+        }
+      ],
+      "entities": [
+        {
+          "id": "beacon.master",
+          "name": "Keeper",
+          "description": "A watchful keeper in a salt-stained coat."
+        },
+        {
+          "id": "beacon.larder",
+          "name": "Larder",
+          "description": "A wooden cupboard full of oatcakes."
+        },
+        {
+          "id": "beacon.cistern",
+          "name": "Cistern",
+          "description": "A rainwater tank with a brass tap."
+        },
+        {
+          "id": "beacon.desk",
+          "name": "Desk",
+          "description": "A chart desk bolted to the floor."
+        },
+        {
+          "id": "beacon.chair",
+          "name": "Chair",
+          "description": "A high-backed oak chair."
+        },
+        {
+          "id": "beacon.chest",
+          "name": "Chest",
+          "description": "A sea chest with a hinged lid."
+        },
+        {
+          "id": "beacon.axe-01",
+          "name": "Axe",
+          "description": "A sharp axe with a red head."
+        },
+        {
+          "id": "beacon.glass",
+          "name": "Glass",
+          "description": "A clear drinking glass."
+        }
+      ]
+    },
+    "light": "daylight",
+    "inventory": [
+      {
+        "id": "beacon.hammer",
+        "name": "Hammer",
+        "description": "A claw hammer with a worn ash handle."
+      }
+    ],
+    "people": []
+  },
+  "after": {
+    "gameId": "0688c5c5-c725-477a-8a5b-36a4c3944383",
+    "guestId": "6958f23297310b7a08c80576e37187201ea04eaf2dd3cb0acc923fffe8c9a4d8",
+    "score": 0,
+    "turn": 4,
+    "outcome": "playing",
+    "look": {
+      "ok": true,
+      "name": "Lighthouse hall",
+      "description": "Wet coats hang beside the iron stairs. A blue door opens onto the gallery.",
+      "exits": [
+        {
+          "name": "north"
+        },
+        {
+          "name": "east"
+        }
+      ],
+      "entities": [
+        {
+          "id": "beacon.master",
+          "name": "Keeper",
+          "description": "A watchful keeper in a salt-stained coat."
+        },
+        {
+          "id": "beacon.larder",
+          "name": "Larder",
+          "description": "A wooden cupboard full of oatcakes."
+        },
+        {
+          "id": "beacon.cistern",
+          "name": "Cistern",
+          "description": "A rainwater tank with a brass tap."
+        },
+        {
+          "id": "beacon.desk",
+          "name": "Desk",
+          "description": "A chart desk bolted to the floor."
+        },
+        {
+          "id": "beacon.chair",
+          "name": "Chair",
+          "description": "A high-backed oak chair."
+        },
+        {
+          "id": "beacon.chest",
+          "name": "Chest",
+          "description": "A sea chest with a hinged lid."
+        },
+        {
+          "id": "beacon.axe-01",
+          "name": "Axe",
+          "description": "A sharp axe with a red head."
+        },
+        {
+          "id": "beacon.glass",
+          "name": "Glass",
+          "description": "A clear drinking glass."
+        },
+        {
+          "id": "beacon.hammer",
+          "name": "Hammer",
+          "description": "A claw hammer with a worn ash handle.",
+          "container": {
+            "id": "beacon.chest",
+            "name": "Chest"
+          }
+        }
+      ]
+    },
+    "light": "daylight",
+    "inventory": [],
+    "people": []
+  }
+}

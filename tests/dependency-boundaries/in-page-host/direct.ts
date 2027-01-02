@@ -1,0 +1,9 @@
+import "node:fs";
+import "fs/promises";
+import "node:sqlite";
+import "cloudflare:workers";
+import "@cloudflare/workers-types";
+import "pg";
+import "postgres";
+import "../../../apps/runtime/src/worker.js";
+import "../../../packages/persistence/src/index.js";

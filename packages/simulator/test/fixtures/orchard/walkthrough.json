@@ -1,0 +1,10 @@
+[
+  {"exit": "east", "kind": "move", "player": 1},
+  {"exit": "east", "kind": "move", "player": 1},
+  {"exit": "south", "kind": "move", "player": 1},
+  {"exit": "west", "kind": "move", "player": 1},
+  {"exit": "west", "kind": "move", "player": 1},
+  {"exit": "south", "kind": "move", "player": 1},
+  {"exit": "east", "kind": "move", "player": 1},
+  {"exit": "east", "kind": "move", "player": 1}
+]

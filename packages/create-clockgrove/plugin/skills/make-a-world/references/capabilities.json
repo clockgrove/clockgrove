@@ -1,0 +1,169 @@
+[
+  {
+    "id": "live-physics",
+    "behaviours": ["rigid-body-physics"],
+    "name": "Live physics",
+    "description": "Bodies respond to forces and collisions during play, so the result depends on what the player does.",
+    "component": "clockgrove.physics",
+    "clients": {
+      "three.js": {
+        "library": "cannon-es",
+        "licence": "MIT",
+        "handling": "Step rigid bodies locally and interpolate mesh transforms."
+      },
+      "Godot": {
+        "library": "Godot Physics",
+        "licence": "MIT",
+        "handling": "Drive RigidBody3D nodes with forces and resolve contacts locally."
+      }
+    },
+    "requirements": [
+      "Set movable and breakable to booleans, mass to a positive safe integer in grams, material to a nonblank name and shape to box, sphere or capsule.",
+      "Simulate collisions on the client. A participant with runtime:world-move-object can submit a movable object’s settled pose in its current space with object.move_within_space.",
+      "Use the observed scene revision with WorldClient from @clockgrove/client. Submit `const move = await world.moveObjectWithinSpace({ credential, scope }, { commandId, issuedAt, routingEpoch, authorityEpoch, expectedRevision: BigInt(scene.revision), objectId, pose: { frameId, frameVersion, coordinates } });`",
+      "Check move.status. Show move.reasonCode for denied, move.refusal for refused or move.refused and any move.reason for failed. After a commit, render the projected pose."
+    ],
+    "status": "supported"
+  },
+  {
+    "id": "weather-and-time-of-day",
+    "behaviours": [
+      "scene-day-phase",
+      "scene-light",
+      "scene-time-of-day",
+      "scene-rain-intensity",
+      "scene-temperature-band"
+    ],
+    "name": "Scene reports for weather, light and time of day",
+    "description": "The scene reports the world's current phase, light, time within its day, rain intensity and temperature band as the pack's schedule advances.",
+    "component": "policy.environment",
+    "clients": {
+      "three.js": {
+        "library": "three.js",
+        "licence": "MIT",
+        "handling": "Read scene weather and its environment for the pack's clock and conditions. Fog, falling rain, changing daylight and moving shadows are not yet supported."
+      },
+      "Godot": {
+        "library": "Godot",
+        "licence": "MIT",
+        "handling": "Read scene weather and its environment for the pack's clock and conditions. Fog, falling rain, changing daylight and moving shadows are not yet supported."
+      }
+    },
+    "requirements": [
+      "A world behavior policy with an environment, wet and discomfort thresholds",
+      "A day length in milliseconds and named phases with start times and light bands",
+      "Weather segments with durations, rain intensities and temperature bands"
+    ],
+    "status": "supported"
+  },
+  {
+    "id": "weather",
+    "behaviours": ["render-fog", "render-rain"],
+    "name": "Fog and rain effects",
+    "description": "Draw fog and falling rain as conditions change.",
+    "component": "FogAndRainEffects",
+    "clients": {
+      "three.js": {
+        "library": "three.js",
+        "licence": "MIT",
+        "handling": "Blend fog and animate precipitation particles from local conditions."
+      },
+      "Godot": {
+        "library": "Godot",
+        "licence": "MIT",
+        "handling": "Vary Environment fog and GPUParticles3D precipitation with local conditions."
+      }
+    },
+    "requirements": ["Weather regions", "Condition intensities and transition times"],
+    "status": "known, not yet supported"
+  },
+  {
+    "id": "time-of-day",
+    "behaviours": ["render-daylight", "render-moving-shadows"],
+    "name": "Changing daylight and moving shadows",
+    "description": "Change sky colour and move shadows as the sun moves across the sky.",
+    "component": "DaylightRendering",
+    "clients": {
+      "three.js": {
+        "library": "three.js",
+        "licence": "MIT",
+        "handling": "Interpolate sun direction and sky colour against world time."
+      },
+      "Godot": {
+        "library": "Godot",
+        "licence": "MIT",
+        "handling": "Rotate DirectionalLight3D and blend Sky settings against world time."
+      }
+    },
+    "requirements": ["World clock", "Day length and lighting keyframes"],
+    "status": "known, not yet supported"
+  },
+  {
+    "id": "navigation",
+    "behaviours": ["movement-routing"],
+    "name": "Navigation",
+    "description": "The world plans a walking route around declared blockers or refuses an unreachable destination. Clients follow the committed waypoints.",
+    "component": "clockgrove.obstacle",
+    "clients": {
+      "three.js": {
+        "library": "three.js",
+        "licence": "MIT",
+        "handling": "Interpolate Object3D positions along committed waypoints at unitsPerSecond. Replace the route on replan and stop on interruption."
+      },
+      "Godot": {
+        "library": "Godot",
+        "licence": "MIT",
+        "handling": "Move Node3D along committed waypoints at unitsPerSecond. Replace the route on replan and stop on interruption."
+      }
+    },
+    "requirements": [
+      "A starting pose and a destination coordinate or anchor",
+      "A walking speed in unitsPerSecond",
+      "Declare clockgrove.obstacle with blockingRadius on objects that obstruct walking",
+      "World movement permissions"
+    ],
+    "status": "supported"
+  },
+  {
+    "id": "effects",
+    "behaviours": ["bind-scene-effect"],
+    "name": "Visual effects",
+    "description": "Bind a visual effect asset to a positioned scene cue.",
+    "component": "manifest.cueBindings[].effect",
+    "clients": {
+      "three.js": {
+        "library": "three.js",
+        "licence": "MIT",
+        "handling": "A client could animate a local burst of Points at the event position."
+      },
+      "Godot": {
+        "library": "Godot",
+        "licence": "MIT",
+        "handling": "A client could trigger a one-shot GPUParticles3D emitter at the event position."
+      }
+    },
+    "requirements": ["Scene cue kind", "Declared effect asset id"],
+    "status": "supported"
+  },
+  {
+    "id": "spatial-audio",
+    "behaviours": ["bind-scene-sound"],
+    "name": "Spatial audio",
+    "description": "Bind a sound asset to a positioned scene cue.",
+    "component": "manifest.cueBindings[].sound",
+    "clients": {
+      "three.js": {
+        "library": "three.js",
+        "licence": "MIT",
+        "handling": "A client could attach PositionalAudio to the source and an AudioListener to the camera."
+      },
+      "Godot": {
+        "library": "Godot",
+        "licence": "MIT",
+        "handling": "A client could position AudioStreamPlayer3D nodes and apply distance attenuation relative to the listener."
+      }
+    },
+    "requirements": ["Scene cue kind", "Declared sound asset id"],
+    "status": "supported"
+  }
+]

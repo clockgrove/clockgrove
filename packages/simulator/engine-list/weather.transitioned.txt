@@ -1,0 +1,2 @@
+event weather.transitioned 1
+reducer weather.transitioned 1

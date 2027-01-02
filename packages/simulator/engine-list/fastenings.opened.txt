@@ -1,0 +1,2 @@
+event fastenings.opened 1
+reducer fastenings.opened 1

@@ -1,0 +1,4 @@
+{
+  "kind": "follows",
+  "reason": "The thread of a closed conversation is freed for the next one, the old one getting a new name."
+}

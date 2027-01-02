@@ -1,0 +1,72 @@
+# Thresholds and windows from Clockgrove #1545.
+groups:
+  - name: clockgrove-engine
+    rules:
+      - alert: ClockgroveBudgetLow
+        # Preserve the quantity and period across PromQL's removal of the metric name.
+        expr: |
+          label_replace({__name__=~"clockgrove_budget_.+_use"}, "budget", "$1", "__name__", "clockgrove_budget_(.+)_use")
+          > 0.8 *
+          label_replace({__name__=~"clockgrove_budget_.+_limit"}, "budget", "$1", "__name__", "clockgrove_budget_(.+)_limit")
+        annotations:
+          summary: 'Budget {{ $labels.budget }} over 80% in {{ $labels.clockgrove_world_id }}'
+      - alert: ClockgroveCostPerGameJump
+        expr: |
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_model_cost_microusd_event{clockgrove_world_id!=""}[24h]))
+          / (sum by (clockgrove_world_id) (sum_over_time(clockgrove_games_started_event[24h])) > 0)
+          > 2 *
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_model_cost_microusd_event{clockgrove_world_id!=""}[7d] offset 24h))
+          / (sum by (clockgrove_world_id) (sum_over_time(clockgrove_games_started_event[7d] offset 24h)) > 0)
+        annotations:
+          summary: 'Cost per game in {{ $labels.clockgrove_world_id }} more than doubled'
+      - alert: ClockgroveUnknownCost
+        expr: |
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_model_calls_event{clockgrove_world_id!="", clockgrove_cost_unknown="true"}[1h]))
+          > 0.05 *
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_model_calls_event{clockgrove_world_id!=""}[1h]))
+        annotations:
+          summary: 'Over 5% of model calls in {{ $labels.clockgrove_world_id }} lack cost'
+      - alert: ClockgroveFallbackMajority
+        expr: |
+          sum by (clockgrove_alias) (sum_over_time(clockgrove_model_calls_event{clockgrove_alias!="", clockgrove_fallback="true"}[15m]))
+          > 0.5 *
+          sum by (clockgrove_alias) (sum_over_time(clockgrove_model_calls_event{clockgrove_alias!=""}[15m]))
+        annotations:
+          summary: 'Fallback served most calls for {{ $labels.clockgrove_alias }}'
+      # Deployment settings for play. Keep these before their consumers in this group.
+      - record: clockgrove_play_min_calls
+        expr: vector(5)
+      - record: clockgrove_play_min_failures
+        expr: vector(2)
+      - record: clockgrove_play_failure_fraction
+        expr: vector(0.10)
+      - record: clockgrove_play_slow_ms
+        expr: vector(5000)
+      - record: clockgrove_play_calls_15m
+        expr: |
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_play_calls_event{clockgrove_world_id!=""}[15m]))
+      - record: clockgrove_play_failures_15m
+        expr: |
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_play_calls_event{clockgrove_world_id!="",clockgrove_play_outcome="failed"}[15m]))
+      - alert: ClockgrovePlayFailed
+        expr: |
+          (clockgrove_play_failures_15m >= scalar(clockgrove_play_min_failures))
+          and (clockgrove_play_failures_15m / clockgrove_play_calls_15m > scalar(clockgrove_play_failure_fraction))
+          and (clockgrove_play_calls_15m >= scalar(clockgrove_play_min_calls))
+        annotations:
+          summary: 'Repeated play failures in {{ $labels.clockgrove_world_id }}'
+      - alert: ClockgrovePlaySlow
+        # Drop exactly one maximum across all kinds and outcomes in the world.
+        expr: |
+          (
+            sum by (clockgrove_world_id) (sum_over_time(clockgrove_play_duration_ms_event{clockgrove_world_id!=""}[15m]))
+            - max by (clockgrove_world_id) (max_over_time(clockgrove_play_duration_ms_event{clockgrove_world_id!=""}[15m]))
+          ) / (clockgrove_play_calls_15m - 1) > scalar(clockgrove_play_slow_ms)
+          and (clockgrove_play_calls_15m >= scalar(clockgrove_play_min_calls))
+        annotations:
+          summary: 'Repeated slow play in {{ $labels.clockgrove_world_id }}'
+      - alert: ClockgroveVisitorReport
+        expr: |
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_visitor_reports_event{clockgrove_world_id!=""}[15m])) > 0
+        annotations:
+          summary: 'New visitor report in {{ $labels.clockgrove_world_id }}'

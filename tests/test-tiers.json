@@ -1,0 +1,256 @@
+{
+  "ci/schema-releases.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 0.3,
+    "claim": "Schema checks require a forward upgrade and refuse released SQL edits even with updated checksums"
+  },
+  "ci/affected.test.mjs": {
+    "tier": 0,
+    "seconds": 1.7,
+    "claim": "A workflow, runbook, agent skill or document change runs no uncached tier 0 suite (runtime, database, replay); a runtime source change runs the runtime and database suites; a shared schema, lockfile, root script or root package.json change runs all three"
+  },
+  "ci/distributed-long-run.test.mjs": {
+    "tier": 0,
+    "seconds": 0.8,
+    "claim": "Distributed Qualification accepts complete same-attempt runner evidence and refuses missing, repeated, late, failed or modified evidence"
+  },
+  "ci/qualify-distributed-manifests.test.mjs": {
+    "tier": 0,
+    "seconds": 3.0,
+    "claim": "Retained distributed lanes bind Wave 0–3 manifests, each native oracle and the copied journal; mixed or substituted evidence is refused"
+  },
+  "ci/qualify-wave1-long-runs.test.mjs": {
+    "tier": 0,
+    "seconds": 5.1,
+    "claim": "Short horizons pass every observable check with identical Node and workerd bundles"
+  },
+  "ci/qualify-wave1.test.mjs": {
+    "tier": 0,
+    "seconds": 0.7,
+    "claim": "Passes only what receipts show and refuses an upgraded disposition or exit decision"
+  },
+  "ci/qualify-wave2.test.mjs": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "Passes only what receipts and journal results show and refuses an upgrade"
+  },
+  "ci/qualify-wave3.test.mjs": {
+    "tier": 0,
+    "seconds": 0.6,
+    "claim": "Passes local items from receipts, defers and reviews by the checklist, and keeps hosted items pending"
+  },
+  "ci/qualify-wave5.test.mjs": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Cites only present markers in files a suite of the run runs"
+  },
+  "ci/busy-place.test.mjs": {
+    "tier": 1,
+    "seconds": 0.5,
+    "claim": "The deployed busy-place measurement drives the 1 to 96 client curve, records the round trip, the regions and the owner's placement, reads each provider's meters for 1,000 acts and an hour asleep, stops at its act and time limits, cleans up its world and refuses a world not marked disposable",
+    "limit": 30,
+    "reason": "Starts a server"
+  },
+  "ci/qualify-wave6.test.mjs": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Qualifies only matching complete local evidence and preserves independent passes and declared pending obligations"
+  },
+  "ci/qualify-wave7.test.mjs": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Requires an exact passing Vitest assertion and rejects missing or conflicting evidence"
+  },
+  "ci/qualify-wave8.test.mjs": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Wave 8 requires each local suite to pass by process status"
+  },
+  "ci/wave8-manifest.test.mjs": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Wave 8 validates candidate evidence and records hosted lines as pending"
+  },
+  "ci/workers-logs.test.mjs": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "A failed cloud-suite request's Workers Logs records print only fixed-vocabulary fields, and the lookup ends on the failure record's arrival"
+  },
+  "ci/hosted-qualification.test.mjs": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "A hosted qualification runs only a qualify:<name>:staging script against a successful staging deploy of main's head, and its record binds every evidence file"
+  },
+  "ci/red-tier-report.test.mjs": {
+    "tier": 0,
+    "seconds": 3,
+    "claim": "A red tier opens or updates a P0 with JSON failures, prior outcomes and observed toolchain differences"
+  },
+  "ci/regressions.test.mjs": {
+    "tier": 1,
+    "seconds": 6.6,
+    "claim": "The drift check names each contract that changed since the base, and branches changing different contracts merge with plain git",
+    "limit": 30,
+    "reason": "Starts a server"
+  },
+  "ci/runtime-timings.test.mjs": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Prints the median native time and the five slowest files"
+  },
+  "ci/test-timings.test.mjs": {
+    "tier": 0,
+    "seconds": 0.1,
+    "claim": "Compares every timing and result with increases first, explicit missing files, and changed observed versions"
+  },
+  "ci/test-tiers.test.mjs": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Every listed test file is within its tier's per-file budget and each tier within its total"
+  },
+  "ci/testkit-runtime.test.mjs": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "The test kit lends one runtime to worlds in turn, each with its own storage and clock"
+  },
+  "cloud/environment.journey.test.mjs": {
+    "tier": 1,
+    "seconds": 0,
+    "claim": "Plans ${target} reproducibly with no pending change; a world named to it passes its cloud check of queues, recovery, the database and limits; a hosted test owner reaches the fixture world through the client SDK and is refused once its token expires",
+    "limit": 30,
+    "reason": "Starts a world"
+  },
+  "cloud/world-deploy.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 14,
+    "claim": "worlds/fixture plans through pnpm world:deploy --plan to its own served origin with nothing applied, and a world pinned to another Clockgrove commit or a pack the deploy cannot provision is refused before any build"
+  },
+  "cloud/world-names.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Two worlds in one zone, planned offline by OpenTofu, plan no zone ruleset and own no Cloudflare name in common"
+  },
+  "cloud/world-zone.journey.test.mjs": {
+    "tier": 2,
+    "seconds": 22,
+    "claim": "Two world repositories outside the checkout in one zone each plan through pnpm world:deploy --plan to their own served origin, owning only their host's DNS record and Worker route in the zone and no zone ruleset",
+    "reason": "Owner decision, 2026-12-23: proven every night, not before each merge."
+  },
+  "cloud/zone-rulesets.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 10,
+    "claim": "Redeploying a world whose state holds old zone rulesets keeps them out of the provision and bindings plans and deletes them only at routing, after the Worker carrying the limits is published, and review refuses any other deletion"
+  },
+  "infra/configuration.test.ts": {
+    "tier": 1,
+    "seconds": 12.5,
+    "claim": "The infrastructure validator rejects unreviewed fields, secret-shaped values and Wrangler drift from the manifest",
+    "reason": "Measured 12.5 s locally, within reach of tier 0's per-file budget on CI's slower runners, so it runs after each merge to main."
+  },
+  "infra/cli-output.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 5,
+    "claim": "Every infra CLI masks a secret-shaped value planted in its failure from stdout, stderr and the step summary"
+  },
+  "infra/world-cloud-check.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "The fixture world's environments pass the cloud check by name, and one keeping no database history is refused under recovery"
+  },
+  "infra/world-scope.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 0.5,
+    "claim": "Two worlds sharing one account, state bucket and environment name own disjoint state keys and resource names"
+  },
+  "infra/world-release.journey.test.mjs": {
+    "tier": 1,
+    "seconds": 2,
+    "claim": "A world deploys only an environment it declares behind one required reviewer, from a qualified candidate, recording the world, pack version and Clockgrove commit",
+    "limit": 30,
+    "reason": "Starts a server"
+  },
+  "infra/retire.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Lists everything a dry run would delete and deletes nothing"
+  },
+  "infra/schema-upgrade.postgres.test.mjs": {
+    "tier": 1,
+    "seconds": 3.4,
+    "claim": "A deploy upgrades a released database atomically and once, refusing unknown releases",
+    "limit": 30,
+    "reason": "Starts a database"
+  },
+  "infra/staging-database.postgres.test.mjs": {
+    "tier": 1,
+    "seconds": 3.4,
+    "claim": "The deploy's database step recreates a staging database holding another schema, refuses it on development, and leaves the same schema as it is",
+    "limit": 30,
+    "reason": "Starts a database"
+  },
+  "infra/disposable-database.postgres.test.mjs": {
+    "tier": 1,
+    "seconds": 9.1,
+    "claim": "A deploy through its database step to an environment marked disposableData recreates a database holding an older schema, logs it, re-provisions a served world with fresh role credentials and passes the cloud check; unmarked, it refuses",
+    "limit": 30,
+    "reason": "Starts a database"
+  },
+  "infra/secrets.test.mjs": {
+    "tier": 0,
+    "seconds": 0.9,
+    "claim": "The secret guard classifies pinned dependency versions without hiding credential bindings"
+  },
+  "replay/journal-event-goldens.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Each committed journal event golden carries the correct hash of its payload"
+  },
+  "replay/journal-replay.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Journal replay decodes the current golden, refuses version 1 events and rejects out-of-order ingestion"
+  },
+  "ci/wave8-entry.test.mjs": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Wave 8 frozen inputs resolve to existing neutral scenarios, goldens and journey identities"
+  },
+  "ci/scenario-matrix.test.mjs": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "Scenario obligation matrix rejects absent, ambiguous, skipped and failing test evidence and preserves all frozen cells"
+  },
+  "soak/report.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Serialized soak reports validate against their schema and identify envelope breaches and tripped controls without accepting malformed evidence"
+  },
+  "soak/scenario.journey.test.mjs": {
+    "tier": 1,
+    "seconds": 1.7,
+    "claim": "The native world comparison notices a moved building, a changed plant and a shifted timer, the scenario soak measures match the report schema, and a scenario refuses an author with an empty membership",
+    "limit": 30,
+    "reason": "Starts a world"
+  },
+  "ci/postgres-failure-log.postgres.test.mjs": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "The failed-test PostgreSQL log excerpt keeps the failing database's error and function context, and leaves out forged records, other databases' lines and payload text"
+  },
+  "soak/suite.journey.test.mjs": {
+    "tier": 2,
+    "seconds": 0.2,
+    "claim": "The nightly test:soak command exposes scenario/native off/scripted full-year qualification",
+    "reason": "The full-year ecological and cost envelope matrix runs in a dedicated nightly Qualification job; this cheap test proves command and tier registration"
+  },
+  "ci/browser-host.journey.test.mjs": {
+    "tier": 0,
+    "seconds": 1,
+    "claim": "A build produces one self-contained browser host and loopback ESM bundle with an exact size and digest receipt"
+  },
+  "ci/product-eval.test.mjs": {
+    "tier": 0,
+    "seconds": 0.2,
+    "claim": "Product report schema and thirteen-item predeclared rubric bind immutable candidate evidence and reject changed, malformed or concurrent records"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "setId": "d6aa7640-8a29-463d-bfcf-5f485849a331",
+  "runId": "1affde93-3d91-4e4e-8eeb-273cc05bc418",
+  "app": "claude-code",
+  "toolchainVersion": "0.0.0",
+  "model": null,
+  "calls": [],
+  "harnessCompleted": false,
+  "actions": 0,
+  "won": false,
+  "score": null,
+  "maximumScore": null,
+  "gameId": null,
+  "games": [],
+  "costs": {
+    "agent": null,
+    "world": null,
+    "judges": []
+  },
+  "pack": {
+    "id": "fixture.expedition",
+    "version": "1.0.0"
+  }
+}

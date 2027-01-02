@@ -1,0 +1,2 @@
+event pursuit.found 1
+reducer pursuit.found 1

@@ -1,0 +1,2 @@
+event resident.took 1
+reducer resident.took 1

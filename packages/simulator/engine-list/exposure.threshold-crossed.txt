@@ -1,0 +1,2 @@
+event exposure.threshold-crossed 1
+reducer exposure.threshold-crossed 1

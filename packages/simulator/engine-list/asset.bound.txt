@@ -1,0 +1,2 @@
+event asset.bound 1
+reducer asset.bound 1

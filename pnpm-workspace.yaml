@@ -1,0 +1,24 @@
+packages:
+  - packages/*
+  - apps/media-factory
+  - apps/runtime
+  - templates/game-target
+
+allowBuilds:
+  esbuild: true
+  workerd: true
+  # The Agents SDK's closure brings core-js-pure, whose postinstall only prints a funding banner: declared, never run.
+  core-js-pure: false
+  # OpenRouter's SDK postinstall only checks its TypeScript version and ignores failure.
+  "@openrouter/sdk": false
+
+# Our own packages may be used the day they publish. Everyone else's wait pnpm's one-day minimumReleaseAge.
+minimumReleaseAgeExclude:
+  - "@clockgrove/*"
+
+overrides:
+  "zod@<4.6.7": "4.6.7"
+  "ajv@8.20.0>fast-uri": "3.1.9"
+  "cloudevents@10.0.0>uuid": "11.1.1"
+  "@modelcontextprotocol/client@2.4.0>cross-spawn": "7.1.2"
+  "miniflare>ws": "8.23.4"

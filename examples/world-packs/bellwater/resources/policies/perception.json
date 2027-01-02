@@ -1,0 +1,1 @@
+{"actors":["bellwater.tinker","bellwater.hermit","bellwater.drover"],"modalities":{},"modality":"sight","policy":{"access":[],"attention":[],"modalities":[{"modality":"sight","range":1000},{"modality":"sound","range":1000}],"occlusions":[],"subscribers":[],"version":3,"viewers":[]},"schemaVersion":1,"type":"clockgrove.perception-policy"}

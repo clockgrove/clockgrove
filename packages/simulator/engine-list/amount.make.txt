@@ -1,0 +1,1 @@
+command amount.make 1

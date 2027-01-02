@@ -1,0 +1,2 @@
+event way.released 1
+reducer way.released 1

@@ -1,0 +1,130 @@
+{
+  "actors": [
+    {
+      "id": "playground.cube",
+      "path": "actors/cube.json",
+      "version": 1
+    },
+    {
+      "id": "playground.puddle",
+      "path": "actors/puddle.json",
+      "version": 1
+    },
+    {
+      "id": "playground.rock",
+      "path": "actors/rock.json",
+      "version": 1
+    }
+  ],
+  "archetypes": [
+    {
+      "id": "playground.cube-kind",
+      "path": "archetypes/cube.json",
+      "version": 1
+    },
+    {
+      "id": "playground.puddle-kind",
+      "path": "archetypes/puddle.json",
+      "version": 1
+    },
+    {
+      "id": "playground.rock-kind",
+      "path": "archetypes/rock.json",
+      "version": 1
+    }
+  ],
+  "assets": [],
+  "capabilities": [
+    {
+      "commands": [
+        {
+          "type": "world.weather.set",
+          "version": 2
+        }
+      ],
+      "id": "playground.voice",
+      "kind": "embodied-dialogue",
+      "version": 1
+    }
+  ],
+  "cognitiveSeeds": [
+    {
+      "id": "playground.memory",
+      "path": "cognition/memory.json",
+      "version": 1
+    }
+  ],
+  "components": [
+    {
+      "type": "clockgrove.actor",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.conversation-mode",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.resource",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.shelter",
+      "version": 1
+    }
+  ],
+  "dependencies": [],
+  "engineCompatibility": ">=1.0.0 <2.0.0",
+  "id": "clockgrove.playground",
+  "migrations": [],
+  "policies": [
+    {
+      "id": "playground.behavior",
+      "path": "policies/behavior.json",
+      "version": 1
+    },
+    {
+      "id": "playground.clock",
+      "path": "policies/clock.json",
+      "version": 1
+    }
+  ],
+  "randomStreams": [
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "weather",
+      "seed": "playground-weather-seed",
+      "state": [
+        -1,
+        5,
+        -6,
+        7
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "playground.drizzle",
+      "path": "rules/drizzle.json",
+      "version": 1
+    }
+  ],
+  "schemaVersion": 2,
+  "seedCommands": [],
+  "spaces": [
+    {
+      "id": "playground.plane",
+      "path": "spaces/plane.json",
+      "version": 1
+    }
+  ],
+  "traits": [
+    {
+      "id": "playground.thirst",
+      "path": "traits/thirst.json",
+      "version": 1
+    }
+  ],
+  "version": "1.1.0"
+}

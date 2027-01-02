@@ -1,0 +1,31 @@
+__pycache__/
+*.py[cod]
+/node_modules/
+/packages/*/node_modules/
+/.pnpm-store/
+/.turbo/
+/packages/*/.turbo/
+/*.tsbuildinfo
+/packages/*/*.tsbuildinfo
+/dist/
+/packages/*/dist/
+# The lists of what each feature declares (scripts/feature-lists.mjs).
+/packages/domain/src/sections.generated.ts
+/packages/kernel/src/visitor/declarations.generated.ts
+/packages/world-pack-sdk/src/declarations.generated.ts
+# Made from the source files by scripts/source-lists.mjs.
+/packages/*/src/**/*.list.ts*
+/apps/*/src/**/*.list.ts*
+/worlds/**/goldens/*.actual.json
+/.scenario-outputs/
+.env
+.env.*
+!/.env.example
+.dev.vars
+.dev.vars.*
+!/.dev.vars.example
+/.qualification/
+.wrangler/
+/packages/client/.release/
+
+.tier0-evidence/

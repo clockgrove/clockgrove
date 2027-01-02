@@ -1,0 +1,1168 @@
+name: Qualification
+
+# The full gate, daily and on manual dispatch, plus tier 1 repair checks; never a required pull-request check,
+# only a tier1 dispatch qualifies the cave pin. It runs every canonical command (test:runtime among
+# them), the long-run suites on independent standard runners, and Wave 0 recovery and reproduction
+# qualification, and, in parallel jobs, the Wave 1 30-day and one-year runs on Node and workerd and
+# the Wave 3 load curves. A failed scheduled run opens a P0 issue. It also records every receipt,
+# builds the immutable candidate and the evidence manifest as an early warning for the next cut
+# release candidate (a dispatched Quality run, issue 725). The advisories job looks up the locked
+# dependencies' advisories every night and keeps one issue open for new ones. A dispatch may name
+# one job in `only`: the other jobs and the `qualification` job are skipped, so that run is a
+# partial run and never a Qualification pass, and the `partial` job says so in the run's summary.
+# A dispatch may instead name one hosted command in `hosted`: only the `hosted` job runs (see it).
+run-name: ${{ github.event.schedule == '7,37 * * * *' && 'Tier 1 verification' || inputs.hosted && format('Qualification (hosted {0})', inputs.hosted) || inputs.only && inputs.only != 'all' && format('Qualification (only {0})', inputs.only) || 'Qualification' }}
+on:
+  # Run every night even if main has not moved. 10:17 UTC
+  # avoids the top of the hour, when GitHub delays scheduled runs most.
+  schedule:
+    - cron: "17 10 * * *"
+    # Poll twice an hour for merged repairs without granting dispatch rights.
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Run one job only (a partial run, never a Qualification pass)
+        type: choice
+        default: all
+        # Each job a dispatch runs; long-run brings long-run-start. The browser jobs run only on
+        # schedule.
+        options:
+          - all
+          - tier1
+          - long-run
+          - qualification-commands
+          - wave1-long-runs
+          - fixture-soak
+          - wave3-load-curves
+          - visitor-crowd
+          - wave7-local
+          - wave8-local
+          - media-factory-image
+          - advisories
+      commit:
+        description: Full main SHA for only=tier1 (defaults to the dispatch commit)
+        type: string
+        default: ""
+      hosted:
+        description: Run one hosted command against staging alone, e.g. qualify:wave6:staging (waits for the staging environment's approval; `only` is ignored)
+        type: string
+        default: ""
+
+# Separate dispatches from the nightly group so no manual run displaces a night.
+concurrency:
+  group: qualification-${{ github.ref }}-${{ github.event.schedule }}-${{ github.event_name }}-${{ inputs.hosted && 'hosted' || inputs.only || 'all' }}-${{ inputs.only == 'tier1' && inputs.commit || '' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# The build receipt contains its absolute output path. Keep that path identical when the final job
+# collects the original command evidence on its own runner.
+env:
+  QUALIFICATION_ROOT: /tmp/clockgrove-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  pending:
+    if: github.event.schedule == '7,37 * * * *'
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      repairs: ${{ steps.pending.outputs.repairs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repairs=$(node scripts/ci/nightly-tier1.mjs pending)
+          echo "repairs=$repairs" >> "$GITHUB_OUTPUT"
+
+  tier1:
+    needs: pending
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || (!inputs.hosted && inputs.only == 'tier1')) && (github.event.schedule != '7,37 * * * *' || needs.pending.outputs.repairs != '') }}
+    name: tier1 (${{ matrix.share }}/${{ strategy.job-total }}) ${{ inputs.commit || github.sha }}
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 20
+    env:
+      TURBO_FORCE: "true"
+      # The checkout has no origin/main to compare the database's upgrades with.
+      CONTRACT_BASE_COMMIT: ${{ inputs.commit || github.sha }}
+      CLOCKGROVE_TEST_TIMINGS_LANE: share-${{ matrix.share }}
+    steps:
+      # The CPU model tells a slow host draw from a regression in `Run tier 1`'s time (issue 1191).
+      - name: Record runner facts
+        env:
+          RUNNER_LABEL: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+          RUNNER_NAME: ${{ runner.name }}
+        run: printf 'runner=%s label=%s cpus=%s cpu=%s\n' "$RUNNER_NAME" "$RUNNER_LABEL" "$(nproc)" "$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -n 1)"
+
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: ${{ inputs.commit && '0' || '1' }}
+          lfs: true
+          persist-credentials: false
+
+      - name: Verify the checked out commit belongs to main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TARGET: ${{ inputs.commit || github.sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$TARGET" "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$TARGET"
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install Chromium for browser files on this share
+        run: |
+          if node --input-type=module -e 'import {tier1Share} from "./scripts/test-tiers.mjs"; process.exitCode = Number(!tier1Share({index:${{ matrix.share }}, count:${{ strategy.job-total }}}).some(file=>file.name.startsWith("templates/game-target/")))'; then
+            pnpm --filter @clockgrove/game-target exec playwright-core install --only-shell chromium
+          fi
+
+      - name: Run tier 1
+        timeout-minutes: 10
+        run: pnpm run test:tier1 --share=${{ matrix.share }}/${{ strategy.job-total }}
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier1-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.share }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
+
+  node24:
+    if: ${{ github.event.schedule == '17 10 * * *' || (!inputs.hosted && inputs.only == 'tier1') }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 45
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: ${{ inputs.commit && '0' || '1' }}
+          lfs: true
+          persist-credentials: false
+
+      - name: Verify the checked out commit belongs to main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TARGET: ${{ inputs.commit || github.sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$TARGET" "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$TARGET"
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Include the database attacks on a pinned run (nightly runs the canonical database command)
+        if: github.event_name == 'workflow_dispatch'
+        run: pnpm run test:db --database-only
+      - name: Install Chromium for the starter's quest replay
+        run: pnpm --filter @clockgrove/game-target exec playwright-core install --with-deps --only-shell chromium
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test the client and run a world with the installed packages
+        run: node scripts/ci/node24.mjs
+
+  long-run-start:
+    if: ${{ !cancelled() && (github.event.schedule == '17 10 * * *' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'long-run')) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      lanes: ${{ steps.plan.outputs.lanes }}
+      started: ${{ steps.plan.outputs.started }}
+    steps:
+      - name: Check out the long-run plan
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up repository Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - name: Start the shared 30-minute long-run clock
+        id: plan
+        run: |
+          lanes=$(node scripts/ci/distributed-long-run.mjs matrix)
+          started=$(node scripts/ci/distributed-long-run.mjs start)
+          printf 'lanes=%s\nstarted=%s\n' "$lanes" "$started" >> "$GITHUB_OUTPUT"
+
+  long-run:
+    needs: [long-run-start]
+    if: ${{ !cancelled() && needs.long-run-start.result == 'success' }}
+    runs-on: ubuntu-26.04
+    # The command enforces the shared deadline, including runner startup and provisioning.
+    # Time after the deadline lets the action retain the original diagnostic files.
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.long-run-start.outputs.lanes) }}
+    env:
+      TURBO_FORCE: "true"
+      CLOCKGROVE_TEST_TIMINGS_LANE: ${{ matrix.lane }}
+    steps:
+      - name: Check out candidate with Git LFS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run the assigned long-horizon suites
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          LANE: ${{ matrix.lane }}
+          STARTED: ${{ needs.long-run-start.outputs.started }}
+        run: node scripts/ci/distributed-long-run.mjs lane "$LANE" "$RUNNER_TEMP/long-run" "$STARTED"
+      # A nightly scenario reference miss: the kept full outputs and actual references, never committed.
+      # The wave1-long-runs job's evidence already holds the long runs' bundles and actual references.
+      - name: Retain scenario outputs of a reference miss
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-outputs-nightly-${{ matrix.lane }}
+          path: |
+            .scenario-outputs/
+            worlds/**/goldens/*.actual.json
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
+      - name: Retain original results and failure diagnostics
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: long-run-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}
+          path: ${{ runner.temp }}/long-run
+          if-no-files-found: error
+
+          retention-days: 90
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.lane }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
+
+  runtime:
+    if: ${{ !cancelled() && (github.event.schedule == '17 10 * * *' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'qualification-commands')) }}
+    runs-on: ubuntu-26.04
+    # recordCommand enforces 30 minutes per share. Allow setup and evidence transfer as above.
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        share: ["runtime-1", "runtime-2", "runtime-3", "runtime-4", "runtime-5", "runtime-6"]
+    env:
+      TURBO_FORCE: "true"
+      CLOCKGROVE_TEST_TIMINGS_LANE: ${{ matrix.share }}
+    steps:
+      - name: Check out candidate with Git LFS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Record one share of the complete runtime suite
+        env:
+          SHARE: ${{ matrix.share }}
+        run: node scripts/ci/qualification-runtime.mjs run "$RUNNER_TEMP/runtime" "$SHARE"
+      - name: Retain runtime receipts and logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-runtime-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.share }}
+          path: ${{ runner.temp }}/runtime
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Retain scenario outputs of a reference miss
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-outputs-nightly-${{ matrix.share }}
+          path: |
+            .scenario-outputs/
+            worlds/**/goldens/*.actual.json
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.share }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
+
+  qualification-commands:
+    needs: [runtime]
+    if: ${{ !cancelled() && needs.runtime.result == 'success' }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 120
+    env:
+      TURBO_FORCE: "true"
+    steps:
+      - name: Record runner facts
+        env:
+          RUNNER_LABEL: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+          RUNNER_NAME: ${{ runner.name }}
+        run: printf 'runner=%s label=%s cpus=%s\n' "$RUNNER_NAME" "$RUNNER_LABEL" "$(nproc)"
+
+      # The database job writes its portion of Wave 2 alongside the original command evidence.
+      - name: Initialize runner-local evidence directories
+        run: |
+          mkdir "$QUALIFICATION_ROOT"
+          printf 'CI_EVIDENCE_DIR=%s/qualification-evidence\n' "$QUALIFICATION_ROOT" >> "$GITHUB_ENV"
+          printf 'CLOCKGROVE_WAVE2_EVIDENCE=%s/wave2-evidence\n' "$QUALIFICATION_ROOT" >> "$GITHUB_ENV"
+
+      - name: Check out candidate with Git LFS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+
+      - name: Collect this attempt's runtime receipts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: qualification-runtime-${{ github.run_id }}-${{ github.run_attempt }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/runtime-inputs
+
+      # The licences and SBOM without the advisory lookup: the advisories job reports a new
+      # advisory, so it does not also turn this run red.
+      - name: Verify all runtime shares and bootstrap the remaining commands
+        env:
+          CLOCKGROVE_SUPPLY_CHAIN_SCOPE: licenses
+        run: node scripts/ci/qualification-runtime.mjs bootstrap "$RUNNER_TEMP/runtime-inputs"
+
+      - name: Build immutable candidate artifacts
+        if: ${{ always() && !cancelled() }}
+        run: node scripts/ci/evidence.mjs run "$CI_EVIDENCE_DIR" build node scripts/ci/build.mjs "$CI_EVIDENCE_DIR/build"
+
+      - name: Qualify local recovery and independent builds
+        run: node scripts/ci/evidence.mjs run "$CI_EVIDENCE_DIR" qualify-wave0 pnpm run qualify:wave0
+
+      - name: Prove all local scenario obligations
+        run: pnpm test:scenarios
+
+      - name: Measure fixed memory retrieval corpus
+        run: pnpm eval:memory --suite retrieval --out "${{ runner.temp }}/memory-retrieval-evidence/memory-retrieval.json"
+
+      - name: Retain memory retrieval report
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: memory-retrieval-evidence
+          path: ${{ runner.temp }}/memory-retrieval-evidence
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Validate the command evidence before transfer
+        id: commands
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/evidence.mjs generate "$CI_EVIDENCE_DIR" "$CI_EVIDENCE_DIR/build"
+
+      - name: Retain the canonical build, command and database evidence for collection
+        if: ${{ !cancelled() && steps.commands.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-commands-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.QUALIFICATION_ROOT }}/qualification-evidence
+            ${{ env.QUALIFICATION_ROOT }}/wave2-evidence/test-db.vitest.json
+          include-hidden-files: true
+          if-no-files-found: error
+
+          retention-days: 7
+
+      # The same for a miss in this job's suites (Bootstrap's test).
+      - name: Retain scenario outputs of a reference miss
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-outputs-nightly
+          path: |
+            .scenario-outputs/
+            worlds/**/goldens/*.actual.json
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
+
+  qualification:
+    # This exact job name is consumed by the Wave 0 release check.
+    needs: [long-run-start, long-run, qualification-commands]
+    if: ${{ !cancelled() && (github.event.schedule == '17 10 * * *' || !inputs.hosted && inputs.only == 'all') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the qualified candidate with Git LFS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up repository Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - name: Install the locked dependencies
+        run: corepack enable && pnpm install --frozen-lockfile --ignore-scripts
+      - name: Collect original command and database evidence
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qualification-commands-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.QUALIFICATION_ROOT }}
+      - name: Collect long-run results from this attempt
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: long-run-${{ github.run_id }}-${{ github.run_attempt }}-*
+          merge-multiple: false
+          path: ${{ runner.temp }}/long-run-inputs
+      - name: Verify each lane against the shared clock and retain the journal evidence
+        if: ${{ !cancelled() }}
+        env:
+          STARTED: ${{ needs.long-run-start.outputs.started }}
+        run: |
+          output="$QUALIFICATION_ROOT/qualification-evidence/distributed-long-run"
+          node scripts/ci/distributed-long-run.mjs verify "$RUNNER_TEMP/long-run-inputs" "$STARTED" "$output"
+          mkdir -p "$QUALIFICATION_ROOT/wave2-evidence"
+          cp "$output/journal-long-runs.json" "$QUALIFICATION_ROOT/wave2-evidence/"
+      - name: Generate evidence from actual CI results
+        id: evidence
+        if: ${{ !cancelled() }}
+        env:
+          CLOCKGROVE_REQUIRE_DISTRIBUTED_LONG_RUN: "1"
+        run: |
+          evidence="$QUALIFICATION_ROOT/qualification-evidence"
+          node scripts/ci/evidence.mjs generate "$evidence" "$evidence/build"
+      - name: Retain qualification evidence
+        if: ${{ !cancelled() && steps.evidence.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-evidence
+          path: ${{ env.QUALIFICATION_ROOT }}/qualification-evidence
+          include-hidden-files: true
+          if-no-files-found: error
+
+          retention-days: 90
+      - name: Retain Wave 2 evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wave2-evidence
+          path: ${{ env.QUALIFICATION_ROOT }}/wave2-evidence
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Require all jobs to have completed successfully
+        if: ${{ !cancelled() }}
+        env:
+          START_RESULT: ${{ needs.long-run-start.result }}
+          LANE_RESULT: ${{ needs.long-run.result }}
+          COMMAND_RESULT: ${{ needs.qualification-commands.result }}
+        run: test "$START_RESULT" = success && test "$LANE_RESULT" = success && test "$COMMAND_RESULT" = success
+
+  wave1-long-runs:
+    # The Wave 1 30-day and one-year runs of green-lake-yard@1 and test-world@1 on Node and workerd.
+    # A job of its own, so the year-long runs do not lengthen the canonical gate.
+    if: ${{ !cancelled() && (github.event.schedule == '17 10 * * *' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave1-long-runs')) }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 150
+    env:
+      TURBO_FORCE: "true"
+    steps:
+      - name: Record runner facts
+        env:
+          RUNNER_LABEL: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+          RUNNER_NAME: ${{ runner.name }}
+        run: printf 'runner=%s label=%s cpus=%s memory=%s\n' "$RUNNER_NAME" "$RUNNER_LABEL" "$(nproc)" "$(free -b | awk '/^Mem:/ {print $2}')"
+
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Wave 1 long runs on Node and workerd
+        run: pnpm run qualify:wave1:long-runs "$RUNNER_TEMP/wave1-long-runs"
+
+      - name: Retain Wave 1 long-run evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wave1-long-run-evidence
+          path: ${{ runner.temp }}/wave1-long-runs
+          if-no-files-found: error
+
+          retention-days: 90
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
+
+  fixture-soak:
+    # Dedicated lane for the four-cell 365-day fixture matrix (#959).
+    # Existing scenario/native supervisors allow 30+52 minutes, with bootstrap headroom.
+    if: ${{ !cancelled() && (github.event.schedule == '17 10 * * *' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'fixture-soak')) }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 100
+    env:
+      TURBO_FORCE: "true"
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record runner hardware
+        run: lscpu | grep -E 'Model name|^CPU\(s\)'; free -m | head -2
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run full-year fixture soak matrix
+        run: node scripts/ci/evidence.mjs run --timeout-minutes 90 "$RUNNER_TEMP/fixture-soak-command" test-soak pnpm test:soak "$RUNNER_TEMP/fixture-soak"
+      - name: Retain soak reports and command results including failures
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fixture-soak-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fixture-soak
+            ${{ runner.temp }}/fixture-soak-command
+          if-no-files-found: error
+          retention-days: 90
+
+  wave3-load-curves:
+    # The Wave 3 hot-space and catch-up-storm load curves and where each runtime budget trips (issue 851).
+    # A job of its own, so nothing else shares its runner while it measures. Its receipt
+    # (candidate and log digest) and wave3-load-curves.json are retained for the Wave 3 evidence
+    # manifest. Decision: 30 minutes, as the other toolchain jobs; the fixture's own bound is
+    # 10 minutes on the reference host (WALL_TIME_BOUND_MS in
+    # scripts/ci/qualify-wave3-load-curves.mjs), scaled up for a slower host by its calibration and
+    # handed to the fixture as CLOCKGROVE_WAVE3_LOAD_CURVES_BOUND_MS.
+    if: ${{ !cancelled() && (github.event.schedule == '17 10 * * *' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave3-load-curves')) }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 30
+    env:
+      TURBO_FORCE: "true"
+    steps:
+      - name: Record runner facts
+        env:
+          RUNNER_LABEL: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+          RUNNER_NAME: ${{ runner.name }}
+        run: printf 'runner=%s label=%s cpus=%s memory=%s\n' "$RUNNER_NAME" "$RUNNER_LABEL" "$(nproc)" "$(free -b | awk '/^Mem:/ {print $2}')"
+
+      - name: Initialize runner-local evidence directory
+        run: printf 'CI_EVIDENCE_DIR=%s/wave3-load-curve-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Wave 3 load curves through the native owner
+        run: node scripts/ci/evidence.mjs run "$CI_EVIDENCE_DIR" qualify-wave3-load-curves pnpm run qualify:wave3:load-curves "$CI_EVIDENCE_DIR/load-curves"
+
+      - name: Retain Wave 3 load-curve evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wave3-load-curve-evidence
+          path: ${{ runner.temp }}/wave3-load-curve-evidence
+          if-no-files-found: error
+
+          retention-days: 90
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
+
+  visitor-crowd:
+    # Issue 1472 requires ten minutes at full load. Allow fifteen more for setup, smaller
+    # crowds and journal verification, plus ten for installation and evidence upload.
+    if: ${{ !cancelled() && (github.event.schedule == '17 10 * * *' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'visitor-crowd')) }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 35
+    env:
+      TURBO_FORCE: "true"
+    steps:
+      - name: Record runner facts
+        env:
+          RUNNER_LABEL: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+          RUNNER_NAME: ${{ runner.name }}
+        run: printf 'runner=%s label=%s cpus=%s memory=%s\n' "$RUNNER_NAME" "$RUNNER_LABEL" "$(nproc)" "$(free -b | awk '/^Mem:/ {print $2}')"
+
+      - name: Initialize runner-local evidence directory
+        run: printf 'CI_EVIDENCE_DIR=%s/visitor-crowd-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Qualify concurrent visitors
+        run: node scripts/ci/evidence.mjs run --timeout-minutes 25 "$CI_EVIDENCE_DIR" qualify-visitor-crowd pnpm run qualify:visitor-crowd
+
+      - name: Retain visitor crowd evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visitor-crowd-evidence
+          path: ${{ runner.temp }}/visitor-crowd-evidence
+          if-no-files-found: error
+          retention-days: 90
+
+  wave7-local:
+    if: ${{ !cancelled() && (github.event.schedule == '17 10 * * *' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave7-local')) }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 120
+    env:
+      TURBO_FORCE: "true"
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Qualify Wave 7 locally
+        run: node scripts/ci/evidence.mjs run --timeout-minutes 110 "$RUNNER_TEMP/wave7-command" qualify-wave7-local pnpm qualify:wave7:local --out "$RUNNER_TEMP/wave7-local"
+      - name: Retain Wave 7 qualification evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wave7-local-evidence
+          path: |
+            ${{ runner.temp }}/wave7-command
+            ${{ runner.temp }}/wave7-local
+          if-no-files-found: error
+
+          retention-days: 90
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
+
+  wave8-local:
+    if: ${{ !cancelled() && (github.event.schedule == '17 10 * * *' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'wave8-local')) }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    # Allow 5 minutes after the 240-minute suite deadline to record failure,
+    # plus the Wave 7 job’s 10 minutes for setup and upload.
+    timeout-minutes: 255
+    env:
+      TURBO_FORCE: "true"
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record runner hardware
+        run: lscpu | grep -E 'Model name|^CPU\(s\)'; free -m | head -2
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Qualify Wave 8 locally
+        run: node scripts/ci/evidence.mjs run --timeout-minutes 245 "$RUNNER_TEMP/wave8-command" qualify-wave8-local pnpm qualify:wave8:local --out "$RUNNER_TEMP/wave8-local"
+      - name: Retain Wave 8 qualification evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wave8-local-evidence
+          path: |
+            ${{ runner.temp }}/wave8-command
+            ${{ runner.temp }}/wave8-local
+          if-no-files-found: error
+
+          retention-days: 90
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
+
+  # The nightly advisory scan (issue 725). It runs every night, not only when main moved, because
+  # advisories are published without commits. A scheduled run whose scan fails opens one issue, or
+  # comments on the open one, for what failed; each outcome has its own label, so an outage never
+  # hides a new advisory in its thread: `advisories` when advisories were found (the scan wrote
+  # vulnerabilities.json), `advisory-scan-incomplete` when the lookup could not complete (a registry
+  # outage). The job itself passes once the issue is filed, so an open advisory does not fail the
+  # run on an advisory outage. Decision: 15 minutes, the bulk
+  # lookup's own 180 s limit and registry retries (scripts/supply-chain.mjs) plus the install fit
+  # well within it.
+  advisories:
+    if: ${{ github.event.schedule == '17 10 * * *' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'advisories') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up repository Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack enable && pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Look up advisories for the locked dependencies
+        id: scan
+        continue-on-error: true
+        env:
+          CLOCKGROVE_SUPPLY_CHAIN_SCOPE: advisories
+          CI_EVIDENCE_DIR: ${{ runner.temp }}/advisories
+        run: pnpm run verify:supply-chain
+
+      - name: Retain the advisory report
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: advisories
+          path: ${{ runner.temp }}/advisories
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Open or update the advisories issue
+        if: ${{ steps.scan.outcome == 'failure' && github.event_name == 'schedule' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPORT: ${{ runner.temp }}/advisories/vulnerabilities.json
+        run: |
+          # vulnerabilities.json is written only after the bulk lookup answered, so its absence means
+          # the scan could not complete, not that it found an advisory.
+          if [ -s "$REPORT" ]; then
+            label=advisories
+            title="New dependency advisories"
+            description="The nightly advisory scan found advisories for the locked dependencies"
+            again="Advisories found again on $GITHUB_SHA: $RUN_URL"
+            body="The nightly advisory scan found advisories for the locked dependencies on $GITHUB_SHA: $RUN_URL. The run's advisories artifact holds vulnerabilities.json. Update or replace the affected packages; a pull request that changes pnpm-lock.yaml runs the full supply-chain check."
+          else
+            label=advisory-scan-incomplete
+            title="Nightly advisory scan could not complete"
+            description="The nightly advisory scan could not complete its registry lookup"
+            again="The advisory scan could not complete on $GITHUB_SHA (no advisory report): $RUN_URL"
+            body="The nightly advisory scan could not complete on $GITHUB_SHA: $RUN_URL. It wrote no vulnerabilities.json, so the registry lookup failed (see the scan step's log); no advisory was found or ruled out. The next night's scan retries."
+          fi
+          gh label create "$label" --repo "$GITHUB_REPOSITORY" --color B60205 \
+            --description "$description" 2>/dev/null || true
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label "$label" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$again"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --label "$label" --label P1 --title "$title" --body "$body"
+          fi
+
+  game-target-replay:
+    # Owner decision #1015 (2026-12-13): browser suites run nightly on main, not per pull request.
+    if: ${{ !cancelled() && github.event.schedule == '17 10 * * *' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install the locked Chromium and its system dependencies
+        run: pnpm --filter @clockgrove/game-target exec playwright-core install --with-deps chromium
+      - name: Replay the fixture pack's quest headless
+        run: node scripts/ci/evidence.mjs run --timeout-minutes 20 "$RUNNER_TEMP/game-target-command" game-target-replay pnpm --filter @clockgrove/game-target replay:quest --out "$RUNNER_TEMP/game-target-replay"
+      - name: Retain quest screenshots, result and feedback record including failed runs
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: game-target-replay-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/game-target-command
+            ${{ runner.temp }}/game-target-replay
+          if-no-files-found: error
+          retention-days: 90
+
+  browser-host:
+    # Owner decision #1013: browser qualification is nightly on main, after the host scripts merge.
+    if: ${{ !cancelled() && github.event.schedule == '17 10 * * *' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install the pinned browser engines and system dependencies
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Qualify host goldens and timing in all three engines
+        run: node scripts/ci/evidence.mjs run --timeout-minutes 50 "$RUNNER_TEMP/browser-host-command" browser-host pnpm run test:browser-host
+      - name: Retain browser hashes, timings and bundle size including failed runs
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-host-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/browser-host-command
+            .qualification/browser-host
+            dist/browser-host
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 90
+
+  # Each night the media factory's image is built and must make the same bytes as the command does
+  # outside it (issue 2858). A world's deploy would be the first to find a broken image otherwise.
+  media-factory-image:
+    if: ${{ !cancelled() && (github.event.schedule == '17 10 * * *' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'media-factory-image')) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build the image and compare it with the command
+        run: node apps/media-factory/test/image.mjs
+
+  # A dispatch of one job: the run's summary says it is partial. The run's result is that job's
+  # alone. The Wave 0 release check requires a successful qualification job.
+  partial:
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.hosted && inputs.only != 'all' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Say that this run is partial
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          printf '## Partial run of `%s`\n\nThe `%s` job and its supporting jobs ran. The `qualification` job was skipped on purpose, so this run is not a Qualification pass.\n' "$ONLY" "$ONLY" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # A dispatch naming one hosted command (owner decision 2026-12-15; issues 730, 737, 951, 731
+  # and 3) runs it alone against the staging deploy of worlds/fixture, once the staging
+  # environment's required reviewer approves. Never scheduled and never a Qualification pass.
+  # scripts/ci/hosted-qualification.mjs checks the command and runs the deployed commit
+  # from main with the deploy job's cloud-suite inputs. Only the rubric pilot receives the
+  # Gateway key and public recipient certificate. The job restores no cache and retains
+  # hosted evidence. Decision: 120
+  # minutes, as wave7-local, the longest one-command qualification job; the command itself gets
+  # 110, so its evidence is still retained. The load curves' local bound is 10 minutes on the
+  # reference host; hosted, every request also crosses the network to Cloudflare and Neon.
+  hosted:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.hosted }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    environment: staging
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out the dispatched commit, the candidate, with Git LFS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+      - name: Set up repository Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - name: Check the hosted command against its pattern and package.json
+        env:
+          HOSTED: ${{ inputs.hosted }}
+        run: node scripts/ci/hosted-qualification.mjs check "$HOSTED"
+      - name: Install the pinned pnpm, OpenTofu and PostgreSQL client
+        run: |
+          corepack enable
+          scripts/ci/toolchain.sh postgresql opentofu
+      - name: Install the locked dependencies without scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run the hosted command against the live staging deploy
+        env:
+          HOSTED: ${{ inputs.hosted }}
+          VERCEL_AI_GATEWAY_API_KEY: ${{ inputs.hosted == 'qualify:wave5:pilot:staging' && secrets.AI_GATEWAY_API_KEY || '' }}
+          PILOT_EVIDENCE_TOKEN: ${{ inputs.hosted == 'qualify:wave5:pilot:staging' && secrets.PILOT_EVIDENCE_TOKEN || '' }}
+          GITHUB_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          TRUSTED_ISSUER_KEYS: ${{ secrets.TRUSTED_ISSUER_KEYS }}
+          INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
+          INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
+          INFRA_STATE_BUCKET: ${{ vars.INFRA_STATE_BUCKET }}
+        run: node scripts/ci/hosted-qualification.mjs run "$HOSTED" "$RUNNER_TEMP/hosted-evidence"
+      - name: Retain the hosted evidence including failed runs
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hosted-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hosted-evidence
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 90
+
+  trace-tier1:
+    needs: tier1
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.tier1.result == 'failure' }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    # One runner, bounded by the hosted job limit even for a long red interval.
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          lfs: true
+          persist-credentials: false
+      - uses: ./.github/actions/toolchain
+      - name: Replay failed tests on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTED_SHA: ${{ inputs.commit || github.sha }}
+        run: node scripts/ci/nightly-tier1.mjs trace
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tier1-diagnosis-${{ github.run_attempt }}
+          path: diagnosis.json
+
+  tier1-report:
+    needs: [pending, tier1, trace-tier1]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.tier1.result == 'failure' || (needs.tier1.result == 'success' && needs.pending.outputs.repairs != '')) }}
+    concurrency:
+      group: tier1-issue-writer
+      cancel-in-progress: false
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.tier1.result == 'failure'
+        continue-on-error: true
+        with:
+          name: tier1-diagnosis-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tier1
+      - name: Report failures or close the verified alert
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TESTED_SHA: ${{ inputs.commit || github.sha }}
+          RESULT: ${{ needs.tier1.result }}
+          VERIFICATION: ${{ needs.pending.outputs.repairs }}
+        run: node scripts/ci/nightly-tier1.mjs report
+
+  # Other nightly failures retain the existing merge-blocking alert. A red tier 1 has its own, and
+  # fails `runtime` and `qualification` with it, so those two count only while tier 1 is not red.
+  report:
+    needs: [tier1, node24, qualification, long-run, wave1-long-runs, fixture-soak, wave3-load-curves, visitor-crowd, wave7-local, wave8-local, game-target-replay, browser-host, media-factory-image]
+    if: >-
+      ${{ !cancelled() && github.event.schedule == '17 10 * * *' &&
+      (needs.tier1.result != 'failure' && failure() || contains(format('{0} {1} {2} {3} {4} {5} {6} {7} {8} {9} {10}',
+      needs.node24.result, needs.long-run.result, needs.wave1-long-runs.result, needs.fixture-soak.result,
+      needs.wave3-load-curves.result, needs.visitor-crowd.result, needs.wave7-local.result, needs.wave8-local.result,
+      needs.game-target-replay.result, needs.browser-host.result, needs.media-factory-image.result), 'failure')) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      actions: read
+      contents: read
+    steps:
+      - name: Open or update the nightly-red issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label qualification-red --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "Failed again on $GITHUB_SHA: $RUN_URL"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --label qualification-red --label P0 \
+              --title "Nightly Qualification failed" \
+              --body "The scheduled Qualification run failed on $GITHUB_SHA: $RUN_URL. It is the only run of test:runtime and the long runs, so fix it before merging more work."
+          fi

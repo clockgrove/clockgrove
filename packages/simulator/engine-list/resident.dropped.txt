@@ -1,0 +1,2 @@
+event resident.dropped 1
+reducer resident.dropped 1

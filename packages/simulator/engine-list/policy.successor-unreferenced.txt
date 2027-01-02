@@ -1,0 +1,2 @@
+event policy.successor-unreferenced 1
+reducer policy.successor-unreferenced 1

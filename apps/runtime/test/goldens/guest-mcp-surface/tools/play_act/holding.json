@@ -1,0 +1,135 @@
+{
+  "order": 90,
+  "description": "; or, with a piece in your look's `holding` that only you can see, show it to one person here (`pieceId`, `personId`), pass it to them, or play it for all here to know. With holding.tables use gameId, holdingId and pileId to draw-card from the top or lay pieceIds top first",
+  "acts": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "lay"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "holdingId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pileId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pieceIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "gameId",
+        "holdingId",
+        "pileId",
+        "pieceIds"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "draw-card"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "holdingId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pileId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "gameId",
+        "holdingId",
+        "pileId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "show"
+        },
+        "pieceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "personId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "pieceId",
+        "personId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "pass"
+        },
+        "pieceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "personId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "pieceId",
+        "personId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "play-piece"
+        },
+        "pieceId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "pieceId"
+      ],
+      "additionalProperties": false,
+      "description": "Play a piece you hold unseen, for all here to know."
+    }
+  ]
+}

@@ -1,0 +1,158 @@
+import {
+  type BrowserScope,
+  decodeSceneProjection,
+  type LivingScene,
+  type ScenePatch,
+  type SceneProjection,
+} from "@clockgrove/contracts/client";
+
+/** Apply an already decoded contiguous patch, then validate the complete projected state. */
+export function applyScenePatch(scene: SceneProjection, patch: ScenePatch): SceneProjection {
+  const entities = new Map(scene.entities.map((entity) => [entity.objectId, entity]));
+  const frames = new Map(scene.frames.map((frame) => [frame.frameId, frame]));
+  const hierarchy = new Map(scene.hierarchy.map((space) => [space.spaceId, space]));
+  const interactions = new Map(
+    scene.interactions.map((interaction) => [interaction.entityId, interaction]),
+  );
+  let simulationTime = scene.simulationTime;
+  let weather = scene.weather;
+  let feedCursor = scene.feedCursor;
+  let compatibility = scene.compatibility;
+  let privateCognition = scene.privateCognition;
+  let pack = scene.pack;
+  let routes = scene.routes;
+  let movements = scene.movements;
+  let activities = scene.activities;
+  let surfaces = scene.surfaces;
+  for (const operation of patch.operations) {
+    switch (operation.op) {
+      case "upsert_entity":
+        entities.set(operation.entity.objectId, operation.entity);
+        break;
+      case "remove_entity":
+        entities.delete(operation.objectId);
+        break;
+      case "upsert_frame":
+        frames.set(operation.frame.frameId, operation.frame);
+        break;
+      case "remove_frame":
+        frames.delete(operation.frameId);
+        break;
+      case "upsert_space":
+        hierarchy.set(operation.space.spaceId, operation.space);
+        break;
+      case "remove_space":
+        hierarchy.delete(operation.spaceId);
+        break;
+      case "upsert_interaction":
+        interactions.set(operation.interaction.entityId, operation.interaction);
+        break;
+      case "remove_interaction":
+        interactions.delete(operation.objectId);
+        break;
+      case "set_clock":
+        simulationTime = operation.simulationTime;
+        break;
+      case "set_weather":
+        weather = operation.weather;
+        break;
+      case "set_feed_cursor":
+        feedCursor = operation.feedCursor;
+        break;
+      case "set_compatibility":
+        compatibility = operation.compatibility;
+        break;
+      case "set_private_cognition":
+        privateCognition = operation.entries;
+        break;
+      case "set_pack":
+        pack = operation.pack;
+        break;
+      case "set_routes":
+        routes = operation.routes;
+        break;
+      case "set_movements":
+        movements = operation.movements;
+        break;
+      case "set_activities":
+        activities = operation.activities;
+        break;
+      case "set_surfaces":
+        surfaces = operation.surfaces ?? undefined;
+        break;
+    }
+  }
+  const {
+    privateCognition: _previous,
+    pack: _pack,
+    routes: _routes,
+    movements: _movements,
+    activities: _activities,
+    surfaces: _surfaces,
+    ...rest
+  } = scene;
+  const moving = movements?.filter((movement) => entities.has(movement.objectId));
+  const doing = activities?.filter((activity) => entities.has(activity.objectId));
+  return decodeSceneProjection({
+    ...rest,
+    ...(privateCognition && {
+      privateCognition: privateCognition.filter((entry) => entities.has(entry.actorId)),
+    }),
+    ...(pack && { pack }),
+    ...(routes && routes.length > 0 && { routes }),
+    ...(moving && moving.length > 0 && { movements: moving }),
+    ...(doing && doing.length > 0 && { activities: doing }),
+    // A zone on an object the patch removed leaves the scene with it; a removed marker is unnamed
+    // in its marks.
+    ...(surfaces && {
+      surfaces: {
+        ...surfaces,
+        zones: surfaces.zones
+          .filter((zone) => zone.host.kind === "region" || entities.has(zone.host.objectId))
+          .map((zone) => ({
+            ...zone,
+            marks: zone.marks.map((mark) =>
+              mark.actorId === null || entities.has(mark.actorId)
+                ? mark
+                : { ...mark, actorId: null },
+            ),
+          })),
+      },
+    }),
+    revision: patch.toRevision,
+    simulationTime,
+    weather,
+    feedCursor,
+    compatibility,
+    entities: [...entities.values()],
+    frames: [...frames.values()],
+    hierarchy: [...hierarchy.values()],
+    interactions: [...interactions.values()],
+  });
+}
+
+/** Renderer-neutral committed projection boundary; the semantic view retains semantic fields. */
+export function livingSceneOf(next: SceneProjection): LivingScene {
+  return {
+    version: 1,
+    tenantId: next.tenantId,
+    worldId: next.worldId,
+    timelineId: next.timelineId,
+    spaceId: next.spaceId,
+    privacyClass: next.privacyClass,
+    revision: next.revision.toString(),
+    simulationTime: next.simulationTime.toString(),
+    weather: next.weather,
+    frames: next.frames,
+    entities: next.entities,
+  };
+}
+
+export function sameSceneScope(a: BrowserScope, b: BrowserScope): boolean {
+  return (
+    a.tenantId === b.tenantId &&
+    a.worldId === b.worldId &&
+    a.timelineId === b.timelineId &&
+    a.spaceId === b.spaceId
+  );
+}

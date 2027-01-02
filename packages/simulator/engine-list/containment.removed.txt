@@ -1,0 +1,2 @@
+event containment.removed 1
+reducer containment.removed 1

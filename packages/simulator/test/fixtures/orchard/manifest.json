@@ -1,0 +1,118 @@
+{
+  "actors": [
+    {
+      "id": "orchard.ada",
+      "path": "actors/1.json",
+      "version": 1
+    },
+    {
+      "id": "orchard.shears",
+      "path": "actors/0.json",
+      "version": 1
+    }
+  ],
+  "archetypes": [
+    {
+      "id": "orchard.ada-kind",
+      "path": "archetypes/1.json",
+      "version": 1
+    },
+    {
+      "id": "orchard.shears-kind",
+      "path": "archetypes/0.json",
+      "version": 1
+    }
+  ],
+  "assets": [],
+  "capabilities": [],
+  "cognitiveSeeds": [],
+  "components": [],
+  "dependencies": [],
+  "engineCompatibility": ">=1.0.0 <2.0.0",
+  "id": "orchard.walls",
+  "migrations": [],
+  "policies": [
+    {
+      "id": "orchard.behavior",
+      "path": "policies/behavior.json",
+      "version": 1
+    },
+    {
+      "id": "text.clock",
+      "path": "policies/clock.json",
+      "version": 1
+    },
+    {
+      "id": "text.visitors",
+      "path": "policies/visitors.json",
+      "version": 1
+    }
+  ],
+  "randomStreams": [
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "weather",
+      "seed": "brief-1",
+      "state": [
+        -1,
+        5,
+        -6,
+        7
+      ]
+    }
+  ],
+  "rules": [],
+  "schemaVersion": 2,
+  "seedCommands": [],
+  "spaces": [
+    {
+      "id": "orchard.cellar",
+      "path": "spaces/8.json",
+      "version": 1
+    },
+    {
+      "id": "orchard.gate",
+      "path": "spaces/0.json",
+      "version": 1
+    },
+    {
+      "id": "orchard.green",
+      "path": "spaces/4.json",
+      "version": 1
+    },
+    {
+      "id": "orchard.hives",
+      "path": "spaces/2.json",
+      "version": 1
+    },
+    {
+      "id": "orchard.lane",
+      "path": "spaces/1.json",
+      "version": 1
+    },
+    {
+      "id": "orchard.pond",
+      "path": "spaces/6.json",
+      "version": 1
+    },
+    {
+      "id": "orchard.press",
+      "path": "spaces/5.json",
+      "version": 1
+    },
+    {
+      "id": "orchard.shed",
+      "path": "spaces/7.json",
+      "version": 1
+    },
+    {
+      "id": "orchard.well",
+      "path": "spaces/3.json",
+      "version": 1
+    }
+  ],
+  "traits": [],
+  "version": "1.1.0"
+}

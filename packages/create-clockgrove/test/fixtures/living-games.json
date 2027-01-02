@@ -1,0 +1,673 @@
+{
+  "fossils": {
+    "id": "marl.imprint",
+    "presentation": {
+      "voice": "Write field notes in the first person.",
+      "media": [
+        "text"
+      ]
+    },
+    "placements": {
+      "marl.frond": "marl.cut"
+    },
+    "policy": {
+      "type": "clockgrove.visitor-policy",
+      "schemaVersion": 1,
+      "entrySpaceId": "marl.cut",
+      "spaces": [
+        {
+          "id": "marl.cut",
+          "name": "Railway cutting",
+          "description": "I can feel a run of tiny ridges under the loose shale. I should trace them by touch.",
+          "exits": []
+        }
+      ],
+      "entities": [
+        {
+          "id": "marl.frond",
+          "name": "Fern fossil",
+          "description": "I count seven pairs of leaflets pressed into a wafer of stone.",
+          "discoverBy": "touch"
+        }
+      ],
+      "mobility": {
+        "archetypes": [
+          {
+            "id": "marl.frond-kind",
+            "mobility": "world"
+          }
+        ],
+        "acceptsGifts": [],
+        "bindings": [
+          {
+            "policyId": "carry",
+            "policyVersion": "1",
+            "scopeType": "world",
+            "scopeId": "marl.imprint",
+            "rules": {
+              "pickup": "allow",
+              "drop": "allow",
+              "moveWithinSpace": "allow",
+              "crossSpace": "allow"
+            }
+          }
+        ]
+      },
+      "games": [
+        {
+          "id": "marl.imprint",
+          "name": "The Stone Herbarium",
+          "about": "Find a fossil by touch and pick it up for the herbarium.",
+          "space": "marl.cut",
+          "players": {
+            "min": 1,
+            "max": 1
+          },
+          "start": {
+            "on": "world"
+          },
+          "score": {
+            "name": "Field marks",
+            "points": [
+              {
+                "id": "outline",
+                "worth": 1,
+                "when": {
+                  "is": "sensed",
+                  "thing": "marl.frond"
+                }
+              },
+              {
+                "id": "sample",
+                "worth": 3,
+                "when": {
+                  "is": "acted",
+                  "act": "pickup",
+                  "thing": "marl.frond"
+                }
+              }
+            ]
+          },
+          "endings": [
+            {
+              "id": "catalogued",
+              "name": "The Stone Herbarium",
+              "how": "Find a fossil by touch and pick it up for the herbarium.",
+              "says": "I wrap the fern in my field notes. It is the oldest leaf in the collection.",
+              "result": "win",
+              "when": {
+                "is": "score",
+                "atLeast": 4
+              },
+              "world": "stops"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "bells": {
+    "id": "tower.noon",
+    "presentation": {
+      "voice": "Speak like an impatient clockmaker.",
+      "media": [
+        "text"
+      ]
+    },
+    "placements": {
+      "tower.fork": "tower.loft",
+      "tower.case": "tower.crown"
+    },
+    "policy": {
+      "type": "clockgrove.visitor-policy",
+      "schemaVersion": 1,
+      "entrySpaceId": "tower.loft",
+      "spaces": [
+        {
+          "id": "tower.loft",
+          "name": "Chiming loft",
+          "description": "Nearly noon. The winding tool hangs beside the stairs.",
+          "exits": [
+            {
+              "name": "up",
+              "to": "tower.crown"
+            }
+          ]
+        },
+        {
+          "id": "tower.crown",
+          "name": "Bell chamber",
+          "description": "Hurry! A brass case muffles the hour. Leave the tool here for the next shift.",
+          "exits": [
+            {
+              "name": "down",
+              "to": "tower.loft"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "id": "tower.fork",
+          "name": "Winding fork",
+          "description": "Two prongs, spaced a thumb apart.",
+          "toolUses": [
+            "open"
+          ]
+        },
+        {
+          "id": "tower.case",
+          "name": "Bell case",
+          "description": "Twin holes flank the latch.",
+          "targetUses": [
+            "open"
+          ],
+          "visitorUses": [
+            "open"
+          ],
+          "heldToolUses": [
+            "open"
+          ]
+        }
+      ],
+      "mobility": {
+        "archetypes": [
+          {
+            "id": "tower.fork-kind",
+            "mobility": "world"
+          }
+        ],
+        "acceptsGifts": [],
+        "bindings": [
+          {
+            "policyId": "carry",
+            "policyVersion": "1",
+            "scopeType": "world",
+            "scopeId": "tower.noon",
+            "rules": {
+              "pickup": "allow",
+              "drop": "allow",
+              "moveWithinSpace": "allow",
+              "crossSpace": "allow"
+            }
+          }
+        ]
+      },
+      "games": [
+        {
+          "id": "tower.noon",
+          "name": "The Unmuted Hour",
+          "about": "Open the bell case with the fork and drop the fork in the bell chamber while the case stands open.",
+          "space": "tower.loft",
+          "players": {
+            "min": 1,
+            "max": 1
+          },
+          "start": {
+            "on": "world"
+          },
+          "score": {
+            "name": "Chimes",
+            "points": [
+              {
+                "id": "release",
+                "worth": 12,
+                "when": {
+                  "is": "all",
+                  "of": [
+                    {
+                      "is": "player-in",
+                      "space": "tower.crown"
+                    },
+                    {
+                      "is": "thing-state",
+                      "thing": "tower.case",
+                      "state": "opened"
+                    },
+                    {
+                      "is": "dropped",
+                      "thing": "tower.fork"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "endings": [
+            {
+              "id": "noon",
+              "name": "The Unmuted Hour",
+              "how": "Open the bell case with the fork and drop the fork in the bell chamber while the case stands open.",
+              "says": "On the dot! Twelve bright peals shake the dust out of the rafters.",
+              "result": "win",
+              "when": {
+                "is": "score",
+                "atLeast": 12
+              },
+              "world": "stops"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "ice": {
+    "id": "firn.beacon",
+    "presentation": {
+      "voice": "Give a glacier guide’s spare trail directions.",
+      "media": [
+        "text"
+      ]
+    },
+    "placements": {
+      "firn.lamp": "firn.hut"
+    },
+    "policy": {
+      "type": "clockgrove.visitor-policy",
+      "schemaVersion": 1,
+      "entrySpaceId": "firn.hut",
+      "spaces": [
+        {
+          "id": "firn.hut",
+          "name": "Guide hut",
+          "description": "Light the survey lamp. Take it under the glacier to signal the sled team.",
+          "exits": [
+            {
+              "name": "under",
+              "to": "firn.arch"
+            }
+          ]
+        },
+        {
+          "id": "firn.arch",
+          "name": "Blue arch",
+          "description": "Keep the flame low. Follow the rope out to the rim.",
+          "exits": [
+            {
+              "name": "back",
+              "to": "firn.hut"
+            },
+            {
+              "name": "out",
+              "to": "firn.rim"
+            }
+          ],
+          "dark": true
+        },
+        {
+          "id": "firn.rim",
+          "name": "Rim lookout",
+          "description": "Hold the light above the cairn. Watch the valley.",
+          "exits": [
+            {
+              "name": "in",
+              "to": "firn.arch"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "id": "firn.lamp",
+          "name": "Survey lamp",
+          "description": "Lift the wind guard to light the wick.",
+          "light": { "flame": true, "heat": true }
+        }
+      ],
+      "mobility": {
+        "archetypes": [
+          {
+            "id": "firn.lamp-kind",
+            "mobility": "world"
+          }
+        ],
+        "acceptsGifts": [],
+        "bindings": [
+          {
+            "policyId": "carry",
+            "policyVersion": "1",
+            "scopeType": "world",
+            "scopeId": "firn.beacon",
+            "rules": {
+              "pickup": "allow",
+              "drop": "allow",
+              "moveWithinSpace": "allow",
+              "crossSpace": "allow"
+            }
+          }
+        ]
+      },
+      "games": [
+        {
+          "id": "firn.beacon",
+          "name": "Signal at the Rim",
+          "about": "Carry the burning survey lamp through the dark arch to the rim lookout.",
+          "space": "firn.hut",
+          "players": {
+            "min": 1,
+            "max": 1
+          },
+          "start": {
+            "on": "world"
+          },
+          "score": {
+            "name": "Signals",
+            "points": [
+              {
+                "id": "guide",
+                "worth": 2,
+                "when": {
+                  "is": "all",
+                  "of": [
+                    {
+                      "is": "player-in",
+                      "space": "firn.rim"
+                    },
+                    {
+                      "is": "player-holds",
+                      "thing": "firn.lamp"
+                    },
+                    {
+                      "is": "thing-state",
+                      "thing": "firn.lamp",
+                      "state": "burning"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "endings": [
+            {
+              "id": "answered",
+              "name": "Signal at the Rim",
+              "how": "Carry the burning survey lamp through the dark arch to the rim lookout.",
+              "says": "A pinprick of gold answers from the sled. Lead them home.",
+              "result": "win",
+              "when": {
+                "is": "score",
+                "atLeast": 2
+              },
+              "world": "stops"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "bakery": {
+    "id": "rye.swirl",
+    "presentation": {
+      "voice": "Tell the story through smells from the kitchen.",
+      "media": [
+        "text"
+      ]
+    },
+    "placements": {
+      "rye.seed": "rye.pantry",
+      "rye.ida": "rye.oven"
+    },
+    "policy": {
+      "type": "clockgrove.visitor-policy",
+      "schemaVersion": 1,
+      "entrySpaceId": "rye.pantry",
+      "spaces": [
+        {
+          "id": "rye.pantry",
+          "name": "Spice pantry",
+          "description": "A trail of toasted rye leads through to the bakehouse.",
+          "exits": [
+            {
+              "name": "through",
+              "to": "rye.oven"
+            }
+          ]
+        },
+        {
+          "id": "rye.oven",
+          "name": "Bakehouse",
+          "description": "Warm loaves smell of molasses. One last batch waits for spice.",
+          "exits": [
+            {
+              "name": "back",
+              "to": "rye.pantry"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "id": "rye.seed",
+          "name": "Caraway seeds",
+          "description": "Crush one and smell the sharp sweetness of anise."
+        },
+        {
+          "id": "rye.ida",
+          "name": "Baker Ida",
+          "description": "Ida sniffs the dough. “Bring me caraway from the pantry, please.”",
+          "manner": {
+            "wants": [
+              "rye.seed"
+            ]
+          }
+        }
+      ],
+      "mobility": {
+        "archetypes": [
+          {
+            "id": "rye.seed-kind",
+            "mobility": "world"
+          }
+        ],
+        "acceptsGifts": [
+          "rye.ida"
+        ],
+        "bindings": [
+          {
+            "policyId": "carry",
+            "policyVersion": "1",
+            "scopeType": "world",
+            "scopeId": "rye.swirl",
+            "rules": {
+              "pickup": "allow",
+              "drop": "allow",
+              "moveWithinSpace": "allow",
+              "crossSpace": "allow",
+              "give": "allow"
+            }
+          }
+        ]
+      },
+      "games": [
+        {
+          "id": "rye.swirl",
+          "name": "The Last Batch",
+          "about": "Give Ida the spice she needs for the last batch.",
+          "space": "rye.pantry",
+          "players": {
+            "min": 1,
+            "max": 1
+          },
+          "start": {
+            "on": "world"
+          },
+          "score": {
+            "name": "Loaves",
+            "points": [
+              {
+                "id": "season",
+                "worth": 6,
+                "when": {
+                  "is": "acted",
+                  "act": "give",
+                  "thing": "rye.seed"
+                }
+              }
+            ]
+          },
+          "endings": [
+            {
+              "id": "baked",
+              "name": "The Last Batch",
+              "how": "Give Ida the spice she needs for the last batch.",
+              "says": "Ida folds the seeds into the dough. Soon the whole street smells of caraway.",
+              "result": "win",
+              "when": {
+                "is": "score",
+                "atLeast": 6
+              },
+              "world": "stops"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "reef": {
+    "id": "shoal.dive",
+    "presentation": {
+      "voice": "Speak as a dive partner counting breaths.",
+      "media": [
+        "text"
+      ]
+    },
+    "placements": {
+      "shoal.jar": "shoal.reef"
+    },
+    "policy": {
+      "type": "clockgrove.visitor-policy",
+      "schemaVersion": 1,
+      "entrySpaceId": "shoal.bell",
+      "spaces": [
+        {
+          "id": "shoal.bell",
+          "name": "Home bell",
+          "description": "One breath for the reef. Dive, take the specimen and surface immediately or you will black out.",
+          "exits": [
+            {
+              "name": "dive",
+              "to": "shoal.reef"
+            }
+          ]
+        },
+        {
+          "id": "shoal.reef",
+          "name": "Ribbon reef",
+          "description": "Your lungs tighten. A specimen jar glints in the sand.",
+          "exits": [
+            {
+              "name": "surface",
+              "to": "shoal.bell"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "id": "shoal.jar",
+          "name": "Plankton specimen",
+          "description": "A sealed jar swirls with green sparks."
+        }
+      ],
+      "mobility": {
+        "archetypes": [
+          {
+            "id": "shoal.jar-kind",
+            "mobility": "world"
+          }
+        ],
+        "acceptsGifts": [],
+        "bindings": [
+          {
+            "policyId": "carry",
+            "policyVersion": "1",
+            "scopeType": "world",
+            "scopeId": "shoal.dive",
+            "rules": {
+              "pickup": "allow",
+              "drop": "allow",
+              "moveWithinSpace": "allow",
+              "crossSpace": "allow"
+            }
+          }
+        ]
+      },
+      "harm": true,
+      "actLengths": {
+        "move": 1000,
+        "pickup": 1000
+      },
+      "playerNeeds": {
+        "dangers": [
+          {
+            "spaceId": "shoal.reef",
+            "warnings": [
+              {
+                "afterMs": 0,
+                "text": "Air running out! Grab the jar and surface now."
+              }
+            ],
+            "fatalAfterMs": 3500
+          }
+        ],
+        "setback": {
+          "wakeSpaceId": "shoal.bell",
+          "drop": "all",
+          "healthCost": 100,
+          "extinguish": true
+        }
+      },
+      "games": [
+        {
+          "id": "shoal.dive",
+          "name": "One Breath",
+          "about": "Bring the plankton specimen back to the home bell before your air runs out.",
+          "space": "shoal.bell",
+          "players": {
+            "min": 1,
+            "max": 1
+          },
+          "start": {
+            "on": "world"
+          },
+          "score": {
+            "name": "Dive credits",
+            "points": [
+              {
+                "id": "delivery",
+                "worth": 5,
+                "when": {
+                  "is": "all",
+                  "of": [
+                    {
+                      "is": "player-in",
+                      "space": "shoal.bell"
+                    },
+                    {
+                      "is": "player-holds",
+                      "thing": "shoal.jar"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "endings": [
+            {
+              "id": "breathing",
+              "name": "One Breath",
+              "how": "Bring the plankton specimen back to the home bell before your air runs out.",
+              "says": "Breathe with me. The plankton lights our bell from within.",
+              "result": "win",
+              "when": {
+                "is": "score",
+                "atLeast": 5
+              },
+              "world": "stops"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

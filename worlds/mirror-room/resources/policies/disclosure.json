@@ -1,0 +1,1 @@
+{"actors":[{"actorId":"mirror-room.mirror","withhold":[{"about":["mirror-room.clue-seal"],"id":"private-beliefs","kinds":["belief"]}]},{"actorId":"mirror-room.witness","withhold":[]}],"schemaVersion":1,"type":"clockgrove.disclosure-policy"}

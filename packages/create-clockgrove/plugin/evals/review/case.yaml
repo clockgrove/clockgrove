@@ -1,0 +1,18 @@
+schema_version: "1.0"
+name: review
+tags: [loading]
+runs: 1
+execution:
+  prompt: >-
+    Proofread this review of a Clockgrove game for grammar only. Keep my first-person voice.
+  max_turns: 3
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+graders:
+  - name: make-a-world
+    type: tool_used
+    tool: Skill
+    input_match: make-a-world
+    arm: both
+    min: 0
+    max: 0

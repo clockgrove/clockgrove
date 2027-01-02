@@ -1,0 +1,2 @@
+event claim.tended 1
+reducer claim.tended 1

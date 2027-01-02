@@ -1,0 +1,196 @@
+{
+  "actors": [
+    {
+      "id": "mirror-room.clock",
+      "path": "actors/clock.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.clue",
+      "path": "actors/clue.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.clue-seal",
+      "path": "actors/clue-seal.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.mirror",
+      "path": "actors/mirror.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.room",
+      "path": "actors/room.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.weights",
+      "path": "actors/weights.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.witness",
+      "path": "actors/witness.json",
+      "version": 1
+    }
+  ],
+  "archetypes": [
+    {
+      "id": "mirror-room.clock-kind",
+      "path": "archetypes/clock.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.clue-kind",
+      "path": "archetypes/clue.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.clue-seal-kind",
+      "path": "archetypes/clue-seal.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.mirror-kind",
+      "path": "archetypes/mirror.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.room-kind",
+      "path": "archetypes/room.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.weights-kind",
+      "path": "archetypes/weights.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.witness-kind",
+      "path": "archetypes/witness.json",
+      "version": 1
+    }
+  ],
+  "assets": [],
+  "capabilities": [
+    {
+      "commands": [],
+      "id": "mirror-room.narrate",
+      "kind": "interpreted-perspective",
+      "version": 1
+    },
+    {
+      "commands": [
+        {
+          "type": "surface.interact",
+          "version": 1
+        }
+      ],
+      "id": "mirror-room.touch",
+      "kind": "inspect",
+      "version": 1
+    }
+  ],
+  "cognitiveSeeds": [
+    {
+      "id": "mirror-room.witness-memory",
+      "path": "cognition/witness.json",
+      "version": 1
+    }
+  ],
+  "components": [
+    {
+      "type": "clockgrove.actor",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.conversation-mode",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.resource",
+      "version": 1
+    }
+  ],
+  "dependencies": [],
+  "engineCompatibility": ">=1.0.0 <2.0.0",
+  "id": "clockgrove.mirror-room",
+  "migrations": [],
+  "policies": [
+    {
+      "id": "mirror-room.behavior",
+      "path": "policies/behavior.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.belief",
+      "path": "policies/belief.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.clock",
+      "path": "policies/clock.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.disclosure",
+      "path": "policies/disclosure.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.perception",
+      "path": "policies/perception.json",
+      "version": 1
+    }
+  ],
+  "randomStreams": [
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "weather",
+      "seed": "beacon-weather-seed",
+      "state": [
+        -1,
+        5,
+        -6,
+        7
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "mirror-room.destroy-clue",
+      "path": "rules/destroy-clue.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.event-tally",
+      "path": "rules/event-tally.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.moved",
+      "path": "rules/moved.json",
+      "version": 1
+    },
+    {
+      "id": "mirror-room.strike",
+      "path": "rules/strike.json",
+      "version": 1
+    }
+  ],
+  "schemaVersion": 2,
+  "seedCommands": [],
+  "spaces": [
+    {
+      "id": "mirror-room.chamber",
+      "path": "spaces/chamber.json",
+      "version": 1
+    }
+  ],
+  "traits": [],
+  "version": "1.0.0"
+}

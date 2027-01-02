@@ -1,0 +1,180 @@
+{
+  "actors": [
+    {
+      "id": "sec.child",
+      "path": "actors/child.json",
+      "version": 1
+    },
+    {
+      "id": "sec.crate",
+      "path": "actors/crate.json",
+      "version": 1
+    },
+    {
+      "id": "sec.parent",
+      "path": "actors/parent.json",
+      "version": 1
+    },
+    {
+      "id": "sec.pond",
+      "path": "actors/pond.json",
+      "version": 1
+    },
+    {
+      "id": "sec.shed",
+      "path": "actors/shed.json",
+      "version": 1
+    }
+  ],
+  "archetypes": [
+    {
+      "id": "sec.crate-kind",
+      "path": "archetypes/crate.json",
+      "version": 1
+    },
+    {
+      "id": "sec.keeper",
+      "path": "archetypes/keeper.json",
+      "version": 1
+    },
+    {
+      "id": "sec.pond-kind",
+      "path": "archetypes/pond.json",
+      "version": 1
+    },
+    {
+      "id": "sec.shed-kind",
+      "path": "archetypes/shed.json",
+      "version": 1
+    }
+  ],
+  "assets": [],
+  "capabilities": [
+    {
+      "commands": [
+        {
+          "type": "world.weather.set",
+          "version": 2
+        }
+      ],
+      "id": "sec.refuge-view",
+      "kind": "interpreted-perspective",
+      "version": 1
+    }
+  ],
+  "cognitiveSeeds": [
+    {
+      "id": "sec.cognition-second",
+      "path": "cognition/second.json",
+      "version": 1
+    }
+  ],
+  "components": [
+    {
+      "type": "clockgrove.actor",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.resource",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.shelter",
+      "version": 1
+    }
+  ],
+  "dependencies": [],
+  "engineCompatibility": ">=1.0.0 <2.0.0",
+  "id": "fixture.routine-household",
+  "migrations": [],
+  "policies": [
+    {
+      "id": "sec.behavior",
+      "path": "policies/behavior.json",
+      "version": 1
+    },
+    {
+      "id": "sec.clock",
+      "path": "policies/clock.json",
+      "version": 1
+    }
+  ],
+  "randomStreams": [
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "lifecycle",
+      "seed": "lifecycle-seed",
+      "state": [
+        3,
+        -5,
+        9,
+        -2
+      ]
+    },
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "routine-choice",
+      "seed": "family-routine-choice",
+      "state": [
+        -1,
+        5,
+        -6,
+        7
+      ]
+    },
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "routine-time",
+      "seed": "family-routine-time",
+      "state": [
+        -1,
+        5,
+        -6,
+        7
+      ]
+    },
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "weather",
+      "seed": "section-hall-seed",
+      "state": [
+        -1,
+        5,
+        -6,
+        7
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "sec.rain-normalize",
+      "path": "rules/rain-normalize.json",
+      "version": 1
+    }
+  ],
+  "schemaVersion": 2,
+  "seedCommands": [],
+  "spaces": [
+    {
+      "id": "sec.hall",
+      "path": "spaces/hall.json",
+      "version": 1
+    }
+  ],
+  "traits": [
+    {
+      "id": "sec.needs",
+      "path": "traits/needs.json",
+      "version": 1
+    }
+  ],
+  "version": "1.0.0"
+}

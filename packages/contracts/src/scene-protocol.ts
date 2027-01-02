@@ -1,0 +1,856 @@
+import type {
+  BrowserScope,
+  LivingEntity,
+  LivingPose,
+  LivingSpatialFrame,
+  LivingWeather,
+} from "./browser-protocol.js";
+import {
+  decodeBrowserScope,
+  decodeLivingEntity,
+  decodeLivingFrame,
+  decodeLivingPose,
+  decodeLivingScene,
+  decodeLivingWeather,
+} from "./browser-protocol.js";
+import type { EventId, ObjectId, PrincipalId, SpaceId } from "./ids.js";
+import { decodeOpaqueId } from "./ids.js";
+import type { InteractionSummary } from "./scene-interactions.js";
+import { decodeInteractionSummary } from "./scene-interactions.js";
+import { decodeSceneSurfaces, type SceneSurfaces } from "./scene-surfaces.js";
+import {
+  SCENE_CLIENT_VERSION,
+  SCENE_PROJECTION_VERSION,
+  SCENE_PROTOCOL_VERSION,
+} from "./scene-versions.js";
+import {
+  validateCompatibility,
+  validateSceneActivity,
+  validateSceneAudience,
+  validateSceneConnectionMetadata,
+  validateSceneCueMessage,
+  validateSceneEnvelope,
+  validateSceneMovement,
+  validateSceneOperatorMessage,
+  validateScenePack,
+  validateScenePatch,
+  validateScenePatchMessage,
+  validateScenePatchOperation,
+  validateScenePrivateCognition,
+  validateSceneProjection,
+  validateSceneRoute,
+  validateSceneSnapshotMessage,
+  validateSceneTransientCue,
+  validateVisibleSpace,
+} from "./scene-wire.generated.js";
+import { decodeSceneWire, wireValue } from "./scene-wire.js";
+import {
+  array,
+  ContractDecodeError,
+  integer,
+  literal,
+  nonNegativeInteger,
+  record,
+  string,
+  unsignedDecimal,
+  utcInstantKey,
+  utcTimestamp,
+  w3cTraceparent,
+} from "./validation.js";
+
+export { SCENE_CLIENT_VERSION, SCENE_PROJECTION_VERSION, SCENE_PROTOCOL_VERSION };
+export type SceneLane = "projection" | "transient" | "operator";
+export interface SceneEnvelope<T> extends BrowserScope {
+  readonly protocolVersion: number;
+  readonly messageId: string;
+  readonly lane: SceneLane;
+  readonly type: string;
+  readonly projectionRevision?: bigint;
+  readonly sentAt: string;
+  readonly traceparent?: string;
+  readonly payload: T;
+}
+export interface SceneCompatibility {
+  readonly projectionVersion: typeof SCENE_PROJECTION_VERSION;
+  readonly clientVersion: typeof SCENE_CLIENT_VERSION;
+}
+export type SceneCompatibilityCode =
+  "unsupported_protocol_version" | "unsupported_projection_version" | "unsupported_client_version";
+export class SceneCompatibilityError extends ContractDecodeError {
+  constructor(
+    readonly code: SceneCompatibilityCode,
+    readonly actual: unknown,
+    readonly expected: number,
+    path: string,
+  ) {
+    super(
+      path,
+      `${code}; actual=${JSON.stringify(actual, (_key, item: unknown) => (typeof item === "bigint" ? item.toString() : item))}; expected=${expected}`,
+    );
+    this.name = "SceneCompatibilityError";
+  }
+}
+export function decodeSceneCompatibility(
+  value: unknown,
+  path = "compatibility",
+): SceneCompatibility {
+  const v = record(value, path);
+  // Versions are checked before shape, so a newer peer that also adds or drops fields still
+  // receives its stable compatibility code. An absent version is malformed, not newer, and
+  // falls through to the generic missing-field error.
+  if ("projectionVersion" in v && v.projectionVersion !== SCENE_PROJECTION_VERSION)
+    throw new SceneCompatibilityError(
+      "unsupported_projection_version",
+      v.projectionVersion,
+      SCENE_PROJECTION_VERSION,
+      `${path}.projectionVersion`,
+    );
+  if ("clientVersion" in v && v.clientVersion !== SCENE_CLIENT_VERSION)
+    throw new SceneCompatibilityError(
+      "unsupported_client_version",
+      v.clientVersion,
+      SCENE_CLIENT_VERSION,
+      `${path}.clientVersion`,
+    );
+  decodeSceneWire(validateCompatibility, v, path);
+  return { projectionVersion: SCENE_PROJECTION_VERSION, clientVersion: SCENE_CLIENT_VERSION };
+}
+export interface SceneAudience {
+  readonly kind: "observer";
+  readonly hash: string;
+  readonly spaceIds: readonly SpaceId[];
+}
+function decodeSceneAudienceValue(value: unknown, path = "audience"): SceneAudience {
+  const v = record(value, path);
+  return {
+    kind: literal(v.kind, ["observer"], `${path}.kind`),
+    hash: string(v.hash, `${path}.hash`),
+    spaceIds: array(v.spaceIds, `${path}.spaceIds`, (item, p) =>
+      decodeOpaqueId(item, "SpaceId", p),
+    ),
+  };
+}
+export interface VisibleSpace {
+  readonly spaceId: SpaceId;
+  readonly label: string;
+  readonly parentSpaceId?: SpaceId;
+}
+export type SceneProjectedEntity = LivingEntity;
+/** The installed pack, which a client uses to pick the presentation data it loads itself. */
+export interface ScenePack {
+  readonly id: string;
+  readonly version: string;
+}
+function decodeScenePackValue(value: unknown, path = "pack"): ScenePack {
+  const v = record(value, path);
+  return { id: string(v.id, `${path}.id`), version: string(v.version, `${path}.version`) };
+}
+/**
+ * One edge of an anchor graph whose frame the scene projects at its version: the frame-local
+ * coordinates of the edge's two anchors, as decimal strings.
+ */
+export interface SceneRoute {
+  readonly frameId: LivingPose["frameId"];
+  readonly frameVersion: number;
+  readonly from: readonly string[];
+  readonly to: readonly string[];
+}
+function decodeSceneRouteValue(value: unknown, path = "route"): SceneRoute {
+  const v = record(value, path);
+  const from = decodeLivingPose(
+    { frameId: v.frameId, frameVersion: v.frameVersion, coordinates: v.from },
+    path,
+  );
+  const to = decodeLivingPose(
+    { frameId: v.frameId, frameVersion: v.frameVersion, coordinates: v.to },
+    path,
+  );
+  if (from.coordinates.length !== to.coordinates.length)
+    throw new ContractDecodeError(`${path}.to`, "expected the same dimensions as from");
+  return {
+    frameId: from.frameId,
+    frameVersion: from.frameVersion,
+    from: from.coordinates,
+    to: to.coordinates,
+  };
+}
+/**
+ * A projected entity's committed movement record: when its current route segment started, its
+ * status and, once the movement completed or was interrupted, when it ended. A pose change the
+ * entity's movement carried is drawn walking; any other pose change is a cut.
+ */
+export interface SceneMovement {
+  readonly objectId: ObjectId;
+  readonly status: "active" | "completed" | "interrupted";
+  readonly startedAt: bigint;
+  /** Coordinates use the mover's frame. */
+  readonly waypoints: readonly (readonly string[])[];
+  readonly unitsPerSecond: string;
+  readonly destination: readonly string[];
+  /** Present exactly when the movement is not active. */
+  readonly endedAt?: bigint;
+}
+function decodeSceneMovementValue(value: unknown, path = "movement"): SceneMovement {
+  const v = record(value, path);
+  const status = literal(v.status, ["active", "completed", "interrupted"], `${path}.status`);
+  if ((status === "active") !== (v.endedAt === undefined))
+    throw new ContractDecodeError(`${path}.endedAt`, "expected exactly when not active");
+  const movement = {
+    objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
+    status,
+    startedAt: unsignedDecimal(v.startedAt, `${path}.startedAt`),
+    ...(v.endedAt === undefined ? {} : { endedAt: unsignedDecimal(v.endedAt, `${path}.endedAt`) }),
+  };
+  const destination = array(v.destination, `${path}.destination`, string);
+  const waypoints = array(v.waypoints, `${path}.waypoints`, (point, pointPath) => {
+    const coordinates = array(point, pointPath, string);
+    if (coordinates.length !== destination.length)
+      throw new ContractDecodeError(pointPath, "inconsistent waypoint dimensions");
+    return coordinates;
+  });
+  if (destination.some((coordinate, axis) => coordinate !== waypoints.at(-1)?.[axis]))
+    throw new ContractDecodeError(`${path}.destination`, "expected the final waypoint");
+  return {
+    ...movement,
+    waypoints,
+    unitsPerSecond: string(v.unitsPerSecond, `${path}.unitsPerSecond`),
+    destination,
+  };
+}
+/**
+ * A projected actor's committed activity: the kind of the action it selected and whether it
+ * stands on its action's target's pose. The target itself is not named, since it may be hidden.
+ */
+export interface SceneActivity {
+  readonly objectId: ObjectId;
+  readonly action: string;
+  readonly words?: string;
+  readonly atTarget?: true;
+}
+function decodeSceneActivityValue(value: unknown, path = "activity"): SceneActivity {
+  const v = record(value, path);
+  if (v.atTarget !== undefined && v.atTarget !== true)
+    throw new ContractDecodeError(`${path}.atTarget`, "expected true when present");
+  return {
+    objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
+    action: string(v.action, `${path}.action`),
+    ...(v.words === undefined ? {} : { words: string(v.words, `${path}.words`) }),
+    ...(v.atTarget === true ? { atTarget: true as const } : {}),
+  };
+}
+/**
+ * A projected actor's scripted belief or memory about another object: relationship-private, so it is
+ * present only in an audience whose ceiling allows `private_cognition`.
+ */
+export interface ScenePrivateCognition {
+  readonly ref: string;
+  readonly kind: "belief" | "memory";
+  readonly actorId: ObjectId;
+  readonly targetObjectId: ObjectId;
+  readonly value: number;
+}
+function decodeScenePrivateCognitionValue(
+  value: unknown,
+  path = "cognition",
+): ScenePrivateCognition {
+  const v = record(value, path);
+  return {
+    ref: string(v.ref, `${path}.ref`),
+    kind: literal(v.kind, ["belief", "memory"], `${path}.kind`),
+    actorId: decodeOpaqueId(v.actorId, "ObjectId", `${path}.actorId`),
+    targetObjectId: decodeOpaqueId(v.targetObjectId, "ObjectId", `${path}.targetObjectId`),
+    value: integer(v.value, `${path}.value`),
+  };
+}
+/** Distinct references, each held by a projected actor; never a hidden actor's cognition. */
+function decodePrivateCognition(
+  value: unknown,
+  entities: readonly SceneProjectedEntity[],
+  path: string,
+): readonly ScenePrivateCognition[] {
+  const projected = new Set(entities.map((entity) => entity.objectId));
+  const refs = new Set<string>();
+  return array(value, path, (item, p) => {
+    const entry = decodeScenePrivateCognition(item, p);
+    if (!projected.has(entry.actorId))
+      throw new ContractDecodeError(`${p}.actorId`, "entity is not projected");
+    if (refs.has(entry.ref)) throw new ContractDecodeError(`${p}.ref`, "duplicate reference");
+    refs.add(entry.ref);
+    return entry;
+  });
+}
+export interface SceneProjection extends BrowserScope {
+  readonly privacyClass: "public_scene";
+  readonly compatibility: SceneCompatibility;
+  readonly revision: bigint;
+  readonly simulationTime: bigint;
+  readonly weather: LivingWeather;
+  readonly hierarchy: readonly VisibleSpace[];
+  readonly frames: readonly LivingSpatialFrame[];
+  readonly entities: readonly SceneProjectedEntity[];
+  readonly interactions: readonly InteractionSummary[];
+  readonly feedCursor: string;
+  readonly audienceHash: string;
+  /** Absent unless the decided audience allows `private_cognition`. */
+  readonly privateCognition?: readonly ScenePrivateCognition[];
+  /** The installed pack; absent from an offline composition's snapshot. */
+  readonly pack?: ScenePack;
+  /** Absent when no projected frame has an anchor-graph edge. */
+  readonly routes?: readonly SceneRoute[];
+  /** Absent when no projected entity has a movement record. */
+  readonly movements?: readonly SceneMovement[];
+  /** Absent when no projected actor has selected an action. */
+  readonly activities?: readonly SceneActivity[];
+  /** Absent when the world holds no surfaces (issue 267). */
+  readonly surfaces?: SceneSurfaces;
+}
+function decodeVisibleSpaceValue(value: unknown, path = "space"): VisibleSpace {
+  const v = record(value, path);
+  return {
+    spaceId: decodeOpaqueId(v.spaceId, "SpaceId", `${path}.spaceId`),
+    label: string(v.label, `${path}.label`),
+    ...(v.parentSpaceId === undefined
+      ? {}
+      : { parentSpaceId: decodeOpaqueId(v.parentSpaceId, "SpaceId", `${path}.parentSpaceId`) }),
+  };
+}
+/** Distinct spaces whose parents all lead, without a cycle, to a root, including the projected one. */
+function decodeHierarchy(value: unknown, spaceId: SpaceId, path: string): readonly VisibleSpace[] {
+  const hierarchy = array(value, path, decodeVisibleSpace);
+  const parents = new Map<SpaceId, SpaceId | undefined>();
+  hierarchy.forEach((space, index) => {
+    if (parents.has(space.spaceId))
+      throw new ContractDecodeError(`${path}[${index}].spaceId`, "duplicate space");
+    parents.set(space.spaceId, space.parentSpaceId);
+  });
+  if (!parents.has(spaceId)) throw new ContractDecodeError(path, "missing the projected space");
+  const rooted = new Set<SpaceId>();
+  hierarchy.forEach((space, index) => {
+    const chain = new Set<SpaceId>();
+    for (let id: SpaceId | undefined = space.spaceId; id !== undefined && !rooted.has(id); ) {
+      if (!parents.has(id)) throw new ContractDecodeError(`${path}[${index}]`, "unknown parent");
+      if (chain.has(id)) throw new ContractDecodeError(`${path}[${index}]`, "cyclic hierarchy");
+      chain.add(id);
+      id = parents.get(id);
+    }
+    for (const id of chain) rooted.add(id);
+  });
+  return hierarchy;
+}
+/** Each binding or interaction names a distinct projected entity, never a hidden one. */
+function projectedOnce<T>(
+  items: readonly T[],
+  entityId: (item: T) => ObjectId,
+  entities: readonly SceneProjectedEntity[],
+  path: string,
+): readonly T[] {
+  const projected = new Set(entities.map((entity) => entity.objectId));
+  const seen = new Set<ObjectId>();
+  items.forEach((item, index) => {
+    const id = entityId(item);
+    if (!projected.has(id))
+      throw new ContractDecodeError(`${path}[${index}]`, "entity is not projected");
+    if (seen.has(id)) throw new ContractDecodeError(`${path}[${index}]`, "duplicate entity");
+    seen.add(id);
+  });
+  return items;
+}
+function decodeSceneProjectionValue(value: unknown, path = "projection"): SceneProjection {
+  const v = record(value, path);
+  const compatibility = decodeSceneCompatibility(v.compatibility, `${path}.compatibility`);
+  const revision = unsignedDecimal(v.revision, `${path}.revision`);
+  const simulationTime = unsignedDecimal(v.simulationTime, `${path}.simulationTime`);
+  const living = decodeLivingScene({
+    version: 1,
+    privacyClass: v.privacyClass,
+    tenantId: v.tenantId,
+    worldId: v.worldId,
+    timelineId: v.timelineId,
+    spaceId: v.spaceId,
+    revision: revision.toString(),
+    simulationTime: simulationTime.toString(),
+    weather: v.weather,
+    frames: v.frames,
+    entities: v.entities,
+  });
+  return {
+    tenantId: living.tenantId,
+    worldId: living.worldId,
+    timelineId: living.timelineId,
+    spaceId: living.spaceId,
+    privacyClass: "public_scene",
+    compatibility,
+    revision,
+    simulationTime,
+    weather: living.weather,
+    hierarchy: decodeHierarchy(v.hierarchy, living.spaceId, `${path}.hierarchy`),
+    frames: living.frames,
+    entities: living.entities,
+    interactions: projectedOnce(
+      array(v.interactions, `${path}.interactions`, decodeInteractionSummary),
+      (interaction) => interaction.entityId,
+      living.entities,
+      `${path}.interactions`,
+    ),
+    feedCursor: string(v.feedCursor, `${path}.feedCursor`),
+    audienceHash: string(v.audienceHash, `${path}.audienceHash`),
+    ...(v.privateCognition === undefined
+      ? {}
+      : {
+          privateCognition: decodePrivateCognition(
+            v.privateCognition,
+            living.entities,
+            `${path}.privateCognition`,
+          ),
+        }),
+    ...(v.pack === undefined ? {} : { pack: decodeScenePack(v.pack, `${path}.pack`) }),
+    ...(v.routes === undefined
+      ? {}
+      : { routes: array(v.routes, `${path}.routes`, decodeSceneRoute) }),
+    ...(v.movements === undefined
+      ? {}
+      : {
+          movements: projectedOnce(
+            array(v.movements, `${path}.movements`, decodeSceneMovement),
+            (movement) => movement.objectId,
+            living.entities,
+            `${path}.movements`,
+          ),
+        }),
+    ...(v.activities === undefined
+      ? {}
+      : {
+          activities: projectedOnce(
+            array(v.activities, `${path}.activities`, decodeSceneActivity),
+            (activity) => activity.objectId,
+            living.entities,
+            `${path}.activities`,
+          ),
+        }),
+    ...(v.surfaces === undefined
+      ? {}
+      : {
+          surfaces: decodeSceneSurfaces(
+            v.surfaces,
+            `${path}.surfaces`,
+            new Set(living.entities.map((entity) => entity.objectId)),
+          ),
+        }),
+  };
+}
+export type ScenePatchOperation =
+  | { readonly op: "upsert_entity"; readonly entity: SceneProjectedEntity }
+  | { readonly op: "remove_entity"; readonly objectId: ObjectId }
+  | { readonly op: "upsert_frame"; readonly frame: LivingSpatialFrame }
+  | { readonly op: "remove_frame"; readonly frameId: LivingSpatialFrame["frameId"] }
+  | { readonly op: "set_clock"; readonly simulationTime: bigint }
+  | { readonly op: "set_weather"; readonly weather: LivingWeather }
+  | { readonly op: "upsert_space"; readonly space: VisibleSpace }
+  | { readonly op: "remove_space"; readonly spaceId: SpaceId }
+  | { readonly op: "upsert_interaction"; readonly interaction: InteractionSummary }
+  | { readonly op: "remove_interaction"; readonly objectId: ObjectId }
+  | { readonly op: "set_feed_cursor"; readonly feedCursor: string }
+  | { readonly op: "set_compatibility"; readonly compatibility: SceneCompatibility }
+  | {
+      readonly op: "set_private_cognition";
+      readonly entries: readonly ScenePrivateCognition[];
+    }
+  | { readonly op: "set_pack"; readonly pack: ScenePack }
+  | { readonly op: "set_routes"; readonly routes: readonly SceneRoute[] }
+  | { readonly op: "set_movements"; readonly movements: readonly SceneMovement[] }
+  | { readonly op: "set_activities"; readonly activities: readonly SceneActivity[] }
+  | { readonly op: "set_surfaces"; readonly surfaces: SceneSurfaces | null };
+export interface ScenePatch {
+  readonly fromRevision: bigint;
+  readonly toRevision: bigint;
+  readonly operations: readonly ScenePatchOperation[];
+  readonly sourceEventIds: readonly EventId[];
+  readonly audienceHash: string;
+}
+function decodeScenePatchOperationValue(value: unknown, path = "operation"): ScenePatchOperation {
+  const v = record(value, path);
+  if (v.op === "set_compatibility")
+    decodeSceneCompatibility(v.compatibility, `${path}.compatibility`);
+  switch (v.op) {
+    case "upsert_entity":
+      return { op: v.op, entity: decodeLivingEntity(v.entity, `${path}.entity`) };
+    case "remove_entity":
+    case "remove_interaction":
+      return { op: v.op, objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`) };
+    case "upsert_frame":
+      return { op: v.op, frame: decodeLivingFrame(v.frame, `${path}.frame`) };
+    case "remove_frame":
+      return { op: v.op, frameId: decodeOpaqueId(v.frameId, "SpatialFrameId", `${path}.frameId`) };
+    case "set_clock":
+      return {
+        op: v.op,
+        simulationTime: unsignedDecimal(v.simulationTime, `${path}.simulationTime`),
+      };
+    case "set_weather": {
+      return { op: v.op, weather: decodeLivingWeather(v.weather, `${path}.weather`) };
+    }
+    case "upsert_space":
+      return { op: v.op, space: decodeVisibleSpace(v.space, `${path}.space`) };
+    case "remove_space":
+      return { op: v.op, spaceId: decodeOpaqueId(v.spaceId, "SpaceId", `${path}.spaceId`) };
+    case "upsert_interaction":
+      return {
+        op: v.op,
+        interaction: decodeInteractionSummary(v.interaction, `${path}.interaction`),
+      };
+    case "set_feed_cursor":
+      return { op: v.op, feedCursor: string(v.feedCursor, `${path}.feedCursor`) };
+    case "set_compatibility": {
+      const compatibility = decodeSceneCompatibility(v.compatibility, `${path}.compatibility`);
+      return { op: v.op, compatibility };
+    }
+    case "set_private_cognition":
+      return {
+        op: v.op,
+        entries: array(v.entries, `${path}.entries`, decodeScenePrivateCognition),
+      };
+    case "set_pack":
+      return { op: v.op, pack: decodeScenePack(v.pack, `${path}.pack`) };
+    case "set_routes":
+      return { op: v.op, routes: array(v.routes, `${path}.routes`, decodeSceneRoute) };
+    case "set_movements":
+      return {
+        op: v.op,
+        movements: array(v.movements, `${path}.movements`, decodeSceneMovement),
+      };
+    case "set_activities":
+      return {
+        op: v.op,
+        activities: array(v.activities, `${path}.activities`, decodeSceneActivity),
+      };
+    case "set_surfaces":
+      return {
+        op: v.op,
+        surfaces: v.surfaces === null ? null : decodeSceneSurfaces(v.surfaces, `${path}.surfaces`),
+      };
+    default:
+      throw new ContractDecodeError(`${path}.op`, "unknown operation");
+  }
+}
+function decodeScenePatchValue(value: unknown, path = "patch"): ScenePatch {
+  const v = record(value, path);
+  // A patch's declared compatibility is checked before the patch or any operation's shape, so a
+  // newer peer that also changes shape still receives its stable compatibility code.
+  if (Array.isArray(v.operations))
+    v.operations.forEach((operation: unknown, index) => {
+      if (
+        typeof operation === "object" &&
+        operation !== null &&
+        "op" in operation &&
+        operation.op === "set_compatibility" &&
+        "compatibility" in operation
+      )
+        decodeSceneCompatibility(
+          operation.compatibility,
+          `${path}.operations[${index}].compatibility`,
+        );
+    });
+  const fromRevision = unsignedDecimal(v.fromRevision, `${path}.fromRevision`),
+    toRevision = unsignedDecimal(v.toRevision, `${path}.toRevision`);
+  if (toRevision <= fromRevision)
+    throw new ContractDecodeError(`${path}.toRevision`, "revision must advance");
+  const operations = array(v.operations, `${path}.operations`, decodeScenePatchOperation);
+  return {
+    fromRevision,
+    toRevision,
+    operations,
+    sourceEventIds: array(v.sourceEventIds, `${path}.sourceEventIds`, (id, p) =>
+      decodeOpaqueId(id, "EventId", p),
+    ),
+    audienceHash: string(v.audienceHash, `${path}.audienceHash`),
+  };
+}
+export type SceneCueKind =
+  "footstep" | "splash" | "particle" | "sound" | "emote" | "hover_hint" | "animation_transition";
+export interface SceneTransientCue {
+  readonly kind: SceneCueKind;
+  readonly objectId: ObjectId;
+  readonly pose?: LivingPose;
+  readonly sourceEventId?: EventId;
+  readonly reference: string;
+  readonly expiresAt: string;
+  readonly dedupeKey: string;
+}
+function decodeSceneTransientCueValue(value: unknown, path = "cue"): SceneTransientCue {
+  const v = record(value, path);
+  return {
+    kind: literal(
+      v.kind,
+      ["footstep", "splash", "particle", "sound", "emote", "hover_hint", "animation_transition"],
+      `${path}.kind`,
+    ),
+    objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
+    ...(v.pose === undefined ? {} : { pose: decodeLivingPose(v.pose, `${path}.pose`) }),
+    ...(v.sourceEventId === undefined
+      ? {}
+      : { sourceEventId: decodeOpaqueId(v.sourceEventId, "EventId", `${path}.sourceEventId`) }),
+    reference: string(v.reference, `${path}.reference`),
+    expiresAt: utcTimestamp(v.expiresAt, `${path}.expiresAt`),
+    dedupeKey: string(v.dedupeKey, `${path}.dedupeKey`),
+  };
+}
+export type ObserverSceneMessage =
+  | (SceneEnvelope<SceneProjection> & { readonly lane: "projection"; readonly type: "snapshot" })
+  | (SceneEnvelope<ScenePatch> & { readonly lane: "projection"; readonly type: "patch" })
+  | (SceneEnvelope<SceneTransientCue> & { readonly lane: "transient"; readonly type: "cue" });
+/** The safe connection metadata an operator inspector shows, and nothing else. */
+export interface SceneConnectionMetadata {
+  readonly principalId: PrincipalId;
+  readonly acknowledgedRevision: bigint | null;
+  readonly connectionVersion: number;
+}
+export interface SceneOperatorConnections {
+  readonly connections: readonly SceneConnectionMetadata[];
+}
+/** Operator-lane diagnostics require the inspection grant and never enter an observer stream. */
+export type OperatorSceneMessage = SceneEnvelope<SceneOperatorConnections> & {
+  readonly lane: "operator";
+  readonly type: "connections";
+};
+function decodeSceneConnectionMetadataValue(
+  value: unknown,
+  path = "connection",
+): SceneConnectionMetadata {
+  const v = record(value, path);
+  return {
+    principalId: decodeOpaqueId(v.principalId, "PrincipalId", `${path}.principalId`),
+    acknowledgedRevision:
+      v.acknowledgedRevision === null
+        ? null
+        : unsignedDecimal(v.acknowledgedRevision, `${path}.acknowledgedRevision`),
+    connectionVersion: nonNegativeInteger(v.connectionVersion, `${path}.connectionVersion`),
+  };
+}
+/** Every lane's envelope, version first; the caller decodes and cross-checks the lane payload. */
+function decodeSceneEnvelope(value: unknown) {
+  const v = record(value, "message");
+  if ("protocolVersion" in v && v.protocolVersion !== SCENE_PROTOCOL_VERSION)
+    throw new SceneCompatibilityError(
+      "unsupported_protocol_version",
+      v.protocolVersion,
+      SCENE_PROTOCOL_VERSION,
+      "message.protocolVersion",
+    );
+  if ("sentAt" in v) utcTimestamp(v.sentAt, "message.sentAt");
+  if (v.traceparent !== undefined) w3cTraceparent(v.traceparent, "message.traceparent");
+  decodeSceneWire(validateSceneEnvelope, wireValue(value), "message");
+  const common = {
+    ...decodeBrowserScope({
+      tenantId: v.tenantId,
+      worldId: v.worldId,
+      timelineId: v.timelineId,
+      spaceId: v.spaceId,
+    }),
+    protocolVersion: SCENE_PROTOCOL_VERSION,
+    messageId: string(v.messageId, "message.messageId"),
+    sentAt: utcTimestamp(v.sentAt, "message.sentAt"),
+    ...(v.traceparent === undefined
+      ? {}
+      : { traceparent: w3cTraceparent(v.traceparent, "message.traceparent") }),
+    ...(v.projectionRevision === undefined
+      ? {}
+      : {
+          projectionRevision: unsignedDecimal(v.projectionRevision, "message.projectionRevision"),
+        }),
+  };
+  return { v, common };
+}
+function decodeObserverSceneMessageValue(value: unknown): ObserverSceneMessage {
+  const { v, common } = decodeSceneEnvelope(value);
+  if (v.lane === "projection" && v.type === "snapshot") {
+    const payload = decodeSceneProjection(v.payload);
+    if (
+      payload.tenantId !== common.tenantId ||
+      payload.worldId !== common.worldId ||
+      payload.timelineId !== common.timelineId ||
+      payload.spaceId !== common.spaceId ||
+      common.projectionRevision !== payload.revision
+    )
+      throw new ContractDecodeError("message", "snapshot identity or revision mismatch");
+    return { ...common, lane: "projection", type: "snapshot", payload };
+  }
+  if (v.lane === "projection" && v.type === "patch") {
+    const payload = decodeScenePatch(v.payload);
+    if (common.projectionRevision !== payload.toRevision)
+      throw new ContractDecodeError("message.projectionRevision", "patch revision mismatch");
+    return { ...common, lane: "projection", type: "patch", payload };
+  }
+  if (v.lane === "transient" && v.type === "cue") {
+    const payload = decodeSceneTransientCue(v.payload);
+    if (utcInstantKey(payload.expiresAt) <= utcInstantKey(common.sentAt))
+      throw new ContractDecodeError("cue.expiresAt", "cue must expire after it is sent");
+    return { ...common, lane: "transient", type: "cue", payload };
+  }
+  throw new ContractDecodeError(
+    "message.lane",
+    "message is not an observer projection or transient cue",
+  );
+}
+const decimalBigints = (_key: string, item: unknown) =>
+  typeof item === "bigint" ? item.toString() : item;
+export function encodeObserverSceneMessage(value: ObserverSceneMessage): string {
+  return JSON.stringify(decodeObserverSceneMessage(value), decimalBigints);
+}
+/** Strict operator-lane decoding; it describes, and never grants, the inspection authority. */
+function decodeOperatorSceneMessageValue(value: unknown): OperatorSceneMessage {
+  const { v, common } = decodeSceneEnvelope(value);
+  if (v.lane !== "operator" || v.type !== "connections")
+    throw new ContractDecodeError("message.lane", "message is not an operator diagnostic");
+  const payload = record(v.payload, "connections");
+  return {
+    ...common,
+    lane: "operator",
+    type: "connections",
+    payload: {
+      connections: array(payload.connections, "connections", decodeSceneConnectionMetadata),
+    },
+  };
+}
+export function encodeOperatorSceneMessage(value: OperatorSceneMessage): string {
+  return JSON.stringify(decodeOperatorSceneMessage(value), decimalBigints);
+}
+
+export function decodeSceneAudience(value: unknown, path = "audience"): SceneAudience {
+  decodeSceneWire(validateSceneAudience, wireValue(value), path);
+  const decoded = decodeSceneAudienceValue(value, path);
+  return decoded;
+}
+
+export function decodeScenePack(value: unknown, path = "pack"): ScenePack {
+  decodeSceneWire(validateScenePack, wireValue(value), path);
+  const decoded = decodeScenePackValue(value, path);
+  return decoded;
+}
+
+export function decodeSceneRoute(value: unknown, path = "route"): SceneRoute {
+  decodeSceneWire(validateSceneRoute, wireValue(value), path);
+  const decoded = decodeSceneRouteValue(value, path);
+  return decoded;
+}
+
+export function decodeSceneMovement(value: unknown, path = "movement"): SceneMovement {
+  const fields = record(value, path);
+  if ((fields.status === "active") !== (fields.endedAt === undefined))
+    throw new ContractDecodeError(`${path}.endedAt`, "expected exactly when not active");
+  decodeSceneWire(validateSceneMovement, wireValue(value), path);
+  const decoded = decodeSceneMovementValue(value, path);
+  return decoded;
+}
+
+export function decodeSceneActivity(value: unknown, path = "activity"): SceneActivity {
+  decodeSceneWire(validateSceneActivity, wireValue(value), path);
+  const decoded = decodeSceneActivityValue(value, path);
+  return decoded;
+}
+
+export function decodeScenePrivateCognition(
+  value: unknown,
+  path = "cognition",
+): ScenePrivateCognition {
+  decodeSceneWire(validateScenePrivateCognition, wireValue(value), path);
+  const decoded = decodeScenePrivateCognitionValue(value, path);
+  return decoded;
+}
+
+export function decodeVisibleSpace(value: unknown, path = "space"): VisibleSpace {
+  decodeSceneWire(validateVisibleSpace, wireValue(value), path);
+  const decoded = decodeVisibleSpaceValue(value, path);
+  return decoded;
+}
+
+export function decodeSceneTransientCue(value: unknown, path = "cue"): SceneTransientCue {
+  const fields = record(value, path);
+  utcTimestamp(fields.expiresAt, `${path}.expiresAt`);
+  decodeSceneWire(validateSceneTransientCue, wireValue(value), path);
+  const decoded = decodeSceneTransientCueValue(value, path);
+  return decoded;
+}
+
+export function decodeSceneConnectionMetadata(
+  value: unknown,
+  path = "connection",
+): SceneConnectionMetadata {
+  decodeSceneWire(validateSceneConnectionMetadata, wireValue(value), path);
+  const decoded = decodeSceneConnectionMetadataValue(value, path);
+  return decoded;
+}
+
+export function decodeSceneProjection(value: unknown, path = "projection"): SceneProjection {
+  const fields = record(value, path);
+  decodeSceneCompatibility(fields.compatibility, `${path}.compatibility`);
+  if (Array.isArray(fields.movements))
+    fields.movements.forEach((movement, index) =>
+      decodeSceneMovement(movement, `${path}.movements[${index}]`),
+    );
+  decodeSceneWire(validateSceneProjection, wireValue(value), path);
+  const decoded = decodeSceneProjectionValue(value, path);
+  return decoded;
+}
+
+export function decodeScenePatch(value: unknown, path = "patch"): ScenePatch {
+  const fields = record(value, path);
+  if (Array.isArray(fields.operations))
+    fields.operations.forEach((operation: unknown, index) => {
+      if (
+        typeof operation === "object" &&
+        operation !== null &&
+        "op" in operation &&
+        operation.op === "set_compatibility" &&
+        "compatibility" in operation
+      )
+        decodeSceneCompatibility(
+          operation.compatibility,
+          `${path}.operations[${index}].compatibility`,
+        );
+    });
+  if (Array.isArray(fields.operations))
+    fields.operations.forEach((operation, index) =>
+      decodeScenePatchOperation(operation, `${path}.operations[${index}]`),
+    );
+  decodeSceneWire(validateScenePatch, wireValue(value), path);
+  const decoded = decodeScenePatchValue(value, path);
+  return decoded;
+}
+
+export function decodeScenePatchOperation(value: unknown, path = "operation"): ScenePatchOperation {
+  const fields = record(value, path);
+  if (fields.op === "set_compatibility")
+    decodeSceneCompatibility(fields.compatibility, `${path}.compatibility`);
+  // Preserve the public unknown-operation diagnostic without duplicating the operation vocabulary.
+  if (!validateScenePatchOperation(wireValue(value))) {
+    try {
+      decodeScenePatchOperationValue(value, path);
+    } catch (error) {
+      if (error instanceof ContractDecodeError && error.message.includes("unknown operation"))
+        throw error;
+    }
+  }
+  decodeSceneWire(validateScenePatchOperation, wireValue(value), path);
+  const decoded = decodeScenePatchOperationValue(value, path);
+  return decoded;
+}
+
+export function decodeObserverSceneMessage(value: unknown): ObserverSceneMessage {
+  const decoded = decodeObserverSceneMessageValue(value);
+  decodeSceneWire(
+    decoded.type === "snapshot"
+      ? validateSceneSnapshotMessage
+      : decoded.type === "patch"
+        ? validateScenePatchMessage
+        : validateSceneCueMessage,
+    wireValue(value),
+    "message",
+  );
+  return decoded;
+}
+
+export function decodeOperatorSceneMessage(value: unknown): OperatorSceneMessage {
+  const decoded = decodeOperatorSceneMessageValue(value);
+  decodeSceneWire(validateSceneOperatorMessage, wireValue(value), "message");
+  return decoded;
+}

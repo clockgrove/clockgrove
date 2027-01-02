@@ -1,0 +1,2 @@
+event social.promised 1
+reducer social.promised 1

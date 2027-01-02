@@ -1,0 +1,63 @@
+{
+  "name": "play_hear",
+  "description": "Hear what a character remembers hearing, as a clip with its transcript. When someone they talked with (play_act `talk`) gave a source with `hear`, pass its sessionId, sequence and source. After a game whose ending released what really happened, pass its gameId, the id of a character of its `knowledge` as personId, and the time from and until in simulation milliseconds. Pass presents for the sound. The transcript comes also without sound or when the budget is spent. If the clip is still being made, ask again.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "sessionId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "sequence": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "source": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "gameId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "personId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "from": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "until": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "presents": {
+        "type": "string",
+        "enum": [
+          "pictures",
+          "sound",
+          "both",
+          "text"
+        ],
+        "description": "What this app can show the player: pictures, sound, both or only text (the default). It decides whether the file comes with the answer or `media` says why there are only words."
+      }
+    },
+    "required": [
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false
+  }
+}

@@ -1,0 +1,1 @@
+{"archetype":{"id":"wick.moonmarrow-kind","version":1},"capabilities":[],"id":"wick.crop-pell","overrides":[],"placement":{"coordinates":[{"$bigint":"8000"},{"$bigint":"12000"}],"space":{"id":"wick.village","version":1}},"traits":[]}

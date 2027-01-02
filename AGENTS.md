@@ -1,0 +1,83 @@
+# Clockgrove development instructions
+
+Start from the Documentation map and read only the contract for the package or subsystem you touch. For product and runtime authority, read `README.md` and `docs/clockgrove-documentation-index.md`. Resolve conflicts in the index's authority order; never pick the convenient document.
+
+## Documentation map
+
+- A package's own contracts are the files in `packages/<package>/docs/`, one per subsystem: pick by file name and first lines. The lines below name documents kept elsewhere.
+- `packages/client`: [README](packages/client/README.md), [scene protocol](docs/protocols/scene-protocol.md), [realtime projection](docs/protocols/realtime-projection.md), [release](docs/runbooks/release.md).
+- `packages/contracts`: [shared contracts](docs/protocols/shared-contracts.md), [private cognitive events](docs/protocols/cognitive-events.md), [consolidation](docs/protocols/consolidation.md), [compiled skills](docs/protocols/learning.md), [world changesets](docs/protocols/changesets.md), [world graph](docs/protocols/world-graph.md).
+- `packages/application`: [capabilities and grants](docs/protocols/capabilities.md), [remote MCP installation](docs/protocols/mcp.md), [decision shadow](docs/protocols/decision-shadow.md), [personal-details](docs/protocols/personal-details.md).
+- `packages/persistence`: [database runbook](docs/runbooks/database.md).
+- `apps/runtime`: [README](apps/runtime/README.md), [runtime runbook](docs/runbooks/runtime.md), [private worlds](docs/protocols/private-worlds.md), [kept worlds](docs/protocols/kept-worlds.md), [places](docs/protocols/places.md), [runtime world commands](docs/protocols/runtime-world-commands.md), [sensitive text](docs/protocols/sensitive-text.md), [world observation](docs/protocols/living-yard-observation.md), [gazette](docs/protocols/gazette.md), [journal and replay](docs/runbooks/journal-replay.md), [infrastructure](docs/runbooks/infrastructure.md), [rules on live worlds](docs/protocols/rules.md).
+- `apps/media-factory`: [world media](docs/protocols/player-media.md), [player files](docs/runbooks/player-media.md).
+- Conversations and runs: [conversations](docs/protocols/conversations.md), [turn fibers](docs/protocols/conversation-fibers.md), [runs](docs/protocols/runs.md), [context assembly](docs/protocols/context-assembly.md), [channels](docs/protocols/channels.md).
+- Game targets: [engine-neutral contract](docs/protocols/game-target.md), [web template](templates/game-target/README.md).
+- World inputs: [world inputs and asset ids](docs/protocols/world-presentation.md).
+- Worlds, time, games: [six ideas](docs/world-and-play.md), [timelines](docs/protocols/timelines.md).
+- Usage: [usage events](docs/protocols/usage.md).
+- Source ingestion: [context ingestion](docs/protocols/context-ingestion.md), [captured observations](docs/protocols/captured-observations.md).
+
+## Documentation conventions
+
+- A new or extended subsystem contract goes in `packages/<package>/docs/<subsystem>.md`, not the package README.
+- A new subsystem document is listed nowhere else; its first lines say what it covers.
+- Package READMEs are short human overviews of at most about 150 lines. They change only for user-facing usage.
+- Cross-package protocol contracts live under `docs/protocols/`.
+- Keep docs short: cut what is no longer true, and don't repeat what the code already says.
+
+## Product and capability boundaries
+
+- Only the deterministic simulation and typed application paths mutate canonical physical state. Models and tools reason and propose; they are never world-truth authority.
+- PostgreSQL is canonical durable world history. Runtime actors, queues, caches, indexes, client state and provider sessions are recoverable execution or projection state.
+- Provider SDK types stay behind project-owned adapters and composition roots. Durable contracts stay provider-neutral.
+- `clockgrove/pendulum` is an external development tool. It may operate this repository but is never a product or runtime dependency.
+- Agent skills live in `.agents/skills/<name>/`; `.claude/skills/<name>` is a symlink to each. Where a skill and a repository doc differ, the doc wins.
+- Copilot Memory and agent-session history are derived context. Rebuild consequential state from the repository and GitHub.
+- Keep the clean-room and publication boundary in `CONTRIBUTING.md`: no private source, credentials, unpublished operational history or unrelated proprietary artifacts.
+
+## Dependencies
+
+- **Use an existing SDK or library before writing your own.** For a protocol, file format, codec or provider API, look first for the official SDK, then a maintained library with a compatible licence.
+- **Write it yourself only when nothing fits:** no library exists, its licence does not fit, it brings an unwanted install script or native binary, or the output must be byte-for-byte deterministic. Record the exception as an ADR in `docs/adr/`: what you looked at and why it didn't fit.
+- **Name the choice in the pull request:** the SDK or library, or the recorded exception. Reviewers treat unrecorded hand-written protocol, format or codec code as a finding.
+
+## Delivery record
+
+- GitHub Issues, sub-issues, pull requests, checks and merges are the delivery record. Agent-session memory is not.
+- Set the native issue type: `Feature` for product capabilities, Objectives included; `Task` for Work Items, maintenance, investigation and qualification; `Bug` for standalone defects. A corrective Work Item stays `Task`; file its defect as a separate `Bug` when needed.
+- An Objective is a role, not a type. The `pendulum:objective` label marks work Pendulum builds: features, bugs, regressions, maintenance and cleanup alike. Only very small fixes, plan amendments and qualification runs are done directly.
+- Labels mark area, priority or Pendulum role, never classification. Add no `bug`, `enhancement`, `feature` or `task` labels. Keep the `pendulum:objective` and `pendulum:work-item` role labels.
+- Issue forms set top-level `type`. CLI and API authors file with Pendulum's `pendulum file-issue` (the `pendulum-file` skill), which requires and verifies a type and one priority.
+- Every open issue has exactly one priority: `P0` for urgent security or data loss, duplicate effects or stranded work; `P1` for current critical-path work or incorrect behavior with a workaround; `P2` for minor, optional or deferred work. Work Items inherit their Objective's priority. Verify it after creation; keep an existing one unless evidence supports a change. Priority changes no queue order or dependency.
+- Never edit a package's `version`; the [release run](docs/runbooks/release.md) sets it. Tests read versions from manifests.
+- Pendulum's one workflow is `.github/workflows/pendulum.yml`. Add no other tool-orchestration workflow, vendored tool code or tool secret.
+
+## Validation and completion
+
+- Read the [development runbook](docs/runbooks/development.md) before adding a package, check or dependency.
+- Follow the [testing runbook](docs/runbooks/testing.md). Before handoff delete unit tests outside `scripts/test-budget.json`’s `unitTestAreas`. Keep one integration test per claim, the goldens and the database attack suite. `pnpm check` enforces the test budget.
+- Browser qualification is confined to `scripts/browser-host/` and `tests/browser-host/` for the in-page host (#1013), nightly on main. The game-target replay exception remains (`templates/game-target/`, #1015, decision comment:7668848177). Elsewhere, `pnpm check` refuses Playwright, `@vitest/browser` and browser launches.
+- Answer all six [design questions](docs/runbooks/design-checklist.md) before coding (design note) and at handoff (`file:line` evidence).
+- **Pre-release means no backward compatibility** (owner decision, 2026-12-01). Schemas, contracts and file formats change in place, and the same change updates every caller. Add no migration history, upcasters, backfills, version shims, deprecation paths or tests that old data still loads. Exceptions include world-pack migrations for pack authors and [database upgrades](docs/runbooks/database.md#schema-upgrades) (2026-12-20). Pair baseline changes with data-preserving forward SQL. Only `staging` and disposable environments may recreate databases.
+- **Clockgrove is a library, not an app.** It proves itself through its contracts, its SDK, the plain-text client (`pnpm text-client`) and the protocol conformance suite (`packages/client/conformance`). Clients with a user interface live downstream; nothing here depends on, names or links to them.
+- Justify every operation with a current claim (testing runbook, "A slow test must earn its time"). Delete one-time work in its results PR.
+- Declare tier, seconds and claim in new tests’ `// test-` headers. Run only touched tests and checks, e.g. `pnpm exec turbo run test --filter=@clockgrove/domain` for tests or `pnpm --filter @clockgrove/domain check` for checks. Before handoff run `pnpm run check:affected` once on the finished change and fix what it shows. Leave the full `pnpm check`, `verify:docs` and `test:runtime` to Pendulum and CI. Tier 0 is unit work. World, server, browser, database or installed package launches (including setup) require tier 1+. Merges run affected units, edited tier 1 files and database upgrade verification. Qualification runs all tiers nightly. Tier 1 failures get a P0 without holding merges. Cave deploys require green manual tier 1 on the pinned commit.
+- When player or resident behaviour changes, search tier 1 claims (`test-claim` and `test-tiers.json`) and update journeys asserting the old behaviour so the PR runs them.
+- Run `pnpm format` for Biome’s safe fixes, then `pnpm check:repo` before each commit.
+- Use the [Clockgrove 1.0 release bar](docs/release-bar.md) for release requirements and the Objective for scope.
+- Follow the [incremental delivery ADR](docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md) for checkpoints and qualification. Verify capabilities against their contracts even when child issues are closed.
+- Compare immutable artifacts, deterministic replay and literal citations exactly. Compare other outcomes through declared semantic invariants; timestamps and host paths are not correctness requirements.
+- Keep implemented, integrated, locally accepted and fully qualified evidence distinct in GitHub. A checkpoint is not a release.
+- Keep entries with their items whenever possible to avoid shared edits. Sort required shared lists and verify them against the items they list.
+
+<!-- BEGIN:turborepo-agent-rules -->
+
+# This is NOT the Turborepo you know
+
+Turborepo configuration, task behavior, and CLI commands can vary between installed versions and may differ from your training data. Resolve the `turbo` package from this file's directory or relevant workspace; in monorepos, it may not be visible from the repository root. For example, run `node -p "require.resolve('turbo/package.json')"` from a workspace that depends on `turbo`.
+
+Read `docs/README.md` inside that installed package first, then read the relevant pages from its `docs/` directory before changing Turborepo configuration or commands. Heed deprecation notices. These bundled docs match the installed package version and are available without network access.
+
+This block is written and re-added by `turbo` before repository-scoped commands when an AI agent is detected. In the Turborepo source repository, its template is defined in `crates/turborepo-cli/src/cli/agent_guidance.rs`. Removing the managed block while updates are enabled means a later qualifying invocation will add it again. Set `"agentGuidance": false` in the root `turbo.json` or `turbo.jsonc` to opt out; this does not remove an existing block. Keep the block committed with your work to avoid an uncommitted change on the next agent invocation.
+<!-- END:turborepo-agent-rules -->

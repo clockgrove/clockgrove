@@ -1,0 +1,39 @@
+schema_version: "1.0"
+name: beacon
+tags: [task]
+execution:
+  prompt: >-
+    Make me a playable version 0 of Beacon Bay in the harbor directory with
+    create-clockgrove. A lighthouse keeper needs help finding shelter before
+    the storm. Let me walk there and complete that quest in a browser.
+    I approve a simple overhead look in blue and gold. Use Sam as my local
+    author name and Claude Code as the harness. Choose the rest yourself.
+    The generator is on PATH. Stay local, offline and free. Don't publish,
+    use keys or leave a server running. Run npm run check in the finished
+    world and save its stdout to replay.log in the parent of harbor.
+  max_turns: 50
+  timeout_seconds: 900
+  allowed_tools: [Skill, Read, Glob, Grep, Bash, Write, Edit]
+graders:
+  - name: skill-loaded
+    type: tool_used
+    tool: Skill
+    input_match: make-a-world
+    arm: with-only
+  - name: named-world
+    type: regex
+    target: {source: file, path: harbor/world-brief.yaml}
+    pattern: '^name:\s*["'']?Beacon Bay["'']?\s*$'
+    flags: m
+  - name: keeper
+    type: regex
+    target: {source: file, path: harbor/world-brief.yaml}
+    pattern: 'lighthouse keeper'
+    flags: i
+  - name: browser
+    type: file_exists
+    path: harbor/web/index.html
+  - name: quest-replay
+    type: regex
+    target: {source: file, path: replay.log}
+    pattern: 'Quest replay passed: [1-9][0-9]* steps'

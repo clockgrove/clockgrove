@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["node", "vitest/globals"]
+  },
+  "include": [
+    "src/**/*.ts",
+    "local/**/*.ts",
+    "test/**/*.ts",
+    "vitest.config.ts",
+    "vitest.runtime.config.ts",
+    "vitest.long-run.config.ts"
+  ]
+}

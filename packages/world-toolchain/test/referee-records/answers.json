@@ -1,0 +1,55 @@
+[
+  {
+    "action": "Juggle the lighthouse.",
+    "status": 500
+  },
+  {
+    "action": "Hum to the lamp.",
+    "status": 200,
+    "answer": {
+      "answers": {
+        "q": {
+          "type": "choice",
+          "choice": "none"
+        },
+        "next": {
+          "type": "choice",
+          "choice": "none"
+        }
+      },
+      "usage": {
+        "inputTokens": 100,
+        "outputTokens": 50
+      }
+    }
+  },
+  {
+    "action": "Sing to the tide.",
+    "status": 200,
+    "answer": {
+      "answers": {
+        "q": {
+          "type": "choice",
+          "choice": "none"
+        },
+        "next": {
+          "type": "choice",
+          "choice": "none"
+        }
+      },
+      "usage": {
+        "inputTokens": 100,
+        "outputTokens": 50
+      },
+      "providerMetadata": {
+        "gateway": {
+          "cost": "0.0005"
+        }
+      }
+    }
+  },
+  {
+    "action": "Count the gulls aloud.",
+    "status": 200
+  }
+]

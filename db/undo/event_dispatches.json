@@ -1,0 +1,4 @@
+{
+  "kind": "follows",
+  "reason": "A dispatch of a taken-back act that still waits is settled, and one whose answer in another place was taken back waits again. Only an undo may clear its consumed_at."
+}

@@ -1,0 +1,67 @@
+{
+  "test/visitors.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Visitor routes and descriptions must name unambiguous pack resources and an open entry"
+  },
+  "test/cue-bindings.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Pack builds bind scene cues to declared assets and refuse unknown references"
+  },
+  "test/migrations.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Pack migration declarations are planned, and invalid or ambiguous ones are refused with their paths"
+  },
+  "test/refusals.test.ts": {
+    "tier": 0,
+    "seconds": 0.6,
+    "claim": "An oversize or malformed world pack is refused at the exact manifest path"
+  },
+  "test/fragment.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Explicit reviewed local changeset export preserves source and carries reusable metadata without publishing"
+  },
+  "test/physics.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Pack validation preserves physical properties and refuses malformed fields and unknown types"
+  },
+  "test/personality.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "SDK validates authored Personality with exact malformed field paths, canonical bytes and public_scene redaction"
+  },
+  "test/death-policy.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Pack death policies build and malformed fields and duplicates are refused at exact paths"
+  },
+  "test/materiality.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "SDK builds materiality policy resources and rejects malformed scoring weights with exact paths"
+  },
+  "test/ecology-envelopes.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "Pack ecology envelopes cover all eight measures, commit bounds in artifact hashes and refuse malformed declarations at exact paths"
+  },
+  "test/routines.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "SDK builds canonical six-routine repertoires and refuses malformed declarations and undeclared random streams"
+  },
+  "test/found-media.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A pack gives an object a recording, photograph or film as written text with an optional well formed asset id, and refuses malformed media"
+  },
+  "test/bringing.journey.contract.test.ts": {
+    "tier": 0,
+    "seconds": 0,
+    "claim": "A pack declares what visitors may bring, with defaults of nothing, the room and filters off, and wrong or contradictory settings are refused at the field"
+  }
+}

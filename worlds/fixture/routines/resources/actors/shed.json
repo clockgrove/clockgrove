@@ -1,0 +1,1 @@
+{"archetype":{"id":"sec.shed-kind","version":1},"capabilities":[{"id":"sec.refuge-view","version":1}],"id":"sec.shed","overrides":[],"placement":{"coordinates":[{"$bigint":"1000"},{"$bigint":"0"}],"space":{"id":"sec.hall","version":1}},"traits":[]}

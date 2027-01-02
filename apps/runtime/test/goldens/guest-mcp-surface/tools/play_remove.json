@@ -1,0 +1,26 @@
+{
+  "name": "play_remove",
+  "description": "Remove another player, or someone who only watches, by their id in play_look. Only the current leader, or the owner in a shared world, can do this. They leave what they held behind. Existing invitations stop working. Returns {removed: true}.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "personId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "token",
+      "personId"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true
+  }
+}

@@ -1,0 +1,2 @@
+event social.lead-followed 1
+reducer social.lead-followed 1

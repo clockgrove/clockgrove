@@ -1,0 +1,3 @@
+command containment.put 1
+event containment.put 1
+reducer containment.put 1
