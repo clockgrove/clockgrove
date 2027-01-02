@@ -8,7 +8,7 @@ import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import type { LocalDatabaseFixture } from "../local/world.js";
 import { member } from "./account-tools.js";
 import { adminSql } from "./admin-sql.js";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestScope, guestWorlds } from "./guest-shared-world.js";
 import type { Body } from "./lighthouse-world.js";
 
 const policy = { livingOnly: true, privateGuests: true };
@@ -55,6 +55,8 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
         database: { fixture, mode: "provision" },
       });
     const first = await launch("8.0.0");
+    const shared = await first.call("play_join");
+    expect(shared.error).toBe(false);
     const mine = await first.call("play_start");
     expect(mine.error, mine.value.error).toBe(false);
     const { token, world, worldName, personaId } = mine.value;
@@ -62,6 +64,7 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
       guest: "Sam",
     });
     expect(started.personaId).toBeTruthy();
+    expect(started.token.length).toBeLessThanOrEqual(60);
     const say = { token, action: { kind: "say", text: "I see the light." }, key: "before-deploy" };
     const said = await first.call("play_act", say);
     expect(said.value.outcome.status).toBe("committed");
@@ -71,16 +74,22 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
       first.call("play_start", { entry: "anyone" }),
       first.call("play_start", { entry: "one" }),
     ]);
+    expect(signed.token.split(".").length).toBe(3);
     expect(signed.world?.tenantId, signed.error).toBe(world.tenantId);
     await first.close();
     const next = await launch("9.0.0");
     try {
       expect(next.world.scope.tenantId).not.toBe(first.world.scope.tenantId);
+      expect(await guestScope(next.world.origin, shared.value.token)).toMatchObject({
+        tenantId: next.world.scope.tenantId,
+        worldId: next.world.scope.worldId,
+      });
       expect((await next.call("play_act", say)).value.outcome).toEqual(said.value.outcome);
       const resumed = await program(next.world.origin, next.world.owner.credential, "play_join", {
         guest: "Sam",
         worldName: started.worldName,
       });
+      expect(resumed.token.length).toBeLessThanOrEqual(60);
       expect(resumed.personaId).toBe(started.personaId);
       expect(resumed.world).toEqual(started.world);
       expect((await next.call("play_look", { token })).error).toBe(false);
@@ -97,6 +106,7 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
       const guest = async (tool: string, args: Body) => (await next.call(tool, args)).value;
       const player = await member(next.world.origin, next.world.player.credential);
       const returned = await player("play_join", { worldId: signed.world.worldId });
+      expect(returned.token.split(".").length).toBe(3);
       expect(returned.world, returned.error).toEqual(signed.world);
       await Promise.all(
         (

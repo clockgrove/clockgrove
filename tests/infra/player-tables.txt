@@ -173,6 +173,7 @@ clockgrove.usage_tallies
 clockgrove.usage_webhooks
 clockgrove.visitor_moderation_settings
 clockgrove.visitor_moderator_actions
+clockgrove.visitor_report_reads
 clockgrove.visitor_reviews
 clockgrove.waiting_acts
 clockgrove.wake_triage
