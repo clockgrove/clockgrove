@@ -1101,7 +1101,16 @@ async function oneForm(
     timer = setTimeout(() => controller.abort(), free ? freeCommandMs : remaining(started));
     let painted = false;
     let drawFallback = false;
-    let partial = false;
+    // A close-up needs the whole drawing even when the painting is pending.
+    // Start both under the same cutoff so neither consumes the other's time.
+    const draw = () =>
+      Promise.race([
+        render(factory, turn, "pictures", controller).catch(() => []),
+        new Promise<[]>((resolve) =>
+          controller.signal.addEventListener("abort", () => resolve([])),
+        ),
+      ]);
+    let whole: ReturnType<typeof draw> | undefined;
     const start = () =>
       render(
         factory,
@@ -1120,7 +1129,7 @@ async function oneForm(
           drawFallback = true;
         },
         () => {
-          partial = true;
+          if (!controller.signal.aborted) whole = draw();
         },
       ).catch(() => [notice(labels[form], "unavailable")]);
     // Keep the bill and verified frame even when the response has already gone out.
@@ -1131,7 +1140,6 @@ async function oneForm(
         controller.signal.addEventListener("abort", () => resolve(missing)),
       ),
     ]);
-    clearTimeout(timer);
     if (clip && (controller.signal.aborted || turn.clip)) {
       content.push(
         text(
@@ -1140,17 +1148,12 @@ async function oneForm(
       );
       return { content, clip };
     }
-    if (partial || (drawFallback && !controller.signal.aborted)) {
+    if (whole || (drawFallback && !controller.signal.aborted)) {
       // Never store a failed command's turn-specific drawing on a shared row.
-      const freeDraw = new AbortController();
-      timer = setTimeout(() => freeDraw.abort(), remaining(started));
-      const fallback = await Promise.race([
-        render(factory, turn, "pictures", freeDraw).catch(() => []),
-        new Promise<[]>((resolve) => freeDraw.signal.addEventListener("abort", () => resolve([]))),
-      ]);
+      const fallback = await (whole ?? draw());
       if (!gate("painting", await turn.grant()).allowed)
         return { content: [notice("Painting", "unavailable")] };
-      const verified = partial && painted && result.some((block) => block.type === "image");
+      const verified = whole && painted && result.some((block) => block.type === "image");
       if (!verified) content.push(...result);
       if (fallback.some((block) => block.type === "image")) {
         if (!verified) turn.pictured?.();

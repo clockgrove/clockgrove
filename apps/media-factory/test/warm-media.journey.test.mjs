@@ -126,7 +126,13 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
   async function complete(t, result) {
     if (!result.clip) return result;
     const late = await worldTurn(factory, { ...t, clip: result.clip }, "radio");
-    return { content: [...result.content.slice(0, -1), ...late.content] };
+    expect(result.content.at(-1).text).toContain(result.clip);
+    const inline = result.content.slice(0, -1);
+    return {
+      content: inline.some((block) => block.type === "audio")
+        ? [...late.content, ...inline]
+        : [...inline, ...late.content],
+    };
   }
   const picture = (t) => worldTurn(factory, t, "pictures");
   const types = (result) => result.content.map((block) => block.type);
@@ -136,7 +142,8 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
     expect(failed.content[0].text).toContain("Picture unavailable.");
     expect(failed.content.at(-1).type).toBe("audio");
     expect(workers()[0].signalCode).toBe("SIGABRT");
-    const first = await worldTurn(factory, turn, "both");
+    // The aborted renderer's replacement starts cold. The next pair must be inline.
+    const first = await complete(turn, await worldTurn(factory, turn, "both"));
     expect(types(first)).toEqual(["text", "image", "text", "audio"]);
     expect(jobs.toSorted()).toEqual(["/draw", "/draw", "/sound"]);
     expect(workers()).toHaveLength(3);
@@ -223,7 +230,9 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
       if (fault === "crash") child.kill("SIGKILL");
       expect((await complete(who, await result)).content[0].text).toContain("Picture unavailable.");
       await exited;
-      expect(types(await picture(who))).toEqual(["text", "image"]);
+      const replacement = await complete(who, await picture(who));
+      expect(types(replacement)).toEqual(["text", "image"]);
+      expect(await picture(who)).toEqual(replacement);
     }
   } finally {
     launches.unsubscribe(starve);
