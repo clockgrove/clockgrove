@@ -31,7 +31,6 @@ import {
   decodeStateRows,
   decodeWorldContinuation,
   encodeCanonicalNode,
-  encodePartitionCognition,
   GamesUnreadError,
   isVisitorCommand,
   JournalRevisionConflictError,
@@ -174,8 +173,6 @@ interface PlaceMemory {
   readonly learned: Map<string, HeldLearnedCognition>;
   /** The same place with its world live, which `locked` hands each act's step. */
   live: LivePartition;
-  /** Whether the stored state still carries private cognition of its own, so every act runs alone. */
-  readonly embeddedCognition: boolean;
   /** The world's rows once every stepped act is written, for an act that does not name the rows it
    * changed: it writes what differs. */
   rows: () => readonly EncodedStateRow[];
@@ -505,11 +502,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   #settled = Promise.withResolvers<void>();
   /** Set while the last write's connection stays open: gives it the next write. */
   #lingering: ((done?: () => void) => void) | undefined;
-  /**
-   * The database has no `commit_place_batch` (42883): code deployed ahead of its schema upgrade
-   * (docs/runbooks/database.md, "Schema upgrades"). Every act then runs alone, as before the batch.
-   */
-  #unbatched = false;
   /** Held while an act runs alone: no act steps, loads or writes beside it. */
   #alone: Promise<unknown> | undefined;
   readonly #metrics: RuntimeMetrics;
@@ -812,7 +804,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         )) ||
       learning?.guards !== undefined ||
       act.alone === true ||
-      this.#unbatched ||
       // A client inside an enclosing transaction commits when that transaction does, not here.
       (this.#client !== undefined && joinsWorldCommandGroup(this.#client)) ||
       !batchableRequest(request) ||
@@ -893,7 +884,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       // Only a world with an undo line can cancel a queued turn in another place.
       // Its lone transaction checks the waiting row under the undo lock.
       if (memory.takesBack && request.waitingTurn) return alone();
-      if (memory.embeddedCognition) return alone();
       // Whether a name is taken anywhere in the world is asked, and held, in the transaction that commits
       // what is made: one creation after another, so the second of a name finds the first.
       if (memory.live.head.place && namedByCommand(request.command)) return alone();
@@ -1442,11 +1432,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   /**
    * A read the owner looks up beside the place (a route, say), remembered under `key` until the
    * memory is thrown away. A read made while no memory is loaded (the act that loads it) is kept by
-   * the memory loaded next. `undefined` while an act runs alone or every act does, so the caller
-   * reads it itself.
+   * the memory loaded next. `undefined` while an act runs alone, so the caller reads it itself.
    */
   remember<T>(key: string, read: () => Promise<T>): Promise<T> | undefined {
-    if (this.#blocked() || this.#unbatched) return undefined;
+    if (this.#blocked()) return undefined;
     const held = this.#memory?.remembered ?? this.#seeds;
     let remembered = held.get(key) as Promise<T> | undefined;
     if (remembered === undefined) {
@@ -1885,8 +1874,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       scope,
       locked: { ...locked, live },
       live,
-      embeddedCognition:
-        cognition === undefined && encodePartitionCognition(locked.document.state) !== undefined,
       simulationTime,
       headSequence,
       streamSequence: BigInt(row.stream_sequence as string),
@@ -2016,7 +2003,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     // The capture its rows were written against may be what this database does not hold.
     if (this.#memory) forgetCapture(this.#memory.scope, this.#captures);
     this.forget();
-    if ((error as { code?: unknown } | null)?.code === UNDEFINED_FUNCTION) this.#unbatched = true;
     if ((error as { code?: unknown } | null)?.code === "CG040") this.staleBatches += 1;
     const failure = placeFailure(error, first);
     for (const act of [...acts, ...this.#queue.splice(0)]) act.reject(failure);
@@ -2409,8 +2395,6 @@ function rollbackWatching(
 /** Rare acts that read of the journal what a place keeps no memory of. */
 const READ_AFRESH: ReadonlySet<string> = new Set([VISITOR_REPLY, VISITOR_WITHDRAW, VISITOR_WRITE]);
 
-/** SQLSTATE 42883, undefined_function. */
-const UNDEFINED_FUNCTION = "42883";
 /** How many recent batch sizes a journal keeps; its counters keep the totals. */
 const BATCH_HISTORY = 64;
 /**

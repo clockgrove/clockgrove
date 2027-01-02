@@ -1245,19 +1245,6 @@ export class PostgreSqlWorldOwnerReader {
     scope: RuntimeAuthorizationScope,
     externalIdentityId?: string,
   ): Promise<{ readonly tenantMember: boolean; readonly standing?: string }> {
-    return this.readStanding(authorization, scope, externalIdentityId).catch((error: unknown) => {
-      // A database still on the release before the stamp (deploys run code ahead of the
-      // upgrade) has no such function: the act then authorizes cold, remembering nothing.
-      if ((error as { readonly code?: unknown } | null)?.code !== "42883") throw error;
-      return this.readStanding(authorization, scope, undefined);
-    });
-  }
-
-  private readStanding(
-    authorization: RuntimeAuthorizationContext,
-    scope: RuntimeAuthorizationScope,
-    externalIdentityId: string | undefined,
-  ): Promise<{ readonly tenantMember: boolean; readonly standing?: string }> {
     return withClientTransaction(
       this.client,
       { authorization, begin: "BEGIN READ ONLY" },
