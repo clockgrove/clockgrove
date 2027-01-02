@@ -3,9 +3,10 @@
 // test-claim: A sealed visitor receipt survives concurrent retries and stops answering when its original key is gone. Undo groups Talk without that key and late answers cannot revive it.
 // test-reason: Exercises begin_command, membership RLS and immutable receipt storage across PostgreSQL connections.
 import { ArtifactDecryptionError, type JournalExecuteRequest } from "@clockgrove/application";
-import { CommandIdempotencyInvariantError } from "@clockgrove/contracts";
+import { CommandIdempotencyInvariantError, decodeOpaqueId } from "@clockgrove/contracts";
 import { canonicalBytes } from "@clockgrove/kernel";
 import {
+  askForWorldAct,
   encodeRequest,
   PostgreSqlJournal,
   PostgreSqlPlayerJournalKeys,
@@ -97,6 +98,38 @@ it("authenticates the original player command before releasing a retry", async (
     const reader = new PostgreSqlJournal(first, undefined, {}, ring);
     const read = () => reader.storedOutcome(authorization, commandId, commandBytes);
     const bytes = () => reader.storedCommandBytes(authorization, commandId);
+    const question = {
+      scope: {
+        tenantId: authorization.tenantId,
+        worldId: decodeOpaqueId("town", "WorldId"),
+        timelineId: decodeOpaqueId("live", "TimelineId"),
+        spaceId: decodeOpaqueId("space-j-a", "SpaceId"),
+      },
+      principalId: authorization.principalId,
+      playerAccess: async () => ({ authorization, keys: ring }),
+    };
+    const decided = () => askForWorldAct(first, { ...question, commandId, commandBytes });
+    expect(await decided()).toMatchObject({ receipt: { commandBytes, outcome: { result: a } } });
+    await expect(
+      askForWorldAct(first, { ...question, commandId, playerAccess: undefined }),
+    ).rejects.toBeInstanceOf(CommandIdempotencyInvariantError);
+    await expect(
+      askForWorldAct(first, {
+        ...question,
+        commandId,
+        commandBytes,
+        playerAccess: async () => ({
+          authorization: {
+            ...authorization,
+            privacyCeiling: { version: 1, allowedCategories: [] },
+          },
+          keys: ring,
+        }),
+      }),
+    ).rejects.toBeInstanceOf(CommandIdempotencyInvariantError);
+    expect(
+      await askForWorldAct(first, { ...question, commandId, commandBytes: new Uint8Array([1]) }),
+    ).not.toHaveProperty("receipt");
     expect(await bytes()).toEqual(commandBytes);
     expect((await read())?.result).toEqual(a);
     expect(
@@ -183,7 +216,26 @@ it("authenticates the original player command before releasing a retry", async (
         `SELECT referee_answer->>'reason'||':'||(character_answer->>'revision') FROM clockgrove.command_receipts WHERE command_id='guest-talk:1:said'`,
       ),
     ).toBe("unavailable:0");
+    const rebuild = () => askForWorldAct(first, { ...question, commandId: talk.command.commandId });
+    const needed = () =>
+      askForWorldAct(first, { ...question, neededCommandId: talk.command.commandId });
+    const words = (bytes = talk.commandBytes) =>
+      askForWorldAct(first, {
+        ...question,
+        commandId: talk.command.commandId,
+        commandBytes: bytes,
+        words: true,
+      });
+    expect(await rebuild()).toMatchObject({ receipt: { commandBytes: talk.commandBytes } });
+    expect(await needed()).toMatchObject({
+      needed: { commandBytes: talk.commandBytes, committed: false },
+    });
+    expect(await words()).toMatchObject({ pendingWords: { answer } });
+    expect(await words(commandBytes)).not.toHaveProperty("pendingWords");
     await db.truth("DELETE FROM clockgrove.player_journal_keys WHERE world_id='town'");
+    for (const retry of [decided, rebuild, needed, words]) {
+      await expect(retry()).rejects.toBeInstanceOf(CommandIdempotencyInvariantError);
+    }
     await db.truth(`UPDATE clockgrove.command_receipts SET status='committed',committed_at=statement_timestamp(),
         authority_decision_id='decision-'||command_id WHERE command_id IN ('guest-talk:1:said','guest-talk:2:said');
       SET session_replication_role = replica;

@@ -625,9 +625,7 @@ optional `channel` (opaque), `threadId`, `ingress` (channel adapters).
 Nothing is stored and no other observer receives the speech. Other values are `invalid_answer`.
 
 Say, Talk and visitor speech await the [personal-details check](personal-details.md#the-doors);
-tickets resend as `personalDetailsTicket`. A sender-only `abuse` refusal includes a reason
-and a correction in the same challenge shape. Sending that correction requests moderator
-review without delivery. It never offers a confirmation.
+tickets resend as `personalDetailsTicket`.
 
 Say receipts, held Talk responses and visitor command results can include
 `referral: {text, resource}` for the sender, including when the words were held.

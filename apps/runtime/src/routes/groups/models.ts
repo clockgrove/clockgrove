@@ -87,9 +87,7 @@ export const modelsRoutes: RouteGroup<"models"> = {
           if ("words" in input.report && input.report.words !== undefined)
             texts.push(input.report.words);
           if (texts.length) {
-            const held = await server.personalDetails(texts, input.scope, context, note, request, {
-              audience: "private",
-            });
+            const held = await server.personalDetails(texts, input.scope, context, note, request);
             if (held) return held;
           }
           if (!server.bindings.livingReport) throw new WorldOwnerUnavailableError();

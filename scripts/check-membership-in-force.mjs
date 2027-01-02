@@ -147,6 +147,14 @@ export const BANS = new Map([
 // statement's digest.
 export const PINNED = new Map([
   [
+    "a72c8c7b22f63f131a968e056ad94400",
+    "clockgrove.forget_turn_media(): deletes delayed media for OLD's principal on that timeline and its branches only when no membership there remains in force after a crossing.",
+  ],
+  [
+    "fdd5bdb0ffe13c2631c35e1f587c0e56",
+    "The deferred constraint trigger membership_ends_turn_media: AFTER DELETE OR UPDATE, executing forget_turn_media at commit.",
+  ],
+  [
     "8a3552ccd4ef92d09526336584b556fc",
     "guard_visitor_admission locks and checks the joining principal for active removal and pending family erasure.",
   ],

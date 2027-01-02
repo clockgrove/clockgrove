@@ -220,6 +220,7 @@ import {
   personalDetailsCall,
   personalDetailsDoor,
   personalDetailsJudged,
+  personalDetailsSeen,
 } from "./personal-details.js";
 import { countPlay } from "./play-metrics.js";
 import type { Openable } from "./player-media.js";
@@ -443,6 +444,7 @@ export interface RuntimeOwnerBindings extends RouteBindings {
       input: WorldCommandInput,
       principalId: import("@clockgrove/contracts").PrincipalId,
       screening?: ActScreening,
+      authorize?: () => Promise<TrustedContext>,
     ): Promise<
       {
         readonly ready: boolean;
@@ -490,6 +492,7 @@ export interface RuntimeOwnerBindings extends RouteBindings {
       commandId: import("@clockgrove/contracts").CommandId,
       build: (fields: PreparedCommandFields) => WorldCommandInput,
       options?: PrepareBuiltOptions,
+      authorize?: () => Promise<TrustedContext>,
     ): Promise<PreparedBuiltCommand>;
     deny(
       input: WorldCommandInput,
@@ -1325,12 +1328,33 @@ export class RuntimeWorker {
       note.routingEpoch = input.epochs.routingEpoch;
       const bindings = this.bindings.worldCommands;
       if (bindings === undefined) throw new WorldOwnerUnavailableError();
+      const physicalBranch =
+        options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
+      const askedCommand = input.command;
+      const grant = options.grant ?? worldCommandGrant(input);
+      let authorized: Promise<TrustedContext> | undefined;
+      const authorize = () =>
+        (authorized ??= this.authenticator.authorize(
+          { ...identified, commandId: askedCommand.commandId },
+          {
+            requestId: askedCommand.context.requestId,
+            correlationId: askedCommand.context.correlationId,
+          },
+          grant,
+          // A branch gives observing and commanding as separate rights.
+          physicalBranch && isBranchPhysicalCommand(askedCommand.type)
+            ? grant === OBSERVE_GRANT
+              ? "read"
+              : "command"
+            : undefined,
+        ));
       const prepared =
         decoded.prepared ??
         (await bindings.prepare(
           input,
           identified.principalId,
           await this.screening(request, input.scope, identified.principalId, decoded),
+          authorize,
         ));
       if (prepared.installation) input = { ...input, installation: prepared.installation };
       if (prepared.wordHistory) input = { ...input, wordHistory: prepared.wordHistory };
@@ -1349,8 +1373,6 @@ export class RuntimeWorker {
         });
       }
       if (!prepared.tenantMember) throw new AuthorizationRefusedError("tenant membership required");
-      const physicalBranch =
-        options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
       const visitorMovedTime =
         prepared.stored !== undefined &&
         isVisitorCommand(input.command.type) &&
@@ -1370,22 +1392,8 @@ export class RuntimeWorker {
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       if (!prepared.ready && !readsHoldings) return refusal(note, "world_not_ready", 409);
       let context: TrustedContext;
-      const grant = options.grant ?? worldCommandGrant(input);
       try {
-        context = await this.authenticator.authorize(
-          { ...identified, commandId: input.command.commandId },
-          {
-            requestId: input.command.context.requestId,
-            correlationId: input.command.context.correlationId,
-          },
-          grant,
-          // A branch gives observing and commanding as separate rights.
-          physicalBranch && isBranchPhysicalCommand(input.command.type)
-            ? grant === OBSERVE_GRANT
-              ? "read"
-              : "command"
-            : undefined,
-        );
+        context = await authorize();
       } catch (error) {
         if (
           error instanceof AuthorizationRefusedError &&
@@ -1510,73 +1518,65 @@ export class RuntimeWorker {
         return answer(result, undefined, context.personaId, context, question, referral);
       };
       const heard = decoded.heard;
-      if (heard !== undefined) {
-        resume = personalDetails?.defer?.();
-        const [decision, load] = await Promise.allSettled([
-          personalDetailsDoor({
-            port: personalDetails,
+      let residentOnly = false;
+      if (
+        heard &&
+        bindings.submitUnheard &&
+        !decoded.publicIds &&
+        ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type) &&
+        personalDetailsJudged(personalDetails, input.scope, heard)
+      ) {
+        try {
+          const result = await bindings.submitUnheard(
+            {
+              ...input,
+              unheardOnly: judgement?.watchedEntry === false ? "players" : "watched",
+              ...(judgement?.revision !== undefined && { audienceRevision: judgement.revision }),
+            },
+            context,
+            prepared.placed,
+          );
+          const seen = {
             texts: heard,
             scope: input.scope,
             context,
-            ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
             ...(judgement && { prepared: judgement }),
-          }),
+          };
+          // Take the prepared grant before unused-grant cleanup.
+          afterwards.unshift(() => personalDetailsSeen({ port: personalDetails, ...seen }));
+          return respond(result);
+        } catch (error) {
+          if (!(error instanceof SpeechNeedsCheck)) throw error;
+          residentOnly = !error.player;
+        }
+      }
+      if (heard !== undefined) {
+        resume = personalDetails?.defer?.();
+        const [decision, load] = await Promise.allSettled([
+          this.personalDetails(
+            heard,
+            input.scope,
+            context,
+            note,
+            request,
+            judgement && { prepared: judgement },
+          ),
           command.type === VISITOR_JOIN && judgement && !options.preview
             ? bindings.loadJoin?.(input, context)
             : undefined,
         ]);
         if (decision.status === "rejected") throw decision.reason;
-        let held = decision.value;
+        const held = decision.value;
         if (held === undefined && load.status === "rejected") throw load.reason;
         if (held !== undefined) {
-          // Only the locked scene can allow a held line through as private. A dispute
-          // never submits anything, even if all listeners have since walked away.
-          const abuse = "disputed" in held ? held : undefined;
-          if (
-            bindings.submitUnheard &&
-            !decoded.publicIds &&
-            !abuse?.disputed &&
-            !abuse?.body.kinds.includes("sexual_minors") &&
-            ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type)
-          ) {
-            const watched = judgement?.watchedEntry !== false;
-            try {
-              const result = await bindings.submitUnheard(
-                {
-                  ...input,
-                  unheardOnly: abuse?.allowResident
-                    ? watched
-                      ? "watched-or-resident"
-                      : "players-or-resident"
-                    : watched
-                      ? "watched"
-                      : "players",
-                  ...(judgement?.revision !== undefined && {
-                    audienceRevision: judgement.revision,
-                  }),
-                },
-                context,
-                prepared.placed,
-              );
-              return respond(result);
-            } catch (error) {
-              if (!(error instanceof SpeechNeedsCheck)) throw error;
-              if (!error.player && abuse?.residentHold) held = await abuse.residentHold();
-              if (held.status === 503 && !error.player) note.dropped = true;
-            }
-          }
+          if (held.status === 503 && residentOnly) note.dropped = true;
           if (decoded.talkLine) check = judge();
-          note.outcome = held.status === 503 ? "unavailable" : "refused";
-          return await refuseBeforeSubmit(jsonResponse(held.body, held.status));
+          return await refuseBeforeSubmit(held);
         }
       }
-      if (decoded.seen !== undefined && !judgement?.branch) {
-        if (heard === undefined) resume = personalDetails?.defer?.();
-        const held = await this.personalDetails(decoded.seen, input.scope, context, note, request, {
-          audience: "solo",
-          ...(heard === undefined && judgement && { prepared: judgement }),
-        });
-        if (held) return await refuseBeforeSubmit(held);
+      if (decoded.seen !== undefined) {
+        const seen = { texts: decoded.seen, scope: input.scope, context };
+        afterwards.push(() => personalDetailsSeen({ port: personalDetails, ...seen }));
       }
       const held = decoded.writing ?? decoded.attempt;
       const key = decoded.attempt && questionKey(input.scope, context);
@@ -1653,18 +1653,13 @@ export class RuntimeWorker {
     request: Request,
     scope: RuntimeScope,
     principalId: PrincipalId,
-    texts: {
-      readonly heard?: readonly string[];
-      readonly seen?: readonly string[];
-      readonly sensitive?: readonly string[];
-    },
+    texts: { readonly heard?: readonly string[]; readonly sensitive?: readonly string[] },
   ): Promise<ActScreening> {
-    const words = texts.heard ?? texts.seen;
     const judgeCall =
-      words &&
+      texts.heard &&
       (await personalDetailsCall({
         port: this.bindings.personalDetails,
-        texts: words,
+        texts: texts.heard,
         scope,
         principalId,
         ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
@@ -2148,6 +2143,7 @@ export class RuntimeWorker {
         correlationId,
         ...(screening !== undefined && { screening }),
       },
+      async () => who,
     );
   }
 
@@ -2231,7 +2227,7 @@ export class RuntimeWorker {
     context: TrustedContext,
     note: RequestNote,
     request: Request,
-    options?: { prepared?: PreparedJudgement; audience?: "open" | "private" | "solo" },
+    options?: { prepared?: PreparedJudgement; audience?: "open" },
   ): Promise<Response | undefined> {
     const answer = await personalDetailsDoor({
       port: this.bindings.personalDetails,

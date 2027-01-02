@@ -219,6 +219,40 @@
           }
         },
         {
+          "name": "visitor.media",
+          "description": "A delayed picture or sound clip is ready. Collect it with play_look and this clip id.",
+          "delivery": [
+            "poll",
+            "push"
+          ],
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "token"
+            ],
+            "additionalProperties": false
+          },
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "clip": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "clip"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
           "name": "visitor.outcome",
           "description": "A game this player is in reached its outcome.",
           "delivery": [

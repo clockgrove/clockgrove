@@ -1,4 +1,5 @@
 import {
+  ArtifactAccessDeniedError,
   ArtifactConflictError,
   type ArtifactStore,
   type AssembledContext,
@@ -973,7 +974,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
           : null,
         request.guestThread?.heardEventId ?? null,
       ],
-    ).catch(sealed[0]!.refused);
+    ).catch((error: unknown) => {
+      // Access can end, as a pause ends a preview's, between the seal and this write.
+      if ((error as { code?: unknown }).code === "42501")
+        throw new ArtifactAccessDeniedError(inputArtifact);
+      return sealed[0]!.refused(error);
+    });
     const started = (result.rows[0] as Row).started as Row;
     // A rotation needs a fresh seal. A concurrent delivery needs the authenticated replay path.
     if (started.stale_thread) throw new StaleTalkThreadError();

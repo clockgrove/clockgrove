@@ -8,9 +8,10 @@ Supply `play_join`’s `{token}` or bearer plus
 - `visitor.speech` — `{speakerId,kind,text}` for audible `say`, visible `emote` or recipient-only `whisper`, which adds [`private: true`](guest-play.md#for-one-player-alone).
 - `visitor.arrived`/`visitor.left` — `{personId}` entering/leaving view.
 - `visitor.place` — `{placeId}`. Conditions/exits.
+- `visitor.media` — `{clip}` when this player’s delayed [turn media](guest-play.md#pictures-and-sound-of-a-turn) is ready to collect.
 - `visitor.outcome` — a player’s private `{outcome}` per [game](../../world-and-play.md#game), `won` for their win or `ended` otherwise.
 
-Resume either living stream from its last acknowledged cursor, even with a crossing’s new token. Neither consumes the next look.
+Resume perceptions, outcomes or media from each stream’s last acknowledged cursor, even with a crossing’s new token. None consumes the next look.
 One-second `poll` (`events/poll`) or `push` (SSE `events/stream`) checks reauthorize
 within [budgets](world-tools.md#input-and-principal-limits) until game/visitor end without refreshing inactivity.
 Start live or resume independently of `perceived`. The speech, movement and place filters cover 128 scene positions.

@@ -1,7 +1,6 @@
 /** Codes a player's app can meet in visitor commands, play tools and the routes and connection behind them. */
 export const livingRefusalCodes = [
   "absent",
-  "abuse",
   "action-running",
   "action-unknown",
   "admit-full",

@@ -35,6 +35,9 @@ VALUES
   ('tenant-a', 'world-a', 'timeline-a'),
   ('tenant-b', 'world-b', 'timeline-b');
 
+INSERT INTO clockgrove.turn_media (tenant_id,world_id,timeline_id,holder,clip,things)
+  VALUES ('tenant-b','world-b','timeline-b','["principal-b","persona"]','clip','{}');
+
 INSERT INTO clockgrove.living_reports
   (tenant_id, world_id, timeline_id, space_id, principal_id, persona_id, report_id, operation, receipt, has_words)
   VALUES ('tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'persona', '00000000-0000-4000-8000-000000000001', 'not-understood', '{}', true);

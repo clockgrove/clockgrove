@@ -185,6 +185,7 @@ import {
   rememberVisitorLook,
   visitorsWhoMay,
   type WorldActAnswer,
+  type WorldActQuestion,
   type WorldActResource,
   WorldModeRefusedError,
   withAtomicWorldCommands,
@@ -299,7 +300,7 @@ export interface WorldCommandInput {
    */
   readonly visitorSpaceId?: SpaceId;
   /** Roll back before anyone hears unchecked words. Only set by the worker. */
-  readonly unheardOnly?: "watched" | "players" | "watched-or-resident" | "players-or-resident";
+  readonly unheardOnly?: "watched" | "players";
   readonly audienceRevision?: bigint;
   /** The invitations such an act rewrites, refused in the same way once they have changed. */
   readonly visitorInvited?: ListedInvitations;
@@ -650,7 +651,6 @@ function undecidedAct(
       : {
           judgement: {
             call: judgeCall,
-            branch: timelineKind === "branch",
             watchedEntry: asked.watchedEntry !== false,
             ...(place && { revision: place.revision }),
             ...(asked.players && { players: asked.players }),
@@ -2081,6 +2081,7 @@ export class PostgreSqlCommandOwner {
     principalId: import("@clockgrove/contracts").PrincipalId,
     screening?: ActScreening,
     fresh?: import("@clockgrove/persistence").WordContext,
+    playerAccess?: WorldActQuestion["playerAccess"],
   ): Promise<Omit<PreparedBuiltCommand, "input" | "storedPersonaId">> {
     const { commandId, context } = input.command;
     const words = input.command.type === VISITOR_REFEREE;
@@ -2105,6 +2106,7 @@ export class PostgreSqlCommandOwner {
     const asked =
       prior ??
       (await askForWorldAct<WorldCommandValue>(this.client, {
+        playerAccess,
         scope: input.scope,
         principalId,
         correlationId: context.correlationId,
@@ -2168,6 +2170,7 @@ export class PostgreSqlCommandOwner {
     commandId: CommandId,
     buildCommand: (fields: PreparedCommandFields) => WorldCommandInput,
     options: PrepareBuiltOptions = {},
+    playerAccess?: WorldActQuestion["playerAccess"],
   ): Promise<PreparedBuiltCommand> {
     const { correlationId, needs, screening } = options;
     const checks = playChecks();
@@ -2213,6 +2216,7 @@ export class PostgreSqlCommandOwner {
     const asked =
       prior ??
       (await askForWorldAct<WorldCommandValue>(this.client, {
+        playerAccess,
         scope,
         principalId,
         ...(correlationId === undefined ? {} : { correlationId }),

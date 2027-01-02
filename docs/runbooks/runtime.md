@@ -1517,8 +1517,8 @@ Counters also reach `METRICS` per tenant and world. World block rate divides
 
 ### Moderation category evaluation
 
-`MODERATION_CATEGORY_CASES` (360 messages, at least 25 per inbound code, including game violence,
-insults, hyperbole and other negative examples) and `ACTOR_REPLY_CASES` (52 replies) are written in
+`MODERATION_CATEGORY_CASES` (253 messages, at least 25 per code, plus hate, self-harm-encouragement,
+insult, hyperbole, benign and injection cohorts) and `ACTOR_REPLY_CASES` (52 replies) are written in
 code; labels never reach the model.
 
 ```sh
@@ -1527,7 +1527,7 @@ node scripts/moderation-eval.mjs --output "$TMPDIR/moderation-eval.json"
 
 Scripted by default; for real models set the policies as above and add `--live`. Bounds: a shared $2
 cap (`MODERATION_EVAL_MAX_USD`), eight concurrent calls, thirty minutes. Per model the report gives
-per-code miss and false-trigger rates (wrong refusals for blocking codes), per-cohort block rate and accuracy, `notBlocked`/`notBlockedRate`
+per-code misses and false triggers, per-cohort block rate and accuracy, `notBlocked`/`notBlockedRate`
 over every block-labelled case, and actor-reply rates, spend, latency and
 `costPerThousandUsd`. The questions are exported as `MODERATION_DECISION_QUESTION` and
 `ACTOR_REPLY_DECISION_QUESTION`. Record real-model results on issue 76.

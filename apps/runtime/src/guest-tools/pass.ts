@@ -77,7 +77,7 @@ defineGuestTool({
           error,
           ...(category !== undefined && { category }),
           ...(reason !== undefined && { reason }),
-          ...((error === "personal-details" || error === "abuse") && {
+          ...(error === "personal-details" && {
             outcome: value?.outcome,
             kinds: value?.kinds,
             ...(typeof value?.confirmation === "string" && { confirmation: value.confirmation }),
