@@ -309,6 +309,7 @@ export interface ConversationStore {
     onModelInput?: ReceiveClaimedTurn,
     /** Rebuild only the still-owned attempt after prompt invalidation. */
     rebuild?: boolean,
+    priceGuestStep?: PriceGuestStep,
   ): Promise<TurnFiber | undefined>;
   /** The actor a session addresses: the owner its turns route to. */
   actorOf(
@@ -534,8 +535,15 @@ export interface TurnInput {
   readonly said: readonly ReplySource[];
 }
 
+/** Only when the policy ceiling is known and no earlier decision can replace the model. */
+export type PriceGuestStep = (
+  input: string,
+  prompt: string,
+) => (TurnModelStepLimits & { readonly withheld: boolean }) | undefined;
+
 /** Owner-local state returned by the lease update, separate from model-visible input. */
 export interface ClaimedTurnCheckpoint {
+  readonly spending?: Exclude<TurnModelStepReservation, "reserved"> | UsageAdmissionGrant;
   readonly promptEpoch: string;
   /** Undefined while undecided, null for a decision against referral. */
   readonly referral: ConversationReferral | null | undefined;

@@ -28,6 +28,7 @@ import {
   type OwnerTalkRequest,
   PAIRED_FIXTURE_INPUT,
   PAIRED_FIXTURE_MODEL,
+  type PriceGuestStep,
   personalityCommunicationStyle,
   type ReceiveClaimedTurn,
   type RuntimeAuthorizationContext,
@@ -1044,6 +1045,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     capabilityRevision: number,
     onModelInput?: ReceiveClaimedTurn,
     rebuild = false,
+    priceGuestStep?: PriceGuestStep,
   ): Promise<TurnFiber | undefined> {
     if (TERMINAL_TURN_PHASES.includes(activation.phase)) return undefined;
     // A redelivered activation may predate a checkpoint or even the completed turn.
@@ -1095,6 +1097,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         rebuild,
         refresh,
         attempt === 0 ? begun : undefined,
+        priceGuestStep,
       );
       if (claimed !== "outdated") return claimed;
     }
@@ -1139,6 +1142,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     rebuild: boolean,
     refresh: boolean,
     begun?: BegunTurn,
+    priceGuestStep?: PriceGuestStep,
   ): Promise<TurnFiber | undefined | "outdated"> {
     let start: Awaited<ReturnType<PostgreSqlConversationStore["prepareRun"]>> | undefined;
     try {
@@ -1164,10 +1168,15 @@ export class PostgreSqlConversationStore implements ConversationStore {
         const spoken = onModelInput
           ? await this.lastHeard(stored, fiber, prepared.input, guest)
           : undefined;
+        const limits =
+          onModelInput && !prepared.run.deferModelAttempt && !asksHowKnown(prepared.input)
+            ? priceGuestStep?.(prepared.input, prepared.prompt)
+            : undefined;
+        if (limits) this.validateStepLimits(limits);
         const { rows } = await authorizedRead(
           this.client,
           participant,
-          "SELECT clockgrove.talk_publish(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8,$9) AS claimed",
+          "SELECT clockgrove.talk_ready(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8,$9) AS claimed",
           [
             fiber.scope.worldId,
             fiber.scope.timelineId,
@@ -1178,6 +1187,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             prepared.promptEpoch,
             capabilityRevision,
             JSON.stringify({
+              spending: limits && { ...limits, audit: this.auditPairedProvider },
               sealed: prepared.sealed,
               run: prepared.run,
               manifest: prepared.manifest,
@@ -1322,7 +1332,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
             !held.messageId.startsWith("activation:") &&
             row.research_artifact_id === null &&
             (held.attempt === 1 || refresh),
-          { referral: this.referralOf(row), promptEpoch: start.promptEpoch },
+          {
+            referral: this.referralOf(row),
+            promptEpoch: start.promptEpoch,
+            ...(row.reservation !== undefined && { spending: this.stepSpending(row, held) }),
+          },
         );
       return held;
     } catch (error) {
@@ -2123,8 +2137,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     previewProviderWithheld: boolean,
     promptEpoch: string,
   ): Promise<Exclude<TurnModelStepReservation, "reserved"> | "outdated" | UsageAdmissionGrant> {
-    if (!Object.values(limits).every((value) => Number.isSafeInteger(value) && value > 0))
-      throw new Error("Invalid model step limits");
+    this.validateStepLimits(limits);
     const { rows } = await authorizedRead(
       this.client,
       participant,
@@ -2145,9 +2158,28 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ],
     );
     const row = rows[0] as Row;
+    if (row.reservation === "outdated") return "outdated";
+    return this.stepSpending(row, fiber);
+  }
+
+  private validateStepLimits({
+    maxModelSteps,
+    maxCostMicrousd,
+    reserveMicrousd,
+  }: TurnModelStepLimits) {
+    if (
+      ![maxModelSteps, maxCostMicrousd, reserveMicrousd].every(
+        (value) => Number.isSafeInteger(value) && value > 0,
+      )
+    )
+      throw new Error("Invalid model step limits");
+  }
+
+  private stepSpending(
+    row: Row,
+    fiber: TurnFiber,
+  ): Exclude<TurnModelStepReservation, "reserved"> | UsageAdmissionGrant {
     switch (row.reservation) {
-      case "outdated":
-        return "outdated";
       case "inactive":
         throw new ConversationRefusedError("conversation_not_active");
       case "fenced":

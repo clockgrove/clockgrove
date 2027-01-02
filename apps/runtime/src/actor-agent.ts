@@ -187,11 +187,13 @@ export interface TurnFiberHost {
     /** What asks; the turn's own step when absent. Each source holds a reservation of its own. */
     source?: "run_fallback" | "reply_judge",
   ): Promise<AdmissionAnswer>;
+  priceGuestStep?(input: string, prompt: string): { withheld: boolean } | undefined;
   readyModelStep?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     limits: TurnModelStepLimits,
     promptEpoch: string,
+    spending?: ClaimedTurnCheckpoint["spending"],
   ): Promise<Exclude<TurnModelStepReservation, "reserved"> | "outdated" | AdmissionAnswer>;
   authoredResponse?(
     participant: ConversationParticipant,
@@ -597,6 +599,16 @@ export class TurnFibers {
     try {
       // Refresh admission before claiming so the attempt records its canonical revision.
       await this.host.grants?.(participant, accepted);
+      const policy = this.host.research?.policy;
+      const price = this.host.priceGuestStep;
+      const canPrice =
+        policy &&
+        price &&
+        this.host.readyModelStep &&
+        !this.host.prepare &&
+        spokenTurn(accepted) &&
+        !accepted.previewFixtureRunKey &&
+        accepted.outcomeCode !== "provider_blocked";
       fiber = await this.store((store) =>
         store.claimTurn(
           participant,
@@ -609,6 +621,19 @@ export class TurnFibers {
             initialModelAttempt = running === true;
           },
           rebuild,
+          canPrice
+            ? (input, prompt) => {
+                const offer = price(input, prompt);
+                return (
+                  offer && {
+                    ...offer,
+                    maxModelSteps: policy.maxModelSteps,
+                    maxCostMicrousd: policy.maxCostMicrousd,
+                    reserveMicrousd: policy.modelStepReserveMicrousd,
+                  }
+                );
+              }
+            : undefined,
         ),
       );
     } catch (error) {
@@ -872,7 +897,13 @@ export class TurnFibers {
               };
               const result =
                 ready && recorded
-                  ? await ready(participant, current, limits, recorded.promptEpoch)
+                  ? await ready(
+                      participant,
+                      current,
+                      limits,
+                      recorded.promptEpoch,
+                      recorded.spending,
+                    )
                   : await this.store((store) =>
                       store.reserveModelStep!(participant, current, limits),
                     );

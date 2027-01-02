@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, open the thread in one statement, accept sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and the recorded referral decision, publish the sealed prompt and run in one statement, reserve and admit the first step together, and reserve wake evidence after model admission.
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, open the thread in one statement, accept sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and the recorded referral decision, publish the sealed prompt and run with first-step reservation and admission in one statement, and reserve wake evidence after model admission.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -129,7 +129,14 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
             `SELECT count(*) FROM clockgrove.context_manifests WHERE entries @> '[{"source":"retrieval","rule":"vector_unavailable"}]'`,
           ),
         ).toBe(key === "first" ? "1" : "2");
-        const claim = position("talk_publish");
+        expect(
+          await adminSql(
+            source.environment,
+            `SELECT count(*) FROM clockgrove.conversation_turn_fibers
+               WHERE phase='completed' AND research_model_steps=1`,
+          ),
+        ).toBe(key === "first" ? "1" : "2");
+        const reserve = position("talk_ready");
         const rankings = executions.filter(({ statement }) =>
           statement.includes("clockgrove.turn_retrieval_candidates("),
         );
@@ -137,7 +144,7 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         const ranking = rankings[0]!;
         expect(ranking.statement).toContain("clockgrove.turn_exact_candidates(");
         expect(ranking.statement).toContain("clockgrove.actor_memory_access(");
-        expect(executions.indexOf(ranking)).toBeLessThan(claim);
+        expect(executions.indexOf(ranking)).toBeLessThan(reserve);
         expect(
           executions.some(({ statement }) =>
             statement.includes("SAVEPOINT actor_memory_retrieval"),
@@ -150,16 +157,17 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
           expect(ranking.connection).not.toBe(executions[insert]!.connection);
           expect(startedBeforeReply.has(ranking.connection)).toBe(true);
         }
-        expect(
-          executions.filter(({ statement }) => statement.includes("clockgrove.talk_publish(")),
-        ).toHaveLength(1);
-        expect(claim).toBeGreaterThan(insert);
-        const reserve = position("talk_ready");
+        expect(position("talk_publish")).toBe(-1);
         expect(
           executions.filter(({ statement }) => statement.includes("clockgrove.talk_ready(")),
         ).toHaveLength(1);
-        expect(reserve).toBeGreaterThan(claim);
-        expect(reserve).toBe(claim + 1);
+        expect(reserve).toBeGreaterThan(insert);
+        if (!cold) {
+          const sequential = executions
+            .slice(insert, reserve + 1)
+            .filter((trip) => trip !== ranking && !trip.statement.includes("claim_alarm("));
+          expect(sequential).toEqual([executions[insert], executions[reserve]]);
+        }
         expect(
           executions
             .slice(insert + 1, reserve)
@@ -169,7 +177,7 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
               ),
             ),
         ).toEqual([]);
-        const preparation = executions.slice(insert + 1, claim).map(({ statement }) => statement);
+        const preparation = executions.slice(insert + 1, reserve).map(({ statement }) => statement);
         expect(
           preparation.filter((statement) =>
             /actor_capability_policy|memory_recall_state|quietFor|runtime_personality_scene_authorized|media_forgotten_replies|actor_context_candidates|shared_guide_context|SELECT count\(\*\) >= .*FROM clockgrove\.agent_runs|SELECT sequence, message_id, role, content_artifact_id|decoded\.policy -> 'policy' -> 'stances'|data_key\.wrapped_key/iu.test(
@@ -179,13 +187,13 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         ).toEqual([]);
         expect(
           executions
-            .slice(claim + 1, reserve)
+            .slice(insert + 1, reserve)
             .some(({ statement }) => statement.includes("aloud.heard")),
         ).toBe(false);
         expect
           .soft(
             executions
-              .slice(insert + 1, claim)
+              .slice(insert + 1, reserve)
               .filter(
                 ({ statement }) =>
                   statement.includes("clockgrove.actor_muted(") &&
@@ -197,12 +205,12 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         expect
           .soft(
             executions
-              .slice(claim + 1, reserve)
+              .slice(insert + 1, reserve)
               .some(({ statement }) => /SELECT\s+referral_checked/iu.test(statement)),
           )
           .toBe(false);
         expect
-          .soft(executions.slice(claim + 1, reserve).map(({ statement }) => statement))
+          .soft(executions.slice(insert + 1, reserve).map(({ statement }) => statement))
           .not.toContainEqual(
             expect.stringMatching(/SELECT\s+prompt_artifact_id[^;]+FROM clockgrove\.agent_runs/iu),
           );

@@ -4298,6 +4298,16 @@ export interface ActivationArming {
 /** Where one arming is: requested, inside the serialized arming section, or out of it again. */
 export type ActivationArmingStep = "requested" | "started" | "settled";
 
+function guestQuestions(input: string, eligible: boolean) {
+  const question = eligible ? planQuestion(input) : undefined;
+  const asksVote =
+    eligible &&
+    /\b(?:vote[ds]?|voting|ballot)\b/iu.test(input) &&
+    /\b(?:how|why|what|which|will you|did you|are you|do you)\b/iu.test(input);
+  const asksPrice = eligible && /\bwhy\b.*\b(?:price|prices|expensive|dear|cost)\b/iu.test(input);
+  return { question, asksVote, asksPrice };
+}
+
 /**
  * The per-actor cognitive owner, on the pinned Agents SDK. It runs
  * each Caretaker message as a turn fiber checkpointed in PostgreSQL, streams its reply, and resumes
@@ -7129,11 +7139,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       respond: this.responder(),
       prepare: this.preparer(),
       research: this.research(),
-      readyModelStep: async (participant, fiber, limits, promptEpoch) => {
+      priceGuestStep: (input, prompt) => {
+        // Referral and authored replies must decide whether a model is needed before spending.
+        if (
+          this.environment.CRISIS_REFERRAL_CONFIG ||
+          this.scriptedAnswer(prompt) !== undefined ||
+          stancesInPrompt(prompt) !== undefined
+        )
+          return undefined;
+        const { question, asksVote, asksPrice } = guestQuestions(input, true);
+        if (question || asksVote || asksPrice) return undefined;
+        return { withheld: this.#providerTimeline?.kind === "branch" };
+      },
+      readyModelStep: async (participant, fiber, limits, promptEpoch, spending) => {
         const withheld = this.#providerTimeline?.kind === "branch";
-        const result = await this.stores()((store) =>
-          store.readyModelStep!(participant, fiber, limits, withheld, promptEpoch),
-        );
+        const result =
+          spending ??
+          (await this.stores()((store) =>
+            store.readyModelStep!(participant, fiber, limits, withheld, promptEpoch),
+          ));
         if (typeof result === "string") return result;
         return admitSpend(
           this.stores(),
@@ -7184,17 +7208,10 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       authoredResponse: async (participant, fiber, input) => {
         const heard = stancesInPrompt(input.prompt);
         const scripted = this.scriptedAnswer(input.prompt);
-        const question =
-          spokenTurn(fiber) && input.referral === undefined ? planQuestion(input.input) : undefined;
-        const asksVote =
-          spokenTurn(fiber) &&
-          input.referral === undefined &&
-          /\b(?:vote[ds]?|voting|ballot)\b/iu.test(input.input) &&
-          /\b(?:how|why|what|which|will you|did you|are you|do you)\b/iu.test(input.input);
-        const asksPrice =
-          spokenTurn(fiber) &&
-          input.referral === undefined &&
-          /\bwhy\b.*\b(?:price|prices|expensive|dear|cost)\b/iu.test(input.input);
+        const { question, asksVote, asksPrice } = guestQuestions(
+          input.input,
+          spokenTurn(fiber) && input.referral === undefined,
+        );
         if (heard === undefined && scripted === undefined && !question && !asksVote && !asksPrice)
           return undefined;
         const regard =

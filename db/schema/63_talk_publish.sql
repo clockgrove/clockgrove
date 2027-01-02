@@ -1,6 +1,6 @@
 -- Publish only a fresh guest lease. Recovery may already have an answer, command
 -- or tool checkpoint and must reconcile the previous run before replacing it.
-CREATE FUNCTION clockgrove.talk_publish(
+CREATE FUNCTION clockgrove.talk_ready(
   t text,w text,tl text,sess text,msg text,epoch bigint,holder text,seen bigint,
   capability bigint,publication jsonb
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog AS $$
@@ -14,6 +14,9 @@ DECLARE
   privacy text := r->>'promptPrivacyClass';
   ceiling jsonb := current_setting('app.privacy_ceiling')::jsonb;
   version integer;
+  spending jsonb := publication->'spending';
+  reservation text;
+  admission jsonb;
 BEGIN
   IF clockgrove.prompt_outdated(t,w,seen,NULL) THEN RETURN '"outdated"'; END IF;
   PERFORM fenced FROM clockgrove.conversation_sessions c
@@ -96,7 +99,16 @@ BEGIN
     answer_grounding=(publication->>'grounding')::jsonb,input_revision=s.message_count,
     said_message_id=publication->>'said',phase='model_running'
     WHERE (x.tenant_id,x.session_id,x.message_id)=(t,sess,msg) RETURNING * INTO STRICT f;
-  RETURN to_jsonb(f);
+  IF spending IS NULL THEN RETURN to_jsonb(f); END IF;
+  reservation := clockgrove.reserve_turn_model_step(t,sess,msg,f.lease_epoch,
+    (spending->>'maxModelSteps')::integer,(spending->>'maxCostMicrousd')::bigint,
+    (spending->>'reserveMicrousd')::bigint);
+  IF reservation='reserved' THEN
+    SELECT to_jsonb(grant_row) INTO STRICT admission
+      FROM clockgrove.admit_usage(t,sess,msg,'model_call',NULL,'run_step',
+        (spending->>'withheld')::boolean,(spending->>'audit')::boolean) grant_row;
+  END IF;
+  RETURN to_jsonb(f) || jsonb_build_object('reservation',reservation,'admission',admission);
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.talk_publish(text,text,text,text,text,bigint,text,bigint,bigint,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.talk_publish(text,text,text,text,text,bigint,text,bigint,bigint,jsonb) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.talk_ready(text,text,text,text,text,bigint,text,bigint,bigint,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.talk_ready(text,text,text,text,text,bigint,text,bigint,bigint,jsonb) TO clockgrove_runtime;
