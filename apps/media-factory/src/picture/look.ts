@@ -310,7 +310,9 @@ export async function parseLook(
     const known =
       (BED_SOUNDS as readonly string[]).includes(key) ||
       (EFFECT_SOUNDS as readonly string[]).includes(key) ||
-      (key.startsWith("thing:") && key.length > 6 && key.length <= 256);
+      ((key.startsWith("thing:") || key.startsWith("place:")) &&
+        key.length > 6 &&
+        key.length <= 256);
     const field = soundField(key, sounds.size);
     if (!known) fail(field, "is not a fact a sound can stand for");
     const file = inside(path, field);

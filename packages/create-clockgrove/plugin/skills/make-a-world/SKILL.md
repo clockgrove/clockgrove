@@ -136,6 +136,14 @@ are free. In a test build F pauses play to download a note and Escape cancels. A
 the downloaded file so you can keep it with the world notes. For a multi-step change,
 offer Pendulum after the current improvement. Its first Objective needs a published repo.
 
+For a free ten-second look clip, keep the picture look file’s three light beds.
+For example, give space `rim` a ten-second `"place:rim": "wind.wav"` in `sounds`.
+If radio already has `"places": {"Rim": {"ambience": "wind"}}`, use that alone.
+Map the standing sound’s description in `radio.sounds` with `{"A hum": "hum"}`.
+Ship `{"wind":"wind.wav","hum":"hum.wav"}` as the media set with both recordings.
+Check that the rim plays wind and adds “A hum from below” only when audible.
+A place without its own bed uses the light. Clips call no model.
+
 Only when they accept paid artwork or sound, follow [the paid steps](references/paid.md)
 in order. Use Assetgrove’s skill and installed command help. A cue alone cannot play audio.
 Never infer consent to publish, change developer settings or spend.
