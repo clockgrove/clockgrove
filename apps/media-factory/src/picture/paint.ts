@@ -271,23 +271,36 @@ export function compare(facts: Expected, form: Form | null, report?: Report): Ve
   );
   if (facts.pieces.length !== pieces.length)
     return refuse("pieces", facts.pieces.length, pieces.length);
-  const want = order(facts.pieces).map(canonical);
-  const got = order(pieces).map(canonical);
-  for (const [i, piece] of want.entries()) {
-    const observed = got[i]!;
-    for (const key of PIECE_FIELDS) {
-      if (JSON.stringify(piece[key]) === JSON.stringify(observed[key])) continue;
-      if (key === "number" || key === "sample" || key === "kind" || key === "lit")
-        return refuse(key, piece[key] ?? "absent", observed[key] ?? "absent");
-      // Labels, captions and holders can all contain player text.
-      return refuse(
-        key,
-        piece[key] === undefined ? "absent" : "present",
-        observed[key] === undefined ? "absent" : piece[key] === undefined ? "present" : "different",
-      );
-    }
+  // A misread field can move a piece in canonical order. Cancel exact matches
+  // one at a time so unchanged namesakes never contribute a diagnostic.
+  const remaining = order(pieces)
+    .map(canonical)
+    .map((value) => ({ value, signature: JSON.stringify(value) }));
+  let missing: Observed | undefined;
+  for (const expected of order(facts.pieces).map(canonical)) {
+    const signature = JSON.stringify(expected);
+    const index = remaining.findIndex((candidate) => candidate.signature === signature);
+    if (index < 0) missing ??= expected;
+    else remaining.splice(index, 1);
   }
-  return "match";
+  const piece = missing;
+  if (!piece) return "match";
+
+  // When several pieces differ, prefer the reading with the most shared facts.
+  const differences = (candidate: Observed) =>
+    PIECE_FIELDS.filter((key) => JSON.stringify(piece[key]) !== JSON.stringify(candidate[key]));
+  const { value: observed, fields } = remaining
+    .map(({ value }) => ({ value, fields: differences(value) }))
+    .reduce((best, candidate) => (candidate.fields.length < best.fields.length ? candidate : best));
+  const key = fields[0]!;
+  if (key === "number" || key === "sample" || key === "kind" || key === "lit")
+    return refuse(key, piece[key] ?? "absent", observed[key] ?? "absent");
+  // Labels, captions and holders can all contain player text.
+  return refuse(
+    key,
+    piece[key] === undefined ? "absent" : "present",
+    observed[key] === undefined ? "absent" : piece[key] === undefined ? "present" : "different",
+  );
 }
 
 const escapeXml = (text: string) =>
