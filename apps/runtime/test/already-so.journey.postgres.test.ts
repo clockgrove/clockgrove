@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 27
+// test-seconds: 55.7
 // test-claim: The words menu can refuse a repeated act without dispatch, disclosure or extra inference.
 // test-reason: Exercises play_act, the actual closed menu and PostgreSQL clock and usage records.
 import { expect, it, type TestContext } from "vitest";
@@ -8,22 +8,29 @@ import { guestWorlds } from "./guest-shared-world.js";
 import { act } from "./guest-word-case.js";
 import { keeper, hammer as target } from "./living-play.js";
 
+const chair = "beacon.chair";
 const chest = "beacon.chest";
 const out = "blow out the lantern";
 const light = "light the lantern";
 const suffix = "snuff the lamp then go north";
 const sequence = "take the lantern then " + suffix;
 
-async function room({ onTestFinished }: TestContext) {
+async function room({ onTestFinished }: TestContext, mode?: "lift" | "hold") {
   const { call, fixture } = await (await guestWorlds(onTestFinished))("repeats", true, undefined, {
-    time: "play",
+    time: mode ? "own" : "play",
+    facts: [
+      { subject: chair, fact: "mass", value: 5000 },
+      { subject: chair, fact: "material", value: "oak" },
+      { subject: chair, fact: "size", value: "armful" },
+      ...(mode === "lift" ? [{ subject: target, fact: "people", value: 2 }] : []),
+    ],
     policy: ({ entities }) => ({
       livingOnly: true,
       entities: entities.map((item) =>
         item.id === target
           ? { ...item, name: "Lantern", light: { flame: true, heat: true } }
           : item.id === keeper
-            ? { ...item, manner: { heeds: ["light", "extinguish"] } }
+            ? { ...item, manner: { heeds: ["light", "extinguish", "hold", "lift"] } }
             : item,
       ),
       fastenings: [
@@ -40,6 +47,12 @@ async function room({ onTestFinished }: TestContext) {
         act("withdraw-gift", { personId: "*", objectId: target }),
         act("withdraw-gift", { personId: "*" }),
       ],
+      "pick up the chair": act("pickup", { objectId: chair }),
+      "bar the chest": act("bar", { objectId: chair, targetId: chest }),
+      "lift with Keeper": act("lift", { objectId: target, personId: keeper }),
+      "put down the lantern": { ...act("let-go"), absentAct: { kind: "drop", objectId: target } },
+      "Keeper, hold this": act("ask-hold", { objectId: target, personId: keeper }),
+      "take it back": { ...act("end-hold", { holdId: "*" }), absentAct: { kind: "let-go" } },
       "give the lantern": act("give", { objectId: target, to: "*" }),
       [out]: act("extinguish", { target }),
       [light]: act("light", { target }),
@@ -55,7 +68,8 @@ async function room({ onTestFinished }: TestContext) {
       "douse the lamp": { kind: "none", absentAct: { kind: "extinguish", target } },
     },
   });
-  const { token } = (await call("play_join")).value;
+  const { token } = (mode ? await call("play_start", { time: "own" }) : await call("play_join"))
+    .value;
   const play = async (words: string) => {
     const result = await call("play_act", { words, token });
     expect(result.error, result.text).toBe(false);
@@ -107,6 +121,27 @@ it("pairs carrying, containment and fastening in both directions", async (ctx) =
   await committed("close the chest", "fasten");
   await refused("close the chest", "It is already fastened.");
   await committed("open the chest", "unfasten");
+});
+
+it("pairs opening with the actual obstruction on a barred chest", async (ctx) => {
+  const { refused, committed } = await room(ctx);
+  await committed("pick up the chair", "pickup");
+  await committed("bar the chest", "bar");
+  await refused("open the chest", "It is barred by Chair. Move the bar first.");
+});
+
+it("pairs a shared lift with letting go without a competing drop", async (ctx) => {
+  const { committed } = await room(ctx, "lift");
+  await committed("lift with Keeper", "lift");
+  await committed("put down the lantern", "let-go");
+});
+
+it("pairs an agreed hold with taking it back while carrying another thing", async (ctx) => {
+  const { committed } = await room(ctx, "hold");
+  await committed("pick it up", "pickup");
+  await committed("Keeper, hold this", "ask-hold");
+  await committed("pick up the chair", "pickup");
+  await committed("take it back", "end-hold");
 });
 
 it("pairs gift offers with withdrawals for the same visitor", async (ctx) => {

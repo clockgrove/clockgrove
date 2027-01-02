@@ -162,12 +162,14 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
         if (words && sensing === "sight" && action.kind !== "force") {
           const open = action.kind === "fasten";
           const kind = open ? "unfasten" : "fasten";
+          const opening = open && decideFastening(map, act.current, act, { kind, target });
+          if (opening && opening.ok) continue;
           offers.push(
             already(
               { kind, target },
               `${open ? "open or unlock" : "close or lock"} ${name}`,
               "visitor." + kind,
-              open ? "It is already open." : "It is already fastened.",
+              opening ? opening.reason : "It is already fastened.",
             ),
           );
         }

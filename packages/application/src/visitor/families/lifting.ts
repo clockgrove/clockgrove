@@ -117,14 +117,20 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const others = othersIn(scene);
     const lifts = openLifts(state);
     const mine = lifts.find(({ bearers }) => bearers.some((one) => sameHolder(one, lifter.person)));
+    const holds = holdOffers(scene);
     const residents = residentHoldOffers(scene);
     const heldForMe = state.entities.some((e) => e.heldFor === act.personaId);
     const canLetGo = ways.some((one) => one.act.kind === "let-go");
     return [
       ...ways,
-      ...holdOffers(scene),
+      ...holds,
       ...residents,
-      ...(scene.words && residents.length && !heldForMe && !mine && !canLetGo
+      ...(scene.words &&
+      residents.length &&
+      !heldForMe &&
+      !mine &&
+      !canLetGo &&
+      !holds.some(({ act }) => act.kind === "end-hold")
         ? [
             already(
               { kind: "let-go" },

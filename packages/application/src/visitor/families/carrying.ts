@@ -1,5 +1,6 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import {
+  borneBy,
   characterHolder,
   compareUtf16,
   deliverObject,
@@ -88,6 +89,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     const { mobility } = policy;
     if (!mobility || !act.installed.spaceDefinitions) return [];
     const takers = giftTakers(scene);
+    const shared = scene.words ? borneBy(act.state, actingHolder(act), act.spaceId) : undefined;
     const sent = scene.words ? outgoingGifts(scene) : undefined;
     return [
       ...replies(scene),
@@ -142,7 +144,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
                 suggestion: true as const,
                 hint: "take the thing so it is carried with you",
               },
-              ...(scene.words
+              ...(scene.words && shared?.objectId !== entity.objectId
                 ? [
                     already(
                       { kind: "drop", objectId: id },
