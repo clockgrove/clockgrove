@@ -30,22 +30,35 @@ it("reports busy with a retry time for ambience, radio and collection without co
       store: (scope) =>
         worldMediaStore((run) => withClient(owner.fixture.environment, run), scope, 100000),
     };
-    // Hold the sole slot while the first player's draw input is still arriving.
-    const input = new TransformStream<Uint8Array, Uint8Array>();
-    const drawing = host(
-      new Request("https://factory/draw", {
-        method: "POST",
-        body: input.readable,
-        duplex: "half",
-      } as RequestInit),
-    );
-    try {
-      const reply = await host(
+    // Hold a slot while its draw input is still arriving.
+    const held: { input: TransformStream<Uint8Array, Uint8Array>; drawing: Promise<Response> }[] =
+      [];
+    const hold = (view?: string) => {
+      const input = new TransformStream<Uint8Array, Uint8Array>();
+      const drawing = host(
+        new Request("https://factory/draw", {
+          method: "POST",
+          ...(view && { headers: { "x-view": view } }),
+          body: input.readable,
+          duplex: "half",
+        } as RequestInit),
+      );
+      held.push({ input, drawing });
+    };
+    const clip = (view?: string) =>
+      host(
         new Request("https://factory/sound", {
           method: "POST",
+          ...(view && { headers: { "x-view": view } }),
           body: JSON.stringify(ambience) + "\n",
         }),
       );
+    try {
+      // A long job in the single slot never holds up a free clip.
+      hold();
+      expect((await clip("sound")).status).toBe(200);
+      for (const view of ["1", "2", "3", "4"]) hold(view);
+      const reply = await clip();
       expect(reply.status).toBe(503);
       expect(reply.headers.get("Retry-After")).toBe("5");
       for (const scope of [owner.scope, personal.scope]) {
@@ -76,11 +89,13 @@ it("reports busy with a retry time for ambience, radio and collection without co
           owner.sql(
             `SELECT moment FROM clockgrove.world_media WHERE world_id='${scope.worldId}' AND holder='alice'`,
           );
-        const clip = await moment();
-        expect(clip).toMatch(/^[0-9a-f]{64}$/u);
-        expect(await worldTurn(media, { ...turn, clip }, "radio")).toEqual(busy("Radio play"));
+        const heard = await moment();
+        expect(heard).toMatch(/^[0-9a-f]{64}$/u);
+        expect(await worldTurn(media, { ...turn, clip: heard }, "radio")).toEqual(
+          busy("Radio play"),
+        );
         expect(await worldTurn(media, turn, "radio")).toEqual(busy("Radio play"));
-        expect(await moment()).toBe(clip);
+        expect(await moment()).toBe(heard);
       }
       expect(
         await owner.sql(
@@ -88,12 +103,14 @@ it("reports busy with a retry time for ambience, radio and collection without co
         ),
       ).toBe("0");
     } finally {
-      const writer = input.writable.getWriter();
-      await writer.write(
-        new TextEncoder().encode(JSON.stringify({ answer: ambience.answer }) + "\n"),
-      );
-      await writer.close();
-      expect((await drawing).status).toBe(200);
+      for (const { input, drawing } of held) {
+        const writer = input.writable.getWriter();
+        await writer.write(
+          new TextEncoder().encode(JSON.stringify({ answer: ambience.answer }) + "\n"),
+        );
+        await writer.close();
+        expect((await drawing).status).toBe(200);
+      }
     }
   });
 });

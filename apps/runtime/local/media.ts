@@ -16,7 +16,7 @@ function logFailure(job: string, cause: unknown) {
     console.warn(JSON.stringify({ event: "picture-failed", reason: makingCause(cause) }));
 }
 
-/** Private service binding, never a player route. Allow two free pairs alongside the existing single-job interface. */
+/** Private service binding, never a player route. Two free pairs and one paid job run side by side, as in container.mjs. */
 export function localMedia(
   account?: { key: string; spend: ReturnType<typeof localSpend> },
   command: Command = runMedia,
@@ -29,7 +29,7 @@ export function localMedia(
     const job = new URL(request.url).pathname.slice(1);
     if (request.method !== "POST" || !isJob(job)) return refuse(404);
     const free = request.headers.has("x-view") && (job === "draw" || job === "sound");
-    if (busy || freeJobs >= 4 || (!free && freeJobs > 0)) {
+    if (free ? freeJobs >= 4 : busy) {
       logFailure(job, "busy");
       return new Response(null, {
         status: 503,
