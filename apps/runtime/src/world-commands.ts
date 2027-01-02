@@ -5742,7 +5742,11 @@ export async function worldCommandRpc<T>(
       return { ok: false, failure: { code: "durable_state_corrupt", reason: error.reason } };
     if (error instanceof BranchRefusedError)
       return { ok: false, failure: { code: "branch_refused", reason: error.code } };
-    if (error instanceof WorldCatchingUpError)
+    // The receipt write found the caller between departure and arrival.
+    if (
+      error instanceof WorldCatchingUpError ||
+      (error as { code?: unknown } | null)?.code === "CG043"
+    )
       return { ok: false, failure: { code: "world_catching_up" } };
     if (error instanceof AuthorizationRefusedError)
       return { ok: false, failure: { code: "authorization_refused" } };

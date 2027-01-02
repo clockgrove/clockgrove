@@ -31,6 +31,7 @@ import {
   type PostgreSqlClient,
   PostgreSqlKeptWorldStore,
   PostgreSqlPersistenceTransactionPort,
+  PostgreSqlWorldCommandJournal,
   PostgreSqlWorldGraphStore,
   PostgreSqlWorldProvisioningStore,
   withClientTransaction,
@@ -63,6 +64,7 @@ import {
 import { roundsGame } from "./rounds-game.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import {
+  advanceCommand,
   connectionString,
   type DatabaseFixture,
   type ProvisionedPartition,
@@ -643,6 +645,92 @@ it("counts unjoined observers in the speaker's room across a shared partition", 
     expect(await watched(1)).toBe("t");
   });
 }, 60_000);
+
+it("logs the refusal code without player words or reason", async () => {
+  await play(walking, async (played) => {
+    await using live = await liveRuntime(played);
+    await live.join(room(0), "house", guest);
+    const command = advanceCommand(played.world, "before-joining", 0n, null);
+    const response = await live.ask("commands", room(0), {
+      routingEpoch: "0",
+      authorityEpoch: "0",
+      command: encodeCanonicalNode({
+        ...command,
+        type: "visitor.say",
+        attribution: {
+          ...command.attribution,
+          worldMembershipId: "house-member",
+          personaId: "house-persona",
+          effectiveActorId: "house-persona",
+        },
+        payload: { schemaVersion: 1, text: "Home again" },
+      }),
+    });
+    expect(response[0], inspect(response)).toBe(409);
+    const record = live.logger.records.find(({ event }) => event === "world_command_answered");
+    expect(record).toMatchObject({ outcome: "rejected", code: "not-joined" });
+    expect(JSON.stringify(record)).not.toMatch(/Home again|Join as a visitor first|reason/u);
+  });
+});
+
+it("waits for the arrival while the destination is stepping due time", async () => {
+  await play(walking, async (played) => {
+    const { owner, messages, deliver, revisionOf, sql } = played;
+    await using live = await liveRuntime(played);
+    await live.join(room(0), "house", guest);
+    await live.join(room(2), "garden", guest);
+    await done(live.submit(room(0), "enter", "visitor.join", {}));
+    const move = async (from: number, key: string, exit: string) =>
+      done(live.submit(room(from), key, "visitor.move", { exit }, await revisionOf(from)));
+    await move(0, "hall", "on");
+    await move(0, "out", "on");
+    const outside = () => live.submit(room(2), "outside", "visitor.say", { text: "Hello" });
+    await expect(outside()).rejects.toBeInstanceOf(WorldCatchingUpError);
+    await deliver();
+    await done(outside());
+    // The walk brings the other place's time home. Answering its dispatch
+    // must run the work due at home before installing the player.
+    // One tick beyond the deadline puts even a birth-time step strictly in the past.
+    const due = (await owner.reader.clockOwner(played.scopeOf(room(0))))!.nextDueAt! + 1n;
+    await owner.advanceBy(played.scopeOf(room(2)), { throughMs: due });
+    await move(2, "home", "back");
+    const { scope, message } = (await messages("home"))[0]!;
+    const say = () => live.submit(room(0), "again", "visitor.say", { text: "Home again" });
+    expect(message.at).toBe(due);
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const journal = PostgreSqlWorldCommandJournal.prototype;
+    const execute = journal.executeWorldCommand;
+    const gate = vi.spyOn(journal, "executeWorldCommand").mockImplementation(async function (
+      this: PostgreSqlWorldCommandJournal,
+      ...args
+    ) {
+      if (args[0].command.type !== "world.advance" || args[0].route?.spaceId !== scope.spaceId)
+        return execute.apply(this, args);
+      started.resolve();
+      await resume.promise;
+      return execute.apply(this, args);
+    });
+    const arrival = played.answer(scope, message);
+    try {
+      await Promise.race([
+        started.promise,
+        arrival.then(() => {
+          throw new Error("No due step");
+        }),
+      ]);
+      await expect(say()).rejects.toBeInstanceOf(WorldCatchingUpError);
+      expect(
+        await sql("SELECT count(*) FROM clockgrove.command_receipts WHERE command_id='again'"),
+      ).toBe("0");
+    } finally {
+      resume.resolve();
+      gate.mockRestore();
+      await arrival;
+    }
+    await done(say());
+  });
+});
 
 it("takes a player with all they carry to another place, once, and back", async () => {
   await play(walking, async (played) => {
