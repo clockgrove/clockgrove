@@ -10,6 +10,8 @@
 -- whatever its status, for a retry the server rebuilds from the bytes first accepted. As for every
 -- operational retry, a retired branch's receipt reads as absent. A decided receipt is the answer:
 -- readiness, mode and place are then not read, and are NULL, so nothing wrong with them hides it.
+-- For sealed commands the application authenticates the returned envelope and checks the digest
+-- before accepting either receipt. Unsealed receipts have no sealed hash.
 -- `p_needed_command_id` names a command this one needs committed (a refund's grant): its status and
 -- bytes come with the rest. The place is NULL when the space has no active placement in an installed
 -- world, or more than one.
@@ -31,7 +33,7 @@ RETURNS TABLE(tenant_member boolean, standing text, status text, result jsonb, a
     reason text, partition_id text, space_id text, stream_id text, routing_epoch text, revision text,
     timeline_kind text, branch_member jsonb, admission jsonb, resource_kinds text[],
     resource_paths text[], resource_contents bytea[], invited_players boolean, player_mentions jsonb,
-    watched_entry boolean)
+    watched_entry boolean, sealed_hash text, needed_sealed_hash text)
     LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO pg_catalog AS $$
 #variable_conflict use_column
 DECLARE
@@ -54,7 +56,7 @@ BEGIN
     RETURN QUERY SELECT false, NULL::text, NULL::text, NULL::jsonb, NULL::jsonb, NULL::bytea,
       NULL::text, NULL::bytea, false, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text,
       NULL::text, NULL::text, NULL::text, NULL::jsonb, NULL::jsonb, NULL::text[], NULL::text[],
-      NULL::bytea[], NULL::boolean, NULL::jsonb, NULL::boolean;
+      NULL::bytea[], NULL::boolean, NULL::jsonb, NULL::boolean, NULL::text, NULL::text;
     RETURN;
   END IF;
   IF p_external_identity_id IS NOT NULL THEN
@@ -73,7 +75,9 @@ BEGIN
   LOOP
     IF v_receipt.command_id IS DISTINCT FROM p_command_id THEN
       v_needed := v_receipt;
-    ELSIF p_command_bytes IS NULL OR (v_receipt.command_bytes = p_command_bytes
+    ELSIF p_command_bytes IS NULL OR (CASE WHEN v_receipt.command_sealed THEN
+          v_receipt.request_hash = 'sha256:' || encode(sha256(p_command_bytes), 'hex')
+          ELSE v_receipt.command_bytes = p_command_bytes END
           AND v_receipt.status IN ('committed', 'rejected')) THEN
       v_answered := v_receipt;
     END IF;
@@ -82,7 +86,9 @@ BEGIN
     RETURN QUERY SELECT true, v_standing, v_answered.status, v_answered.result,
       v_answered.attribution, v_answered.command_bytes, v_needed.status, v_needed.command_bytes,
       NULL::boolean, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text,
-      NULL::text, NULL::text, NULL::jsonb, NULL::jsonb, NULL::text[], NULL::text[], NULL::bytea[], NULL::boolean, NULL::jsonb, NULL::boolean;
+      NULL::text, NULL::text, NULL::jsonb, NULL::jsonb, NULL::text[], NULL::text[], NULL::bytea[], NULL::boolean, NULL::jsonb, NULL::boolean,
+         CASE WHEN v_answered.command_sealed THEN v_answered.request_hash END,
+         CASE WHEN v_needed.command_sealed THEN v_needed.request_hash END;
     RETURN;
   END IF;
   SELECT EXISTS (SELECT 1 FROM clockgrove.worlds world
@@ -140,7 +146,9 @@ BEGIN
               AND body.timeline_id = p_timeline_id AND body.collection = 'visitor'
          ) END,
          CASE WHEN p_judge_call IS NOT NULL AND v_answered.status IS NULL AND v_act.ready THEN
-           clockgrove.watched_entry(p_tenant_id, p_world_id, p_timeline_id, p_space_id) END
+           clockgrove.watched_entry(p_tenant_id, p_world_id, p_timeline_id, p_space_id) END,
+         CASE WHEN v_answered.command_sealed THEN v_answered.request_hash END,
+         CASE WHEN v_needed.command_sealed THEN v_needed.request_hash END
     FROM (SELECT array_agg(resource.resource_kind ORDER BY resource.path) AS kinds,
                  array_agg(resource.path ORDER BY resource.path) AS paths,
                  array_agg(resource.content ORDER BY resource.path) AS contents

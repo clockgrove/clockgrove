@@ -443,6 +443,7 @@ export interface RuntimeOwnerBindings extends RouteBindings {
       input: WorldCommandInput,
       principalId: import("@clockgrove/contracts").PrincipalId,
       screening?: ActScreening,
+      authorize?: () => Promise<TrustedContext>,
     ): Promise<
       {
         readonly ready: boolean;
@@ -490,6 +491,7 @@ export interface RuntimeOwnerBindings extends RouteBindings {
       commandId: import("@clockgrove/contracts").CommandId,
       build: (fields: PreparedCommandFields) => WorldCommandInput,
       options?: PrepareBuiltOptions,
+      authorize?: () => Promise<TrustedContext>,
     ): Promise<PreparedBuiltCommand>;
     deny(
       input: WorldCommandInput,
@@ -1325,12 +1327,33 @@ export class RuntimeWorker {
       note.routingEpoch = input.epochs.routingEpoch;
       const bindings = this.bindings.worldCommands;
       if (bindings === undefined) throw new WorldOwnerUnavailableError();
+      const physicalBranch =
+        options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
+      const askedCommand = input.command;
+      const grant = options.grant ?? worldCommandGrant(input);
+      let authorized: Promise<TrustedContext> | undefined;
+      const authorize = () =>
+        (authorized ??= this.authenticator.authorize(
+          { ...identified, commandId: askedCommand.commandId },
+          {
+            requestId: askedCommand.context.requestId,
+            correlationId: askedCommand.context.correlationId,
+          },
+          grant,
+          // A branch gives observing and commanding as separate rights.
+          physicalBranch && isBranchPhysicalCommand(askedCommand.type)
+            ? grant === OBSERVE_GRANT
+              ? "read"
+              : "command"
+            : undefined,
+        ));
       const prepared =
         decoded.prepared ??
         (await bindings.prepare(
           input,
           identified.principalId,
           await this.screening(request, input.scope, identified.principalId, decoded),
+          authorize,
         ));
       if (prepared.installation) input = { ...input, installation: prepared.installation };
       if (prepared.wordHistory) input = { ...input, wordHistory: prepared.wordHistory };
@@ -1349,8 +1372,6 @@ export class RuntimeWorker {
         });
       }
       if (!prepared.tenantMember) throw new AuthorizationRefusedError("tenant membership required");
-      const physicalBranch =
-        options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
       const visitorMovedTime =
         prepared.stored !== undefined &&
         isVisitorCommand(input.command.type) &&
@@ -1370,22 +1391,8 @@ export class RuntimeWorker {
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       if (!prepared.ready && !readsHoldings) return refusal(note, "world_not_ready", 409);
       let context: TrustedContext;
-      const grant = options.grant ?? worldCommandGrant(input);
       try {
-        context = await this.authenticator.authorize(
-          { ...identified, commandId: input.command.commandId },
-          {
-            requestId: input.command.context.requestId,
-            correlationId: input.command.context.correlationId,
-          },
-          grant,
-          // A branch gives observing and commanding as separate rights.
-          physicalBranch && isBranchPhysicalCommand(input.command.type)
-            ? grant === OBSERVE_GRANT
-              ? "read"
-              : "command"
-            : undefined,
-        );
+        context = await authorize();
       } catch (error) {
         if (
           error instanceof AuthorizationRefusedError &&
@@ -2148,6 +2155,7 @@ export class RuntimeWorker {
         correlationId,
         ...(screening !== undefined && { screening }),
       },
+      async () => who,
     );
   }
 
