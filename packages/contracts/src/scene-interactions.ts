@@ -501,6 +501,7 @@ export interface SayAudienceObserver {
 /** Say's receipt: the public speech and who made the actor speak. Nothing is stored. */
 export interface SayReceipt {
   readonly type: "public_say";
+  readonly referral?: Readonly<{ text: string; resource: string }>;
   readonly speech: PublicSpeech;
   /** The trusted principal and persona whose explicit action made the actor speak. */
   readonly attribution: InteractionAttribution;
@@ -515,13 +516,20 @@ export interface SayReceipt {
 function parseSayReceipt(value: unknown): SayReceipt {
   const path = "sayReceipt";
   const v = record(value, path);
-  exactKeys(v, ["type", "speech", "attribution"], ["audience"], path);
+  exactKeys(v, ["type", "speech", "attribution"], ["audience", "referral"], path);
+  const referral = v.referral === undefined ? undefined : record(v.referral, `${path}.referral`);
   const audience = v.audience === undefined ? undefined : record(v.audience, `${path}.audience`);
   if (audience !== undefined)
     exactKeys(audience, ["resolverVersion", "observers"], [], `${path}.audience`);
   return Object.freeze({
     type: literal(v.type, ["public_say"], `${path}.type`),
     speech: decodePublicSpeech(v.speech),
+    ...(referral && {
+      referral: Object.freeze({
+        text: string(referral.text, `${path}.referral.text`),
+        resource: string(referral.resource, `${path}.referral.resource`),
+      }),
+    }),
     attribution: decodeAttribution(v.attribution, `${path}.attribution`),
     ...(audience === undefined
       ? {}

@@ -205,6 +205,7 @@ export interface WorldAccess {
  * engine fact (claim) the caller's token lacked, so a game can tell the player what to verify.
  */
 export type Refused = {
+  readonly referral?: SayReceipt["referral"];
   readonly refused: string;
   readonly safety?: SafetyRefusal;
   readonly personalDetails?: PersonalDetailsChallenge;
@@ -271,6 +272,7 @@ function refusedOf(answer: RuntimeAnswer): Refused {
   const personalDetails = personalDetailsOf(answer.body);
   return {
     refused: answer.refused,
+    ...tryDecode(visitorHelp, answer.body),
     ...(safety === undefined ? {} : { safety }),
     ...(personalDetails === undefined ? {} : { personalDetails }),
   };
@@ -400,6 +402,7 @@ type TalkOutcome =
       error: string;
       safety?: SafetyRefusal;
       personalDetails?: PersonalDetailsChallenge;
+      referral?: SayReceipt["referral"];
     }
   | { kind: "interrupted" };
 
@@ -1757,6 +1760,7 @@ export class WorldClient {
             kind: "refused",
             status: response.status,
             error: refusalOf(response.status, json),
+            ...tryDecode(visitorHelp, json),
             ...(safety === undefined ? {} : { safety }),
             ...(personalDetails === undefined ? {} : { personalDetails }),
           };

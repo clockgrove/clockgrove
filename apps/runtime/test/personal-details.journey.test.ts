@@ -10,7 +10,7 @@ import {
   checkSpeechAudience,
   type ShadowDecider,
 } from "@clockgrove/application";
-import { decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
+import { decodeOpaqueId, decodeSayReceipt, encodeCanonicalNode } from "@clockgrove/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
@@ -855,6 +855,8 @@ describe("personal details at the runtime's doors", () => {
     });
     expect(sensitive.body).not.toHaveProperty("referral");
     expect(check).not.toHaveBeenCalled();
+    const publicSay = runtime("observer", {}, { speechReferral: check });
+    expect(decodeSayReceipt((await publicSay.say(HELLO)).body).referral).toEqual(referral);
     const replay = {
       status: 200,
       body: encodeCanonicalNode({
