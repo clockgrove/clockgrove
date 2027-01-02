@@ -3695,7 +3695,7 @@ export class SpaceDO extends OwnerAdapter {
                   visiting &&
                   plan.played &&
                   (!joining || plan.nextAlarmAt !== null) &&
-                  (!rules || rules.length > 1 || this.owesPlayTime(journal, input.scope))
+                  this.owesPlayTime(journal, input.scope)
                 ) {
                   // A due step before the act can also move the revision. Settle both passes
                   // before the next clock step, keeping independent hints behind the answer.

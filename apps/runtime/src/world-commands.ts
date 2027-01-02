@@ -19,6 +19,7 @@ import {
   clockRunsOnItsOwn,
   clockTarget,
   continueWorldCommand,
+  type DeclaredRule,
   decodeCanonicalNode,
   decodeClockCommand,
   decodeReadHoldings,
@@ -72,7 +73,9 @@ import {
   type StanceAsked,
   type TimelineClockPolicy,
   VISITOR_ANSWER,
+  VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_SENSE,
   VISITOR_SPEECH,
   VISITOR_WRITE,
   type VisitorSurroundings,
@@ -81,6 +84,7 @@ import {
   visitorKey,
   visitorStanding,
   visitorView,
+  WORLD_KERNEL_EVENT_TYPES,
   type WorldBehaviorPack,
   type WorldCommandJournal,
   type WorldCommandResult,
@@ -89,6 +93,7 @@ import {
   type WorldPerceptionPolicy,
   WorldTimeWorkPendingError,
   wallMsUntil,
+  watchesThing,
 } from "@clockgrove/application";
 import type { SimTimeMs } from "@clockgrove/contracts";
 import {
@@ -3269,6 +3274,21 @@ export class PostgreSqlCommandOwner {
         ? await readAccountEvidence(this.client, this.reader, input.scope, context, command.payload)
         : undefined;
     const settlement = input.ask && playChecks()?.settlement;
+    // A visitor-only transition can fire perception and thing rules. Kernel events
+    // open the full rule set. In either case let the pass run at the original time.
+    const canAdvance: NonNullable<PlaceActOptions["canAdvance"]> = (pack, events) => {
+      if (!pack) return false;
+      const handled = events.some(
+        ({ type }) => type === VISITOR_MOBILITY || type === VISITOR_SENSE,
+      );
+      const physical = events.some(({ type }) => WORLD_KERNEL_EVENT_TYPES.includes(type));
+      return !pack.resources.some(({ kind, content, path }) => {
+        if (kind !== "rules") return false;
+        if (physical) return true;
+        const rule = decodeResource(content, path) as DeclaredRule;
+        return rule.trigger.kind === "perception" || (handled && watchesThing(rule));
+      });
+    };
     const placeAct = {
       ...(settlement && command.commandId === `${settlement.commandId}:act` && { settlement }),
       fence,
@@ -3282,6 +3302,7 @@ export class PostgreSqlCommandOwner {
       ...place?.turn,
       ...(place &&
         isVisitorCommand(command.type) && {
+          canAdvance,
           settlePlayed: async (facts: PlaceClockFacts, group: PlaceActGroup) => {
             await this.dueWorkInPlace(
               place,

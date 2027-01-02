@@ -14,7 +14,10 @@ import { expect, it, onTestFinished } from "vitest";
 
 import { visitorRequest } from "../../../packages/client/src/index.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
-import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
+import {
+  buildHeldWorldSource,
+  buildVisitorWorldSource,
+} from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import {
   editVisitorPolicy,
   writePack,
@@ -112,11 +115,14 @@ it("starts deployed private worlds within five database flights", async () => {
       admin.searchParams.set("options", "-c role=clockgrove_migrator");
       const pack = join(root, "pack");
       const source = await buildVisitorWorldSource();
-      // Keep the walks between decisions, with steady weather. The play-clock journey
+      // Keep the walks between decisions, with the installed rules. The play-clock journey
       // exercises the lighthouse rules and separate saves across two deadlines.
+      const heldPack = await buildHeldWorldSource();
+      for (const rule of heldPack.manifest.rules) {
+        source.manifest.rules.push(rule);
+        source.resources[rule.path] = heldPack.resources[rule.path]!;
+      }
       const decisionIntervalMs = 600_000n;
-      for (const { path } of source.manifest.rules) delete source.resources[path];
-      source.manifest.rules = [];
       const path = "policies/clock.json";
       source.resources[path] = encodeResource({
         ...(decodeResource(source.resources[path]!, path) as object),
@@ -533,6 +539,22 @@ it("starts deployed private worlds within five database flights", async () => {
         const fresh = await start("cold");
         expect(await measure(fresh, walk, true)).toBeLessThanOrEqual(warm + 1);
         const id = third.world.worldId;
+        const began = await clock(id);
+        const pickup = await play(
+          {
+            token: third.token,
+            action: { kind: "carry", act: "pickup", thingId: "beacon.hammer" },
+          },
+          "play_act",
+        );
+        expect(pickup.outcome?.status, pickup.error).toBe("committed");
+        expect(BigInt(await clock(id))).toBeGreaterThan(BigInt(began));
+        expect(
+          await sql(`SELECT e.simulation_time FROM clockgrove.events e
+          JOIN clockgrove.rule_firings f USING (tenant_id,world_id,timeline_id,command_id)
+          WHERE world_id=${literal(id)} AND f.rule_id='beacon.held-rising'
+            AND e.event_type='weather.changed'`),
+        ).toBe(began);
         const state = () =>
           sql(
             `SELECT revision,simulation_time FROM clockgrove.partition_states WHERE world_id=${literal(id)}`,

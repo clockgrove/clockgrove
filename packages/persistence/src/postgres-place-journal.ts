@@ -139,7 +139,7 @@ import {
   text,
   WORLD_COMMAND_TIMEOUTS,
 } from "./postgres-world-command.js";
-import { WorldModeRefusedError } from "./postgres-world-modes.js";
+import { WorldModeRefusedError, worldModeRefusesActions } from "./postgres-world-modes.js";
 import { currentTrace, type TraceContext, withTrace } from "./trace-context.js";
 
 /**
@@ -171,6 +171,7 @@ interface PlaceMemory {
   /** Whether another place has said that two players have been in the world, which holds until an undo ends this memory. */
   sharedWorld: boolean;
   emptyWorld: boolean;
+  authoredRules: boolean;
   /** The learned cognition acts have read, by actor, each fenced by its version. */
   readonly learned: Map<string, HeldLearnedCognition>;
   /** The same place with its world live, which `locked` hands each act's step. */
@@ -383,7 +384,7 @@ export interface PlaceActOptions {
   readonly settlement?: {
     readonly values: readonly unknown[];
     committed(): void;
-    finish(): Promise<void>;
+    finish(): Promise<import("@clockgrove/contracts").WorldModeState>;
   };
   readonly admission?: {
     readonly id: string;
@@ -399,6 +400,10 @@ export interface PlaceActOptions {
    */
   readonly stepped?: (stepMs: number) => void;
   /** Queue the idle stretch of a played clock behind the act that earned it. */
+  readonly canAdvance?: (
+    pack: ReturnType<typeof heldContent>,
+    events: WorldCommandAppend["events"],
+  ) => boolean;
   readonly settlePlayed?: (facts: PlaceClockFacts, group: PlaceActGroup) => Promise<void>;
   /** The act and due steps this one belongs to. */
   readonly group?: PlaceActGroup;
@@ -1129,7 +1134,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         append.clockPolicy.simulationAnchor > after.clock.simulationTime &&
         !after.clock.continuation &&
         (after.clock.nextDueAt === null ||
-          after.clock.nextDueAt > append.clockPolicy.simulationAnchor)
+          after.clock.nextDueAt > append.clockPolicy.simulationAnchor) &&
+        !memory.authoredRules &&
+        act.canAdvance?.(
+          locked.packContentHash ? heldContent(locked.packContentHash) : undefined,
+          append.events,
+        )
           ? act.settlePlayed
           : undefined;
       const queued = new Promise<JournalExecuteResult>((resolve, reject) => {
@@ -1653,6 +1663,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
                   ${CLOCK_POLICY_COLUMNS},
                   state.continuation, state.continuation_hash, state.continuation_command_id,
                   installation.pack_id, installation.pack_version, installation.content_hash,
+                  EXISTS (SELECT FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2
+                    AND timeline_id=$3 AND event_type='rule.authored') AS authored_rules,
                   ${
                     claim
                       ? `clockgrove.world_unattended($1,$2) IS NOT NULL AS kept,
@@ -1837,7 +1849,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         client,
         `WITH loaded AS MATERIALIZED (
           SELECT clockgrove.load_first_place($1,$2,$3,$4,$5,$6,$7,$8) AS place
-        ) SELECT place, clockgrove.world_unattended($1,$2) IS NOT NULL AS kept FROM loaded`,
+        ) SELECT place || jsonb_build_object('authored_rules', EXISTS (
+            SELECT FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2
+              AND timeline_id=$3 AND event_type='rule.authored'
+          )) AS place, clockgrove.world_unattended($1,$2) IS NOT NULL AS kept FROM loaded`,
         [
           scope.tenantId,
           scope.worldId,
@@ -1977,6 +1992,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       ),
       sharedWorld: false,
       emptyWorld: row.empty_world === true,
+      authoredRules: row.authored_rules !== false,
       learned: new Map(),
       rows: () => decodeStateRows((row.aggregate as { rows: unknown }).rows),
       admittedHorizon: BigInt(row.horizon as string),
@@ -2322,7 +2338,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     clockPolicyVersion?: bigint,
     basis?: number,
   ): Promise<JournalExecuteResult> {
-    await act.settlement?.finish();
+    const current = await act.settlement?.finish();
+    if (current && worldModeRefusesActions(current)) throw new WorldModeRefusedError(current);
     // Inside an enclosing transaction the caller's own writes may stand beside the throw.
     const keep = this.#client === undefined || !joinsWorldCommandGroup(this.#client);
     const sent = { mayHaveWritten: false };
@@ -2842,6 +2859,7 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend): void {
     memory.live.settle(false);
     return;
   }
+  if (append.events.some(({ type }) => type === "rule.authored")) memory.authoredRules = true;
   memory.visitors.apply(append.events);
   memory.headSequence += BigInt(append.events.length);
   memory.streamSequence += BigInt(append.events.length);

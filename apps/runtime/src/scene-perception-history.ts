@@ -129,8 +129,17 @@ export async function* sceneHistory(
     lookReplay = request.claimed.news.replay;
     through = lookReplay.from;
     const start = request.claimed.starts.get(through);
-    if (!start) throw new Error("Missing claimed start");
-    state = start.state;
+    const origin = request.claimed.news.origin;
+    if (start) state = start.state;
+    else if (origin && through === 0n) {
+      state = (
+        await replayBirth(authorization, scope, {
+          birth: { readBirth: async () => origin },
+          decodeResource,
+          events: new JournalRangeReader(source, JOURNAL_EVENT_REGISTRY),
+        })
+      ).state;
+    } else throw new Error("Missing claimed start");
   } else if (cached && cached.sequence === after && cached.cursor === request.cursor) {
     lookReplay = request.lookReplay;
     through = after;

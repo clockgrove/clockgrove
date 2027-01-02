@@ -63,7 +63,7 @@ class PlayChecks {
     commandId: string;
     values: readonly unknown[];
     committed(): void;
-    finish(): Promise<void>;
+    finish(): Promise<import("@clockgrove/contracts").WorldModeState>;
   };
   picked?: { commandId: string; revision?: bigint };
   /** The first talk attempt can still use admission for its answer. */

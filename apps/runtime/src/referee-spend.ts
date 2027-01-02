@@ -224,6 +224,7 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
             committed();
             const { mode, reason } = rows[0] as WorldModeState;
             receipt.settledMode?.({ mode, reason });
+            return { mode, reason };
           },
         };
         return;
