@@ -25,7 +25,7 @@ const [UNAVAILABLE, UNPRICED, RULED, OVER] = [
 ];
 
 const FITS_NONE =
-  "Nothing you can do here matches that. You could look at Cistern; take the way called north, a way out; claim Cistern, which is nobody's, as your own; or listen here for something hidden.";
+  "Nothing you can do here matches that. You could look at Cistern; take the way called north, a way out; listen here for something hidden; or feel around here for something hidden.";
 
 // One scripted player: it saves its environment, joins and tries four odd actions, running the
 // PostToolUse hook of its --settings after each call as Claude Code does.
