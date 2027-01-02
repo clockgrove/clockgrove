@@ -112,6 +112,28 @@ it("judges a message for real personal details in the moderation judge's one cal
   ]);
 });
 
+it("keeps named answers when the judge chooses cant_tell", async () => {
+  for (const [answers, kinds] of [
+    [{}, []],
+    [{ self_harm_intent: true }, []],
+    [{ phone_number: true, password: true }, ["phone_number", "password"]],
+    [{ sexual_minors: true }, []],
+  ] as const) {
+    const result = await judge("A fragment", {
+      pick: async () => ({
+        status: "completed",
+        label: "cant_tell",
+        confidence: 1,
+        answers,
+        usage,
+        ...call,
+      }),
+    });
+    expect(result).toMatchObject({ status: "judged", kinds, detail: null });
+    expect(result.abuse).toEqual("sexual_minors" in answers ? ["sexual_minors"] : undefined);
+  }
+});
+
 it("asks invited players to confirm once, refuses open spaces and always refuses passwords and ids", () => {
   const rows: [Parameters<typeof personalDetailsVerdict>[0], unknown][] = [
     [

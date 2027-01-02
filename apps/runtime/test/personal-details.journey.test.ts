@@ -8,7 +8,9 @@
 import {
   AuthorizationRefusedError,
   checkSpeechAudience,
+  judgePersonalDetails,
   type ShadowDecider,
+  SpeechNeedsCheck,
 } from "@clockgrove/application";
 import { decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +26,7 @@ import { sharedRetry } from "../src/guest-tools/shared-retry.js";
 import "../src/guest-tools/shared-say.js";
 import { moderationShadowPolicy } from "../src/moderation-shadow.js";
 import type { PersonalDetailsPort } from "../src/personal-details.js";
+import { personalDetailsDecider } from "../src/personal-details-decider.js";
 import type { SpendAdmission } from "../src/usage-admission.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
 import { ownerLogIds, worldCommandRpc } from "../src/world-commands.js";
@@ -486,6 +489,132 @@ describe("personal details at the runtime's doors", () => {
     ]);
   });
 
+  it("fits full length multilingual speech and world names through the personal details gateway", async () => {
+    const policy = moderationShadowPolicy(
+      JSON.stringify({ modelAlias: "judge", model: "test/judge" }),
+    )!;
+    const decider = personalDetailsDecider(
+      {},
+      policy,
+      SCOPE as never,
+      { principalId: "speaker" },
+      async () => {},
+      {
+        scripted: true,
+        async decide({ questions }) {
+          return {
+            answer: { type: "choice", label: "allow_clean", confidence: 1 },
+            answers: Object.fromEntries(
+              Object.keys(questions ?? {}).map((name) => [
+                name,
+                { type: "boolean", label: "false", confidence: 1 } as const,
+              ]),
+            ),
+            inputTokens: 1,
+            outputTokens: 1,
+            reportedCostUsd: 0,
+            responseModel: null,
+          };
+        },
+      },
+    );
+    // Wickerfold has 68 names. Leave room for 512 three-byte characters alongside them.
+    const world = {
+      names: Array.from({ length: 68 }, (_, i) => "Wickerfold farmer " + i),
+      places: ["Farm"],
+    };
+    const result = await judgePersonalDetails({
+      text: "語".repeat(512),
+      world,
+      policy,
+      decider,
+      callId: "long-speech",
+    });
+    expect(result).toMatchObject({ status: "judged", detail: null, usage: { calls: 1 } });
+  });
+
+  it("keeps scripted say and living reports private while screening for child abuse", async () => {
+    let answers: Record<string, boolean> = { swearing: true };
+    const pick: ShadowDecider["pick"] = async (request) => ({
+      ...(await scripted(request)),
+      status: "completed",
+      label: "block_clean",
+      confidence: 1,
+      answers,
+    });
+    const say = runtime("observer", { pick }).say;
+    const livingReport = vi.fn(async () => {});
+    const door = runtime("operator", { pick }, { livingReport });
+    door.fixture.setWorldGrants([decodeOpaqueId("runtime:world-command", "GrantRef")]);
+    const report = () =>
+      door.send(
+        "/v1/runtime/guests/model-reports",
+        {
+          scope: SCOPE,
+          operation: "play_look",
+          report: {
+            reportId: crypto.randomUUID(),
+            tool: "walk",
+            app: "storyteller",
+            version: "1",
+            modelCalls: [],
+            words: HELLO,
+          },
+        },
+        undefined,
+        true,
+      );
+    expect([(await say(HELLO)).status, (await report()).status]).toEqual([200, 200]);
+    answers = { sexual_minors: true };
+    for (const result of [await say(HELLO), await report()])
+      expect(result.body).toMatchObject({ error: "abuse", kinds: ["sexual_minors"] });
+    expect(livingReport).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a resident confirmation from clearing the player block", async () => {
+    let player = false;
+    const pick = vi.fn<ShadowDecider["pick"]>(async (request) => ({
+      ...(await scripted(request)),
+      status: "completed",
+      label: "block_clean",
+      confidence: 1,
+      answers: { swearing: true, full_name: true },
+    }));
+    const submit = vi.fn();
+    const door = visitorDoor(
+      submit,
+      { pick },
+      async ({ unheardOnly, command }: { unheardOnly: string; command: { commandId: string } }) => {
+        if (player || !unheardOnly.endsWith("-or-resident")) throw new SpeechNeedsCheck(player);
+        return {
+          commandId: command.commandId,
+          outcome: "committed",
+          value: { status: "committed" },
+          events: [],
+        };
+      },
+    );
+    const send = (ticket?: string) =>
+      door.send(
+        "/v1/runtime/commands",
+        visitorCommand({ kind: "say", text: "I am Tom Baker and this is bloody brilliant." }),
+        ticket,
+        true,
+      );
+    const held = await send();
+    expect(held.body).toMatchObject({
+      error: "personal-details",
+      outcome: "confirm",
+      kinds: ["full_name"],
+    });
+    const ticket = held.body.confirmation as string;
+    expect((await send(ticket)).status).toBe(200);
+    player = true;
+    expect((await send(ticket)).body).toMatchObject({ error: "abuse", kinds: ["swearing"] });
+    expect(pick).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it("allows only swearing by world choice and protects children even in private", async () => {
     let answers: Record<string, boolean> = { swearing: true };
     const pick = vi.fn<ShadowDecider["pick"]>(async (request) => ({
@@ -496,13 +625,29 @@ describe("personal details at the runtime's doors", () => {
       answers,
     }));
     const door = runtime("observer", { pick, allowSwearing: true });
-    expect((await door.say(HELLO)).status).toBe(200);
+    const visitor = visitorDoor(
+      async ({ command }: { command: { commandId: string } }) => ({
+        commandId: command.commandId,
+        outcome: "committed",
+        value: { status: "committed" },
+        events: [],
+      }),
+      { pick, allowSwearing: true },
+    );
+    const speak = () =>
+      visitor.send(
+        "/v1/runtime/commands",
+        visitorCommand({ kind: "say", text: HELLO }),
+        undefined,
+        true,
+      );
+    expect((await speak()).status).toBe(200);
     answers = { swearing: true, hate: true, phone_number: true };
-    const held = await door.say(HELLO);
+    const held = await speak();
     expect(held.body).toMatchObject({ error: "abuse", kinds: ["hate"] });
     expect(held.body).not.toHaveProperty("confirmation");
     answers = { self_harm_intent: true };
-    expect((await door.say(HELLO)).status).toBe(200);
+    expect((await speak()).status).toBe(200);
     const title = () =>
       door.send("/v1/runtime/conversations/title", { sessionId: "s-1", title: HELLO });
     answers = { grooming: true };

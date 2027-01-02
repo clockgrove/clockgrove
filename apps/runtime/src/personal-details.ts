@@ -126,6 +126,7 @@ export type PersonalDetailsAnswer =
         readonly reason: string;
       };
       readonly allowResident: boolean;
+      readonly residentHold?: () => Promise<PersonalDetailsAnswer>;
       readonly disputed: boolean;
     }
   | {
@@ -388,7 +389,11 @@ export async function personalDetailsDoor<Caller extends PersonalDetailsCaller =
     await port.dispute(door.scope, door.context, kind, id);
     return abuseAnswer(kind, door.ticket!, false, true);
   }
-  if (ticket?.action === "confirm") return undefined;
+  if (ticket?.action === "confirm") {
+    // Confirmation clears only the personal detail. The locked scene must still exclude players.
+    if (ticket.playerBlock) return playerHold(port.secret, subject, ticket.playerBlock);
+    return undefined;
+  }
   // A correction reverses the kinds it names. The other kinds the earlier judgement found stay
   // found, whatever this new call says: any other hit in the same text still counts.
   const corrected = ticket?.action === "correct" ? ticket.kinds : [];
@@ -420,19 +425,12 @@ export async function personalDetailsDoor<Caller extends PersonalDetailsCaller =
     confirmed: false,
   });
   const privateOnly = door.audience === "private" || door.audience === "solo";
-  const kind = judgement?.abuse?.find(
-    (k) => k === "sexual_minors" || (!privateOnly && (k !== "swearing" || !port.allowSwearing)),
-  );
-  if (kind) {
-    const correction = await signTicket(port.secret, {
-      ...subject,
-      action: "correct",
-      kinds: [],
-      rest: [],
-      dispute: { kind, id: crypto.randomUUID() },
-    });
-    return abuseAnswer(kind, correction, verdict.outcome === "allow", false);
-  }
+  const kind =
+    judgement?.abuse?.find(
+      (k) => k === "sexual_minors" || (!privateOnly && (k !== "swearing" || !port.allowSwearing)),
+    ) ?? ticket?.playerBlock;
+  if (kind && (kind === "sexual_minors" || verdict.outcome === "allow"))
+    return playerHold(port.secret, subject, kind);
   if (judgement?.flagged || (door.audience === "solo" && found.length))
     console.info(
       JSON.stringify({
@@ -452,41 +450,65 @@ export async function personalDetailsDoor<Caller extends PersonalDetailsCaller =
           ...(attempt.spent && { spent: true as const }),
         }
       : UNAVAILABLE;
-  const { kinds } = verdict;
-  // Every kind found goes in the ticket: those it corrects, and the rest, kept for the resend.
-  const correction = await signTicket(port.secret, {
-    ...subject,
-    action: "correct",
-    kinds: [...corrected, ...kinds],
-    rest: found.filter((kind) => !kinds.includes(kind)),
-  });
-  if (verdict.outcome === "confirm")
+  const detailHold = async (): Promise<PersonalDetailsAnswer> => {
+    const { kinds } = verdict;
+    // Every kind found goes in the ticket: those it corrects, and the rest, kept for the resend.
+    const correction = await signTicket(port.secret, {
+      ...subject,
+      ...(kind && { playerBlock: kind }),
+      action: "correct",
+      kinds: [...corrected, ...kinds],
+      rest: found.filter((kind) => !kinds.includes(kind)),
+    });
+    if (verdict.outcome === "confirm")
+      return {
+        status: 422,
+        body: {
+          error: "personal-details",
+          outcome: "confirm",
+          kinds,
+          reason: CONFIRM_REASON,
+          confirmation: await signTicket(port.secret, {
+            ...subject,
+            ...(kind && { playerBlock: kind }),
+            action: "confirm",
+            kinds,
+            rest: [],
+          }),
+          correction,
+        },
+      };
+    const always = kinds.some((kind) => ALWAYS_REFUSED_PERSONAL_DETAILS.includes(kind));
     return {
       status: 422,
       body: {
         error: "personal-details",
-        outcome: "confirm",
+        outcome: "refused",
         kinds,
-        reason: CONFIRM_REASON,
-        confirmation: await signTicket(port.secret, {
-          ...subject,
-          action: "confirm",
-          kinds,
-          rest: [],
-        }),
+        reason: always ? ALWAYS_REASON : OPEN_REASON,
         correction,
       },
     };
-  const always = kinds.some((kind) => ALWAYS_REFUSED_PERSONAL_DETAILS.includes(kind));
+  };
+  return kind ? playerHold(port.secret, subject, kind, detailHold) : detailHold();
+}
+
+async function playerHold(
+  secret: string,
+  subject: TicketSubject,
+  kind: AbuseKind,
+  residentHold?: () => Promise<PersonalDetailsAnswer>,
+): Promise<PersonalDetailsAnswer> {
+  const correction = await signTicket(secret, {
+    ...subject,
+    action: "correct",
+    kinds: [],
+    rest: [],
+    dispute: { kind, id: crypto.randomUUID() },
+  });
   return {
-    status: 422,
-    body: {
-      error: "personal-details",
-      outcome: "refused",
-      kinds,
-      reason: always ? ALWAYS_REASON : OPEN_REASON,
-      correction,
-    },
+    ...abuseAnswer(kind, correction, !residentHold, false),
+    ...(residentHold && { residentHold }),
   };
 }
 
@@ -495,7 +517,7 @@ function abuseAnswer(
   correction: string,
   allowResident: boolean,
   disputed: boolean,
-): PersonalDetailsAnswer {
+): Extract<PersonalDetailsAnswer, { disputed: boolean }> {
   return {
     status: 422,
     allowResident,
@@ -518,6 +540,7 @@ interface TicketSubject {
   readonly text: string;
 }
 interface Ticket extends TicketSubject {
+  readonly playerBlock?: AbuseKind;
   readonly dispute?: { kind: AbuseKind; id: string };
   readonly action: "confirm" | "correct";
   readonly kinds: readonly PersonalDetailKind[];
@@ -543,6 +566,7 @@ function signTicket(secret: string, ticket: Ticket): Promise<string> {
   return new SignJWT({
     action: ticket.action,
     dispute: ticket.dispute,
+    playerBlock: ticket.playerBlock,
     audience: ticket.audience,
     tenantId: ticket.tenantId,
     worldId: ticket.worldId,
@@ -597,7 +621,15 @@ async function readTicket(
       !kinds.every((kind) => CONFIRMABLE_PERSONAL_DETAILS.includes(kind))
     )
       return undefined;
-    return { ...subject, action: claims.action, kinds, rest: known(claims.rest) };
+    const playerBlock = claims.playerBlock as AbuseKind | undefined;
+    if (playerBlock !== undefined && !Object.hasOwn(ABUSE_REASONS, playerBlock)) return undefined;
+    return {
+      ...subject,
+      action: claims.action,
+      kinds,
+      rest: known(claims.rest),
+      ...(playerBlock && { playerBlock }),
+    };
   } catch {
     return undefined;
   }

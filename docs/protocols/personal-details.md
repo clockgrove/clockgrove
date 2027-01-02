@@ -37,6 +37,9 @@ hate, sexual messages, encouragement of self-harm, sexual content about children
 swearing block delivery to players. A block without a specific kind also holds the message.
 Insults and expressions of distress are flagged and delivered. The crisis referral is unchanged.
 Game violence, story dialogue and agreed duel taunts are judged in context.
+A completed `cant_tell` still uses every named answer. Scripted say and living reports are private.
+When only a resident hears a line with both a player block and a personal detail, the sender gets
+the personal-detail verdict. Confirmation keeps the player block and checks the audience again.
 Only `allowSwearing: true` in the deployment manifest relaxes the swearing check.
 
 The sender alone gets `422 { error: "abuse", outcome: "refused", kinds, reason, correction }`.

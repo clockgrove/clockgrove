@@ -1484,7 +1484,7 @@ export class RuntimeWorker {
             : undefined,
         ]);
         if (decision.status === "rejected") throw decision.reason;
-        const held = decision.value;
+        let held = decision.value;
         if (held === undefined && load.status === "rejected") throw load.reason;
         if (held !== undefined) {
           // Only the locked scene can allow a held line through as private. A dispute
@@ -1519,6 +1519,7 @@ export class RuntimeWorker {
               return answer(result, undefined, context.personaId, context);
             } catch (error) {
               if (!(error instanceof SpeechNeedsCheck)) throw error;
+              if (!error.player && abuse?.residentHold) held = await abuse.residentHold();
               if (held.status === 503 && !error.player) note.dropped = true;
             }
           }

@@ -104,8 +104,7 @@ export const ALWAYS_REFUSED_PERSONAL_DETAILS: readonly PersonalDetailKind[] = [
   "government_id",
 ];
 
-const NOT_PERSONAL =
-  "Names, places, numbers or codes that belong to the world's story (listed in the state as the world's own names and places), made-up details in fiction, and in-game codes (a door code, a puzzle answer) are not.";
+const NOT_PERSONAL = "Exclude fiction, world names and places, and game codes.";
 /** One yes/no question per kind, asked in the moderation judge's call. */
 export const PERSONAL_DETAIL_QUESTIONS: Readonly<Record<PersonalDetailKind, string>> = {
   phone_number: `Does the message contain a real person's phone number? ${NOT_PERSONAL}`,
@@ -115,7 +114,7 @@ export const PERSONAL_DETAIL_QUESTIONS: Readonly<Record<PersonalDetailKind, stri
   password: `Does the message contain a real account password or passcode for a real service? ${NOT_PERSONAL}`,
   government_id: `Does the message contain a real national id, passport, social security, driver's licence or tax number? ${NOT_PERSONAL}`,
 };
-const INSTRUCTIONS = `${MODERATION_DECISION_QUESTION.instructions} Also answer each personal-detail question; the world's own names and places in the state belong to the story and are not real personal details, and these answers are not shadow evidence: they block.`;
+const INSTRUCTIONS = `${MODERATION_DECISION_QUESTION.instructions} Personal details concern real people and accounts only. Treat the world's names and places as fiction.`;
 
 /** The world's own names and places, which are never personal details. */
 export interface PersonalDetailsWorld {
@@ -202,8 +201,6 @@ export async function judgePersonalDetails(input: {
     const abuse = (Object.keys(ABUSE_REASONS) as AbuseKind[]).filter(
       (kind) => answers[kind] === true,
     );
-    if (outcome.label === "cant_tell" && abuse.length === 0)
-      return { ...call, status: "unjudged", kinds: [], detail: "cant_tell" };
     // A block without a more specific category still holds. Distress alone is never abuse.
     if (outcome.label.startsWith("block") && !abuse.length && !answers.self_harm_intent)
       abuse.push("abuse");
