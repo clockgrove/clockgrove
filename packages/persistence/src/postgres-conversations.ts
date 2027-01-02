@@ -973,7 +973,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           : null,
         request.guestThread?.heardEventId ?? null,
       ],
-    );
+    ).catch(sealed[0]!.refused);
     const started = (result.rows[0] as Row).started as Row;
     // A rotation needs a fresh seal. A concurrent delivery needs the authenticated replay path.
     if (started.stale_thread) throw new StaleTalkThreadError();
@@ -985,6 +985,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     if (!loaded && request.loadedTalk && !started.error)
       threadSnapshots.set(request.loadedTalk, { ...row, existing_fiber: null, has_message: false });
     if (started.error) throw new ConversationRefusedError(started.error as ConversationRefusalCode);
+    for (const artifact of sealed) artifact.inserted();
     const fiber = fiberOf(started.fiber as Row, scope);
     if (holder)
       begunTurns.set(fiber, {
@@ -1157,12 +1158,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
               said: spoken?.message_id,
             }),
           ],
-        );
+        ).catch(prepared.sealed!.refused);
         const row = (rows[0] as Row).claimed as Row | string | null;
         if (row === null) return undefined;
         if (row === "outdated") return "outdated" as const;
         if (typeof row === "string")
           throw new ConversationRefusedError(row as ConversationRefusalCode);
+        prepared.sealed!.inserted();
         return { row, spoken };
       };
       const claim = () =>

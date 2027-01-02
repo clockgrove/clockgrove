@@ -113,13 +113,19 @@ BEGIN
     RETURN jsonb_build_object('error','stale_key');
   END IF;
 
-  INSERT INTO clockgrove.artifact_references(
-    tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,
-    inline_content,byte_length,privacy_class,retention_class,encryption,data_key_version,storage_key)
-    SELECT t,w,tl,session_row.partition_id,session_row.space_id,a->>'artifactId',a->>'contentHash',
-      a->>'mediaType',decode(a->>'content','hex'),(a->>'byteLength')::bigint,
-      'conversation','durable','aes-256-gcm-v1',version,a->>'storageKey'
-    FROM jsonb_array_elements(sealed) a;
+  -- Only an artifact insert refusal belongs to the artifact store.
+  BEGIN
+    INSERT INTO clockgrove.artifact_references(
+      tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,
+      inline_content,byte_length,privacy_class,retention_class,encryption,data_key_version,storage_key)
+      SELECT t,w,tl,session_row.partition_id,session_row.space_id,a->>'artifactId',a->>'contentHash',
+        a->>'mediaType',decode(a->>'content','hex'),(a->>'byteLength')::bigint,
+        'conversation','durable','aes-256-gcm-v1',version,a->>'storageKey'
+      FROM jsonb_array_elements(sealed) a;
+  EXCEPTION
+    WHEN insufficient_privilege THEN RAISE EXCEPTION 'artifact write refused' USING ERRCODE='CGA01';
+    WHEN foreign_key_violation THEN RAISE EXCEPTION 'unknown artifact partition' USING ERRCODE='CGA02';
+  END;
 
   -- Check mute in the insert statement. A refusal rolls back both private references.
   INSERT INTO clockgrove.conversation_turn_fibers(
@@ -313,12 +319,18 @@ BEGIN
     PERFORM set_config('app.privacy_ceiling',ceiling::text,true);
     RETURN '"outdated"';
   END IF;
-  INSERT INTO clockgrove.artifact_references(
-    tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,
-    inline_content,byte_length,privacy_class,retention_class,encryption,data_key_version,storage_key)
-    VALUES(t,w,tl,s.partition_id,s.space_id,a->>'artifactId',a->>'contentHash',
-      a->>'mediaType',decode(a->>'content','hex'),(a->>'byteLength')::bigint,
-      privacy,'durable','aes-256-gcm-v1',version,a->>'storageKey');
+  -- Only an artifact insert refusal belongs to the artifact store.
+  BEGIN
+    INSERT INTO clockgrove.artifact_references(
+      tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,
+      inline_content,byte_length,privacy_class,retention_class,encryption,data_key_version,storage_key)
+      VALUES(t,w,tl,s.partition_id,s.space_id,a->>'artifactId',a->>'contentHash',
+        a->>'mediaType',decode(a->>'content','hex'),(a->>'byteLength')::bigint,
+        privacy,'durable','aes-256-gcm-v1',version,a->>'storageKey');
+  EXCEPTION
+    WHEN insufficient_privilege THEN RAISE EXCEPTION 'artifact write refused' USING ERRCODE='CGA01';
+    WHEN foreign_key_violation THEN RAISE EXCEPTION 'unknown artifact partition' USING ERRCODE='CGA02';
+  END;
   PERFORM set_config('app.privacy_ceiling',ceiling::text,true);
 
   INSERT INTO clockgrove.agent_runs(
