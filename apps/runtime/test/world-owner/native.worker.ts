@@ -1799,7 +1799,8 @@ export class SpaceDO extends ProductionSpaceDO {
   async holdClockWorkTest(scope: RuntimeScope) {
     const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
     this.clockGate = gate;
-    this.clockHold = this.reconcileAlarm(scope);
+    // This call answers first, and the alarm it started still counts as its work.
+    this.clockHold = retainWork(this.reconcileAlarm(scope));
     this.clockHold.catch(gate.entered.reject);
     await gate.entered.promise;
     return this.mailboxState();
@@ -2796,7 +2797,7 @@ export default {
 };
 
 import { countRuntimeEntries } from "../../src/cloudflare-entry.js";
-import { requireDatabaseWork } from "../../src/database-work.js";
+import { requireDatabaseWork, retainWork } from "../../src/database-work.js";
 import * as testEntries from "./native.worker.js";
 
 requireDatabaseWork();
