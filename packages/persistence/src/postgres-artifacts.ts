@@ -129,8 +129,12 @@ function encryptedClass(at: { readonly privacyClass: string }): EncryptedPrivacy
 /** `denied` hears an RLS refusal (42501); a foreign-key refusal (23503) is an unknown partition. */
 function writeRefusal(error: unknown, artifactId: string, denied?: () => void): unknown {
   const code = (error as { readonly code?: unknown }).code;
-  if (code === "42501") denied?.();
-  return code === "42501" || code === "23503" ? new ArtifactAccessDeniedError(artifactId) : error;
+  // Combined statements tag only the artifact insert so unrelated refusals pass through.
+  const forbidden = code === "42501" || code === "CGA01";
+  if (forbidden) denied?.();
+  return forbidden || code === "23503" || code === "CGA02"
+    ? new ArtifactAccessDeniedError(artifactId)
+    : error;
 }
 
 /** Key and tag failures surface as the store's errors; no bytes are returned on either. */
@@ -274,18 +278,51 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
           input.retentionClass !== "durable"
         )
           throw new TypeError("expected durable conversation inputs for one world");
-        const { ref, content, storageKey } = await this.preparePut(authorization, input, key);
-        return {
-          artifactId: ref.artifactId,
-          contentHash: ref.contentHash,
-          mediaType: ref.mediaType,
-          content: content === null ? null : lowercaseHex(content),
-          byteLength: ref.byteLength,
-          dataKeyVersion: ref.dataKeyVersion,
-          storageKey,
-        };
+        return this.sealTalkArtifact(authorization, input, loaded);
       }),
     );
+  }
+
+  async sealTalkArtifact(
+    authorization: RuntimeAuthorizationContext,
+    input: ArtifactInput,
+    loaded: Row,
+  ) {
+    if (
+      input.tenantId !== authorization.tenantId ||
+      loaded.tenant_id !== input.tenantId ||
+      loaded.world_id !== input.worldId ||
+      input.retentionClass !== "durable" ||
+      (input.privacyClass !== "conversation" && input.privacyClass !== "private_cognition")
+    )
+      throw new TypeError("expected durable talk artifact");
+    const key = input.privacyClass === "conversation" ? talkKeys.get(loaded) : undefined;
+    const { ref, content, storageKey, denied } = await this.preparePut(authorization, input, key);
+    return {
+      inserted: () => this.recordInserted(ref, storageKey === null),
+      refused: (error: unknown): never => {
+        const code = (error as { code?: unknown }).code;
+        if (code === "CGA01" || code === "CGA02") throw writeRefusal(error, ref.artifactId, denied);
+        throw error;
+      },
+      artifactId: ref.artifactId,
+      contentHash: ref.contentHash,
+      mediaType: ref.mediaType,
+      content: content === null ? null : lowercaseHex(content),
+      byteLength: ref.byteLength,
+      dataKeyVersion: ref.dataKeyVersion,
+      storageKey,
+    };
+  }
+
+  private recordInserted(ref: ArtifactRef, inline: boolean): void {
+    recordMetric(this.metrics, {
+      name: "artifact_bytes",
+      tenantId: ref.tenantId,
+      worldId: ref.worldId,
+      label: inline ? "inline" : "spill",
+      value: ref.byteLength,
+    });
   }
 
   private async preparePut(
@@ -411,13 +448,7 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
           // and the row (`deleteExpiredObjects`). Nothing deletes them now that the row names them.
           if (storageKey !== null && ref.encryption === "none")
             if ((await bucket?.get(storageKey)) === null) await upload();
-          recordMetric(this.metrics, {
-            name: "artifact_bytes",
-            tenantId: input.tenantId,
-            worldId: input.worldId,
-            label: inline ? "inline" : "spill",
-            value: ref.byteLength,
-          });
+          this.recordInserted(ref, inline);
           return ref;
         }
         // A tombstoned ID is never reused, even with its original content.

@@ -146,13 +146,19 @@ BEGIN
     RETURN jsonb_build_object('error','stale_key');
   END IF;
 
-  INSERT INTO clockgrove.artifact_references(
-    tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,
-    inline_content,byte_length,privacy_class,retention_class,encryption,data_key_version,storage_key)
-    SELECT t,w,tl,session_row.partition_id,session_row.space_id,a->>'artifactId',a->>'contentHash',
-      a->>'mediaType',decode(a->>'content','hex'),(a->>'byteLength')::bigint,
-      'conversation','durable','aes-256-gcm-v1',version,a->>'storageKey'
-    FROM jsonb_array_elements(sealed) a;
+  -- Only an artifact insert refusal belongs to the artifact store.
+  BEGIN
+    INSERT INTO clockgrove.artifact_references(
+      tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,
+      inline_content,byte_length,privacy_class,retention_class,encryption,data_key_version,storage_key)
+      SELECT t,w,tl,session_row.partition_id,session_row.space_id,a->>'artifactId',a->>'contentHash',
+        a->>'mediaType',decode(a->>'content','hex'),(a->>'byteLength')::bigint,
+        'conversation','durable','aes-256-gcm-v1',version,a->>'storageKey'
+      FROM jsonb_array_elements(sealed) a;
+  EXCEPTION
+    WHEN insufficient_privilege THEN RAISE EXCEPTION 'artifact write refused' USING ERRCODE='CGA01';
+    WHEN foreign_key_violation THEN RAISE EXCEPTION 'unknown artifact partition' USING ERRCODE='CGA02';
+  END;
 
   -- Check mute in the insert statement. A refusal rolls back both private references.
   INSERT INTO clockgrove.conversation_turn_fibers(
@@ -238,8 +244,23 @@ BEGIN
           AND m.sequence>session_row.message_count-(guest->>'historyWindow')::integer
           AND m.message_id<>ALL(forgotten) ORDER BY m.sequence),
       'spoken',(SELECT jsonb_build_object('content_artifact_id',m.content_artifact_id,
-            'message_id',m.message_id,'heard',aloud.heard)
-        FROM clockgrove.conversation_messages m LEFT JOIN LATERAL (
+            'message_id',m.message_id,'heard',aloud.heard,
+            'sources',CASE WHEN a.inline_content IS NOT NULL AND a.data_key_version=version
+              AND a.privacy_class='conversation'
+              AND (a.world_id,a.timeline_id,a.partition_id,a.space_id)
+                =(w,tl,session_row.partition_id,session_row.space_id)
+              AND NOT EXISTS (SELECT FROM clockgrove.artifact_tombstones x
+                WHERE x.tenant_id=t AND x.artifact_id=a.artifact_id)
+              THEN jsonb_build_object('tenant_id',t,'world_id',w,'timeline_id',tl,
+                'partition_id',a.partition_id,'space_id',a.space_id,'artifact_id',a.artifact_id,
+                'content_hash',a.content_hash,'media_type',a.media_type,'byte_length',a.byte_length,
+                'privacy_class',a.privacy_class,'retention_class',a.retention_class,
+                'encryption',a.encryption,'data_key_version',a.data_key_version,
+                'content',encode(a.inline_content,'base64')) END)
+        FROM clockgrove.conversation_messages m
+        JOIN clockgrove.artifact_references a ON a.tenant_id=m.tenant_id AND a.erased_at IS NULL
+          AND a.artifact_id=m.content_artifact_id||(guest->>'sourcesSuffix')
+        LEFT JOIN LATERAL (
           SELECT CASE WHEN f.spoken_sentences=0 THEN 0 ELSE coalesce(f.spoken_claims[(
             SELECT count(*) FROM clockgrove.command_receipts l WHERE l.tenant_id=t
               AND l.status='committed' AND l.command_id=ANY(ARRAY(
@@ -250,8 +271,6 @@ BEGIN
             AND f.message_id=left(m.message_id,-length(guest->>'replySuffix'))) aloud ON true
         WHERE m.tenant_id=t AND m.session_id=sess AND m.role='actor'
           AND m.message_id<>ALL(forgotten) AND aloud.heard IS DISTINCT FROM 0
-          AND EXISTS (SELECT FROM clockgrove.artifact_references a WHERE a.tenant_id=t
-            AND a.erased_at IS NULL AND a.artifact_id=m.content_artifact_id||(guest->>'sourcesSuffix'))
         ORDER BY m.sequence DESC LIMIT 1));
   END IF;
   RETURN jsonb_build_object('context',context,'fiber',to_jsonb(fiber),'session',opened,'message_count',session_row.message_count,

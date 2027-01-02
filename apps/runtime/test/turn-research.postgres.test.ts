@@ -3,7 +3,11 @@
 // test-seconds: 2.1
 // test-claim: Checkpoints encrypted research, fences old owners and reserves all model retries
 //   against bounded cost
-import type { ConversationParticipant } from "@clockgrove/application";
+import {
+  ArtifactAccessDeniedError,
+  type ConversationParticipant,
+  InMemoryRuntimeMetrics,
+} from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
@@ -31,7 +35,8 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
         keys: { fixture: Buffer.alloc(32, 7).toString("base64url") },
       }),
     );
-    const artifacts = new PostgreSqlArtifactStore(client, { keyring });
+    const metrics = new InMemoryRuntimeMetrics();
+    const artifacts = new PostgreSqlArtifactStore(client, { keyring, metrics });
     const store = new PostgreSqlConversationStore(client, artifacts, () => "research-session");
     const scope = decodeBrowserScope({
       tenantId: "tenant-a",
@@ -477,6 +482,65 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
             WHERE run_id IN ('run-ends-first', 'run-commits-first')`,
         ),
       ).toBe("run-commits-first,run-ends-first");
+
+      const guestThread = {
+        scope,
+        actorId: decodeOpaqueId("actor", "ObjectId"),
+        threadId: "aloud:actor",
+        voiceMode: "cognitive" as const,
+      };
+      const loadedTalk = await store.loadTalk(participant, guestThread, "guest-session");
+      const guestClaim = async (messageId: string) => {
+        const accepted = await store.acceptTurn(
+          participant,
+          {
+            scope,
+            sessionId: loadedTalk.sessionId,
+            guestThread,
+            loadedTalk,
+            messageId,
+            text: "Hello",
+          },
+          "guest-owner",
+        );
+        return store.claimTurn(participant, accepted.fiber!, "guest-owner", 1);
+      };
+      metrics.points.length = 0;
+      const guest = await guestClaim("first");
+      const sizes = await sql(`SELECT string_agg(byte_length::text, ',' ORDER BY byte_length)
+        FROM clockgrove.artifact_references WHERE artifact_id LIKE 'guest-session:%'`);
+      const samples = metrics.points.filter((point) => point.name === "artifact_bytes");
+      expect(samples).toHaveLength(3);
+      expect(
+        samples
+          .map((point) => point.value)
+          .sort((a, b) => a - b)
+          .join(","),
+      ).toBe(sizes);
+      expect(
+        samples.every(
+          (point) =>
+            point.label === "inline" &&
+            point.tenantId === scope.tenantId &&
+            point.worldId === scope.worldId,
+        ),
+      ).toBe(true);
+      await store.endTurn(participant, guest!, "failed", "model_unavailable");
+
+      await sql(`CREATE POLICY refuse_prompt ON clockgrove.artifact_references AS RESTRICTIVE
+        FOR INSERT WITH CHECK (artifact_id NOT LIKE 'guest-session:prompt:%')`);
+      metrics.points.length = 0;
+      await expect(guestClaim("denied")).rejects.toBeInstanceOf(ArtifactAccessDeniedError);
+      expect(metrics.points.filter((point) => point.name === "artifact_bytes")).toHaveLength(2);
+      expect(metrics.points.filter((point) => point.name === "rls_denials")).toEqual([
+        {
+          name: "rls_denials",
+          label: "artifact_write",
+          tenantId: scope.tenantId,
+          worldId: scope.worldId,
+          value: 1,
+        },
+      ]);
     } finally {
       await client.close();
     }
