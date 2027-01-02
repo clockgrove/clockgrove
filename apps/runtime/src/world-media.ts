@@ -926,13 +926,34 @@ async function collectTurn(factory: WorldMedia, turn: Turn, clip: string) {
   };
 }
 
-async function freeTurn(factory: WorldMedia, turn: Turn, forms: FreeForm[]) {
+/**
+ * The look before this one, without the brought things that are gone from view since. A player may
+ * have erased one, and no media may show it again. The words still tell what left.
+ */
+function beforeWithoutGone({ answer, before }: Turn): object | undefined {
+  if (!before) return before;
+  const inView = JSON.stringify(answer);
+  const gone = (entry: unknown) => {
+    const { id, thingId } = (entry ?? {}) as { id?: unknown; thingId?: unknown };
+    const brought = [id, thingId].find((name) => String(name).startsWith("brought."));
+    return brought !== undefined && !inView.includes(String(brought));
+  };
+  return JSON.parse(
+    JSON.stringify(before, (_, value: unknown) =>
+      Array.isArray(value) ? value.filter((entry) => !gone(entry)) : value,
+    ),
+  ) as object;
+}
+
+async function freeTurn(factory: WorldMedia, asked: Turn, forms: FreeForm[]) {
+  const before = beforeWithoutGone(asked);
+  const turn = { ...asked, ...(before && { before }) };
   const started = turn.started ?? now();
   const clip = "turn-" + crypto.randomUUID().replaceAll("-", "");
   let result: FreeResult;
   if (factory.dispatchTurn) {
     // The object owns the commands and final write even after the HTTP worker exits.
-    const { scope, holder, answer, before, seen, door, shelfPrivacy, comparison } = turn;
+    const { scope, holder, answer, seen, door, shelfPrivacy, comparison } = turn;
     const job = {
       turn: {
         scope,
