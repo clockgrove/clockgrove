@@ -1,24 +1,31 @@
 // test-tier: 1
 // test-seconds: 9
-// test-claim: Guest and member looks and acts send one admission statement on one connection, honor current standing and budgets, and report one place visit without HTTP or player text.
+// test-claim: Guest and member looks and acts send one admission statement on one connection, honor current standing and budgets, and report one place visit without internal HTTP or player text, and export one observation per answer including replay.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { member } from "./account-tools.js";
 import { adminSql } from "./admin-sql.js";
 import { line, startWorld } from "./guest-shared-world.js";
+import { playCollector } from "./play-collector.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
 it("checks the caller once on each play call", async ({ onTestFinished }) => {
   const work = await mkdtemp(join(tmpdir(), "play-caller-"));
   onTestFinished(() => rm(work, { recursive: true, force: true }));
+  const collector = await playCollector();
+  vi.stubEnv("TELEMETRY_OTLP_ENDPOINT", collector.endpoint);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    collector.close();
+  });
   const worker = bundleLocalWorker(work);
   const trips: RoundTrip[] = [];
   const executions: RoundTrip[] = [];
@@ -192,6 +199,25 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         guest("play_look", { token: original }),
       ]);
       expect(news.flatMap((answer) => answer.speech)).toEqual([line(other.personaId, text)]);
+      // One earlier act, then a keyed act and its saved answer.
+      await expect
+        .poll(
+          () => collector.calls.filter((c) => c.labels["clockgrove.play.kind"] === "act").length,
+        )
+        .toBe(3);
+      const acts = collector.calls.filter((c) => c.labels["clockgrove.play.kind"] === "act");
+      for (const { labels, count, body } of acts) {
+        expect(labels).toEqual({
+          "clockgrove.world.id": world.scope.worldId,
+          "clockgrove.play.kind": "act",
+          "clockgrove.play.outcome": "done",
+        });
+        expect(count).toBe("1");
+        for (const value of [text, other.token, original, "Rue"]) expect(body).not.toContain(value);
+      }
+      expect(
+        collector.calls.filter((c) => c.labels["clockgrove.play.outcome"] === "held"),
+      ).toHaveLength(2);
       const transfer = await guest("make_pass", { token: original });
       const { token } = await guest("use_pass", { pass: transfer.pass, endOld: true });
       expect(await guest("play_look", { token: original })).toMatchObject({
@@ -284,6 +310,22 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
           arguments: { token: signed.token, action: { kind: "sleep", minutes: 1 } },
         },
       });
+      await sql("UPDATE clockgrove.world_mcp_budgets SET calls=60");
+      expect(await unfinished(world.player.credential, act.padEnd(limit))).toBe(429);
+      await expect
+        .poll(
+          () =>
+            collector.calls.filter(
+              ({ labels }) =>
+                labels["clockgrove.play.kind"] === "act" &&
+                labels["clockgrove.play.outcome"] === "held" &&
+                labels["clockgrove.world.id"] === world.scope.worldId,
+            ).length,
+        )
+        .toBe(1);
+      await reset();
+      await sql("UPDATE clockgrove.world_mcp_budgets SET work_units=239");
+      trips.length = 0;
       expect(await unfinished(world.player.credential, act.padEnd(limit))).toBe(429);
       expect(trips).toHaveLength(1);
       expect(await budget()).toBe("1|240");

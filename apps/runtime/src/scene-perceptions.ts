@@ -878,6 +878,9 @@ export async function readScenePerceptions(
   context: TrustedExecutionContext,
   attachment: SceneConnectionView,
   request: SceneFeedRequest & {
+    readonly inputs?: import("./stay-history.js").SceneInputs;
+    readonly stay?: import("./stay-history.js").StayHistory;
+    readonly policies?: InstalledWorldResources;
     readonly worldMedia?: string | undefined;
     readonly onVisibleTransition?: (cursor: string, personId: string, arrived: boolean) => void;
     /**
@@ -892,6 +895,7 @@ export async function readScenePerceptions(
      * have a place in the world. It takes in what they did with others, and each place they came into.
      */
     readonly notebook?: {
+      readonly writings: ReadonlyMap<string, readonly string[]>;
       readonly through: bigint;
       readonly facts: readonly CarryingFact[];
       readonly replay: ReplayBudget;
@@ -987,6 +991,7 @@ export async function readScenePerceptions(
   };
   const claimed = request.guestEvidence?.claimed;
   const installed =
+    request.policies ??
     (recognising || claimed ? request.guestEvidence?.lookResources : undefined) ??
     (await reader.installedResources(
       authorization,
@@ -1018,9 +1023,10 @@ export async function readScenePerceptions(
   const scope = { ...audience, partitionId: stored.partitionId };
   const watching = isWorldWatcher(context);
   const lookReplay = recognising ? request.guestEvidence?.replay : claimed?.news.replay;
-  let muted = lookReplay ? request.guestEvidence?.muted : undefined;
+  let muted = request.inputs?.muted ?? (lookReplay ? request.guestEvidence?.muted : undefined);
   const mutedAuthors = async () => (muted ??= await mutedPlayers(client, context));
   const visitorScope = { ...scope, worldMembershipId, personaId, watching };
+  const listener = request.inputs?.listener(visitorScope);
   const identity = { principalId, worldMembershipId, personaId };
   const caller = {
     ...authorization,
@@ -1034,11 +1040,13 @@ export async function readScenePerceptions(
       throw error;
     });
   const readFacts = () =>
-    lookReplay
-      ? Promise.resolve(lookReplay.facts)
-      : request.notebook
-        ? Promise.resolve(request.notebook.facts)
-        : reader.installedFacts(authorization, audience, installed);
+    request.inputs
+      ? Promise.resolve(request.inputs.facts)
+      : lookReplay
+        ? Promise.resolve(lookReplay.facts)
+        : request.notebook
+          ? Promise.resolve(request.notebook.facts)
+          : reader.installedFacts(authorization, audience, installed);
   let facts: ReturnType<typeof readFacts> | undefined;
   const factsOf = () => (facts ??= readFacts());
   let bodySenses: Promise<ReturnType<typeof visitorBodySenses>> | undefined;
@@ -1055,12 +1063,16 @@ export async function readScenePerceptions(
   const sensing = visitors && usesVisitorSenses(visitors) ? visitors : undefined;
   const mayVisit = async () =>
     visitors !== undefined &&
-    (lookReplay !== undefined ||
-      (await unlessRefused(
-        (request.absent ? requireAbsentVisitor : requireVisitor)(client, caller, visitorScope).then(
-          () => true,
-        ),
-      )) === true);
+    (request.inputs
+      ? !!listener
+      : lookReplay !== undefined ||
+        (await unlessRefused(
+          (request.absent ? requireAbsentVisitor : requireVisitor)(
+            client,
+            caller,
+            visitorScope,
+          ).then(() => true),
+        )) === true);
   const observerIn = (state: WorldState, admitted: boolean): SceneVisitor | undefined =>
     sensing && {
       policy: sensing,
@@ -1080,7 +1092,10 @@ export async function readScenePerceptions(
     const { held: all, isBrought } = visitorsOf(state);
     const held = all();
     if (!visitors || !held.some(({ objectId }) => isBrought(objectId))) return held;
-    const gone = lookReplay?.withdrawn ?? (await withdrawnThings(client, authorization, scope));
+    const gone =
+      request.inputs?.withdrawn ??
+      lookReplay?.withdrawn ??
+      (await withdrawnThings(client, authorization, scope));
     return held.filter(({ objectId }) => !gone.has(objectId));
   };
   const state = stored.document.state;
@@ -1232,7 +1247,7 @@ export async function readScenePerceptions(
       ? candidate
       : undefined;
   const positions =
-    (!lookReplay ? state.games : undefined) &&
+    (!lookReplay && !request.stay ? state.games : undefined) &&
     (await scenePositions(
       client,
       authorization,
@@ -1348,8 +1363,10 @@ export async function readScenePerceptions(
         ? []
         : undefined
       : sensing &&
-        (claimed?.requests.heard ??
-          (await unlessRefused(visitorHeard(client, caller, visitorScope, last))));
+        (request.inputs
+          ? listener?.heard.filter((h) => h.sequence <= last)
+          : (claimed?.requests.heard ??
+            (await unlessRefused(visitorHeard(client, caller, visitorScope, last)))));
   const describe =
     sensing && heard?.length && request.guestEvidence?.describeHearings
       ? describeHearing(sensing)
@@ -1400,7 +1417,9 @@ export async function readScenePerceptions(
     }
   };
   let torn: ReadonlySet<string> | undefined;
-  let broughtHere: Awaited<ReturnType<typeof visitorBrought>> | undefined = lookReplay?.brought;
+  let broughtHere: Awaited<ReturnType<typeof visitorBrought>> | undefined = request.inputs
+    ? listener?.brought.filter((item) => !request.inputs!.withdrawn.has(item.objectId))
+    : lookReplay?.brought;
   async function shownThing(
     at: WorldState,
     visitor: VisitorObserver | undefined,
@@ -1420,7 +1439,8 @@ export async function readScenePerceptions(
       map = withAmounts(map, behaviorPolicyOf(resources.map(({ value }) => value))?.amounts, at);
     // What a visitor brought is named by the bringing rules; the words on it are never read here.
     if (thing && isBroughtArchetype(thing.archetypeId)) {
-      broughtHere ??= await unlessRefused(visitorBrought(client, caller, visitorScope, head));
+      if (!request.inputs)
+        broughtHere ??= await unlessRefused(visitorBrought(client, caller, visitorScope, head));
       map = withBrought(map, broughtHere ?? []);
     }
     const item = visitorItemById(map, objectId);
@@ -1906,9 +1926,11 @@ export async function readScenePerceptions(
     if (erased && (!lookReplay || claimed) && !watching && placeIn(at) && !media) {
       const { objectId, by } = erased;
       const holder = findEntity(entry.before.entities, objectId)?.heldBy;
-      const sender = claimed
-        ? claimed.news.mine.has(objectId)
-        : await unlessRefused(visitorBroughtItem(client, caller, visitorScope, objectId));
+      const sender = request.inputs
+        ? listener?.mine.has(objectId)
+        : claimed
+          ? claimed.news.mine.has(objectId)
+          : await unlessRefused(visitorBroughtItem(client, caller, visitorScope, objectId));
       if (sender || (holder?.kind === "persona" && holder.personaId === personaId)) {
         const description = sender
           ? {
@@ -3082,8 +3104,9 @@ export async function readScenePerceptions(
     if (event.type === VISITOR_MEDIA) {
       // The media caption carries no speech or participants for recognition.
       if (lookReplay && !claimed) continue;
-      const fresh = claimed?.news.media.get(event.eventId);
-      if (claimed && !fresh) continue;
+      const mediaRows = claimed?.news.media ?? request.stay?.media;
+      const fresh = mediaRows?.get(event.eventId);
+      if (mediaRows && !fresh) continue;
       // The player perceives it too, a shared guest included: the receipt carries only the kind.
       const played = decodeVisitorMedia(event);
       const { objectId, kind, assetId, mediaId, spaceId: playedAt } = played;
@@ -3256,7 +3279,11 @@ export async function readScenePerceptions(
           const room = describeRoom(
             at,
             spaceId,
-            map && (await withGameWritings(client, authorization, scope, map, spaceId)),
+            map &&
+              (await withGameWritings(client, authorization, scope, map, spaceId, {
+                room: spaceId,
+                words: request.notebook.writings.get(spaceId) ?? [],
+              })),
             held,
             undefined,
             visitor,

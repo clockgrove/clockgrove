@@ -55,7 +55,11 @@ it("serves a player's picture and sound only to that player", async () => {
         .toContainEqual(expect.objectContaining({ type: "audio", mimeType: "audio/mpeg" }));
       await tool("play_look", { ...collect, token: friend.token });
       expect(JSON.parse(answers.at(-1)!).content.slice(1)).toEqual([
-        { type: "text", text: "Radio play unavailable. It isn't available just now." },
+        {
+          type: "text",
+          _meta: { reason: "unavailable" },
+          text: "Radio play unavailable. It isn't available just now.",
+        },
       ]);
       expect(inputs.at(-1)?.world.place.name).toBe("Lighthouse hall");
       expect(JSON.stringify(answers)).not.toContain(subject);

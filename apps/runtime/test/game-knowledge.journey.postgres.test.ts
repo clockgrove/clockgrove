@@ -270,7 +270,11 @@ it("keeps the account shut through play and opens it only to the players on surr
       expect((await review(token, at + 500, at + 1500)).content).toEqual(clip.content);
       expect((await review(token, at, at + 2000)).content).toEqual([
         { type: "text", text: "Clip transcript: wick.bettany’s memory of clapping." },
-        { type: "text", text: expect.stringContaining("used up its media budget") },
+        {
+          type: "text",
+          _meta: { reason: "depleted" },
+          text: expect.stringContaining("none left for now"),
+        },
       ]);
       expect(inputs).toHaveLength(2);
       const asked = { token, board: true, presents: "pictures" };

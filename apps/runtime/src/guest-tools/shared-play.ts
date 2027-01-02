@@ -31,6 +31,7 @@ import { GUEST_JOIN_ROUTE, GUEST_PATH, PERCEPTIONS } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { admissionChecks, guestLookup, playChecks, playRoute } from "../play-caller.js";
+import { playAnswer, playFailed, playWorld } from "../play-metrics.js";
 import {
   deletionReads,
   deletionReceipt,
@@ -779,8 +780,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
 
   /** The guest's shared-space scope: refused, with the world's reason, unless the world lets guests in. */
   async function authorizedScope(token: string) {
-    if (guest.member) return guest.member.destination(token);
-    return sharedScope((await required("games", GUEST_PATH, token)).scope);
+    const scope = guest.member
+      ? await guest.member.destination(token)
+      : sharedScope((await required("games", GUEST_PATH, token)).scope);
+    playWorld(scope.worldId);
+    return scope;
   }
   async function scopeOf(token: string) {
     const scope = await authorizedScope(token);
@@ -1270,6 +1274,13 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     result: Fields,
     fresh: boolean,
   ) => Promise<Fields>;
+  /** Paint only after the history projection has committed and released its locks. */
+  readonly paint?: (
+    shared: SharedPlay,
+    args: Args,
+    page: Fields,
+    presents: unknown,
+  ) => Promise<Fields>;
   /** Optional fields only a program that plays for guests is offered. */
   readonly programProperties?: Record<string, JsonSchemaType>;
 }): void {
@@ -1564,27 +1575,43 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         await attach(token, { outcome: { status: "departing" } });
         return leaveId;
       };
-      const { answered, fresh } = await invoke(
-        report !== undefined && name === "play_leave"
-          ? { ...context, beforeLeave }
-          : namedGuest
-            ? { ...context, reportFor: attach }
-            : makes
-              ? { ...context, presents }
-              : context,
-        given,
-      ).catch(async (error: unknown) => {
-        if (!namedGuest && report !== undefined)
-          await attach(
-            entering && error instanceof SharedRefusal
-              ? (error.reportToken ?? error.body.token ?? given.token)
-              : given.token,
-            error instanceof SharedRefusal
-              ? { outcome: { status: "refused", code: error.body.error } }
-              : undefined,
-          );
-        throw error;
-      });
+      const project = async () =>
+        invoke(
+          report !== undefined && name === "play_leave"
+            ? { ...context, beforeLeave }
+            : namedGuest
+              ? { ...context, reportFor: attach }
+              : makes
+                ? { ...context, presents }
+                : context,
+          given,
+        ).catch(async (error: unknown) => {
+          if (!namedGuest && report !== undefined)
+            await attach(
+              entering && error instanceof SharedRefusal
+                ? (error.reportToken ?? error.body.token ?? given.token)
+                : given.token,
+              error instanceof SharedRefusal
+                ? { outcome: { status: "refused", code: error.body.error } }
+                : undefined,
+            );
+          throw error;
+        });
+      const group = (name === "play_recap" || name === "play_notebook") && checks?.historyRead;
+      const { answered: page, fresh } = group
+        ? await group(async () => {
+            const { answered, fresh } = await project();
+            return {
+              answered: spec.tell
+                ? await spec.tell(context.shared, String(given.token), answered, fresh)
+                : answered,
+              fresh,
+            };
+          })
+        : await project();
+      const answered = spec.paint
+        ? await spec.paint(context.shared, given as Args, page, presents)
+        : page;
       if (
         !namedGuest &&
         report !== undefined &&
@@ -1598,7 +1625,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           ? await withOpened(context.shared, String(given.token), answered, presents)
           : { result: passed, shown: undefined };
       const result =
-        !clip && spec.tell && !checks?.joined
+        !clip && !group && spec.tell && !checks?.joined
           ? await spec.tell(context.shared, String(opened.token ?? given.token), opened, fresh)
           : opened;
       // Joining already gives a first look, without asking for media.
@@ -1708,7 +1735,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           annotations: { readOnlyHint: readOnly, destructiveHint: spec.destructive ?? false },
           ...(spec.appOnly && { _meta: appOnly }),
         },
-        (args, { mcpReq }) => answer(context, args as Fields, mcpReq._meta),
+        (args, { mcpReq }) =>
+          answer(context, args as Fields, mcpReq._meta).then(playAnswer, playFailed),
       );
     },
   });

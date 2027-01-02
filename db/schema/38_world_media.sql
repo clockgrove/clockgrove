@@ -30,6 +30,24 @@ CREATE UNIQUE INDEX world_media_attempt ON clockgrove.world_media (tenant_id,wor
 CREATE UNIQUE INDEX world_media_pending ON clockgrove.world_media (tenant_id,world_id,holder,medium)
   WHERE pending AND NOT superseded;
 
+-- Keep only fixed causes in the receipt and the owner's report.
+CREATE FUNCTION clockgrove.media_usage_refusal(reason text)
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $$
+  SELECT reason IS NOT NULL AND reason IN ('branch_stopped','preview_model_budget_exhausted',
+    'usage_admission_refused','usage_admission_unavailable','usage_budget_exhausted',
+    'usage_budget_unknown','world_mode_paused','world_mode_restricted');
+$$;
+REVOKE ALL ON FUNCTION clockgrove.media_usage_refusal(text) FROM PUBLIC;
+
+CREATE FUNCTION clockgrove.making_failure(reason text)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT SET search_path TO pg_catalog AS $$
+  SELECT CASE WHEN clockgrove.media_usage_refusal(reason) OR reason IN ('off','budget','unqualified','failed','unmarked','mismatch','cant-tell',
+    'timeout','overflow','dark','unchanged','invalid','nothing','superseded','short','no-radio','no-sounds',
+    'busy','key','credit','rate','not-configured','cancelled','provider','output','check','quiet','unclear') THEN reason
+    WHEN reason='budget-spent' THEN 'budget' ELSE 'failed' END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.making_failure(text) FROM PUBLIC;
+
 -- Called only inside the two admission functions with the governing account locked.
 -- Use the lost-job window as a cooldown and lease one probe for the same interval.
 CREATE FUNCTION clockgrove.reserve_making(t text,town text,job uuid,reserve bigint)
@@ -45,7 +63,10 @@ BEGIN
         media_retry_at=CASE WHEN media_retry_at IS NOT NULL THEN clock_timestamp()+interval '5 minutes' END
     WHERE tenant_id=t AND world_id=town AND purpose='media'
       AND reserve>0 AND reserve<=limit_microusd-charged_microusd;
-  RETURN CASE WHEN FOUND THEN 'reserved' ELSE 'spent' END;
+  IF FOUND THEN RETURN 'reserved'; END IF;
+  UPDATE clockgrove.rerun_budgets SET media_failure='budget'
+    WHERE tenant_id=t AND world_id=town AND purpose='media' AND media_failure IS DISTINCT FROM 'budget';
+  RETURN 'spent';
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.reserve_making(text,text,uuid,bigint) FROM PUBLIC;
 
@@ -53,8 +74,12 @@ REVOKE ALL ON FUNCTION clockgrove.reserve_making(text,text,uuid,bigint) FROM PUB
 CREATE FUNCTION clockgrove.settle_making(t text,town text,job uuid,refund bigint,refusal text,worked boolean)
 RETURNS void LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
 BEGIN
-  UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd-refund
+  UPDATE clockgrove.rerun_budgets SET charged_microusd=charged_microusd-refund,
+      media_failure=CASE WHEN media_retry_at IS NULL OR media_probe=job
+        THEN clockgrove.making_failure(coalesce(refusal,CASE WHEN NOT worked THEN 'failed' END))
+        ELSE media_failure END
     WHERE tenant_id=t AND world_id=town AND purpose='media';
+  IF refusal NOT IN ('credit','key','rate') THEN refusal := NULL; END IF;
   IF refusal IS NOT NULL OR worked THEN
     UPDATE clockgrove.rerun_budgets
       SET media_refusal=refusal,media_probe=NULL,
@@ -67,7 +92,7 @@ REVOKE ALL ON FUNCTION clockgrove.settle_making(text,text,uuid,bigint,text,boole
 
 CREATE FUNCTION clockgrove.begin_world_media(t text,w text,player text,kind text,m text,
   job uuid,allowance bigint,reserve bigint,automatic boolean,shown text[] DEFAULT '{}', sources text[] DEFAULT '{}')
-RETURNS TABLE(status text, result bytea) LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+RETURNS TABLE(status text, result bytea, failure_reason text) LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE town text := clockgrove.governing_world(t,w); active boolean; was_busy boolean; bill bigint; prior uuid;
   abandoned bigint; charged numeric;
 BEGIN
@@ -92,17 +117,18 @@ BEGIN
        OR EXISTS (SELECT FROM clockgrove.journal_events
                   WHERE tenant_id=t AND world_id=w AND event_type='visitor.withdrawn'
                     AND payload->>'objectId'=ANY(shown)) THEN
-      RETURN QUERY SELECT 'refused'::text,NULL::bytea;
+      RETURN QUERY SELECT 'refused'::text,NULL::bytea,NULL::text;
       RETURN;
     END IF;
   END IF;
   -- A collection cannot reserve, supersede or extend the lifetime of a job.
   IF job IS NULL THEN
-    SELECT frame, busy, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
-      INTO result, was_busy, active FROM clockgrove.world_media
+    SELECT frame, busy, failure, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
+      INTO result, was_busy, failure_reason, active FROM clockgrove.world_media
       WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
-    status := CASE WHEN result IS NOT NULL THEN 'kept' WHEN was_busy THEN 'busy' WHEN active THEN 'pending' ELSE 'refused' END;
-    RETURN QUERY SELECT status, result;
+    status := CASE WHEN result IS NOT NULL THEN 'kept' WHEN was_busy THEN 'busy' WHEN active THEN 'pending'
+                   WHEN failure_reason IS NOT NULL THEN 'failed' ELSE 'refused' END;
+    RETURN QUERY SELECT status, result, failure_reason;
     RETURN;
   END IF;
   -- The upsert locks this world's media account through lookup and admission.
@@ -119,8 +145,8 @@ BEGIN
   END IF;
   -- Cover the 190s factory deadline plus startup and settlement. A lost host
   -- must not prevent an explicit retry forever or permit an automatic retry.
-  SELECT frame, busy, spent, dispatch, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
-    INTO result, was_busy, bill, prior, active FROM clockgrove.world_media
+  SELECT frame, busy, failure, spent, dispatch, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
+    INTO result, was_busy, failure_reason, bill, prior, active FROM clockgrove.world_media
     WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
   IF FOUND AND cardinality(shown)>0 THEN
     -- Two recordings can have identical words and therefore the same frame.
@@ -128,13 +154,23 @@ BEGIN
       WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m
         AND expires_at IS NULL AND NOT things @> shown;
   END IF;
+  -- A fresh request may recheck temporary refusals. Never repeat paid budget failures.
+  IF failure_reason IN ('key','credit','rate') OR clockgrove.media_usage_refusal(failure_reason)
+     OR (bill=0 AND failure_reason IN ('budget','not-configured')) THEN
+    was_busy := true;
+  END IF;
+  IF automatic AND NOT was_busy AND failure_reason IS NOT NULL THEN
+    RETURN QUERY SELECT 'failed'::text,NULL::bytea,failure_reason;
+    RETURN;
+  END IF;
+  failure_reason := NULL;
   IF was_busy IS NOT NULL AND NOT was_busy AND result IS NULL AND (automatic OR active) THEN
     IF kind='sound' AND NOT automatic THEN
       UPDATE clockgrove.world_media SET joins=joins+1 WHERE tenant_id=t AND world_id=w AND dispatch=prior;
       PERFORM clockgrove.count_media(t,town,'sound','joined',0);
     END IF;
     status := CASE WHEN automatic THEN 'attempted' ELSE 'pending' END;
-    RETURN QUERY SELECT status, result;
+    RETURN QUERY SELECT status, result, failure_reason;
     RETURN;
   END IF;
   UPDATE clockgrove.world_media SET superseded=true
@@ -147,7 +183,7 @@ BEGIN
   ELSE
     status := clockgrove.reserve_making(t,town,job,reserve);
     IF status='reserved' THEN
-      -- A busy receipt has no outstanding work or frame to retain.
+      -- A retryable receipt has no outstanding work or frame to retain.
       IF was_busy THEN
         DELETE FROM clockgrove.world_media
           WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
@@ -158,7 +194,7 @@ BEGIN
         VALUES(t,w,job,player,kind,m,reserve,town,shown);
     END IF;
   END IF;
-  RETURN QUERY SELECT status, result;
+  RETURN QUERY SELECT status, result, failure_reason;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean,text[],text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,uuid,bigint,bigint,boolean,text[],text[]) TO clockgrove_runtime;
@@ -171,19 +207,17 @@ BEGIN
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
     RAISE EXCEPTION 'world media refused' USING ERRCODE='42501';
   END IF;
-  -- Local overload must never pause the town as a provider refusal.
-  IF was_busy THEN refusal := NULL; END IF;
   -- Lock in admission order. Consume the hold once, even when another request won delivery.
   SELECT budget_world INTO town FROM clockgrove.world_media WHERE tenant_id=t AND world_id=w AND dispatch=job;
   PERFORM FROM clockgrove.rerun_budgets WHERE tenant_id=t AND world_id=town AND purpose='media' FOR UPDATE;
   UPDATE clockgrove.world_media SET pending=false,busy=was_busy,
     spent=CASE WHEN cost BETWEEN 0 AND ceiling THEN cost ELSE ceiling END,
-    expires_at=CASE WHEN refusal IS NOT NULL AND answer IS NULL THEN now() ELSE expires_at END,
+    failure=CASE WHEN answer IS NULL THEN clockgrove.making_failure(coalesce(refusal,'failed')) END,
     frame=CASE WHEN NOT superseded THEN answer END
     WHERE tenant_id=t AND world_id=w AND dispatch=job AND pending AND (expires_at IS NULL OR expires_at>now())
     RETURNING ceiling,superseded,medium,joins,spent INTO held,dropped,k,joined,bill;
   IF NOT FOUND THEN RETURN false; END IF;
-  IF k='sound' AND NOT was_busy THEN
+  IF k='sound' AND NOT was_busy AND NOT clockgrove.media_usage_refusal(refusal) THEN
     PERFORM clockgrove.count_media(t,town,k,CASE WHEN answer IS NULL THEN 'failed' ELSE 'made' END,bill);
     IF joined>0 AND answer IS NOT NULL AND NOT dropped THEN
       PERFORM clockgrove.count_media(t,town,k,'joined',bill::numeric*joined,'',0);

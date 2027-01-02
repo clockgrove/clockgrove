@@ -70,7 +70,7 @@ definePlayTool({
         return told;
       }
       if (context.presents !== "pictures" && context.presents !== "both")
-        return { reason: MEDIA_REFUSAL_SENTENCES.client_cannot };
+        return { reason: MEDIA_REFUSAL_SENTENCES.client_cannot, reasonCode: "client_cannot" };
       const { image, ...told } = await history({ thing, why: strip });
       return { ...told, ...(image !== undefined && { [MADE]: list([image]) }) };
     }

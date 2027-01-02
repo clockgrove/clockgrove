@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { now } from "./clock.js";
+import { makingCause } from "./media-failure.js";
 import { type Recordings, sendWithSounds } from "./sound-shelf.js";
 import {
   admittedInput,
@@ -67,11 +68,12 @@ export function containerFactory(slot: (key?: string) => Slot) {
           result: {
             status: "failed",
             attempt: reply.headers.get("attempt")!,
+            cause: makingCause(reply.headers.get("cause")),
             drawing: new Uint8Array(await reply.arrayBuffer()),
           },
         };
       }
-      return (await reply.json()) as { result: Outcome; failure?: string };
+      return (await reply.json()) as { result: Outcome };
     },
   } satisfies Pick<WorldMedia, "service" | "dispatch" | "warm">;
 }
@@ -344,12 +346,12 @@ export function mediaSlot(
   }
 
   async function paid({ scope, request, input }: PaidJob) {
-    let failure: string | undefined;
     // The caller checks the live grant on both sides of this internal operation.
     // The object alone owns the reservation, command and final transaction.
     const result = await store(scope)(
       { ...request, allowed: async () => true },
       async (_, qualifiedReader, recordings, limitCalls) => {
+        if (!key) return { spentMicrousd: 0, cause: "not-configured" };
         const audio = request.medium === "sound";
         return mediaBill(
           await run(
@@ -359,9 +361,6 @@ export function mediaSlot(
           ),
           audio,
           false,
-          (why) => {
-            failure = why;
-          },
           !!request.shelf,
         );
       },
@@ -370,9 +369,9 @@ export function mediaSlot(
       return new Response(new Uint8Array(result.frame), { headers: { result: result.status } });
     if (result.status === "failed" && result.drawing && result.attempt)
       return new Response(new Uint8Array(result.drawing), {
-        headers: { result: "drawing", attempt: result.attempt },
+        headers: { result: "drawing", attempt: result.attempt, cause: result.cause },
       });
-    return Response.json({ result, failure });
+    return Response.json({ result });
   }
   return async (request: Request) => {
     const job = new URL(request.url).pathname.slice(1);

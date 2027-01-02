@@ -7,6 +7,8 @@ See [Staging evidence](#staging-evidence) for Cloudflare checks.
 
 ## Request admission
 
+For guest talk, expect one `talk_open` statement after the guest line. It returns the bound session and disclosure. Count acceptance and claim separately when investigating the delay before `talk_ready`. A session deletion or actor death during claim prevents first-step admission.
+
 A conversation turn moves from `accepted` directly to `model_running` when its owner claims it. The run and context manifest are durable at this boundary. To investigate an interrupted turn, compare the fiber’s lease epoch and run ID with the [recovery protocol](../protocols/conversation-fibers.md). The owner uses the prepared prompt directly on the first model step. Expect a prompt lookup after a tool result or for an independent reader. For a fresh model attempt, look for one `talk_ready` call after the claim. An `outdated` result means an undo or media deletion changed the prompt epoch. Look for a replacement run under a higher lease with no step reservation on the stale attempt. On success the statement fences the session and lease and reserves and admits the step together. After a second invalidation, expect an abandoned run and an open fiber. Resend the same message ID to rebuild from current inputs. If undo ended the conversation, expect a failed turn instead. Recovery after reservation and tool continuations use separate checkpoints. The space’s hook still runs before dispatch.
 
 A world's protections live in its own Worker; its deploy owns no zone-wide rule. Every request,
@@ -1447,6 +1449,36 @@ After [Grafana Cloud setup](../adr/clockgrove-adr-otlp-json-exporter.md#grafana-
 ```sh
 mimirtool rules load ops/grafana/alerts.yml
 ```
+
+The group includes two play alerts per world. Configure the OTLP endpoint below and route
+the group through the stack's notification policy. To tune a deployment, copy the
+`ops/grafana` directory and edit the four `vector(...)` settings in its `alerts.yml`.
+Use the same filename and group when loading the copy so it replaces the defaults.
+Run `promtool test rules ops/grafana/alerts.test.yml` to check the shipped settings.
+Adapt the sample expectations in your copy if you change them.
+
+Both alerts need at least five answers (`clockgrove_play_min_calls`) in 15 minutes.
+Keep this above one. Missing samples cannot prove availability.
+
+- **ClockgrovePlayFailed** fires for at least two failures (`clockgrove_play_min_failures`)
+  above 10% (`clockgrove_play_failure_fraction` = 0.10). Break down
+  `clockgrove_play_calls_event` by `clockgrove_play_kind` and `clockgrove_play_outcome`.
+  Only `failed` counts against the threshold, including an unknown result after losing an
+  owner reply. Check owner availability and command errors first. Rule refusals
+  (`refused`), rate limits and overload (`held`) stay separate from failures and `done`.
+- **ClockgrovePlaySlow** drops the world's longest wait and fires when the remaining
+  mean exceeds 5 seconds (`clockgrove_play_slow_ms` = 5000). This ignores one outlier.
+  Compare the `clockgrove.play.model.duration` and `clockgrove.play.world.duration`
+  histograms in seconds for that world and kind. Check model routes and fallback if model
+  wait dominates. Otherwise check place and database times in `play_call`.
+
+Each outer MCP play tool or app turn contributes once, even on replay. The duration
+covers admission through response creation. Model waits count once where they overlap.
+The remaining time includes database and owner work. The delta counter `clockgrove.play.calls`
+and total histogram `clockgrove.play.duration` accompany the event gauges used for
+sparse windows. Calls before world resolution use `unassigned`. Start includes joining,
+look includes other reads, and act covers changes. Explicit talk, picture and sound
+requests have their own kinds. No player identifier or content is a metric dimension.
 
 ### Moderation telemetry
 

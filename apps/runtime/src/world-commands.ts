@@ -189,6 +189,7 @@ import {
   WorldModeRefusedError,
   withAtomicWorldCommands,
   withClientTransaction,
+  withHistorySnapshot,
   worldMode,
   worldModeRefusesActions,
 } from "@clockgrove/persistence";
@@ -1052,6 +1053,43 @@ export class PostgreSqlCommandOwner {
     indexVisitorMap({ ...installed.policy, facts });
     return { ...installed, facts };
   }
+  /** Joining can claim unread news. Read the optional away report before
+   * releasing that cut, and only after the place has passed its readiness check. */
+  async returningLook<T>(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    look: (owner: PostgreSqlCommandOwner) => Promise<T>,
+  ) {
+    const checks = playChecks();
+    if (!checks?.returning) return look(this);
+    const { result, away } = await withHistorySnapshot(
+      this.client,
+      worldAuthorization(context),
+      async (client, optional) => {
+        const owner = new PostgreSqlCommandOwner(
+          client,
+          this.metrics,
+          this.notifier,
+          new PostgreSqlWorldOwnerReader(client, undefined, this.historyArtifacts?.(client)),
+          this.model,
+          this.utility,
+          this.historyArtifacts,
+        );
+        const result = await look(owner);
+        const away =
+          typeof result === "string"
+            ? undefined
+            : await optional(() => owner.visitorAway(scope, context));
+        return { result, away };
+      },
+    );
+    if (typeof result !== "string") {
+      checks.returning = false;
+      checks.returned = { away };
+    }
+    return result;
+  }
+
   private async visitorRead(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
