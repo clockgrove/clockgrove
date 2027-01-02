@@ -96,6 +96,7 @@ import {
   withholdingRule,
   withStances,
 } from "@clockgrove/contracts";
+import type { GuestRanking } from "./exact-memory.js";
 import {
   type PlayerMention,
   PostgreSqlActorDocuments,
@@ -224,6 +225,12 @@ const TURN_COLUMNS = `session_id, turn, input_sequence, output_sequence, model, 
 const SESSION_SCOPE = "tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND session_id = $4";
 
 interface GuestContext {
+  readonly loaded: Row;
+  readonly epoch: string;
+  readonly ranking?: {
+    disclosure?: ActorDisclosure;
+    result: Promise<GuestRanking | "unavailable">;
+  };
   readonly revoked: readonly string[];
   readonly recall: { readonly available: boolean; readonly selection: null };
   readonly quiet: readonly CanonicalNode[];
@@ -251,6 +258,8 @@ interface BegunTurn {
 // The owner changes connections between acceptance and preparation. Only the very
 // same activation can consume this handoff. Recovery always reads PostgreSQL.
 const threadSnapshots = new WeakMap<LoadedTalk, Row>();
+// Only a hint for speculative ranking. Recompute the policy from each begin before use.
+const rankingPolicies = new WeakMap<Row, { disclosure?: ActorDisclosure }>();
 const begunTurns = new WeakMap<TurnFiber, BegunTurn>();
 
 /** Only before the first claim. A proposal and its execution always refresh grants. */
@@ -442,6 +451,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
     private readonly conveysWarnings = true,
     private readonly selectMemory?: import("./postgres-actor-documents.js").MemorySelector,
     private readonly readStances?: StanceReader,
+    private readonly readMemory?: <T>(
+      operation: (client: PostgreSqlClient) => Promise<T>,
+    ) => Promise<T>,
   ) {
     this.runs = new PostgreSqlRunRecorder(client);
     this.documents = new PostgreSqlActorDocuments(client, embedQuery, now);
@@ -927,6 +939,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ],
       row,
     );
+    const previous = loaded && rankingPolicies.get(loaded);
+    const ranking =
+      previous && holder && request.guestThread
+        ? this.rankGuest(participant, scope.worldId, sessionId, request.text, previous.disclosure)
+        : undefined;
+    // Refusals and replays never consume the speculative read.
     const result = await authorizedRead(
       this.client,
       participant,
@@ -1005,7 +1023,15 @@ export class PostgreSqlConversationStore implements ConversationStore {
         input: request.text,
         snapshot: started,
         ...(started.context
-          ? { context: { ...(started.context as GuestContext), openHistory: talkHistory.get(row) } }
+          ? {
+              context: {
+                ...(started.context as GuestContext),
+                loaded: row,
+                epoch: String(started.epoch),
+                ...(ranking && previous ? { ranking: { ...previous, result: ranking } } : {}),
+                openHistory: talkHistory.get(row),
+              },
+            }
           : {}),
       });
     return { fiber };
@@ -2772,6 +2798,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
         };
   }
 
+  private rankGuest(
+    participant: ConversationParticipant,
+    worldId: string,
+    sessionId: string,
+    text: string,
+    disclosure?: ActorDisclosure,
+  ) {
+    return (
+      this.readMemory &&
+      this.documents.rankGuest(this.readMemory, participant, worldId, sessionId, text, disclosure)
+    );
+  }
+
   /**
    * Assembles this turn's context (migration 0037, `docs/protocols/context-assembly.md`), as the
    * participant: candidate metadata, the budget decided from it, then only
@@ -2809,7 +2848,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         throw new ConversationRefusedError("conversation_not_found");
       return { context: replay.context, selectionSucceeded: false };
     }
-    const prepared = await this.transaction(participant, async () => {
+    const prepare = async () => {
       const messages =
         guest?.messages ??
         (await this.historyRows(tenantId, request.sessionId, count, this.historyWindow));
@@ -2853,60 +2892,99 @@ export class PostgreSqlConversationStore implements ConversationStore {
         },
         declared,
       );
-      const texts = await this.admittedTexts(tenantId, inputs, estimateTokens(text));
-      // The overflow menu may read each disclosed memory that fits individually.
-      const retrieval = await this.documents.retrieve(
-        tenantId,
-        request.sessionId,
-        text,
-        (found) =>
-          memoryDecisions({ ...inputs, retrieved: found }, estimateTokens(text))
-            .filter(({ rule }) => rule === null)
-            .map(({ memory }) => memory),
-        disclosure,
-        undefined,
-        participant.principalId,
-        {
-          request,
-          participant,
-          select: this.selectMemory,
-          ...(guest ? { recall: guest.recall, quiet: guest.quiet } : {}),
-        },
-      );
-      const known =
-        retrieval === "unavailable"
-          ? new Map()
-          : await this.documents.howKnown(
-              tenantId,
-              request.sessionId,
-              retrieval.candidates.filter((memory) => retrieval.texts.has(memoryKey(memory))),
-              false,
-              disclosure,
-            );
-      return retrieval === "unavailable"
-        ? {
-            inputs: { ...inputs, retrieved: retrieval },
-            messages,
-            texts,
-            memories: new Map(),
-            known,
-            selectionSucceeded: false,
-          }
-        : {
-            inputs: {
-              ...inputs,
-              retrieved: retrieval.manifestEntries ?? retrieval.candidates,
-              ...(retrieval.selectionCallId ? { selectionCallId: retrieval.selectionCallId } : {}),
-              ...(retrieval.vectorUnavailable ? { vectorUnavailable: true } : {}),
-            },
-            messages,
-            texts,
-            memories: retrieval.texts,
-            known,
-            selectionSucceeded: !!retrieval.selectionSucceeded,
-          };
-    });
-    const { inputs, messages, texts, memories, known, selectionSucceeded } = prepared;
+      let ranking: GuestRanking | "unavailable" | undefined;
+      if (guest) {
+        rankingPolicies.set(guest.loaded, disclosure ? { disclosure } : {});
+        const cached = guest.ranking;
+        ranking =
+          cached && JSON.stringify(cached.disclosure) === JSON.stringify(disclosure)
+            ? await cached.result
+            : await this.rankGuest(
+                participant,
+                request.scope.worldId,
+                request.sessionId,
+                text,
+                disclosure,
+              );
+        // A concurrent erasure may have committed between the two statements.
+        if (ranking && ranking !== "unavailable" && ranking.epoch !== guest.epoch)
+          ranking = undefined;
+      }
+      const needsRendering =
+        !ranking ||
+        (ranking !== "unavailable" && (ranking.exact.length > 0 || ranking.lexical.length > 0));
+      const resolve = async () => {
+        const texts = await this.admittedTexts(tenantId, inputs, estimateTokens(text));
+        // The overflow menu may read each disclosed memory that fits individually.
+        const retrieval =
+          ranking === "unavailable"
+            ? ranking
+            : await this.documents.retrieve(
+                tenantId,
+                request.sessionId,
+                text,
+                (found) =>
+                  memoryDecisions({ ...inputs, retrieved: found }, estimateTokens(text))
+                    .filter(({ rule }) => rule === null)
+                    .map(({ memory }) => memory),
+                disclosure,
+                undefined,
+                participant.principalId,
+                {
+                  request,
+                  participant,
+                  select: this.selectMemory,
+                  ...(guest ? { recall: guest.recall, quiet: guest.quiet } : {}),
+                  ...(ranking ? { ranking } : {}),
+                },
+              );
+        const known =
+          retrieval === "unavailable"
+            ? new Map()
+            : await this.documents.howKnown(
+                tenantId,
+                request.sessionId,
+                retrieval.candidates.filter((memory) => retrieval.texts.has(memoryKey(memory))),
+                false,
+                disclosure,
+              );
+        return retrieval === "unavailable"
+          ? {
+              inputs: { ...inputs, retrieved: retrieval },
+              messages,
+              texts,
+              memories: new Map(),
+              known,
+              selectionSucceeded: false,
+            }
+          : {
+              inputs: {
+                ...inputs,
+                retrieved: retrieval.manifestEntries ?? retrieval.candidates,
+                ...(retrieval.selectionCallId
+                  ? { selectionCallId: retrieval.selectionCallId }
+                  : {}),
+                ...(retrieval.vectorUnavailable ? { vectorUnavailable: true } : {}),
+              },
+              messages,
+              texts,
+              memories: retrieval.texts,
+              known,
+              selectionSucceeded: !!retrieval.selectionSucceeded,
+            };
+      };
+      // Only admitted document text, memory rendering and grounds still need a transaction.
+      if (
+        guest &&
+        (needsRendering ||
+          documentDecisions(inputs, estimateTokens(text)).some(({ rule }) => rule === null))
+      )
+        return this.transaction(participant, resolve);
+      return resolve();
+    };
+    const { inputs, messages, texts, memories, known, selectionSucceeded } = guest
+      ? await prepare()
+      : await this.transaction(participant, prepare);
     const context = await assembleContext(
       inputs,
       (source) =>

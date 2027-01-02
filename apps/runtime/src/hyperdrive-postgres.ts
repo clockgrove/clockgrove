@@ -28,7 +28,7 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
    */
   constructor(
     private readonly connectionString: string,
-    private readonly bounds?: { readonly timeoutMs: number },
+    private readonly bounds?: { readonly timeoutMs: number; readonly readOnly?: boolean },
   ) {}
 
   /** The driver's client, made with the first query: an act on a place's memory sends none. */
@@ -43,6 +43,7 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
           connectionTimeoutMillis: bounds.timeoutMs,
           query_timeout: bounds.timeoutMs,
           statement_timeout: bounds.timeoutMs,
+          ...(bounds.readOnly && { options: "-c default_transaction_read_only=on" }),
         }
       : {};
     let client: Client;
@@ -370,12 +371,12 @@ export async function releaseMediaAdmission() {
 export async function withHyperdrivePostgreSqlClient<T>(
   connectionString: string,
   operation: (client: PostgreSqlClient) => Promise<T>,
-  lifetime?: "dedicated",
+  lifetime?: "dedicated" | { readonly readOnly: true; readonly timeoutMs: number },
 ): Promise<T> {
-  const session = lifetime === "dedicated" ? undefined : turn.getStore();
+  const session = lifetime ? undefined : turn.getStore();
   if (session?.client && session.connectionString === connectionString)
     return operation(session.client);
-  const call = lifetime === "dedicated" ? undefined : playing.getStore();
+  const call = lifetime ? undefined : playing.getStore();
   if (
     call?.client &&
     (call.active === "media" || call.active()) &&
@@ -383,14 +384,19 @@ export async function withHyperdrivePostgreSqlClient<T>(
   ) {
     return operation(call.client);
   }
-  return openClient(connectionString, operation);
+  return openClient(
+    connectionString,
+    operation,
+    typeof lifetime === "object" ? lifetime : undefined,
+  );
 }
 
 async function openClient<T>(
   connectionString: string,
   operation: (client: HyperdrivePostgreSqlClient) => Promise<T>,
+  bounds?: { readonly readOnly: true; readonly timeoutMs: number },
 ): Promise<T> {
-  const client = new HyperdrivePostgreSqlClient(connectionString);
+  const client = new HyperdrivePostgreSqlClient(connectionString, bounds);
   let result: T;
   try {
     result = await operation(client);

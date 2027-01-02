@@ -9,6 +9,7 @@ import {
   type MemorySource,
   memoryKey,
   operationRefusal,
+  planQuestion,
   type RetrievalPage,
   type RetrievalPageRequest,
   type RuntimeAuthorizationContext,
@@ -53,7 +54,7 @@ import {
   withholdingRule,
 } from "@clockgrove/contracts";
 import { v5 as uuidV5 } from "uuid";
-import { exactMemoryRows } from "./exact-memory.js";
+import { exactMemoryRows, type GuestRanking, guestRanking } from "./exact-memory.js";
 import {
   type RecallRow,
   recalledEpisodeHow,
@@ -211,8 +212,9 @@ export class PostgreSqlActorDocuments {
    * deadline it refuses the next statement as PostgreSQL's cancellation does (`57014`) instead of
    * issuing it, so a test clock that passes the deadline times the read out without a real wait.
    */
-  private statementBound(): () => Promise<void> {
-    const deadline = this.now() + WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
+  private statementBound(
+    deadline = this.now() + WORLD_COMMAND_TIMEOUTS.statementTimeoutMs,
+  ): () => Promise<void> {
     return async () => {
       const left = Math.ceil(deadline - this.now());
       if (left <= 0)
@@ -702,15 +704,42 @@ export class PostgreSqlActorDocuments {
     );
   }
 
+  rankGuest(
+    read: <T>(operation: (client: PostgreSqlClient) => Promise<T>) => Promise<T>,
+    participant: ConversationParticipant,
+    worldId: string,
+    sessionId: string,
+    text: string,
+    disclosure?: ActorDisclosure,
+  ) {
+    // Plan questions consult belief grounds first. Vector routes need begin's recall allowance.
+    if (this.embedQuery || planQuestion(text) || disclosure?.retrievalScopes?.length === 0)
+      return undefined;
+    // The driver bounds connect and query separately. Share one wait budget across both
+    // and observe failures even when begin discards this speculative read.
+    const timeout = WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
+    const deadline = this.now() + timeout;
+    let timer: ReturnType<typeof setTimeout>;
+    const expired = new Promise<"unavailable">((resolve) => {
+      timer = setTimeout(() => resolve("unavailable"), timeout);
+    });
+    const ranking = read((client) =>
+      guestRanking(client, participant, worldId, sessionId, text, deadline, disclosure),
+    );
+    return Promise.race([ranking, expired])
+      .catch(() => "unavailable" as const)
+      .finally(() => clearTimeout(timer));
+  }
+
   /**
    * The turn's retrieved memories (issue 486, migration 0098): the session actor's own current
    * beliefs, direct episodes and attributed testimony in scope, ranked, at most
    * `RETRIEVAL_CANDIDATE_LIMIT`. For a pack that declares disclosure, the scoped indexed text is
-   * used to mark policy exclusions and discarded. Only disclosed candidates reach `admit`. The included texts are read by `memoryKey`. Both reads run in a savepoint under the
+   * used to mark policy exclusions and discarded. Only disclosed candidates reach `admit`. The included texts are read by `memoryKey`. A guest lexical ranking can arrive from a separate read-only statement. Remaining reads run in a savepoint under the
    * runtime's statement bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs` on the injected clock),
    * each statement getting the time left. A read that fails, or is cancelled at the deadline
    * (`57014`), answers `unavailable`, as does a caller with no membership in force in the world
-   * (`memoryAccess`); the turn's own transaction goes on. Successful reads
+   * (`memoryAccess`); the turn's own transaction goes on. Successful transactional searches
    * retain the rebuildable cache in the caller's transaction; failures roll back the cache and
    * restore the caller's statement deadline.
    */
@@ -728,6 +757,7 @@ export class PostgreSqlActorDocuments {
       select: MemorySelector | undefined;
       recall?: MemoryRecallState;
       quiet?: readonly unknown[];
+      ranking?: GuestRanking;
     },
   ): Promise<
     | {
@@ -747,13 +777,23 @@ export class PostgreSqlActorDocuments {
         disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes(scope),
     );
     if (scopes.length === 0) return { candidates: [], texts: new Map() };
-    const bound = this.statementBound();
+    const ranking = turn?.ranking;
+    if (ranking) {
+      if (ranking.access === "unavailable" || this.now() >= ranking.deadline) return "unavailable";
+      if (!ranking.exact.length && !ranking.lexical.length)
+        return {
+          candidates: [],
+          texts: new Map(),
+          vectorUnavailable: ranking.access === "readable",
+        };
+    }
+    const bound = this.statementBound(ranking?.deadline);
     const previousTimeout = await this.client.query("SHOW statement_timeout");
     let completed = false;
     await this.client.query("SAVEPOINT actor_memory_retrieval");
     try {
       await bound();
-      const access = await this.memoryAccess(tenantId, sessionId);
+      const access = turn?.ranking?.access ?? (await this.memoryAccess(tenantId, sessionId));
       if (access === "unavailable") return access;
       if (access !== "readable") return { candidates: [], texts: new Map() };
       // A selector can settle before the run and its manifest have been committed.
@@ -769,7 +809,8 @@ export class PostgreSqlActorDocuments {
       let selection = state?.selection;
       const exact =
         turn && !selection
-          ? await exactMemoryRows(
+          ? (turn.ranking?.exact ??
+            (await exactMemoryRows(
               this.client,
               tenantId,
               sessionId,
@@ -777,7 +818,7 @@ export class PostgreSqlActorDocuments {
               scopes,
               disclosure,
               turn.request.messageId,
-            )
+            )))
           : [];
       let vectorUnavailable =
         !!turn && !exact.length && (!this.embedQuery || !state?.available || !!selection);
@@ -808,6 +849,7 @@ export class PostgreSqlActorDocuments {
       }
       await bound();
       const ranked = async (embedding?: Awaited<ReturnType<QueryEmbedding>>) => {
+        if (!embedding && turn?.ranking) return turn.ranking.lexical;
         const rows: Row[] = [];
         for (const scope of scopes) {
           await bound();

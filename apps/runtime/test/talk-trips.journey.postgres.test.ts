@@ -16,10 +16,15 @@ import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
 function placeTrips(executions: readonly RoundTrip[]) {
   // The cold owner's load overlaps the place save. Its readiness read follows
-  // the save. A warm owner starts directly with the fenced begin statement.
+  // the save. The independent ranking statement can arrive before a warm begin.
   const sql = executions
     .map(({ statement }) => statement.trim().replaceAll(/\s+/gu, " "))
     .filter((statement) => !statement.includes("clockgrove.talk_load("));
+  const ranks = sql.filter((statement) =>
+    statement.includes("clockgrove.turn_retrieval_candidates("),
+  );
+  expect(ranks).toHaveLength(1);
+  sql.splice(sql.indexOf(ranks[0]!), 1);
   // The single talk_begin resolves the binding under the channel lock.
   const begins = sql.flatMap((statement, index) =>
     statement.includes("clockgrove.talk_begin(") ? [index] : [],

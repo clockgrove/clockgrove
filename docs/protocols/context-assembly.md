@@ -164,7 +164,9 @@ Each attempt assembles authorized context before opening its run.
    - Input and history through input revision within the world's window.
    - Up to 20 current beliefs, direct and attributed `social.told` episodes from the
      [actor's timeline and ancestry](cognitive-events.md#the-search-projection).
-   - Search shares step 4's savepoint and 10 s bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`).
+   - Search and step 4 share a 10 s bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`).
+     A [guest lexical search](conversation-fibers.md) runs on its own read-only connection.
+     Other searches share step 4’s savepoint.
      Failure or cancellation (`57014`) replaces memories with one `retrieval_unavailable`
      entry (`retrieval`, `actor_memory`, version 0). The turn continues.
 2. **Authorization.** Visible archived documents record `document_archived` without text reads.
