@@ -161,6 +161,7 @@ export type LineCheck = "pass" | "mismatch" | "unclear";
  */
 export interface Maker {
   readonly painter?: string;
+  readonly painterOptions?: import("../../../infra/media-factory.js").PainterOptions;
   readonly reader?: string;
   /** Whether speech and the line check are set; without both no line is spoken. */
   readonly speaks: boolean;

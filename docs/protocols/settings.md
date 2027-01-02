@@ -53,6 +53,13 @@ For paid media, use this example as the value of `mediaFactory`. Review all pric
 }
 ```
 
+To paint faster, try adding `"quality": "medium", "complexity": "low"` beside `model` in `mediaFactory.paid.making.painter`. Use the same `paid.making.painter` in local `WORLD_MEDIA` and the file passed to `clockgrove media scenes --media-file`. Each setting is optional on the Vercel gateway.
+
+- `quality` controls rendering detail on OpenAI GPT Image 2.5 and 2.6 (flare or sunburst). Choose `low`, `medium`, `high`, `xhigh`, `max` or `auto`. Lower detail can save time and money but blur small objects or lettering. Higher settings may need a larger spending cap.
+- `complexity` controls how much planning GPT Image 2.6 (flare or sunburst) does. Choose `low`, `medium` or `high`. Less planning can shorten the wait but make crowded scenes harder to arrange correctly.
+
+Leave both out for the usual request. Inspect representative pictures, especially signs and crowded rooms, before choosing lower settings. Changing either setting gives the scene a new key. Repaint shipped scenes with the settings you deploy.
+
 For sound and speech without live paintings, omit both `painter` and `reader`. Keep the same key and spending limits and use this value for `mediaFactory.paid.making`.
 
 ```json

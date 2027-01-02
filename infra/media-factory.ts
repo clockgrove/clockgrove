@@ -13,15 +13,38 @@ export function readerBudget(reader: { model?: string | undefined; maxMicrousd: 
   return !["google/gemini-3-flash", "google/gemini-3-flash-preview"].includes(model) ||
     reader.maxMicrousd >= minReaderMicrousd;
 }
-// Mirror MIN_PAINTER_MICROUSD in the factory.
+// Assetgrove Make 1.8.8, Vercel image routes. Keep diagnostics independent of user input.
+export const painterOptions = z.strictObject({
+  quality: z.enum(["low", "medium", "high", "xhigh", "max", "auto"]).optional(),
+  complexity: z.enum(["low", "medium", "high"]).optional(),
+});
+export type PainterOptions = z.infer<typeof painterOptions>;
+export const MIN_PAINTER_MICROUSD = 77_000;
 const painterMessage = "painter.maxMicrousd must be at least 77000. 300000 covers every reference";
 const painterBudget = (painter: { model: string; maxMicrousd: number }) =>
-  painter.model !== "openai/gpt-image-2.6-sunburst" || painter.maxMicrousd >= 77_000;
+  painter.model !== "openai/gpt-image-2.6-sunburst" || painter.maxMicrousd >= MIN_PAINTER_MICROUSD;
+export const painterRoute = route.extend(painterOptions.shape)
+  .refine(painterBudget, { path: ["maxMicrousd"], message: painterMessage })
+  .refine(({model, quality}) => quality === undefined || /^(?:openai\/)?gpt-image-2\.[56]-(?:flare|sunburst)$/.test(model), {
+    path: ["quality"], message: "painter.quality requires GPT Image 2.5 or 2.6 (flare or sunburst)",
+  })
+  .refine(({model, complexity}) => complexity === undefined || /^(?:openai\/)?gpt-image-2\.6-(?:flare|sunburst)$/.test(model), {
+    path: ["complexity"], message: "painter.complexity requires GPT Image 2.6 (flare or sunburst)",
+  });
+
+export function painterDiagnostic(error: z.ZodError) {
+  for (const issue of error.issues) {
+    const field = issue.path.at(-1);
+    if (field === "quality" || field === "complexity")
+      return issue.code === "custom" ? issue.message : `painter.${field} must be one of ${painterOptions.shape[field].unwrap().options.join(", ")}`;
+    if (issue.message === painterMessage) return painterMessage;
+  }
+}
 export const readerBudgetError = { path: ["maxMicrousd"], message: readerMessage };
 
 const making = z
   .strictObject({
-    painter: route.refine(painterBudget, { path: ["maxMicrousd"], message: painterMessage }).optional(),
+    painter: painterRoute.optional(),
     sound: route,
     reader: route.partial({ model: true }).refine(readerBudget, readerBudgetError).optional(),
     speech: z.strictObject({ maxMicrousd: amount }).optional(),
@@ -205,10 +228,11 @@ export async function localFactory(
         (issue) => issue.path[0] === "set" && issue.code === "custom",
       );
       if (missing) throw new Error(missing.message);
+      const diagnostic = painterDiagnostic(error);
+      if (diagnostic) throw new Error(`WORLD_MEDIA ${diagnostic}`);
     }
-    for (const message of [painterMessage, readerMessage])
-      if (error instanceof z.ZodError && error.issues.some((issue) => issue.message === message))
-        throw new Error(`WORLD_MEDIA ${message}`);
+    if (error instanceof z.ZodError && error.issues.some((issue) => issue.message === readerMessage))
+      throw new Error(`WORLD_MEDIA ${readerMessage}`);
     throw new Error("WORLD_MEDIA must contain valid world media settings");
   }
   if (settings.paid && !key?.trim())

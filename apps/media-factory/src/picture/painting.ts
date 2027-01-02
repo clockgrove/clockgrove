@@ -9,7 +9,12 @@ import {
   placeSentence,
   type TurnAnswer,
 } from "@clockgrove/client";
-import { type PaintingScene, paintingKey, paintingScene } from "@clockgrove/contracts";
+import {
+  type PaintingScene,
+  painterIdentity,
+  paintingKey,
+  paintingScene,
+} from "@clockgrove/contracts";
 import { closeUp, picturePieces } from "../../../../infra/media-factory.js";
 import type { Report } from "../diagnostics.js";
 import type { MakingJobs, PassHolder } from "../making.js";
@@ -162,7 +167,12 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       return drawn(view, "overflow");
     }
     if (!fitsPainting(scene, look, facts)) return drawn(view, "overflow");
-    const key = await paintingKey(scene, lookDigest, factory.makers()?.painter ?? "");
+    const makers = factory.makers();
+    const key = await paintingKey(
+      scene,
+      lookDigest,
+      painterIdentity({ model: makers?.painter ?? "", ...makers?.painterOptions }),
+    );
     const name = sha256(
       JSON.stringify([holder.world, holder.holder, answer.gameId, answer.guestId, key]),
     );

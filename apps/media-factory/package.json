@@ -22,7 +22,7 @@
     "@audio/loudness-truepeak": "1.1.7",
     "@aws-sdk/client-rekognition": "3.1195.0",
     "@clockgrove/application": "workspace:*",
-    "@clockgrove/assetgrove-make": "1.8.4",
+    "@clockgrove/assetgrove-make": "1.8.8",
     "@clockgrove/client": "workspace:*",
     "@clockgrove/contracts": "workspace:*",
     "@clockgrove/model-gateway": "workspace:*",
