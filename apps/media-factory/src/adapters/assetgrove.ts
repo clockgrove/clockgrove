@@ -27,6 +27,8 @@ import { SPEECH_MODEL, type StockVoice } from "../radio/voices.js";
 
 export { assetgroveMixer } from "./mixer.js";
 
+import type { PainterOptions } from "../../../../infra/media-factory.js";
+
 export interface AssetgroveRoute {
   readonly model: string;
   /** The most one call may cost: the factory reserves it and the library caps the call at it. */
@@ -43,7 +45,7 @@ export interface AssetgroveMakerConfig {
   readonly failure?: (step: ProviderStep, error: unknown) => void;
   /** Shared only by the submissions of a single factory command. */
   readonly bill?: GatewayBill;
-  readonly painter?: AssetgroveRoute;
+  readonly painter?: AssetgroveRoute & PainterOptions;
   readonly livingPainting?: boolean;
   readonly sound: AssetgroveRoute;
   readonly reader?: Omit<AssetgroveRoute, "model"> & { readonly model?: string };
@@ -92,6 +94,10 @@ function micro(cost: Cost): MakeCost {
 export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
   const reader = config.reader && (config.reader.model ?? DEFAULT_READER);
   const painter = config.painter?.model;
+  const options = {
+    ...(config.painter?.quality && { quality: config.painter.quality }),
+    ...(config.painter?.complexity && { complexity: config.painter.complexity }),
+  };
   if (!!config.painter !== !!config.reader)
     throw new MakerSetupError("Supply painter and reader together");
   if (painter && reader === painter)
@@ -176,7 +182,7 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
   const speech = config.speech;
   const check = config.check;
   return {
-    ...(painter && reader && { painter, reader }),
+    ...(painter && reader && { painter, reader, painterOptions: options }),
     speaks: speech !== undefined && check !== undefined,
     // Assetgrove Make reserves Aura's 30 USD per million characters against UTF-8 bytes.
     maxSpeechBytes: (model) =>
@@ -192,7 +198,16 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
       const chosen = request.kind === "image" ? config.painter : config.sound;
       if (!chosen) return { ok: false, error: "invalid", costMicrousd: 0 };
       const result = await submit(request.kind, chosen.maxCostMicrousd, signal, (context) =>
-        make({ ...request, route: route(chosen.model, chosen.maxCostMicrousd) }, context),
+        make(
+          {
+            ...request,
+            route: {
+              ...route(chosen.model, chosen.maxCostMicrousd),
+              ...(request.kind === "image" && options),
+            },
+          },
+          context,
+        ),
       );
       // The provenance holds the prompt: it never leaves the adapter.
       if (!result.ok)

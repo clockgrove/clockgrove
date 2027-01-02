@@ -292,8 +292,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/application
       '@clockgrove/assetgrove-make':
-        specifier: 1.8.4
-        version: 1.8.4
+        specifier: 1.8.8
+        version: 1.8.8
       '@clockgrove/client':
         specifier: workspace:*
         version: link:../../packages/client
@@ -1031,8 +1031,8 @@ packages:
     peerDependencies:
       '@clockgrove/assetgrove': ^1.8.4
 
-  '@clockgrove/assetgrove-make@1.8.4':
-    resolution: {integrity: sha512-YJrbDLBngjM+/6/FhHaZoGH2c8o1kJFXTMjbadYWHPWdO58HLKDAOPZczNjlvykLBfRmcoJYWldz5BleSLRBrg==}
+  '@clockgrove/assetgrove-make@1.8.8':
+    resolution: {integrity: sha512-u+vLR5lErBOxnhj50V2RCEUFI8sqPkPJM3AKhiW2OjxP9lQlPWBscSWaoEkjjOqzzm2ciAdzCXTR+9lzxhqJKQ==}
     engines: {node: '>=26'}
 
   '@clockgrove/assetgrove@1.8.4':
@@ -4428,7 +4428,7 @@ snapshots:
     dependencies:
       '@clockgrove/assetgrove': 1.8.4(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)
 
-  '@clockgrove/assetgrove-make@1.8.4':
+  '@clockgrove/assetgrove-make@1.8.8':
     dependencies:
       '@ai-sdk/openai-compatible': 3.0.110(zod@4.6.7)
       '@alexanderolsen/libsamplerate-js': 2.1.2

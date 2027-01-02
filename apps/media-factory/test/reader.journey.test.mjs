@@ -3,7 +3,7 @@
 // test-claim: The paid guide funds a painting and both its reads, and settings enforce Assetgrove's reservation.
 import { globSync, readFileSync } from "node:fs";
 import { make, readPicture } from "@clockgrove/assetgrove-make";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { deployedFactory, localFactory } from "../../../infra/media-factory.ts";
 import { assetgroveMaker } from "../src/adapters/assetgrove.ts";
 import { makingJobs } from "../src/making.ts";
@@ -73,7 +73,7 @@ test("the job limit covers qualification, painting and a check", () => {
 
 test("the documented painter covers a moment with every reference", async () => {
   const { bytes, mediaType } = await factBoard();
-  const reserved = async (maxMicrousd, pieces) => {
+  const reserved = async (maxMicrousd, pieces, quality) => {
     const maxCostUsd = maxMicrousd / 1e6;
     let submitted = false;
     await make(
@@ -87,7 +87,7 @@ test("the documented painter covers a moment with every reference", async () => 
           mediaType,
           bytes,
         })),
-        route: { gateway: "vercel", model: making.painter.model, maxCostUsd },
+        route: { gateway: "vercel", model: making.painter.model, maxCostUsd, quality },
       },
       {
         apiKey: "offline",
@@ -104,6 +104,21 @@ test("the documented painter covers a moment with every reference", async () => 
   };
   expect(await reserved(making.painter.maxMicrousd, MAX_PIECES)).toBe(true);
   expect(await reserved(MIN_PAINTER_MICROUSD, 0)).toBe(false);
+  for (const [quality, maxMicrousd] of [
+    ["xhigh", 345000],
+    ["max", 480000],
+    ["auto", 480000],
+  ]) {
+    const reason = new RegExp("painter.maxMicrousd.*" + maxMicrousd + ".*" + quality);
+    const paid = paidWith({ quality, maxMicrousd: maxMicrousd - 1 });
+    expect(() => deployedFactory.parse({ ...example, paid })).toThrow(reason);
+    await expect(localFactory(JSON.stringify({ paid }), "offline")).rejects.toThrow(reason);
+    expect(() => readMaking(JSON.stringify(paid.making))).toThrow(reason);
+    expect(
+      readMaking(JSON.stringify(paidWith({ quality, maxMicrousd }).making)).painter.quality,
+    ).toBe(quality);
+    expect(await reserved(maxMicrousd, MAX_PIECES, quality)).toBe(true);
+  }
   const low = { ...making, painter: { ...making.painter, maxMicrousd: MIN_PAINTER_MICROUSD - 1 } };
   expect(() => readMaking(JSON.stringify(low))).toThrow(/painter.*maxMicrousd.*77000/);
   const paid = JSON.stringify({ paid: { ...example.paid, making: low } });
@@ -165,4 +180,61 @@ test("refuses a reader that is the painter, and only the factory depends on the 
     readFileSync(new URL(path, root), "utf8").includes("@clockgrove/assetgrove-make"),
   );
   expect(importing).toEqual(["apps/media-factory/src/adapters/assetgrove.ts"]);
+});
+
+function paidWith(options) {
+  return { ...example.paid, making: { ...making, painter: { ...making.painter, ...options } } };
+}
+
+// Stop the real SDK at the serialized gateway request, before a paid call.
+async function submittedImage(settings) {
+  const config = readMaking(JSON.stringify(settings.paid.making));
+  const maker = assetgroveMaker({ ...config, apiKey: "offline" });
+  const post = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 400 }));
+  try {
+    await maker.make(
+      { kind: "image", prompt: "a lighthouse" },
+      { signal: new AbortController().signal },
+    );
+    expect(post).toHaveBeenCalledTimes(1);
+    const [url, init] = post.mock.calls[0];
+    return (await new Request(url, init).json()).providerOptions.openai;
+  } finally {
+    post.mockRestore();
+  }
+}
+
+test("configured painter gets the same effort from deployment and local media", async () => {
+  const paid = paidWith({ quality: "medium", complexity: "low" });
+  const deployed = deployedFactory.parse({ ...example, paid });
+  const local = await localFactory(JSON.stringify({ paid }), "offline");
+  for (const settings of [deployed, local])
+    expect(await submittedImage(settings)).toEqual({
+      quality: "medium",
+      complexity: "low",
+      background: "opaque",
+      outputFormat: "png",
+    });
+});
+
+test("default painter keeps the original image request", async () => {
+  expect(await submittedImage(deployedFactory.parse(example))).toEqual({
+    quality: "high",
+    background: "opaque",
+    outputFormat: "png",
+  });
+});
+
+test("unsupported painter options fail in all configuration readers", async () => {
+  for (const [options, reason] of [
+    [{ model: "studio/ink", quality: "low" }, /quality.*GPT Image/],
+    [{ model: "openai/gpt-image-2.5-flare", complexity: "low" }, /complexity.*2\.6/],
+    [{ quality: "fine" }, /quality.*low/s],
+    [{ complexity: "auto" }, /complexity.*medium/s],
+  ]) {
+    const paid = paidWith(options);
+    expect(() => deployedFactory.parse({ ...example, paid })).toThrow(reason);
+    await expect(localFactory(JSON.stringify({ paid }), "offline")).rejects.toThrow(reason);
+    expect(() => readMaking(JSON.stringify(paid.making))).toThrow(reason);
+  }
 });

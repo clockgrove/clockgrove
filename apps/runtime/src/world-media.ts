@@ -14,7 +14,9 @@ import {
   type MediaKind,
   mediaEntitlements,
   mediaProviderRefusal,
+  type PainterIdentity,
   type PictureArt,
+  painterIdentity,
   paintingKey,
   paintingScene,
 } from "@clockgrove/contracts";
@@ -39,7 +41,7 @@ import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./wor
 /** Trusted settings only. Files are the relative assets referenced by the author's look and sound set. */
 export interface WorldMediaSettings extends PictureArt {
   digest?: string;
-  shipped?: { digest: string; painter: string };
+  shipped?: { digest: string; painter: PainterIdentity };
   shippedOnly?: boolean;
   pictureLookDigest?: string;
   paintingLayout?: PaintingLayout;
@@ -695,14 +697,14 @@ async function render(
       things.length > 0 ||
       privacy.personal ||
       !!scene?.people.some((person) => person.kind === "visitor");
-    const model = "painter" in paid.making ? (paid.making.painter as { model: string }).model : "";
+    const painter = (paid.making as { painter?: Parameters<typeof painterIdentity>[0] }).painter;
     const readerModel =
       (paid.making as { reader?: { model?: string } }).reader?.model ?? DEFAULT_READER;
     const moment = scene
       ? await paintingKey(
           scene,
           factory.settings.pictureLookDigest ?? "",
-          model,
+          painter ? painterIdentity(painter) : "",
           undefined,
           personal ? { worldId: scope.worldId, holder } : undefined,
         )
