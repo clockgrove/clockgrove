@@ -98,7 +98,7 @@ async function charge(request: Request, env: RequestAdmissionEnvironment, caller
     : refusal(429, "rate_limited", { "retry-after": String(RETRY_AFTER_SECONDS) });
 }
 
-/** The guest MCP token is a tool argument. A configured relay pays for its whole exchange. */
+/** The guest MCP token is a tool or event argument. A configured relay pays for its whole exchange. */
 export function guestMcpAdmission(
   request: Request,
   env: RequestAdmissionEnvironment,

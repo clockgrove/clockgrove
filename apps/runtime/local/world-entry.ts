@@ -557,7 +557,7 @@ export default {
                 retrySecret: env.RUNTIME_SIGNING_SECRET,
                 newsKeys: newsKeys(env),
                 visit: visitPlace(runtimeEnv),
-                charge: guestMcpCharge({ ...env, RUNTIME_ORIGIN: origin }),
+                charge: guestMcpCharge(runtimeEnv),
                 gazette: guestGazette(runtimeEnv),
                 entryHome: guestEntryHome(runtimeEnv),
                 citations: guestCitations(runtimeEnv),

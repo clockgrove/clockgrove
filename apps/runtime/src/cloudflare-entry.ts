@@ -3231,11 +3231,7 @@ function guestPaperReader(env: RuntimeEnvironment, client: PostgreSqlClient) {
   );
 }
 
-/**
- * A shared guest's MCP budgets (issue 1761): each shared call is charged to the guest's own
- * principal as a signed-in caller's `/mcp` exchange is (exchanges and input work per minute,
- * world-mcp-admission.ts), besides the request budget its address is charged. A refusal is returned.
- */
+/** Entry already charged the request. Shared play also limits MCP exchanges and input bytes. */
 export function guestMcpCharge(env: RuntimeEnvironment) {
   return async (
     token: string,
@@ -3257,16 +3253,7 @@ export function guestMcpCharge(env: RuntimeEnvironment) {
         return { status: 429, error: "mcp_rate_limited" };
       return { status: 503, error: "mcp_admission_unavailable" };
     }
-    // The world's request budget too, keyed by the verified guest (issuer, subject) as a signed-in
-    // visitor's is: the exchange's own charge is by address, which a guest can change.
-    const refused = await admitRequest(
-      new Request(env.RUNTIME_ORIGIN ?? "https://runtime.invalid", {
-        headers: { authorization: `Bearer ${token}` },
-      }),
-      env,
-      verifyCaller(env, guestIssuer(env)),
-    );
-    return refused === undefined ? undefined : { status: 429, error: "rate_limited" };
+    return undefined;
   };
 }
 

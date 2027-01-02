@@ -1,5 +1,11 @@
 import type { BrowserScope } from "@clockgrove/contracts";
 import type { ServerExtension } from "@modelcontextprotocol/server";
+import {
+  EVENTS_POLL_METHOD,
+  EVENTS_STREAM_METHOD,
+  EVENTS_SUBSCRIBE_METHOD,
+  EVENTS_UNSUBSCRIBE_METHOD,
+} from "@modelcontextprotocol/server/ext/events";
 import type { GuestEdition, PublishedCitations } from "./gazette.js";
 import { guestTools } from "./guest-tools/index.js";
 import { type GuestToolContext, placeVisitor } from "./guest-tools/registry.js";
@@ -18,6 +24,14 @@ import {
   runsTool,
   WORLD_MCP_MAX_REQUEST_BYTES,
 } from "./world-mcp-server.js";
+
+const guestCalls = new Set<unknown>([
+  "tools/call",
+  EVENTS_POLL_METHOD,
+  EVENTS_STREAM_METHOD,
+  EVENTS_SUBSCRIBE_METHOD,
+  EVENTS_UNSUBSCRIBE_METHOD,
+]);
 
 export const GUEST_MCP_TOOLS: readonly string[] = guestTools.flatMap(({ names }) => names);
 /**
@@ -111,7 +125,8 @@ export async function handleGuestMcpRequest(
   try {
     exchange = await readMcpExchange(request, WORLD_MCP_MAX_REQUEST_BYTES, {
       schemas: files.schemas,
-      send: async (call, file) => (await admit(call.args.token)) ?? files.send(call, file),
+      // The file reader may consume a refusal while checking an oversized upload.
+      send: async (call, file) => (await admit(call.args.token))?.clone() ?? files.send(call, file),
       runs: (...tried) => runsTool(request, ...tried),
     });
   } catch (error) {
@@ -125,7 +140,7 @@ export async function handleGuestMcpRequest(
   } catch {}
   const input = message(parsed);
   const args =
-    input?.method === "tools/call" ? message(message(input.params)?.arguments) : undefined;
+    input && guestCalls.has(input.method) ? message(message(input.params)?.arguments) : undefined;
   const refused = await admit(args?.token);
   if (refused) return refused;
   // A stateless call needs only its own module. Discovery still registers the full catalog.
