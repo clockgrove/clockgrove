@@ -116,11 +116,12 @@ it.each(cases)(
             }
           };
           for (const offset of mode === "live" ? [day / 2n, day] : [quiet ? 2n * day : day]) {
-            // Places run side by side in a real town, each owner on a connection of its own. The quiet
+            // Places run side by side in a real town, each owner on a connection of its own. Two keep
+            // this one process busy: a third only waits for it and runs out of its second. The quiet
             // town goes one at a time: it measures how long a single place takes.
             const waiting = scopes.values();
             await Promise.all(
-              Array.from({ length: quiet ? 1 : 3 }, () =>
+              Array.from({ length: quiet ? 1 : 2 }, () =>
                 withClient(fixture.environment, async (own) => {
                   const owner = new PostgreSqlCommandOwner(own);
                   for (const scope of waiting) await advance(owner, scope, offset);

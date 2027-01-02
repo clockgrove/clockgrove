@@ -83,14 +83,23 @@ it("draws a private turn with the release factory and refuses a different engine
     const first = start.content[0];
     if (first?.type !== "text") throw new Error("Expected private world entry");
     const { token } = JSON.parse(first.text);
-    const { content } = await client.callTool({
-      name: "play_look",
-      arguments: { token, turnMedia: "pictures", presents: "pictures" },
-    });
+    const look = async (asked: object) => {
+      const { content, structuredContent } = await client.callTool({
+        name: "play_look",
+        arguments: { token, presents: "pictures", ...asked },
+      });
+      return { content, clip: (structuredContent as { clip?: string } | undefined)?.clip };
+    };
+    let { content, clip } = await look({ turnMedia: "pictures" });
     expect(content[0]).toMatchObject({
       type: "text",
       text: expect.stringContaining("Lighthouse hall"),
     });
+    // A slow machine is still fetching and starting the factory. The picture then comes late.
+    while (clip) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      ({ content, clip } = await look({ clip }));
+    }
     const image = content.find((part) => part.type === "image");
     if (!image) throw new Error("Expected a turn picture");
     expect(image.mimeType).toBe("image/png");
