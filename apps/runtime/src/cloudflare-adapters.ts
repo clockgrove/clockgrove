@@ -3472,9 +3472,10 @@ export class SpaceDO extends OwnerAdapter {
           throw error;
       }
     },
-    stored: (input, context) => this.withOwner((owner) => owner.stored(input, context.principalId)),
+    stored: (input, context) =>
+      this.withOwner(async (owner) => (await owner.prepareWaiting(input, context)).stored),
     takesActs: async (input, context) => {
-      const { mode } = await this.withOwner((owner) => owner.prepare(input, context.principalId));
+      const { mode } = await this.withOwner((owner) => owner.prepareWaiting(input, context));
       return mode?.mode !== "read_only" && mode?.mode !== "paused";
     },
     arm: async (scope) => this.retainAlarm(scope, await this.claimAlarmGeneration(scope)),

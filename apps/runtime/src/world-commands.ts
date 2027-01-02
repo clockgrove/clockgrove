@@ -4486,6 +4486,18 @@ export class PostgreSqlCommandOwner {
     };
   }
 
+  /** A queue retry can encounter a pending or already decided sealed receipt. */
+  prepareWaiting(input: WorldCommandInput, context: TrustedExecutionContext) {
+    const keys = this.reader.playerKeys;
+    return this.prepare(
+      input,
+      context.principalId,
+      undefined,
+      undefined,
+      keys && (async () => ({ authorization: worldAuthorization(context), keys: await keys() })),
+    );
+  }
+
   /** The acts waiting in this place, kept as the world's own system principal. */
   async waitingActs(
     scope: RuntimeScope,
@@ -4496,6 +4508,7 @@ export class PostgreSqlCommandOwner {
       this.client,
       await (journal?.remember("clock-authorization", read) ?? read()),
       scope,
+      this.reader.playerKeys,
     );
   }
 

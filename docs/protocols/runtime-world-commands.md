@@ -393,6 +393,12 @@ player is free, in the order given, even after a restart. It is judged on the sc
 whatever revision and epochs it was sent at. The same command ID again answers how it stands now, and
 never does it twice; with anything else under it, speech too, it is `command_id_reused`.
 
+In a world with encrypted player journals the owner seals the queued command and sender context
+under the player's world key. Only scheduling metadata and the request digest stay in the line.
+At the turn, including after restart, the owner reads the still-pending row and opens it under the
+player's live membership. A pending receipt must authenticate the same canonical command. Removing
+the key prevents recovery even from a retained queue envelope.
+
 A look's `acts` lists those that wait (`startsAt`), were `committed` (`value`) or were `refused` (`code`,
 `reason`), each with its `commandId`, for up to a day.
 
