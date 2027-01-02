@@ -8,7 +8,7 @@ import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import type { LocalDatabaseFixture } from "../local/world.js";
 import { member } from "./account-tools.js";
 import { adminSql } from "./admin-sql.js";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestScope, guestWorlds } from "./guest-shared-world.js";
 import type { Body } from "./lighthouse-world.js";
 
 const policy = { livingOnly: true, privateGuests: true };
@@ -55,6 +55,8 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
         database: { fixture, mode: "provision" },
       });
     const first = await launch("8.0.0");
+    const shared = await first.call("play_join");
+    expect(shared.error).toBe(false);
     const mine = await first.call("play_start");
     expect(mine.error, mine.value.error).toBe(false);
     const { token, world, worldName, personaId } = mine.value;
@@ -78,6 +80,10 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
     const next = await launch("9.0.0");
     try {
       expect(next.world.scope.tenantId).not.toBe(first.world.scope.tenantId);
+      expect(await guestScope(next.world.origin, shared.value.token)).toMatchObject({
+        tenantId: next.world.scope.tenantId,
+        worldId: next.world.scope.worldId,
+      });
       expect((await next.call("play_act", say)).value.outcome).toEqual(said.value.outcome);
       const resumed = await program(next.world.origin, next.world.owner.credential, "play_join", {
         guest: "Sam",
