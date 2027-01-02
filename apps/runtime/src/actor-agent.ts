@@ -478,7 +478,7 @@ export class TurnFibers {
             failures.every((failure) => failure === failures[0]);
           if (!poisoned) throw error;
           const ended = await this.store((store) =>
-            store.endTurn(participant, open, "failed", TURN_RESUME_FAILED),
+            store.failTurn(participant, open, TURN_RESUME_FAILED),
           );
           if (ended === undefined) throw error;
           failures.length = 0;
@@ -497,28 +497,7 @@ export class TurnFibers {
         );
       }
     }
-    if (accepted.receipt !== undefined) {
-      const key = activationKey({ kind: "direct_message", ...request });
-      if (!this.running.has(key)) {
-        const finalizing = (
-          await this.store((store) =>
-            store.openTurns(participant, request.scope, this.host.actorId),
-          )
-        ).find(
-          (fiber) =>
-            fiber.sessionId === request.sessionId &&
-            fiber.messageId === request.messageId &&
-            fiber.phase === "finalizing",
-        );
-        if (finalizing !== undefined)
-          await this.activate(participant, finalizing).catch((error: unknown) => {
-            // Mute defers finalization, but cannot withdraw this authenticated committed receipt.
-            if (!(error instanceof ConversationRefusedError && error.code === "conversation_muted"))
-              throw error;
-          });
-      }
-      return { receipt: accepted.receipt };
-    }
+    if (accepted.receipt !== undefined) return { receipt: accepted.receipt };
     if (accepted.fiber.phase === "accepted")
       await this.host.checkpointed(accepted.fiber, "accepted");
     const key = activationKey({ kind: "direct_message", ...accepted.fiber });
@@ -558,6 +537,7 @@ export class TurnFibers {
     scope: TurnFiber["scope"],
     actorId: string,
     ownerFor: (fiber: TurnFiber) => Promise<TurnFibers>,
+    keepAlive: (work: Promise<unknown>) => void,
     loaded?: readonly TurnFiber[],
   ): Promise<number> {
     const open = (
@@ -565,7 +545,7 @@ export class TurnFibers {
     ).filter((fiber) => fiber.previewFixtureRunKey === undefined);
     for (const fiber of open) {
       const owner = await ownerFor(fiber);
-      void owner.activate(participant, fiber).catch(() => undefined);
+      keepAlive(owner.activate(participant, fiber).catch(() => undefined));
     }
     return open.length;
   }
@@ -678,7 +658,7 @@ export class TurnFibers {
         (error.code === "conversation_not_active" ||
           (rebuild && error.code !== "conversation_busy" && error.code !== "conversation_muted"))
       ) {
-        await this.store((store) => store.endTurn(participant, accepted, "failed", error.code));
+        await this.store((store) => store.failTurn(participant, accepted, error.code));
         return { refused: error.code };
       }
       if (rebuild) await this.store((store) => store.abandonAttempt(participant, accepted));
@@ -690,12 +670,19 @@ export class TurnFibers {
     try {
       for (;;) {
         const current: TurnFiber = fiber;
-        let next: TurnFiber | undefined;
+        let next: (TurnFiber & { readonly receipt?: TalkReceipt }) | undefined;
         switch (current.phase) {
           case "model_running": {
             if (claimedInput && "error" in claimedInput) throw claimedInput.error;
-            const { session, caretakerMessages, input, prompt, said } =
+            const turnInput =
               claimedInput ?? (await this.store((store) => store.turnInput(participant, current)));
+            const { session, caretakerMessages, input, prompt, said } = turnInput;
+            const save = async (answer: ConversationResponse) => {
+              await this.host.checkpointed(current, "model_running:answered");
+              return this.store((store) =>
+                store.answerTurn(participant, current, answer, turnInput),
+              );
+            };
             // A tool result changes the prompt for the next step.
             const ready =
               initialModelAttempt &&
@@ -763,7 +750,7 @@ export class TurnFibers {
               await this.store(
                 (store) => store.beginModelTurn?.(participant, current) ?? Promise.resolve(),
               );
-              next = await this.store((store) => store.answerTurn(participant, current, response));
+              next = await save(response);
               break;
             }
             replyPrompt = prompt;
@@ -786,6 +773,7 @@ export class TurnFibers {
                   current,
                   deterministic.evaluationId,
                   deterministic.text,
+                  turnInput,
                 );
               });
               break;
@@ -814,7 +802,7 @@ export class TurnFibers {
                   usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
                 }),
               );
-              next = await this.store((store) => store.answerTurn(participant, current, answer));
+              next = await save(answer);
               break;
             }
             const authored =
@@ -830,7 +818,7 @@ export class TurnFibers {
                 : undefined;
             if (authored !== undefined) {
               const reply = await this.checkedReply(referral, sayable(authored));
-              next = await this.store((store) => store.answerTurn(participant, current, reply));
+              next = await save(reply);
               break;
             }
             const modelInput = {
@@ -916,7 +904,12 @@ export class TurnFibers {
             const turn =
               current.runId === null
                 ? undefined
-                : { runId: current.runId, reserveFallback, ...(judge && { judge }) };
+                : {
+                    runId: current.runId,
+                    owner: participant,
+                    reserveFallback,
+                    ...(judge && { judge }),
+                  };
             // A provider refused this step before (issue 270) and marked the turn with its case: it
             // is answered without another model call, also after an owner was lost in between.
             if (current.outcomeCode === "provider_blocked")
@@ -1099,8 +1092,7 @@ export class TurnFibers {
                   outcomeCode: "model_unavailable",
                   ...(response.usage === undefined ? {} : { usage: response.usage }),
                 };
-              const state = await this.store((store) => store.researchState!(participant, current));
-              response = { ...response, text: citedReply(response.text, state.calls) };
+              response = { ...response, text: citedReply(response.text, turnInput.calls ?? []) };
             }
             const reply = await this.checkedReply(referral, sayable(response));
             const plain =
@@ -1124,7 +1116,7 @@ export class TurnFibers {
                     text: plain,
                     sources: authoredSources(plain, current.actorId),
                   });
-            next = await this.store((store) => store.answerTurn(participant, current, answer));
+            next = await save(answer);
             break;
           }
           case "proposal_validating": {
@@ -1312,34 +1304,32 @@ export class TurnFibers {
             next = await this.store((store) =>
               store.commitTurn(participant, current, capabilities),
             );
-            if (next !== undefined) {
-              // Text leaves the actor only after the reply and its governed reservation commit.
-              fiber = next;
-              const committed = next;
-              const receipt = await this.store((store) =>
-                store.turnReceipt(participant, committed),
-              );
-              try {
-                if (committed.previewFixtureRunKey === undefined)
-                  this.host.afterReply?.(participant, committed, receipt.reply.text, replyPrompt);
-              } catch {}
-              const words = receipt.reply.text.split(/(?<= )/u);
-              for (const [index, text] of words.entries()) {
-                emit({ type: "delta", text });
-                if (index === 0) await this.host.checkpointed(next, "model_running:streaming");
-              }
-            }
             break;
           }
-          case "finalizing":
-            next = await this.store((store) => store.endTurn(participant, current, "completed"));
-            break;
           default:
             return this.settled(participant, current);
         }
         if (next === undefined) return this.settled(participant, current);
-        fiber = next;
-        if (fiber.phase !== "completed") await this.host.checkpointed(fiber, fiber.phase);
+        if (next.phase !== "completed") {
+          fiber = next;
+          await this.host.checkpointed(fiber, fiber.phase);
+          continue;
+        }
+        // Keep the plaintext receipt out of checkpoint notifications.
+        const { receipt: saved, ...committed } = next;
+        fiber = committed;
+        await this.host.checkpointed(committed, "completed");
+        const receipt =
+          saved ?? (await this.store((store) => store.turnReceipt(participant, committed)));
+        try {
+          if (committed.previewFixtureRunKey === undefined)
+            this.host.afterReply?.(participant, committed, receipt.reply.text, replyPrompt);
+        } catch {}
+        for (const [index, text] of receipt.reply.text.split(/(?<= )/u).entries()) {
+          emit({ type: "delta", text });
+          if (index === 0) await this.host.checkpointed(committed, "model_running:streaming");
+        }
+        return { receipt };
       }
     } catch (error) {
       const failing = fiber;
@@ -1354,7 +1344,7 @@ export class TurnFibers {
         );
         throw error;
       }
-      await this.store((store) => store.endTurn(participant, failing, "failed", error.code));
+      await this.store((store) => store.failTurn(participant, failing, error.code));
       return { refused: error.code };
     }
   }

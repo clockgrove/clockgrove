@@ -60,6 +60,8 @@ export type ConversationResponder = (
   /** The run the turn's attempt records, when it has one; its model calls' evidence names it. */
   turn?: {
     readonly runId: string;
+    /** Local owner whose save settles this call. */
+    readonly owner?: ConversationParticipant;
     /** Judges what a model phrased before it is sent; without one, nothing it phrased is. */
     readonly judge?: ShadowDecider;
     /** Asked before each fallback route of the model step is tried; false ends the step there. */
@@ -403,12 +405,15 @@ export interface ConversationStore {
     fiber: TurnFiber,
     evaluationId: string,
     text: string,
-  ): Promise<TurnFiber | undefined>;
+    input: TurnInput,
+  ): Promise<(TurnFiber & { readonly receipt?: TalkReceipt }) | undefined>;
   answerTurn(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     response: ConversationResponse,
-  ): Promise<TurnFiber | undefined>;
+    /** Supply the current input to build the committed receipt without a reread. */
+    input?: TurnInput,
+  ): Promise<(TurnFiber & { readonly receipt?: TalkReceipt }) | undefined>;
   /** The command the answer proposed, read back from its checkpoint; undefined when it proposed none. */
   commandProposal(
     participant: ConversationParticipant,
@@ -491,7 +496,7 @@ export interface ConversationStore {
     fiber: TurnFiber,
   ): Promise<TurnFiber | undefined>;
   /**
-   * Commits the message, the reply and the turn with `finalizing`, in one transaction.
+   * Commits the message, the reply and the turn with the completed proposal, in one transaction.
    * `capabilities` are the capabilities the actor holds this turn (granted, not revoked): a skill
    * the reply proposes may list only those (issue 500). Omitted, it may list none.
    */
@@ -500,11 +505,10 @@ export interface ConversationStore {
     fiber: TurnFiber,
     capabilities?: readonly string[],
   ): Promise<TurnFiber | undefined>;
-  /** Ends the turn: `completed` releases it; `failed` also fails its run with the refusal code. */
-  endTurn(
+  /** Fails the turn and its run with the refusal code. */
+  failTurn(
     participant: ConversationParticipant,
     fiber: TurnFiber,
-    phase: "completed" | "failed",
     outcomeCode?: string,
   ): Promise<TurnFiber | undefined>;
   /**
@@ -529,6 +533,7 @@ export interface ConversationStore {
 export interface TurnInput {
   readonly session: ConversationSession;
   readonly caretakerMessages: number;
+  readonly calls?: readonly TurnToolCall[];
   readonly input: string;
   /** The assembled prompt stored with the turn's run (`renderPrompt`). */
   readonly prompt: string;

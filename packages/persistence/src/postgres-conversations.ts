@@ -68,7 +68,6 @@ import {
   type ConversationTurn,
   DEFAULT_CHANNEL,
   DISCLOSURE_POLICY_TYPE,
-  decodeAnswerGrounding,
   decodeConversationMessage,
   decodeConversationSession,
   decodeConversationTurn,
@@ -109,7 +108,6 @@ import {
 } from "./postgres-actor-documents.js";
 import { actorMuted } from "./postgres-actor-mutes.js";
 import type { PostgreSqlArtifactStore } from "./postgres-artifacts.js";
-import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
 import { guideOperationBinding } from "./postgres-guide-sharing.js";
 import { principalTurnSanction } from "./postgres-moderation-sanctions.js";
 import {
@@ -132,6 +130,7 @@ import { conversationTakenBack, holdConversationInPlay, holdLine } from "./postg
 import { worldOfferOf } from "./postgres-usage-admission.js";
 import { readyRuntimeSql } from "./postgres-world-owner.js";
 import { talkHistory } from "./talk-history.js";
+import { clearTalkCalls, flushTalkCalls, pendingTalkCalls } from "./talk-settlement.js";
 
 type Row = Record<string, unknown>;
 
@@ -287,6 +286,10 @@ const threadSnapshots = new WeakMap<LoadedTalk, Row>();
 const guestHints = new WeakMap<
   Row,
   { disclosure?: ActorDisclosure; admitted: [string, number][] }
+>();
+const answerContexts = new WeakMap<
+  TurnFiber,
+  { stored: StoredSession; loaded: Row; privateSnapshot?: Row }
 >();
 const begunTurns = new WeakMap<TurnFiber, BegunTurn>();
 
@@ -1121,9 +1124,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     };
     if (stored.row.voice_mode === "canonical")
       throw new ConversationRefusedError("canonical_talk_use_why");
-    // A turn that already committed only finalizes: it needs no new attempt.
-    const needsRun = fiber.phase !== "finalizing";
-    if (needsRun && stored.row.state === "locked")
+    if (stored.row.state === "locked")
       throw new ConversationRefusedError("conversation_not_active");
     // Checked again under the fiber's lock below; this one stores no prompt for a muted turn.
     if (row.muted === true) throw new ConversationRefusedError("conversation_muted");
@@ -1138,7 +1139,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
         participant,
         fiber,
         stored,
-        needsRun,
         holder,
         capabilityRevision,
         onModelInput,
@@ -1184,7 +1184,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
     participant: ConversationParticipant,
     fiber: TurnFiber,
     stored: StoredSession,
-    needsRun: boolean,
     holder: string,
     capabilityRevision: number,
     onModelInput: ReceiveClaimedTurn | undefined,
@@ -1196,9 +1195,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<TurnFiber | undefined | "outdated"> {
     let start: Awaited<ReturnType<PostgreSqlConversationStore["prepareRun"]>> | undefined;
     try {
-      start = needsRun
-        ? await this.prepareRun(participant, stored, fiber, refresh, begun)
-        : undefined;
+      start = await this.prepareRun(participant, stored, fiber, refresh, begun);
     } catch (error) {
       if (
         error instanceof ConversationRefusedError &&
@@ -1209,7 +1206,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ) {
         // A narrower recovery caller cannot establish that stored-space scene access was revoked.
         // Fence only a scene-capable refusal; a newer claim remains untouched.
-        await this.endTurn(participant, fiber, "failed", error.code);
+        await this.failTurn(participant, fiber, error.code);
       }
       throw error;
     }
@@ -1279,7 +1276,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       };
       const claim = () =>
         this.transaction(participant, async () => {
-          // Before any row is locked: a deletion and an undo hold these locks while they lock sessions.
+          await fenceSessionLife(this.client, fiber.scope.tenantId, fiber.sessionId);
           if (start !== undefined) {
             const checked = await this.client.query(
               "SELECT clockgrove.prompt_outdated($1,$2,$3,$4) AS outdated",
@@ -1292,7 +1289,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             );
             if ((checked.rows[0] as { outdated: boolean }).outdated) return "outdated" as const;
           }
-          if (needsRun) await this.requireTurnSession(fiber.scope, fiber.sessionId);
+          await this.lockTurnSession(fiber.scope, fiber.sessionId);
           const current = await this.lockedFiber(fiber, start);
           if (current === undefined || TERMINAL_TURN_PHASES.includes(current.phase))
             return undefined;
@@ -1417,6 +1414,21 @@ export class PostgreSqlConversationStore implements ConversationStore {
             ...(row.reservation !== undefined && { spending: this.stepSpending(row, held) }),
           },
         );
+      const key = row.answer_key as Row | null | undefined;
+      answerContexts.set(held, {
+        stored,
+        loaded: begun?.loaded ?? stored.row,
+        ...(key !== undefined && {
+          privateSnapshot: key
+            ? {
+                ...key,
+                wrapped_key: Uint8Array.from(atob(String(key.wrapped)), (char) =>
+                  char.charCodeAt(0),
+                ),
+              }
+            : {},
+        }),
+      });
       return held;
     } catch (error) {
       if ((error as { code?: unknown }).code === "CG021")
@@ -1445,13 +1457,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
     const input = await this.text(participant, stored, fiber.inputArtifactId);
     const { prompt, spoken } = await this.transaction(participant, async () => {
-      // Before any row is locked, as a claim does: a deletion that comes first has marked the reply it
-      // takes back, and one that comes later finds that this turn read it.
-      await this.client.query(
-        "SELECT pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || $1 || '/' || $2, 1930))",
-        [fiber.scope.tenantId, fiber.scope.worldId],
-      );
-      await this.requireTurnSession(fiber.scope, fiber.sessionId);
+      await this.requireTurnSession(fiber.scope, fiber.sessionId, "media");
       const spoken = await this.lastHeard(stored, fiber, input);
       const found = await this.client.query(
         `SELECT prompt_artifact_id, prompt_privacy_class, research_artifact_id FROM clockgrove.agent_runs r
@@ -1555,6 +1561,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         : `\n\n${TOOL_EVIDENCE_HEADING}\n${JSON.stringify(calls.map(({ callId, effectId, capability, status, code, text }) => ({ callId, effectId, capability, status, code, text })))}`;
     return {
       session: await this.session(participant, stored.row),
+      calls,
       caretakerMessages: ((fiber.inputRevision ?? Number(stored.row.message_count)) + 2) / 2,
       input,
       prompt: prompt + toolPrompt,
@@ -1615,223 +1622,251 @@ export class PostgreSqlConversationStore implements ConversationStore {
     fiber: TurnFiber,
     evaluationId: string,
     text: string,
-  ): Promise<TurnFiber | undefined> {
-    return this.answerTurnWithPolicy(participant, fiber, { text }, evaluationId);
+    input: TurnInput,
+  ): Promise<(TurnFiber & { readonly receipt?: TalkReceipt }) | undefined> {
+    return this.saveAnswer(participant, fiber, { text }, input, evaluationId);
   }
 
-  async answerTurn(
+  answerTurn(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     response: ConversationResponse,
-  ): Promise<TurnFiber | undefined> {
-    return this.answerTurnWithPolicy(participant, fiber, response);
+    input?: TurnInput,
+  ) {
+    return this.saveAnswer(participant, fiber, response, input);
   }
 
-  private async answerTurnWithPolicy(
+  private async saveAnswer(
     participant: ConversationParticipant,
     fiber: TurnFiber,
     response: ConversationResponse,
+    input?: TurnInput,
     evaluationId?: string,
-  ): Promise<TurnFiber | undefined> {
-    if (evaluationId !== undefined) {
-      if (
-        !fiber.messageId.startsWith("activation:") ||
-        evaluationId !== (await policyEvaluationId(fiber.messageId.slice("activation:".length)))
-      )
-        throw new Error("policy answer activation mismatch");
-      const valid = await this.transaction(participant, () =>
-        this.client.query(
-          `SELECT 1 FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING (tenant_id,run_id) WHERE s.tenant_id=$1 AND s.evaluation_id=$2 AND s.kind='policy_evaluation' AND s.outcome_code='evaluated' AND r.actor_id=$3 AND r.principal_id=$4 AND r.session_id=$5`,
-          [
-            fiber.scope.tenantId,
-            evaluationId,
-            fiber.actorId,
-            participant.principalId,
-            fiber.sessionId,
-          ],
-        ),
-      );
-      if (valid.rows.length !== 1) throw new Error("policy answer evidence unavailable");
-    }
+  ): Promise<(TurnFiber & { readonly receipt?: TalkReceipt }) | undefined> {
+    if (
+      evaluationId !== undefined &&
+      (!fiber.messageId.startsWith("activation:") ||
+        evaluationId !== (await policyEvaluationId(fiber.messageId.slice("activation:".length))))
+    )
+      throw new Error("policy answer activation mismatch");
     if (response.outcomeCode !== undefined && !RESEARCH_SYSTEM_OUTCOMES.has(response.outcomeCode))
       throw new Error("Invalid research outcome");
-    const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
-    // The answer's keys are fresh: an orphaned answer never collides with a later one.
+    const run = fiber.runId;
+    if (!run || fiber.phase !== "model_running") return undefined;
+    const context = answerContexts.get(fiber);
+    const stored =
+      context?.stored ?? (await this.stored(participant, fiber.scope, fiber.sessionId));
+    const loaded = context?.loaded ?? stored.row;
     const answer = crypto.randomUUID();
-    const replyArtifact = turnArtifactId(fiber, "reply", answer);
-    await this.put(participant, stored, replyArtifact, response.text, "conversation_busy");
-    if (response.sources !== undefined)
-      await this.put(
-        participant,
-        stored,
-        replyArtifact + SOURCES_SUFFIX,
-        JSON.stringify(decodeReplySources(response.sources)),
-        "conversation_busy",
-        JSON_MEDIA_TYPE,
+    const reply = turnArtifactId(fiber, "reply", answer);
+    const seal = this.artifacts.sealTalkArtifact?.bind(this.artifacts);
+    if (!seal) throw new Error("conversation sealing unavailable");
+    const prepare = (
+      artifactId: string,
+      text: string,
+      privacy: "private_cognition" | "conversation",
+      mediaType = JSON_MEDIA_TYPE,
+    ) => ({
+      ...this.locator(stored, artifactId),
+      bytes: encoder.encode(text),
+      mediaType,
+      privacyClass: privacy,
+      retentionClass: "durable" as const,
+    });
+    const inputs = [prepare(reply, response.text, "conversation", TEXT_MEDIA_TYPE)];
+    const sources = response.sources && decodeReplySources(response.sources);
+    if (sources)
+      inputs.push(prepare(reply + SOURCES_SUFFIX, JSON.stringify(sources), "conversation"));
+    if (response.judged)
+      inputs.push(
+        prepare(
+          turnArtifactId(fiber, "verdicts", answer),
+          JSON.stringify(response.judged),
+          "private_cognition",
+        ),
       );
-    // What became of each sentence a model phrased, those left out included, so it is the actor's own.
-    if (response.judged !== undefined)
-      await this.put(
-        participant,
-        stored,
-        turnArtifactId(fiber, "verdicts", answer),
-        JSON.stringify(response.judged),
-        "conversation_busy",
-        JSON_MEDIA_TYPE,
-        "private_cognition",
-      );
-    // A proposal is checkpointed with the reply, so a recovered attempt commits the same one. It
-    // holds actor document content, so it is the actor's private cognition (issue 17).
-    let proposalArtifact: string | undefined;
-    let guideProposal: StoredCommandProposal | undefined;
-    if (response.proposal !== undefined) {
-      proposalArtifact = turnArtifactId(fiber, "proposal", answer);
-      await this.put(
-        participant,
-        stored,
-        proposalArtifact,
-        JSON.stringify({ path: response.proposal.path, content: response.proposal.content }),
-        "conversation_busy",
-        JSON_MEDIA_TYPE,
-        "private_cognition",
-      );
+    let proposal: string | undefined;
+    let guide: StoredCommandProposal | undefined;
+    if (response.proposal) {
+      proposal = turnArtifactId(fiber, "proposal", answer);
+      const { path, content } = response.proposal;
+      inputs.push(prepare(proposal, JSON.stringify({ path, content }), "private_cognition"));
+    } else if (response.command) {
+      proposal = turnArtifactId(fiber, COMMAND_ARTIFACT_ROLE, answer);
+      const command = { ...response.command, issuedAt: new Date().toISOString() };
+      inputs.push(prepare(proposal, JSON.stringify(command), "private_cognition"));
+      if (command.capability.startsWith("guide.")) guide = command;
     }
-    // A capability call is checkpointed the same way, its issue time fixed so a retry rebuilds the
-    // same command bytes. A response carries one proposal kind: a document wins a tie.
-    if (proposalArtifact === undefined && response.command !== undefined) {
-      proposalArtifact = turnArtifactId(fiber, COMMAND_ARTIFACT_ROLE, answer);
-      guideProposal = { ...response.command, issuedAt: new Date().toISOString() };
-      await this.put(
-        participant,
-        stored,
-        proposalArtifact,
-        JSON.stringify(guideProposal),
-        "conversation_busy",
-        JSON_MEDIA_TYPE,
-        "private_cognition",
-      );
-    }
-    return this.fenced(() =>
-      this.transaction(participant, async () => {
-        await this.requireTurnSession(fiber.scope, fiber.sessionId);
-        if (fiber.runId !== null && evaluationId === undefined) {
-          if (response.outcomeCode === undefined)
-            await this.runs.modelAnswered(
-              fiber.scope.tenantId,
-              fiber.runId,
-              replyArtifact,
-              response.usage,
-            );
-          else
-            await this.runs.systemOutcome(
-              fiber.scope.tenantId,
-              fiber.sessionId,
-              fiber.runId,
-              response.outcomeCode,
-              response.usage,
-              response.plainReason && response.spoken
-                ? `Author's line (${response.plainReason})`
-                : response.refusalCause === undefined
-                  ? undefined
-                  : `Usage refused: ${response.refusalCause}`.slice(0, 256),
-            );
-        }
-        if (
-          response.groundedRevision !== undefined ||
-          response.groundingUncertainty !== undefined
-        ) {
-          const grounding = await this.client.query(
-            `SELECT answer_grounding FROM clockgrove.conversation_turn_fibers WHERE ${FIBER_KEY}`,
-            fiberKey(fiber),
+    const binding =
+      guide &&
+      (await guideOperationBinding({
+        ...fiber.scope,
+        actorId: fiber.actorId,
+        sessionId: fiber.sessionId,
+        messageId: fiber.messageId,
+        proposal: guide,
+      }));
+    const calls = pendingTalkCalls(participant, run);
+    const sealAnswer = async (refresh: boolean) => {
+      // Only the original loaded rows carry cached keys. On conflict use
+      // currentDataKey for both classes, keeping the same answer and bill.
+      const snapshot = refresh
+        ? { tenant_id: fiber.scope.tenantId, world_id: fiber.scope.worldId }
+        : loaded;
+      const privateKey = refresh ? undefined : context?.privateSnapshot;
+      const artifacts = [];
+      for (const input of inputs) {
+        const privacy = input.privacyClass;
+        artifacts.push({
+          ...(await seal(cognition(participant, privacy), input, snapshot, privateKey)),
+          privacy,
+        });
+      }
+      for (const { source, callId } of calls) {
+        if (!source) continue;
+        const privacy = source.privacyClass;
+        if (privacy !== "conversation" && privacy !== "private_cognition")
+          throw new Error("invalid talk source class");
+        try {
+          artifacts.push({
+            ...(await seal(cognition(participant, privacy), source, snapshot, privateKey)),
+            privacy,
+          });
+        } catch (error) {
+          console.warn(
+            JSON.stringify({
+              event: "model_call_evidence_not_recorded",
+              callId,
+              reason: error instanceof Error ? error.name : "unknown",
+            }),
           );
-          const original = (grounding.rows[0] as Row | undefined)?.answer_grounding;
-          if (original != null) {
-            const updated = {
-              ...(original as Record<string, unknown>),
-              ...(response.groundedRevision === undefined
-                ? {}
-                : { groundedRevision: response.groundedRevision }),
-              ...(response.groundingUncertainty === undefined
-                ? {}
-                : { uncertainty: response.groundingUncertainty }),
-            };
-            decodeAnswerGrounding(updated);
-            await this.client.query(
-              `UPDATE clockgrove.conversation_turn_fibers SET answer_grounding=$6::jsonb
-                WHERE ${FIBER_KEY} AND lease_epoch=$4 AND phase=$5`,
-              [...fiberKey(fiber), fiber.leaseEpoch, fiber.phase, JSON.stringify(updated)],
-            );
-          }
         }
-        await this.client.query(
-          `UPDATE clockgrove.conversation_turn_fibers
-            SET research_known_cost_microusd=research_known_cost_microusd+$6,
-                research_unknown_cost_count=research_unknown_cost_count+$7,
-                research_model_answers=research_model_answers+CASE WHEN research_model_steps>research_model_answers THEN $8 ELSE 0 END
-            WHERE ${FIBER_KEY} AND lease_epoch=$4 AND phase=$5`,
+      }
+      return artifacts;
+    };
+    const { usage = calls[0]?.usage, outcomeCode: outcome, spoken } = response;
+    const checkpoint = proposal !== undefined;
+    const replyId = replyMessageId(fiber.messageId);
+    const model = fiber.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model;
+    const payload = {
+      phase: fiber.phase,
+      reply,
+      replyId,
+      model,
+      proposal,
+      checkpoint,
+      guide,
+      binding,
+      calls: calls.map(({ callId, record }) => ({ callId, record })),
+      evaluationId,
+      outcome,
+      spoken,
+      usage: usage ?? (outcome === undefined ? { ...NO_CALL_USAGE, calls: 1 } : undefined),
+      summary:
+        response.plainReason && spoken
+          ? `Author's line (${response.plainReason})`
+          : response.refusalCause === undefined
+            ? undefined
+            : `Usage refused: ${response.refusalCause}`.slice(0, 256),
+      grounding: {
+        groundedRevision: response.groundedRevision,
+        uncertainty: response.groundingUncertainty,
+      },
+      cost: usage?.costMicrousd,
+      unknown: Number(usage?.costMicrousd === null || (outcome === "model_unavailable" && !usage)),
+      answered: Number(!outcome || outcome === "model_unavailable" || !!usage),
+    };
+    let artifacts = await sealAnswer(false);
+    const commit = () =>
+      this.fenced(async () => {
+        const { rows } = await authorizedRead(
+          this.client,
+          participant,
+          "SELECT clockgrove.talk_commit(caller.tenant,$1,$2,$3,$4,$5,$6,$7) AS saved",
           [
-            ...fiberKey(fiber),
+            fiber.scope.worldId,
+            fiber.scope.timelineId,
+            fiber.sessionId,
+            fiber.messageId,
             fiber.leaseEpoch,
-            fiber.phase,
-            response.usage?.costMicrousd ?? 0,
-            (response.usage !== undefined && response.usage.costMicrousd === null) ||
-            (response.outcomeCode === "model_unavailable" && response.usage === undefined)
-              ? 1
-              : 0,
-            // A step that was sent answered, even when its fallback route was refused for cost.
-            response.outcomeCode === undefined ||
-            response.outcomeCode === "model_unavailable" ||
-            response.usage !== undefined
-              ? 1
-              : 0,
+            run,
+            JSON.stringify({ ...payload, artifacts }),
           ],
         );
-        // A step whose cost is known gives back the rest of its worst-case reservation (issue 349).
-        await this.client.query(`SELECT clockgrove.settle_turn_model_step($1,$2,$3,$4,$5)`, [
-          ...fiberKey(fiber),
-          fiber.leaseEpoch,
-          response.usage?.costMicrousd ?? null,
-        ]);
-        await this.keepSpoken(fiber, response.spoken);
-        const moved = await this.moveTurnHere(fiber, "proposal_validating", {
-          replyArtifactId: replyArtifact,
-          ...(response.outcomeCode === undefined ? {} : { outcomeCode: response.outcomeCode }),
-          ...(proposalArtifact === undefined ? {} : { proposalArtifactId: proposalArtifact }),
-        });
-        if (
-          moved !== undefined &&
-          guideProposal !== undefined &&
-          proposalArtifact !== undefined &&
-          guideProposal.capability.startsWith("guide.")
-        ) {
-          const binding = await guideOperationBinding({
-            ...fiber.scope,
-            actorId: fiber.actorId,
-            sessionId: fiber.sessionId,
-            messageId: fiber.messageId,
-            proposal: guideProposal,
-          });
-          await this.client.query("SELECT set_config('app.principal_id',$1,true)", [
-            `system:world:${fiber.scope.worldId}`,
-          ]);
-          await this.client.query(
-            "SELECT clockgrove.bind_field_guide_proposal($1,$2,$3,$4,$5::jsonb,$6,$7::jsonb,$8)",
-            [
-              ...fiberKey(fiber),
-              proposalArtifact,
-              JSON.stringify(guideProposal),
-              binding.commandId,
-              JSON.stringify(binding.payload),
-              binding.payloadHash,
-            ],
-          );
-          await this.client.query("SELECT set_config('app.principal_id',$1,true)", [
-            participant.principalId,
-          ]);
-        }
-        return moved;
+        return (rows[0] as Row).saved as Row | string | null;
+      });
+    const result = await commit().catch(async (error: unknown) => {
+      if ((error as { code?: unknown }).code !== "CGK01") throw error;
+      artifacts = await sealAnswer(true);
+      return commit();
+    });
+    if (!result || typeof result === "string") {
+      await flushTalkCalls(this.client, participant, run);
+      if (typeof result === "string")
+        throw new ConversationRefusedError(result as ConversationRefusalCode);
+      return undefined;
+    }
+    if (result.evidenceError)
+      console.warn(
+        JSON.stringify({
+          event: "model_call_evidence_not_recorded",
+          callId: calls[0]?.callId,
+          reason: result.evidenceError,
+        }),
+      );
+    clearTalkCalls(participant, run);
+    for (const artifact of artifacts) artifact.inserted();
+    const row = result.fiber as Row;
+    const next = fiberOf(row, fiber.scope);
+    if (checkpoint || !input) return next;
+    const sequence = Number(result.sequence);
+    const base = { session_id: fiber.sessionId, created_at: result.stamp };
+    const receipt: TalkReceipt = {
+      type: "private_caretaker_talk",
+      session: decodeConversationSession({
+        ...input.session,
+        messageCount: sequence + 1,
+        updatedAt: result.stamp,
       }),
-    );
+      message: this.messageOf(
+        {
+          ...base,
+          sequence,
+          message_id: fiber.messageId,
+          role: "caretaker",
+          author_id: fiber.personaId,
+          voice_mode: null,
+          referral: row.referral,
+          moderation_shadow: result.moderation,
+        },
+        input.input,
+      ),
+      reply: this.messageOf(
+        {
+          ...base,
+          sequence: sequence + 1,
+          message_id: replyId,
+          role: "actor",
+          author_id: fiber.actorId,
+          voice_mode: input.session.voiceMode,
+          grounding: row.answer_grounding,
+          service_outcome: outcome,
+          tool_calls_recorded: row.research_artifact_id != null,
+          ai_disclosure: result.disclosure,
+        },
+        response.text,
+        sources,
+      ),
+      turn: turnOf({
+        ...base,
+        turn: (sequence + 1) / 2,
+        input_sequence: sequence,
+        output_sequence: sequence + 1,
+        model,
+        state: "completed",
+      }),
+    };
+    return { ...next, receipt };
   }
 
   async commandProposal(
@@ -2516,8 +2551,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
     if (fiber.runId === null || fiber.replyArtifactId === null)
       throw new Error("a committing turn has a run and an answer");
-    const { runId, replyArtifactId } = fiber;
-    const count = Number(stored.row.message_count);
+    const { runId } = fiber;
     // Only the reply's own proposal may adopt a skill, validated against the turn's capabilities;
     // a `document.write` call carries none, so a governed path stays refused for it (issue 500).
     const proposal: TurnProposal | undefined =
@@ -2532,21 +2566,44 @@ export class PostgreSqlConversationStore implements ConversationStore {
               capabilities,
             };
     return this.fenced(async () => {
-      const written = await this.commitTalk(
-        participant,
-        stored,
-        fiber,
-        count,
-        `${fiber.sessionId}:message:${fiber.messageId}`,
-        {
-          run: runId,
-          replyArtifact: replyArtifactId,
-          outcomeCode: fiber.outcomeCode,
-          ...(proposal === undefined ? {} : { proposal }),
-        },
-        () => this.moveTurnHere(fiber, "finalizing"),
-      );
-      return written;
+      const values = [
+        fiber.scope.tenantId,
+        fiber.scope.worldId,
+        fiber.scope.timelineId,
+        fiber.sessionId,
+        fiber.messageId,
+        fiber.leaseEpoch,
+        runId,
+        JSON.stringify({
+          phase: fiber.phase,
+          replyId: replyMessageId(fiber.messageId),
+          model: fiber.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model,
+        }),
+      ];
+      const publish = async () => {
+        const { rows } = proposal
+          ? await this.client.query(
+              "SELECT clockgrove.talk_commit($1,$2,$3,$4,$5,$6,$7,$8) AS saved",
+              values,
+            )
+          : await authorizedRead(
+              this.client,
+              participant,
+              "SELECT clockgrove.talk_commit(caller.tenant,$1,$2,$3,$4,$5,$6,$7) AS saved",
+              values.slice(1),
+            );
+        const result = (rows[0] as Row).saved as Row | string | null;
+        if (!result) throw new TurnFencedError();
+        if (typeof result === "string")
+          throw new ConversationRefusedError(result as ConversationRefusalCode);
+        return fiberOf(result.fiber as Row, fiber.scope);
+      };
+      if (!proposal) return publish();
+      return this.transaction(participant, async () => {
+        await this.requireTurnSession(fiber.scope, fiber.sessionId, "media");
+        await this.propose(participant, stored, fiber, runId, proposal);
+        return publish();
+      });
     });
   }
 
@@ -2575,22 +2632,22 @@ export class PostgreSqlConversationStore implements ConversationStore {
     return { path: input.path, content: input.content };
   }
 
-  async endTurn(
+  async failTurn(
     participant: ConversationParticipant,
     fiber: TurnFiber,
-    phase: "completed" | "failed",
     outcomeCode?: string,
   ): Promise<TurnFiber | undefined> {
+    if (fiber.runId) await flushTalkCalls(this.client, participant, fiber.runId);
     return this.fenced(() =>
       this.transaction(participant, async () => {
-        if (phase === "failed" && fiber.runId !== null)
+        if (fiber.runId !== null)
           await this.runs.close(
             fiber.scope.tenantId,
             fiber.runId,
             "failed",
             outcomeCode ?? "failed",
           );
-        return this.moveTurnHere(fiber, phase, { outcomeCode: outcomeCode ?? null });
+        return this.moveTurnHere(fiber, "failed", { outcomeCode: outcomeCode ?? null });
       }),
     );
   }
@@ -2598,6 +2655,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   async abandonAttempt(participant: ConversationParticipant, fiber: TurnFiber): Promise<void> {
     const runId = fiber.runId;
     if (runId === null) return;
+    await flushTalkCalls(this.client, participant, runId);
     // Closing only a running run, this is a no-op once a later claim has closed it.
     await this.transaction(participant, () =>
       this.runs.close(fiber.scope.tenantId, runId, "abandoned", "attempt_failed"),
@@ -2699,8 +2757,22 @@ export class PostgreSqlConversationStore implements ConversationStore {
   }
 
   /** Serialize new work with the death consumer's session lock; archived recovery stays valid. */
-  private async requireTurnSession(scope: BrowserScope, sessionId: string): Promise<void> {
+  private async requireTurnSession(
+    scope: BrowserScope,
+    sessionId: string,
+    lock?: "media",
+  ): Promise<void> {
     await fenceSessionLife(this.client, scope.tenantId, sessionId);
+    if (lock === "media") {
+      await this.client.query(
+        "SELECT pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || $1 || '/' || $2, 1930))",
+        [scope.tenantId, scope.worldId],
+      );
+    }
+    await this.lockTurnSession(scope, sessionId);
+  }
+
+  private async lockTurnSession(scope: BrowserScope, sessionId: string): Promise<void> {
     const found = await this.client.query(
       `SELECT state FROM clockgrove.conversation_sessions WHERE ${SESSION_SCOPE} FOR UPDATE`,
       [scope.tenantId, scope.worldId, scope.timelineId, sessionId],
@@ -2769,7 +2841,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   ): Promise<TurnFiber | undefined> {
     return this.fenced(() =>
       this.transaction(participant, async () => {
-        if (!TERMINAL_TURN_PHASES.includes(to) && to !== "finalizing")
+        if (!TERMINAL_TURN_PHASES.includes(to))
           await this.requireTurnSession(fiber.scope, fiber.sessionId);
         return this.moveTurnHere(fiber, to, changes);
       }),
@@ -3760,124 +3832,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
   }
 
   /**
-   * Appends the Caretaker message, the reply and the turn, and completes the run, in one
-   * transaction. Undefined when a concurrent attempt stored the message first. A run that a later
-   * attempt superseded or abandoned cannot complete, so its messages are not committed.
-   */
-  private async commitTalk(
-    participant: ConversationParticipant,
-    stored: StoredSession,
-    request: {
-      readonly scope: BrowserScope;
-      readonly sessionId: string;
-      readonly messageId: string;
-      readonly previewFixtureRunKey?: string;
-    },
-    count: number,
-    inputArtifact: string,
-    attempt: {
-      readonly run: string;
-      readonly replyArtifact: string;
-      readonly outcomeCode?: string | null;
-      readonly proposal?: TurnProposal;
-    },
-    checkpoint: () => Promise<TurnFiber | undefined>,
-  ): Promise<TurnFiber | undefined> {
-    const { scope, sessionId, messageId } = request;
-    const replyId = replyMessageId(messageId);
-    const sequence = count + 1;
-    const replyArtifact = attempt.replyArtifact;
-    return this.transaction(participant, async () => {
-      await fenceSessionLife(this.client, scope.tenantId, sessionId);
-      const locked = await this.client.query(
-        `SELECT message_count, state FROM clockgrove.conversation_sessions
-          WHERE ${SESSION_SCOPE} FOR UPDATE`,
-        [scope.tenantId, scope.worldId, scope.timelineId, sessionId],
-      );
-      const current = locked.rows[0] as Row | undefined;
-      if (current === undefined || current.state === "deleted")
-        throw new ConversationRefusedError("conversation_not_found");
-      if (current.state !== "active") throw new ConversationRefusedError("conversation_not_active");
-      const used = await this.client.query(
-        `SELECT 1 FROM clockgrove.conversation_messages
-          WHERE tenant_id = $1 AND session_id = $2 AND message_id = $3`,
-        [scope.tenantId, sessionId, messageId],
-      );
-      // Only this turn commits its message, so it is already stored only if this turn moved on.
-      if (used.rows.length > 0) return undefined;
-      if (Number(current.message_count) !== count)
-        throw new ConversationRefusedError("conversation_busy");
-      await this.client.query(
-        `INSERT INTO clockgrove.conversation_messages (
-           tenant_id, session_id, principal_id, sequence, message_id, role, author_id, voice_mode,
-           content_artifact_id, grounding
-         ) VALUES ($1, $2, $3, $4, $5, 'caretaker', $6, NULL, $7, NULL),
-                  ($1, $2, NULL, $4 + 1, $8, 'actor', $9, $10, $11,
-                    (SELECT answer_grounding FROM clockgrove.conversation_turn_fibers
-                      WHERE tenant_id=$1 AND session_id=$2 AND message_id=$5))`,
-        [
-          scope.tenantId,
-          sessionId,
-          participant.principalId,
-          sequence,
-          messageId,
-          participant.personaId,
-          inputArtifact,
-          replyId,
-          stored.row.actor_id,
-          stored.row.voice_mode,
-          replyArtifact,
-        ],
-      );
-      await this.client.query(
-        `INSERT INTO clockgrove.conversation_turns (
-           tenant_id, session_id, principal_id, turn, input_sequence, output_sequence, model, state
-         ) VALUES ($1, $2, $3, $4, $5, $5 + 1, $6, 'completed')`,
-        [
-          scope.tenantId,
-          sessionId,
-          participant.principalId,
-          (sequence + 1) / 2,
-          sequence,
-          request.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model,
-        ],
-      );
-      await this.client.query(
-        `UPDATE clockgrove.conversation_sessions
-            SET message_count = message_count + 2, updated_at = statement_timestamp()
-          WHERE ${SESSION_SCOPE}`,
-        [scope.tenantId, scope.worldId, scope.timelineId, sessionId],
-      );
-      if (attempt.proposal !== undefined)
-        await this.propose(participant, stored, request, attempt.run, attempt.proposal);
-      const steps = await this.client.query(
-        `SELECT max(step) AS last FROM clockgrove.run_steps WHERE tenant_id = $1 AND run_id = $2`,
-        [scope.tenantId, attempt.run],
-      );
-      const step = Number((steps.rows[0] as Row).last) + 1;
-      // A cancel or newer claim that closed this run refuses its commit (CG020), rolling it back.
-      await this.runs.committed(
-        scope.tenantId,
-        sessionId,
-        attempt.run,
-        (sequence + 1) / 2,
-        replyId,
-        step,
-        attempt.outcomeCode ?? null,
-      );
-      await new PostgreSqlGovernedDelivery(this.client).requestResponseHere(
-        participant,
-        { scope, sessionId, actorId: String(stored.row.actor_id) },
-        messageId,
-        replyArtifact,
-      );
-      const moved = await checkpoint();
-      if (moved === undefined) throw new TurnFencedError();
-      return moved;
-    });
-  }
-
-  /**
    * The model's document proposal, as a change set of its run inside the turn's transaction: it
    * creates the path or patches its head. A refusal is recorded as a refused change set and a failed
    * validation step; the turn still commits.
@@ -4122,9 +4076,19 @@ export class PostgreSqlConversationStore implements ConversationStore {
     stored: StoredSession,
     row: Row,
   ): Promise<ConversationMessage> {
-    const sourced = row.has_sources === true && {
-      sources: await this.sources(participant, stored, String(row.content_artifact_id)),
-    };
+    const sources =
+      row.has_sources === true
+        ? await this.sources(participant, stored, String(row.content_artifact_id))
+        : undefined;
+    return this.messageOf(
+      row,
+      await this.text(participant, stored, String(row.content_artifact_id)),
+      sources,
+    );
+  }
+
+  private messageOf(row: Row, text: string, sources?: readonly ReplySource[]): ConversationMessage {
+    const sourced = sources && { sources };
     return decodeConversationMessage({
       sessionId: row.session_id,
       sequence: Number(row.sequence),
@@ -4133,7 +4097,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       authorId: row.author_id,
       voiceMode: row.voice_mode,
       ...(row.grounding == null ? {} : { grounding: { ...(row.grounding as Row), ...sourced } }),
-      text: await this.text(participant, stored, String(row.content_artifact_id)),
+      text,
       createdAt: row.created_at,
       ...(row.tool_calls_recorded === true ? { toolCallsRecorded: true } : {}),
       ...(row.service_outcome == null ? {} : { serviceOutcome: row.service_outcome }),
@@ -4305,9 +4269,9 @@ function openTurnsSql(
   return `SELECT ${FIBER_COLUMNS} FROM clockgrove.conversation_turn_fibers f
           WHERE tenant_id = ${tenant} AND world_id = ${world} AND timeline_id = ${timeline} AND actor_id = ${actor}
             AND principal_id = ${principal} AND phase NOT IN (${TERMINAL_SQL})
-            AND (phase = 'finalizing' OR EXISTS (
+            AND EXISTS (
               SELECT 1 FROM clockgrove.conversation_sessions s
-              WHERE s.tenant_id=f.tenant_id AND s.session_id=f.session_id AND s.state<>'locked'))
+              WHERE s.tenant_id=f.tenant_id AND s.session_id=f.session_id AND s.state<>'locked')
           ORDER BY created_at, session_id`;
 }
 

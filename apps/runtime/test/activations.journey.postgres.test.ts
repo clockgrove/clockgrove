@@ -296,7 +296,7 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
       await agent({ op: "fault", phase: "hold:activation-planning" });
       const unblocked = configure("blocked", "scheduled_intention", { enabled: false }, 10);
       await expect.poll(() => agent({ op: "arming" })).toMatchObject({ held: true });
-      await agent({ op: "fault", phase: "proposal_validating" });
+      await agent({ op: "fault", phase: "model_running:answered" });
       const dailyDue = owner.clock.now() + 5_000;
       const daily = configure("daily", "scheduled_intention", {
         nextWakeAt: dailyDue,
@@ -328,7 +328,7 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
       });
       // Only SQL observes the autonomous alarm: no client call drains or recovers due work. The
       // daily wake falls due on the test's clock, with no real wait. The fault ends the incarnation
-      // at `proposal_validating`; the successor alarm the owner persisted before the turn recovers
+      // at `model_running:answered`; the successor alarm the owner persisted before the turn recovers
       // it, and that alarm (floored to a whole second by the SDK) can fire within milliseconds of the
       // crash, so the crash is read from the durable runs, not the phase. The poll's 30 s ends
       // before a quiet poll one minute out, so the wake keeps its due time.
@@ -352,7 +352,7 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
           WHERE a.configuration_id = 'daily'`,
         ),
       ).toBe("completed/2/scheduled_intention");
-      // The first attempt answered and was lost before commit; the second committed that answer.
+      // The first attempt answered and was lost before commit; the second answered and committed.
       expect(
         await owner.sql(
           `SELECT string_agg(r.status || '/' || coalesce(r.outcome_code, '-') || '/' || s.kinds, ' '

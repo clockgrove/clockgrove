@@ -19,7 +19,6 @@ export const TURN_PHASES = [
   "tool_waiting",
   "tool_completed",
   "committing",
-  "finalizing",
   "completed",
   "rejected",
   "cancelled",
@@ -34,7 +33,7 @@ export const TERMINAL_TURN_PHASES: readonly TurnPhase[] = [
   "failed",
   "abandoned",
 ];
-/** The phases a cancel still stops: nothing is committed before `committing`. */
+/** A cancel can still win before the answer commits or a proposal enters `committing`. */
 export const CANCELLABLE_TURN_PHASES: readonly TurnPhase[] = [
   "accepted",
   "model_running",

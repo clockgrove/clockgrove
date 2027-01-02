@@ -514,6 +514,7 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
         expect(queryCalls).toBe(2);
         fiber = (await store.answerTurn(participant, fiber, {
           text: "Remembered food.",
+          command: { capability: "world.command", input: {} },
           usage: { inputTokens: null, outputTokens: null, costMicrousd: null },
         }))!;
         fiber = (await store.claimTurn(participant, fiber, "replacement", 1))!;
@@ -523,8 +524,14 @@ it("pins the production exact embedding lookup plan and delivers authorized vect
             `SELECT manifest_hash FROM clockgrove.context_manifests WHERE run_id='${fiber.runId}'`,
           ),
         ).toBe(manifest!.manifest.manifestHash);
+        fiber = (await store.recordCommand(participant, fiber, async () => ({
+          capability: "world.command",
+          commandId: null,
+          status: "refused",
+          code: "capability_refused",
+          summary: "Command refused",
+        })))!;
         fiber = (await store.commitTurn(participant, fiber))!;
-        await store.endTurn(participant, fiber, "completed");
         expect((await store.turnReceipt(participant, fiber)).reply.text).toBe("Remembered food.");
       }
       const abort = new DOMException("caller cancelled", "AbortError");

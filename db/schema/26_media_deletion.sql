@@ -537,7 +537,7 @@ BEGIN
   FOR turn IN
     SELECT f.session_id, f.message_id, f.run_id FROM clockgrove.conversation_turn_fibers AS f
      WHERE f.tenant_id = t AND f.run_id = ANY (runs)
-       AND f.phase NOT IN ('finalizing', 'completed', 'rejected', 'cancelled', 'failed', 'abandoned')
+       AND f.phase NOT IN ('completed', 'rejected', 'cancelled', 'failed', 'abandoned')
        AND (late OR f.phase <> 'committing' OR f.proposal_artifact_id IS NULL
          OR NOT starts_with(f.proposal_artifact_id, f.session_id || ':command:'))
      ORDER BY f.session_id, f.message_id FOR UPDATE
@@ -682,7 +682,7 @@ BEGIN
       SELECT f.tenant_id, f.world_id, NEW.run_id, f.object_id, clock_timestamp() FROM clockgrove.media_forgotten_runs AS f
        WHERE f.tenant_id = OLD.tenant_id AND f.run_id = OLD.run_id ON CONFLICT DO NOTHING;
   END IF;
-  IF OLD.phase = 'committing' AND NEW.phase IN ('finalizing', 'completed', 'rejected', 'cancelled', 'failed', 'abandoned') THEN
+  IF OLD.phase = 'committing' AND NEW.phase IN ('completed', 'rejected', 'cancelled', 'failed', 'abandoned') THEN
     FOR attempt IN SELECT r.run_id FROM clockgrove.agent_runs AS r
       WHERE (r.tenant_id, r.session_id, r.input_message_id) = (NEW.tenant_id, NEW.session_id, NEW.message_id)
         AND EXISTS (SELECT 1 FROM clockgrove.media_forgotten_runs AS f

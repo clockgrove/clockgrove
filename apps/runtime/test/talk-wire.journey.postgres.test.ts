@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 46
 // test-claim: Unscoped Worker SQL fails at its source. Newly exported methods count overlapping
-//   statements and streamed work. First and later resident talks report all PostgreSQL executions and round trips through the actor owner, load the route, recovery list and policies in one statement alongside the guest save, accept the initial key, sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and publish the referral decision under the original guest reservation, publish the sealed prompt and run with first-step reservation and admission in one statement, and start wake reservation immediately after dispatch using the loaded world day length.
+//   statements and streamed work. First and later resident talks report all PostgreSQL executions and round trips through the actor owner, load the route, recovery list and policies in one statement alongside the guest save, accept the initial key, sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and publish the referral decision under the original guest reservation, publish the sealed prompt and run with first-step reservation and admission in one statement, and start wake reservation immediately after dispatch using the loaded world day length. A warm owner commits the answer in its third and last trip.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -325,6 +325,33 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         // The owner starts the shadow only after invoking the responder. The first
         // execution in between must open the shadow's own transaction.
         const wake = position("reserve_wake_triage");
+        const commit = position("talk_commit");
+        const finish = position("finish_wake_triage");
+        expect(commit).toBeGreaterThan(finish);
+        expect(
+          executions.filter(({ statement }) => statement.includes("clockgrove.talk_commit(")),
+        ).toHaveLength(1);
+        if (!cold) {
+          // Between the last shadow and the place resuming its act, every
+          // statement belongs to the owner, including any receipt rereads.
+          const resumed = executions.findIndex(
+            ({ statement }, i) => i > finish && statement.includes("clockgrove.prepare_world_act("),
+          );
+          expect(resumed).toBeGreaterThan(commit);
+          const saved = executions
+            .slice(finish + 1, resumed)
+            .filter(
+              ({ statement, connection }) =>
+                !statement.includes("claim_alarm(") &&
+                !(connection === executions[finish]!.connection && statement === "COMMIT"),
+            );
+          expect(saved).toEqual([executions[commit]]);
+          expect([...preparationTrips.filter((t) => t !== ranking), ...saved]).toEqual([
+            executions[insert],
+            executions[reserve],
+            executions[commit],
+          ]);
+        }
         expect(wake).toBeGreaterThan(reserve);
         const dispatch = executions
           .slice(reserve + 1, wake)

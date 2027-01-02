@@ -79,7 +79,6 @@
     "tool_waiting",
     "tool_completed",
     "committing",
-    "finalizing",
     "completed",
     "rejected",
     "cancelled",
@@ -397,7 +396,7 @@
           "marker": "for (const [index, phase] of BOUNDARIES.entries()) {"
         }
       ],
-      "note": "Covered only as one element of the BOUNDARIES loop in the turn-fibers journey (BOUNDARIES = accepted, model_running, model_running:streaming, proposal_validating, committing, finalizing); the injected fault ends the ActorAgentDO incarnation right after that phase checkpoint (native.worker.ts 'Turn crash injection')."
+      "note": "Covered only as one element of the BOUNDARIES loop in the turn-fibers journey (BOUNDARIES = accepted, model_running, model_running:streaming, proposal_validating, committing, completed, model_running:answered); the injected fault ends the ActorAgentDO incarnation right after that phase checkpoint (native.worker.ts 'Turn crash injection')."
     },
     {
       "id": "F-model-entry",
@@ -413,7 +412,7 @@
           "marker": "for (const [index, phase] of BOUNDARIES.entries()) {"
         }
       ],
-      "note": "Covered only as one element of the BOUNDARIES loop in the turn-fibers journey (BOUNDARIES = accepted, model_running, model_running:streaming, proposal_validating, committing, finalizing); the injected fault ends the ActorAgentDO incarnation right after that phase checkpoint (native.worker.ts 'Turn crash injection')."
+      "note": "Covered only as one element of the BOUNDARIES loop in the turn-fibers journey (BOUNDARIES = accepted, model_running, model_running:streaming, proposal_validating, committing, completed, model_running:answered); the injected fault ends the ActorAgentDO incarnation right after that phase checkpoint (native.worker.ts 'Turn crash injection')."
     },
     {
       "id": "F-proposal_validating",
@@ -429,7 +428,7 @@
           "marker": "for (const [index, phase] of BOUNDARIES.entries()) {"
         }
       ],
-      "note": "Covered only as one element of the BOUNDARIES loop in the turn-fibers journey (BOUNDARIES = accepted, model_running, model_running:streaming, proposal_validating, committing, finalizing); the injected fault ends the ActorAgentDO incarnation right after that phase checkpoint (native.worker.ts 'Turn crash injection')."
+      "note": "Covered only as one element of the BOUNDARIES loop in the turn-fibers journey (BOUNDARIES = accepted, model_running, model_running:streaming, proposal_validating, committing, completed, model_running:answered); the injected fault ends the ActorAgentDO incarnation right after that phase checkpoint (native.worker.ts 'Turn crash injection')."
     },
     {
       "id": "F-committing",
@@ -445,11 +444,11 @@
           "marker": "for (const [index, phase] of BOUNDARIES.entries()) {"
         }
       ],
-      "note": "Covered only as one element of the BOUNDARIES loop in the turn-fibers journey (BOUNDARIES = accepted, model_running, model_running:streaming, proposal_validating, committing, finalizing); the injected fault ends the ActorAgentDO incarnation right after that phase checkpoint (native.worker.ts 'Turn crash injection')."
+      "note": "Covered only as one element of the BOUNDARIES loop in the turn-fibers journey (BOUNDARIES = accepted, model_running, model_running:streaming, proposal_validating, committing, completed, model_running:answered); the injected fault ends the ActorAgentDO incarnation right after that phase checkpoint (native.worker.ts 'Turn crash injection')."
     },
     {
-      "id": "F-finalizing",
-      "item": "ActorAgentDO crash/eviction after the finalizing checkpoint recovers the turn without duplicating a message, run commit or turn",
+      "id": "F-completed",
+      "item": "ActorAgentDO crash/eviction immediately after completion recovers the turn without duplicating a message, run commit or turn",
       "coverage": "full",
       "evidence": [
         {
@@ -461,7 +460,7 @@
           "marker": "for (const [index, phase] of BOUNDARIES.entries()) {"
         }
       ],
-      "note": "Covered only as one element of the BOUNDARIES loop in the turn-fibers journey (BOUNDARIES = accepted, model_running, model_running:streaming, proposal_validating, committing, finalizing); the injected fault ends the ActorAgentDO incarnation right after that phase checkpoint (native.worker.ts 'Turn crash injection')."
+      "note": "Covered only as one element of the BOUNDARIES loop in the turn-fibers journey (BOUNDARIES = accepted, model_running, model_running:streaming, proposal_validating, committing, completed, model_running:answered); the injected fault ends the ActorAgentDO incarnation right after that phase checkpoint (native.worker.ts 'Turn crash injection')."
     },
     {
       "id": "F-model_running",
