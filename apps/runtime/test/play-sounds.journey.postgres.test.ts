@@ -33,8 +33,8 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
           turnMedia: "radio",
           presents: "sound",
         });
-        const world = inputs.at(-1)!.world;
         await collectRadio(tool, player, result.clip);
+        const world = inputs.at(-1)!.world;
         const parts = mixes.slice(start);
         return { result, world, parts, effects: parts.filter(({ role }) => role === "effect") };
       };
@@ -161,11 +161,11 @@ it("keeps the world's effects and background out of a sight-only visitor's clip"
         presents: "sound",
       });
       expect(lit.outcome.status).toBe("committed");
+      await collectRadio(tool, token, lit.clip);
       const { world } = inputs[0]!;
       expect(world).toMatchObject({ withoutHearing: true, heard: [] });
       expect(world.performed).toBeUndefined();
       expect(world.lines).toEqual([]);
-      await collectRadio(tool, token, lit.clip);
       expect(mixes).toEqual([]);
     },
     { holdMediaTime: true, factory, hum: true, effects: true, hearing: false },
