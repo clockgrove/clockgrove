@@ -18,6 +18,12 @@ const many = Array.from({ length: 9 }, (_, i) => (i % 2 ? "south" : "north"));
 it("plays each act once from the menu left by the last", async ({ onTestFinished }) => {
   const { call, fixture } = await (await guestWorlds(onTestFinished))("several", true, undefined, {
     time: "play",
+    behavior: {
+      places: [
+        { placeId: "beacon.below", spaces: ["beacon.gallery", "beacon.hall", "beacon.store"] },
+        { placeId: "beacon.above", spaces: ["beacon.tower"] },
+      ],
+    },
     policy: {
       uses: [
         {
@@ -32,6 +38,9 @@ it("plays each act once from the menu left by the last", async ({ onTestFinished
       ],
     },
     refereeScript: {
+      "Wave then go up then nod": { kind: "act", act: { kind: "emote" }, next: "3" },
+      "go up then nod": { kind: "act", act: { kind: "move", exit: "up" }, next: "4" },
+      nod: { kind: "act", act: { kind: "emote" } },
       [chart]: {
         kind: "act",
         act: { kind: "use", targetId: "beacon.desk", use: "unroll" },
@@ -42,7 +51,12 @@ it("plays each act once from the menu left by the last", async ({ onTestFinished
       "Mark it then deepen it": { kind: "mark", grade: 1, ...pair, next: "4" },
       "deepen it": { kind: "mark", grade: 2, ...pair },
       [attempt]: { kind: "act", act: pickup, next: "4" },
-      "drop it then fly away then go north": { kind: "act", act: drop, next: "4" },
+      "drop it then fly away then go north": {
+        kind: "act",
+        act: drop,
+        previous: { act: pickup, words: attempt },
+        next: "4",
+      },
       "fly away then go north": { kind: "none", next: "4" },
       [danger]: { kind: "act", act: pickup, next: "5" },
       "smash the glass then go north": {
@@ -138,4 +152,17 @@ it("plays each act once from the menu left by the last", async ({ onTestFinished
   ]);
   expect((await yes()).results).toEqual(accepted.results);
   expect(await calls()).toBe("18");
+  const crossed = await call("play_act", {
+    token,
+    action: { kind: "attempt", text: "Wave then go up then nod" },
+  });
+  expect(crossed.value.results).toMatchObject([
+    { outcome: { status: "committed", text: "You emoted: Wave then" } },
+    { outcome: { status: "committed", crossing: { spaceId: "beacon.tower" } } },
+    { outcome: { status: "committed", text: "You emoted: nod" } },
+  ]);
+  expect(crossed.value.token).toEqual(expect.any(String));
+  expect((await call("play_look", { token: crossed.value.token })).value.look.place.id).toBe(
+    "beacon.tower",
+  );
 });

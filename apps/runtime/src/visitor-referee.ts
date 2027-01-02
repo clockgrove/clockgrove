@@ -700,7 +700,7 @@ async function answerWords(
   if (!firstRecord || !picked) return UNAVAILABLE;
   const record = firstRecord;
   if (picked.kind !== "act") return completed(record, picked);
-  if (["say", "talk", "whisper", "ask", "tell", "emote", "order"].includes(picked.act.kind))
+  if (["say", "talk", "whisper", "ask", "tell", "order"].includes(picked.act.kind))
     nextAct = undefined;
   if (!("offer" in picked)) return completed(record, picked.act);
   const index = Number(picked.offer);

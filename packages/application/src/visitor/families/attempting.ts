@@ -469,7 +469,8 @@ function chosenOf(
   const action = offer.says === request.action ? (original ?? request.action) : request.action;
   const { whole, ...rest } = offer;
   if (whole) {
-    const text = offer.act.speech === "report" ? `[Reported speech] ${action}` : action;
+    const line = reply.nextAct ? action.slice(0, reply.nextAct).trimEnd() : action;
+    const text = offer.act.speech === "report" ? `[Reported speech] ${line}` : line;
     if (!validSpeechText(text))
       return { offer, operands: { over: ["a shorter description of the speech"] } };
     return { ...rest, payload: { ...rest.payload, [whole]: text } };

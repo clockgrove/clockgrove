@@ -555,18 +555,21 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       reason:
         "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
     };
-    const retry = async (code: unknown) => ({
-      status: "pending",
-      code,
-      reason:
-        "The world has not answered whether this happened. Pass this retry back to ask again; repeating the action could do it twice.",
-      // Every retry follows an attempt that may have committed; the token says so.
-      retry: await new SignJWT({ bytes, listener, uncertain: true })
-        .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
-        .setSubject(retrySubject(token, guest.member?.subject))
-        .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
-        .sign(encoder.encode(guest.retrySecret!)),
-    });
+    const continuation = (outcome: Fields) =>
+      speech.nextAct ? enrichOutcome(outcome, { nextAct: speech.nextAct }) : outcome;
+    const retry = async (code: unknown) =>
+      continuation({
+        status: "pending",
+        code,
+        reason:
+          "The world has not answered whether this happened. Pass this retry back to ask again; repeating the action could do it twice.",
+        // Every retry follows an attempt that may have committed; the token says so.
+        retry: await new SignJWT({ bytes, listener, uncertain: true })
+          .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
+          .setSubject(retrySubject(token, guest.member?.subject))
+          .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
+          .sign(encoder.encode(guest.retrySecret!)),
+      });
     if (uncertain && personalDetailsHold(message(body)?.error)) {
       // The check could not run: the original command, unchanged, may be asked about again. Its
       // token goes back only to its own sender.
@@ -576,8 +579,6 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     const result = canonical(body);
     const value = message(result?.value);
-    const continuation = (outcome: Fields) =>
-      speech.nextAct ? enrichOutcome(outcome, { nextAct: speech.nextAct }) : outcome;
     if (value?.status === "preview")
       return continuation({ status: "preview", stakes: value.stakes });
     if (value?.status === "committed")
@@ -611,7 +612,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       return { ...unkept, code: message(body)?.error ?? `http-${status}` };
     if (status >= 500 && !personalDetailsHold(message(body)?.error))
       return retry(message(body)?.error ?? `http-${status}`);
-    return refused(status, body);
+    return continuation(refused(status, body));
   }
 
   /** An answer that did nothing, as a refused outcome: the world's code and its plain reason. */
@@ -1611,7 +1612,12 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
       // Whoever goes to another place played nothing.
       const { result: opened, shown } =
         opens && passed === answered
-          ? await withOpened(context.shared, String(given.token), answered, presents)
+          ? await withOpened(
+              context.shared,
+              String(answered.token ?? given.token),
+              answered,
+              presents,
+            )
           : { result: passed, shown: undefined };
       const result =
         !clip && spec.tell && !checks?.joined

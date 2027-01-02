@@ -1,6 +1,9 @@
-import { sha256Hex } from "@clockgrove/kernel";
-import { jwtVerify, SignJWT } from "jose";
+import { decodeCanonicalNode } from "@clockgrove/contracts";
+import { sha256Hex, TENDING_USES } from "@clockgrove/kernel";
+import { decodeJwt, jwtVerify, SignJWT } from "jose";
+import { visitorContexts } from "../attempt-envelope.js";
 import { requestRefused, SharedRefusal } from "./accepted.js";
+import { withPassage } from "./passage.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, message } from "./schema.js";
 
@@ -15,10 +18,49 @@ type Answer = { answered: Fields; fresh: boolean };
 type Resume = {
   position: number;
   start: number;
-  end: number;
-  confirm: string;
+  end?: number;
+  confirm?: string;
   act?: Fields;
+  ticket?: string;
+  retry?: string;
+  sentence?: string;
+  seed?: string;
 };
+
+async function sign(state: Resume, subject: string, secret: string) {
+  return (
+    CONFIRM +
+    "." +
+    (await new SignJWT(state)
+      .setProtectedHeader({ alg: "HS256", typ: CONFIRM })
+      .setSubject(subject)
+      .sign(encoder.encode(secret)))
+  );
+}
+
+// Only read words already present in a server-issued retry. The ordinary retry path
+// still verifies the command, expiry, membership and destination before submitting it.
+function retryWords(retry: string) {
+  const bytes = decodeJwt(retry).bytes;
+  if (typeof bytes !== "string") return;
+  const command = message(decodeCanonicalNode(JSON.parse(bytes).command));
+  if (command?.type !== "visitor.referee") return;
+  return message(command.payload);
+}
+
+function playedChoice(choice?: Fields) {
+  if (!choice) return;
+  const { kind, ...fields } = choice;
+  if (TENDING_USES.some((use) => use === kind)) return { kind: "use", use: kind, ...fields };
+  if (["pickup", "drop", "give"].includes(String(kind)))
+    return {
+      kind: "carry",
+      act: kind,
+      thingId: choice.objectId,
+      ...(typeof choice.to === "string" && { toId: choice.to }),
+    };
+  return choice;
+}
 
 async function continuation(token: string, secret: string, subject?: string) {
   const { payload } = await jwtVerify(token.slice(CONFIRM.length + 1), encoder.encode(secret), {
@@ -42,48 +84,70 @@ export async function playWords(
   given: Fields,
   invoke: (context: GuestToolContext, args: Fields) => Promise<Answer>,
 ): Promise<Answer> {
-  const { words, confirm, key, ...rest } = given;
-  if (typeof words !== "string" || given.action !== undefined || given.retry !== undefined)
+  const { key, action, retry, ticket, confirm } = given;
+  const attempt = message(action);
+  let words = attempt?.kind === "attempt" ? attempt.text : given.words;
+  if (
+    [given.words, action, retry].filter((value) => value !== undefined).length !== 1 ||
+    (action !== undefined && attempt?.kind !== "attempt") ||
+    (given.words === undefined &&
+      (confirm !== undefined || given.toolId !== undefined || given.targetId !== undefined))
+  )
     return invoke(context, given);
+  let token = String(given.token);
+  let { toolId, targetId } = given;
   const secret = context.shared.retrySecret;
-  const subject = () =>
-    digest([rest.token, context.member?.subject, words, rest.toolId, rest.targetId]);
+  const identity = () => digest([token, context.member?.subject]);
   let resume: Resume | undefined;
-  if (typeof confirm === "string" && confirm.startsWith(CONFIRM + ".")) {
+  const sentence = () => resume?.sentence ?? digest([words, toolId, targetId]);
+  const subject = () => digest([identity(), sentence()]);
+  const supplied = retry ?? confirm ?? attempt?.confirm ?? ticket;
+  if (typeof supplied === "string" && supplied.startsWith(CONFIRM + ".")) {
     try {
       if (!secret) throw new Error();
-      resume = await continuation(confirm, secret, subject());
+      const saved = await continuation(supplied, secret, retry ? identity() : subject());
+      if (retry) {
+        if (!saved.retry) throw new Error();
+        const payload = retryWords(saved.retry);
+        words = payload?.action;
+        toolId = payload?.toolId;
+        targetId = payload?.targetId;
+      } else if (ticket === supplied ? !saved.ticket : !saved.confirm) throw new Error();
+      resume = saved;
     } catch {
       throw new SharedRefusal({
         ok: false,
         status: 422,
         error: "invalid-input",
-        reason: "This confirmation does not match the warned act.",
+        reason: "This continuation does not match the player's act.",
       });
     }
   }
+  if (typeof words !== "string") return invoke(context, given);
+  const base = resume?.retry ? resume.start : 0;
   const results: Fields[] = [];
   const feed: Fields = {};
   let start = resume?.start ?? 0;
   let fresh = false;
+  let seed = resume?.seed ?? (typeof key === "string" ? digest(key) : undefined);
   for (let position = resume?.position ?? 1; ; position++) {
-    const remaining = words.slice(start);
-    const stepKey = resume
-      ? digest([CONFIRM, resume.confirm, position])
-      : position > 1 && typeof key === "string"
-        ? digest([CONFIRM, key, position])
-        : undefined;
-    const args =
-      position === 1 && !resume
+    const remaining = words.slice(start - base);
+    const current = resume?.position === position ? resume : undefined;
+    const args = current?.retry
+      ? { token, retry: current.retry }
+      : position === 1 && !resume
         ? given
         : {
-            ...rest,
-            ...(stepKey && { key: stepKey }),
-            ...(resume?.position === position && resume.act
-              ? { action: { ...resume.act, confirm: resume.confirm } }
+            token,
+            ...(seed && { key: digest([CONFIRM, seed, position]) }),
+            ...(current?.ticket && { ticket: current.ticket }),
+            ...(current?.act
+              ? { action: { ...current.act, confirm: current.confirm } }
               : {
                   words: remaining,
-                  ...(resume?.position === position && { confirm: resume.confirm }),
+                  ...(toolId !== undefined && { toolId }),
+                  ...(targetId !== undefined && { targetId }),
+                  ...(current?.confirm && { confirm: current.confirm }),
                 }),
           };
     let step: Answer;
@@ -111,42 +175,49 @@ export async function playWords(
     const outcome = message(answered.outcome) ?? {};
     const offset = outcome.nextAct;
     const end =
-      resume?.position === position
-        ? resume.end
-        : typeof offset === "number" && offset > 0 && offset < remaining.length
-          ? start + offset
-          : words.length;
-    if (!resume && position === 1 && end === words.length) return step;
+      current?.end ??
+      (typeof offset === "number" && offset > 0 && offset < remaining.length
+        ? start + offset
+        : base + words.length);
     delete outcome.nextAct;
-    const part = words.slice(start, end).trim();
+    const more = end < base + words.length;
+    if (secret && typeof outcome.retry === "string" && retryWords(outcome.retry)) {
+      // A pending first pick may not yet know whether there is another act.
+      seed ??= digest(outcome.retry);
+      outcome.retry = await sign(
+        { position, start, seed, sentence: sentence(), retry: outcome.retry },
+        identity(),
+        secret,
+      );
+    }
+    if (position === 1 && !more && !current?.end) return step;
+    const part = words.slice(start - base, end - base).trim();
     const stopped = outcome.status !== "committed" && outcome.status !== "waiting";
     if (outcome.code === "confirmation-required" && typeof outcome.confirm === "string" && secret) {
-      // A warning by the chosen command needs that named act. A warning by
-      // the referee itself needs the same remaining words and its saved pick.
-      const choice = message(message(outcome.ruling)?.act);
-      const act =
-        choice && ["pickup", "drop", "give"].includes(String(choice.kind))
-          ? {
-              kind: "carry",
-              act: choice.kind,
-              thingId: choice.objectId,
-              ...(typeof choice.to === "string" && { toId: choice.to }),
-            }
-          : choice;
-      const state: Resume = {
-        position,
-        start,
-        end,
-        confirm: outcome.confirm,
-        ...(act && outcome.confirm.endsWith(":act") && { act }),
-      };
-      outcome.confirm =
-        CONFIRM +
-        "." +
-        (await new SignJWT(state)
-          .setProtectedHeader({ alg: "HS256", typ: CONFIRM })
-          .setSubject(subject())
-          .sign(encoder.encode(secret)));
+      const act = playedChoice(message(message(outcome.ruling)?.act));
+      outcome.confirm = await sign(
+        {
+          position,
+          start,
+          end,
+          confirm: outcome.confirm,
+          seed: digest(outcome.confirm),
+          ...(act && outcome.confirm.endsWith(":act") && { act }),
+        },
+        subject(),
+        secret,
+      );
+    }
+    if (outcome.code === "personal-details" && secret) {
+      for (const field of ["confirmation", "correction"]) {
+        const held = outcome[field];
+        if (typeof held === "string")
+          outcome[field] = await sign(
+            { position, start, end, ticket: held, seed: seed ?? digest(held) },
+            subject(),
+            secret,
+          );
+      }
     }
     results.push({ position, words: part, outcome });
     for (const field of ["items", "perceived", "speech"]) {
@@ -154,17 +225,22 @@ export async function playWords(
       if (Array.isArray(list))
         feed[field] = [...(Array.isArray(feed[field]) ? feed[field] : []), ...list];
     }
-    if (stopped || end === words.length || position === LIMIT)
+    if (stopped || !more || position === LIMIT)
       return {
         fresh,
         answered: {
           ...answered,
           ...feed,
+          ...(token !== given.token && { token }),
           results,
           ...(stopped && { stoppedAt: position }),
-          ...(end < words.length && { untried: words.slice(end) }),
+          ...(more && { untried: words.slice(end - base) }),
         },
       };
+    const passed = await withPassage(context, token, answered);
+    if (typeof passed.token === "string") token = passed.token;
+    // Only the first pick may use the history prefetched at admission.
+    visitorContexts.delete(context.shared.observe);
     start = end;
   }
 }
