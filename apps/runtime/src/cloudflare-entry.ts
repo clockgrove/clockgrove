@@ -1768,12 +1768,11 @@ export async function perceiveScene(
   focus?: PerceptionFocus,
   refer?: SceneReferrer,
 ): Promise<ActorScene> {
-  const { scene, state, visit, policy, redactions, visitors } =
+  const { scene, state, visit, policy, redactions, visitors, environment } =
     await withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", async (client) => {
       const reader = new PostgreSqlWorldOwnerReader(client);
-      const { scene, stored, authorization, visitors } = await new PostgreSqlLivingSceneReader(
-        reader,
-      ).observeCanonical(scope, context);
+      const { scene, stored, authorization, visitors, environment } =
+        await new PostgreSqlLivingSceneReader(reader).observeCanonical(scope, context);
       // Only a world with plots, with amounts of its own or with things that are someone's pays for
       // this read: the actor is told of the plots it tends, of amounts in their units, and of whose
       // things are, which the pack may say where another could harm them: in a world of many places
@@ -1819,12 +1818,21 @@ export async function perceiveScene(
               playerMentions(client, scope),
             )
           : undefined;
-      return { scene, state: stored.document.state, visit, policy, redactions, visitors };
+      return {
+        scene,
+        state: stored.document.state,
+        visit,
+        policy,
+        redactions,
+        visitors,
+        environment,
+      };
     });
   // After the connection is released: the reference decision never holds one across a model call.
   const seen = {
     ...focus,
     ...(visitors && { visitors }),
+    ...(environment && { environment }),
     ...(redactions && { redactions }),
     ...(policy !== undefined && { policy }),
   };
