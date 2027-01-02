@@ -1489,14 +1489,6 @@ Keep this above one. Missing samples cannot prove availability.
   histograms in seconds for that world and kind. Check model routes and fallback if model
   wait dominates. Otherwise check place and database times in `play_call`.
 
-To locate database waits, group `database_work` lines by `traceId`. Each line counts
-only its own PostgreSQL flights (`roundTrips`), statements and distinct connections used.
-A reused writer counts for the act leading each batch. `mostRepeated` counts sends of
-the most frequent statement without logging SQL. `longestRun` advances from the deepest
-flight already finished when a flight starts. Parallel flights can share a depth.
-The tool line adds `longestRunWithOwners` for the chain through awaited owner replies.
-`play_call` already includes those owners in its totals. Never add it to the lines.
-
 Each outer MCP play tool or app turn contributes once, even on replay. The duration
 covers admission through response creation. Model waits count once where they overlap.
 The remaining time includes database and owner work. The delta counter `clockgrove.play.calls`

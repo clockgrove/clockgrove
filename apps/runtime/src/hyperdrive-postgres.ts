@@ -2,9 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { Socket } from "node:net";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { Client, type Connection, Query, type QueryResult } from "pg";
-import { checkDatabaseWork, databaseFlight } from "./database-work.js";
 import { observeBudgets } from "./engine-telemetry.js";
-import { playStep, playWait } from "./play-metrics.js";
+import { playConnection, playFlight, playStep, playWait } from "./play-metrics.js";
 
 import { PostgreSqlStatementRefused } from "./statement-refused.js";
 
@@ -146,10 +145,10 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     setup?: SetupStatement[],
     parts?: SetupStatement[],
   ) {
-    checkDatabaseWork();
     this.assertConnectionHealthy();
     let connected = false;
     try {
+      playConnection(this);
       this.connection ??= playWait(
         "databaseMs",
         () => this.client.connect(),
@@ -451,8 +450,8 @@ function submit(
 
 /** Group same-turn submissions, including on Workers where the socket has no cork. */
 class PostgreSqlFlights {
-  private pending: Array<(complete?: () => void) => void> = [];
-  private statements: string[] = [];
+  private pending: Array<() => void> = [];
+  private statements = 0;
   send(
     client: Client,
     prefix: SetupStatement[],
@@ -461,21 +460,18 @@ class PostgreSqlFlights {
   ): Promise<QueryResult> {
     return new Promise((resolve, reject) => {
       if (!this.pending.length) queueMicrotask(() => this.flush(client));
-      for (const part of prefix) this.statements.push(part.text);
-      this.statements.push(text);
-      this.pending.push((complete) => {
-        void submit(client, prefix, text, values).finally(complete).then(resolve, reject);
-      });
+      this.statements += prefix.length + 1;
+      this.pending.push(() => submit(client, prefix, text, values).then(resolve, reject));
     });
   }
 
   private flush(client: Client) {
     const submissions = this.pending;
     this.pending = [];
-    const complete = databaseFlight(client, this.statements);
-    this.statements = [];
+    playFlight(this.statements);
+    this.statements = 0;
     collectWrites(client, () => {
-      for (const send of submissions) send(complete);
+      for (const send of submissions) send();
     });
   }
 }

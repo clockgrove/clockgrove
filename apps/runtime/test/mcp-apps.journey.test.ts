@@ -207,13 +207,28 @@ it("serves the app a world names, with the access its owner allows, as the playe
   const { contents } = await client.readResource({ uri: URI });
   expect(contents).toEqual([{ uri: URI, mimeType, text: html, _meta: { ui } }]);
 
-  // Entry 5: but for the link on `play_look`, the list is what main served, words and order included.
+  // Entry 5: but for the link on `play_look` and the first call, the list is what main served, words and order included.
   const golden = (await guestSurfaceGolden(["deliveries", "undoing"])).current["tools/list"];
   const link = { ui: { resourceUri: URI }, "ui/resourceUri": URI };
+  // This world takes guests only in private worlds of their own, and its start and join say so.
+  const invited =
+    "Use only with an invitation or to return to the player's own world by worldName from play_worlds, worldId or token. For a new game call play_start first. ";
+  const listed = {
+    ...golden,
+    tools: (golden.tools as { name: string; description: string }[]).map((tool) => {
+      const { name, description } = tool;
+      if (name === "play_start")
+        return { ...tool, description: "Call this first for a new game. " + description };
+      if (name === "play_join")
+        return {
+          ...tool,
+          description: description.replace(/^.*?(?=Introduce the world)/su, invited),
+        };
+      return tool;
+    }),
+  };
   expect(raw["tools/list"]!.tools).toEqual(
-    (golden.tools as { name: string }[]).map((tool) =>
-      tool.name === "play_look" ? { ...tool, _meta: link } : tool,
-    ),
+    listed.tools.map((tool) => (tool.name === "play_look" ? { ...tool, _meta: link } : tool)),
   );
 
   // Entry 3: through the chat app's connection the app sees what its player sees, and nothing
@@ -231,7 +246,7 @@ it("serves the app a world names, with the access its owner allows, as the playe
 
   // Entry 1: a world that names none lists main's tools and answers no resource method.
   const plain = await serve({});
-  expect(plain.raw["tools/list"]).toEqual(golden);
+  expect(plain.raw["tools/list"]).toEqual(listed);
   expect(plain.client.getServerCapabilities()).not.toHaveProperty("resources");
   await expect(plain.client.request({ method: "resources/list" })).rejects.toThrow(
     "method_refused",

@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { now } from "./clock.js";
-import { captureDatabaseWork, databaseWork, retainWork } from "./database-work.js";
 import { SharedRefusal } from "./guest-tools/accepted.js";
 import { type PlayObservation, playKind, playOutcome, toolOutcome } from "./play-observation.js";
 
@@ -10,6 +9,9 @@ function counters() {
     placeVisits: 0,
     runtimeRequests: 0,
     looks: 0,
+    connections: 0,
+    statements: 0,
+    roundTrips: 0,
     databaseMs: 0,
     placeMs: 0,
     modelMs: 0,
@@ -62,8 +64,7 @@ const current = new AsyncLocalStorage<
 /** Queues can invoke a callback from another call, even when this entry is unmeasured. */
 export function capturePlayMetrics() {
   const call = current.getStore();
-  const restore = captureDatabaseWork();
-  return <R>(work: () => R) => restore(() => current.run(call, work));
+  return <R>(work: () => R) => current.run(call, work);
 }
 
 export function bindPlayMetrics<A extends unknown[], R>(work: (...args: A) => R) {
@@ -95,14 +96,7 @@ export async function withPlayMetrics(
           modelMs += Math.max(0, Math.min(endMs, to) - Math.max(through, from));
           through = Math.max(through, to);
         }
-        console.log(
-          JSON.stringify({
-            event: "play_call",
-            ...logged,
-            ...databaseTotals(),
-            totalMs: endMs - start,
-          }),
-        );
+        console.log(JSON.stringify({ event: "play_call", ...logged, totalMs: endMs - start }));
         report({
           kind,
           worldId: worldId ?? "unassigned",
@@ -120,17 +114,12 @@ export async function withPlayMetrics(
 
 export function recordDoor() {
   const call = current.getStore();
-  if (call) {
-    const { connections, statements } = databaseTotals();
-    call.door = { connections, statements };
-  }
+  if (call) call.door = { connections: call.connections, statements: call.statements };
 }
 
 export function identifyPlayTool(tool: string, args: Record<string, unknown> = {}): void {
   const call = current.getStore();
   if (call) {
-    const work = databaseWork();
-    if (work) work.tool = tool;
     call.tool = tool;
     call.kind = playKind(tool, args);
   }
@@ -190,9 +179,28 @@ export function placeLoaded(): void {
   placeRead("act", true);
 }
 
-function databaseTotals() {
-  const { connections = 0, statements = 0, roundTrips = 0 } = databaseWork()?.inclusive ?? {};
-  return { connections, statements, roundTrips };
+// A journal writer can stay open across acts. Count it once for each call that uses it.
+const connections = new WeakMap<Counters, WeakSet<object>>();
+
+export function playConnection(client: object): void {
+  const call = current.getStore();
+  if (!call) return;
+  let seen = connections.get(call);
+  if (!seen) {
+    seen = new WeakSet();
+    connections.set(call, seen);
+  }
+  if (seen.has(client)) return;
+  seen.add(client);
+  call.connections++;
+}
+
+export function playFlight(statements: number) {
+  const call = current.getStore();
+  if (call) {
+    call.roundTrips++;
+    call.statements += statements;
+  }
 }
 
 type WaitKind = "databaseMs" | "modelMs" | "usageHookMs" | "retryMs" | "placeMs";
@@ -223,7 +231,7 @@ export async function unstalled<T>(ms: number, work: () => Promise<T>) {
     timer = setTimeout(() => resolve({ stalled: [...open].map(({ step }) => step) }), ms);
   });
   try {
-    return await Promise.race([retainWork(waits.run(open, work)), deadline]);
+    return await Promise.race([waits.run(open, work), deadline]);
   } finally {
     clearTimeout(timer);
   }
@@ -296,6 +304,9 @@ export function includeOwnerMetrics({ playMetrics }: OwnerMetrics): void {
   call.placeVisits += playMetrics.placeVisits;
   call.runtimeRequests += playMetrics.runtimeRequests;
   call.looks += playMetrics.looks;
+  call.connections += playMetrics.connections;
+  call.statements += playMetrics.statements;
+  call.roundTrips += playMetrics.roundTrips;
   call.databaseMs += playMetrics.databaseMs;
   call.modelMs += playMetrics.modelMs;
   if (playMetrics.modelIntervals) call.modelIntervals.push(...playMetrics.modelIntervals);
