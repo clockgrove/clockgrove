@@ -130,7 +130,7 @@ export async function playWords(
               kind: "carry",
               act: choice.kind,
               thingId: choice.objectId,
-              ...(choice.to && { toId: choice.to }),
+              ...(typeof choice.to === "string" && { toId: choice.to }),
             }
           : choice;
       const state: Resume = {
