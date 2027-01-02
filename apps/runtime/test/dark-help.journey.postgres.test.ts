@@ -3,15 +3,18 @@
 // test-claim: Unmatched words and guidance in darkness suggest usable senses and carried light without revealing hidden contents.
 // test-reason: Guest play builds the words menu from the player's body and persisted inventory and room light.
 import { expect, it, type TestContext } from "vitest";
-import { facts, hammer, journey } from "./living-play.js";
+import { guestWorlds } from "./guest-shared-world.js";
+import { facts, hammer } from "./living-play.js";
 
 const unmatched = "Grab the thing that's humming.";
 const refusal = "Nothing you can do here matches that.";
 const guidance = "It is too dark to see.";
 
 async function storeRoom(ctx: TestContext, senses?: string[]) {
-  const { act, run, ada } = await journey(ctx, {
-    modelsOff: false,
+  const start = await guestWorlds(ctx.onTestFinished);
+  const { call } = await start("dark", true, undefined, {
+    time: "play",
+    steadyWeather: true,
     refereeScript: { [unmatched]: { kind: "none" } },
     ...(senses && { facts: facts("visitor", { senses }) }),
     policy: ({ spaces, entities }) => ({
@@ -26,8 +29,12 @@ async function storeRoom(ctx: TestContext, senses?: string[]) {
       ),
     }),
   });
+  const { token } = (await call("play_join", { name: "Ada" })).value;
+  const act = async (action: object) => {
+    expect((await call("play_act", { token, action })).value.outcome.status).toBe("committed");
+  };
   const reason = async (words: string) =>
-    (await run("play_act", { token: ada.token, words })).outcome.reason;
+    (await call("play_act", { token, words })).value.outcome.reason;
   const help = async () => [await reason(unmatched), await reason("what do I do now")];
   return { act, help, reason };
 }
