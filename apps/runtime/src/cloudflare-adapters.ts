@@ -3384,14 +3384,15 @@ export class SpaceDO extends OwnerAdapter {
         .then(({ empty, cut, settled }) => {
           placeRead("claim", true);
           clock.generation = generation;
-          if (
-            journal.clockFacts(scope)?.policy.time === "play" &&
-            settled &&
-            !this.owesPlayTime(journal, scope)
-          ) {
-            this.readWithoutCatchUpUntil = clockNow() + REST_CHECK_MS;
-            this.movesWithPlay = true;
-            this.playedKnown = true;
+          if (journal.clockFacts(scope)?.policy.time === "play") {
+            // A lost background pass can still have a firing at the old time even
+            // when the previous act committed its entire clock advance.
+            if (!settled) this.livePlayed(scope);
+            else if (!this.owesPlayTime(journal, scope)) {
+              this.readWithoutCatchUpUntil = clockNow() + REST_CHECK_MS;
+              this.movesWithPlay = true;
+              this.playedKnown = true;
+            }
           }
           this.claimedAuthority = authorization;
           if (empty) this.waiting.emptyAtClaim();
@@ -3652,8 +3653,7 @@ export class SpaceDO extends OwnerAdapter {
                 const before = await this.withOwner((owner) =>
                   owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
                 );
-                // The cold load already contains the clock. Only a clock still owed time
-                // needs to recover earlier rule passes before taking this act.
+                // The cold claim already checked for lost rule passes.
                 if (before.played) this.movesWithPlay = true;
                 if (
                   before.played &&

@@ -399,11 +399,12 @@ export interface PlaceActOptions {
    * took on the memory (0 for an exact retry joining a stepped act); never for an act run alone.
    */
   readonly stepped?: (stepMs: number) => void;
-  /** Queue the idle stretch of a played clock behind the act that earned it. */
+  /** Whether the installed pack can leave this visitor transition to a background pass. */
   readonly canAdvance?: (
     pack: ReturnType<typeof heldContent>,
     events: WorldCommandAppend["events"],
   ) => boolean;
+  /** Queue the idle stretch of a played clock behind the act that earned it. */
   readonly settlePlayed?: (facts: PlaceClockFacts, group: PlaceActGroup) => Promise<void>;
   /** The act and due steps this one belongs to. */
   readonly group?: PlaceActGroup;
