@@ -178,9 +178,11 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       if (!setup && committingRead) this.transactionOpen = false;
       // Any opening form (`BEGIN READ ONLY`, an isolation level) opens the transaction too.
       if (/^BEGIN\b/u.test(text.trim())) this.transactionOpen = true;
-      if (/^(?:COMMIT|ROLLBACK)$/u.test(text.trim())) {
-        this.transactionOpen = false;
-        if (result.command === "COMMIT") {
+      const ending = /^(?:COMMIT|ROLLBACK)$/u.test(text.trim());
+      if (ending) this.transactionOpen = false;
+      // A statement outside a transaction commits itself, as a talk's whole answer does.
+      if (!this.transactionOpen) {
+        if (!ending || result.command === "COMMIT") {
           for (const snapshot of this.settlements.values()) observeBudgets(snapshot);
         }
         this.settlements.clear();
