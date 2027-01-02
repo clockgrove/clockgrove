@@ -36,7 +36,7 @@ in a private working directory outside the web demo.
         "exits": [{"name": "offstage", "to": "stage.wings", "lit": true}]
       }
     ],
-    "entities": [{"id": "stage.bell", "name": "Call bell", "description": "The bell marks each entrance."}],
+    "entities": [{"id": "stage.bell", "name": "Call bell", "article": "the", "description": "The bell marks each entrance."}],
     "actLengths": {"move": 1000},
     "fastenings": [{
       "id": "curtain", "kind": "lock", "on": {"spaceId": "stage.wings", "exit": "onstage"},
