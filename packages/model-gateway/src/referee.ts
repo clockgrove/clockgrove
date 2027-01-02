@@ -193,6 +193,8 @@ type RefereeMenu = {
     readonly words: string | null;
   };
   readonly action: string;
+  /** A constrained play request may also ask where the next act begins. */
+  readonly nextWords?: Readonly<Record<string, string>>;
   readonly tool?: string;
   readonly target?: string;
   readonly conditions: readonly unknown[];
@@ -463,6 +465,8 @@ export interface VisitorRefereeRequest {
   readonly personaId: string;
   readonly spaceId: string;
   readonly action: string;
+  /** A constrained play request may also ask where the next act begins. */
+  readonly nextWords?: Readonly<Record<string, string>>;
   readonly tool?: string;
   readonly target?: string;
   readonly objects?: readonly { readonly id: string; readonly description: string }[];
@@ -533,7 +537,7 @@ async function send(
 
 function structuredRequest(
   request: VisitorRefereeRequest,
-): StructuredModelRequest<{ proposal: Offer | { kind: "none" } }> {
+): StructuredModelRequest<{ proposal: Offer | { kind: "none" }; next?: string }> {
   const {
     alias,
     callId,
@@ -549,6 +553,7 @@ function structuredRequest(
     objects,
     offers = [],
   } = request;
+  const { nextWords } = request;
   const conditional = conditions !== undefined || request.offers !== undefined;
   const facts = conditional ? { conditions: conditions ?? [], offers } : {};
   const system = conditional
@@ -571,9 +576,21 @@ function structuredRequest(
       actorId: null,
       audience: { kind: "space", id: spaceId },
     },
-    system,
-    messages: [{ role: "user", text: JSON.stringify({ action, tool, target, objects, ...facts }) }],
-    schema: conditional ? visitorRefereeOffer(offers) : VISITOR_REFEREE_ANSWER,
+    system: nextWords
+      ? system +
+        " Judge only the first act. For next choose the number of the first word of the second act from nextWords, even if impossible. Return none for one act or for anything said, asked or told to someone."
+      : system,
+    messages: [
+      {
+        role: "user",
+        text: JSON.stringify({ action, tool, target, objects, ...facts, nextWords }),
+      },
+    ],
+    schema: nextWords
+      ? visitorRefereeOffer(offers).extend({ next: z.enum(["none", ...Object.keys(nextWords)]) })
+      : conditional
+        ? visitorRefereeOffer(offers)
+        : VISITOR_REFEREE_ANSWER,
     admitFallback: async () => false,
   };
 }

@@ -162,7 +162,7 @@ import {
 } from "@clockgrove/persistence";
 import type { ActivationOwners } from "./activation-routes.js";
 import { type AnswerLine, answerFields } from "./answer-lines.js";
-import { attemptSpeech, freshAttempts } from "./attempt-envelope.js";
+import { type AttemptDetails, attemptSpeech, freshAttempts } from "./attempt-envelope.js";
 import type { CanonicalRuntimeStateSource } from "./canonical-state.js";
 import { nowDate } from "./clock.js";
 import { consoleRuntimeLogger } from "./cloudflare-logs.js";
@@ -810,7 +810,7 @@ export class RuntimeWorker {
         traceId: currentTrace()?.traceId,
         authorization: note.authorization,
         outcome: note.outcome ?? (note.code === undefined ? undefined : CODE_OUTCOMES[note.code]),
-        code: note.outcome === "rejected" ? note.rejection : note.code,
+        code: note.rejection ?? note.code,
         status: response.status,
         routingEpoch: note.routingEpoch === undefined ? undefined : Number(note.routingEpoch),
         revision: note.revision === undefined ? undefined : Number(note.revision),
@@ -995,6 +995,11 @@ export class RuntimeWorker {
     const earlierAsks: CommandId[] = [];
     for (let ask = 1; ; ask++) {
       const { commandId, value } = ruled;
+      if (attempt.speech) {
+        if ("nextAct" in value && typeof value.nextAct === "number")
+          attempt.speech.nextAct = value.nextAct;
+        else delete attempt.speech.nextAct;
+      }
       let unless: string | undefined;
       if (value.status === "committed" && value.chosen && value.visitorSpaceId) {
         await attempt.beforePick?.(value.chosen.type, value.chosen.payload);
@@ -2457,7 +2462,7 @@ type Ruled = Pick<WorldCommandResult, "commandId" | "value"> & { readonly ask?: 
 
 /** A player's attempt in their own words, as each ask of the referee sends it. */
 interface Attempt {
-  readonly speech: { text?: string } | undefined;
+  readonly speech: AttemptDetails | undefined;
   readonly beforePick?:
     | ((type: string, payload: Record<string, unknown>) => Promise<void>)
     | undefined;

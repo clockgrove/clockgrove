@@ -436,7 +436,7 @@ it("lists and resolves a well only as the visitor's own senses show it", async (
   };
   const water = state.entities.find((entity) => entity.objectId === well)!.resource!.quantity;
   const open = told({});
-  expect(open.listed).toEqual([{ id: well, name: "village well", water }]);
+  expect(open.listed).toEqual([{ id: well, name: "the village well", water }]);
   expect(open.resolve(well)).toBe(well);
 
   const hidden = told({ discoverBy: "touch" });
@@ -445,7 +445,7 @@ it("lists and resolves a well only as the visitor's own senses show it", async (
   // Found, it goes by its public handle and never its private id.
   const found = told({ discoverBy: "touch" }, true);
   expect(found.listed).toEqual([
-    { id: expect.stringMatching(/^visitor-object-\d+$/u), name: "village well", water },
+    { id: expect.stringMatching(/^visitor-object-\d+$/u), name: "the village well", water },
   ]);
   expect(found.resolve(found.listed[0]!.id)).toBe(well);
   expect(found.resolve(well)).toBeUndefined();

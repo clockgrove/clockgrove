@@ -81,7 +81,7 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
           act(
             { kind: "put", objectId, containerId: "bellwater.hooks" },
             who,
-            `You put the ${name} on hooks.`,
+            `You put the ${name} on the hooks.`,
           );
         const target = "bellwater.lantern";
         const bell = "bellwater.bell";

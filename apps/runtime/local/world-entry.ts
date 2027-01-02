@@ -149,10 +149,11 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
         const ruled = ruling(action, true);
         if (!ruled || "code" in ruled) return ruled;
         // A recorded act names its kind and operands; a strike or find is written as it is proposed.
-        const { during, previous, absent, absentAct, ...written } = ruled.proposal as {
+        const { during, previous, absent, absentAct, next, ...written } = ruled.proposal as {
           previous?: object;
           absent?: string;
           absentAct?: object;
+          next?: string;
           during?: string;
           kind?: unknown;
           act?: unknown;
@@ -229,15 +230,28 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
                 )
               );
             });
-            return { answer: reply(label ?? (partial ? "none" : undefined)), ...usage };
+            return {
+              answer: reply(label ?? (partial ? "none" : undefined)),
+              answers: Object.fromEntries(
+                Object.entries(questions).map(([key, choice]) => [
+                  key,
+                  reply(
+                    next && choice.type === "choice" && Object.hasOwn(choice.options, next)
+                      ? next
+                      : "none",
+                  ),
+                ]),
+              ),
+              ...usage,
+            };
           },
         };
       },
     ),
-    gateway(action) {
+    gateway(action, askNext) {
       const ruled = ruling(action);
       if (!ruled || "code" in ruled) return ruled;
-      const { proposal } = ruled;
+      const { next = "none", ...proposal } = ruled.proposal as { next?: string };
       return createModelGateway({
         aliases: [alias],
         adapters: {
@@ -245,7 +259,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
             local: [
               {
                 kind: "reply",
-                chunks: [JSON.stringify({ proposal })],
+                chunks: [JSON.stringify({ proposal, ...(askNext && { next }) })],
                 inputTokens: 0,
                 outputTokens: 0,
               },

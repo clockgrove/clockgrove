@@ -28,11 +28,10 @@ const createWorld = "6b10080df2ce3ccf8386f945171bf52551a9c45dac89d89999a85d03bd0
 const guestCaller = "8249bb8b3139372aa7947b3ae1df78eff9109a23a1cf4bcd35ef5815b2bc53fd";
 const returnCaller = "e6db6685c0e8589b2a7b54a008f309cff82bdabf347912d354b32c3c1ec9a829";
 const enter = "d69123ea40cf6a113458bdc59f1cbd30183ee19b8ce47211a35364bb21c90dad";
-const load =
-  "WITH loaded AS MATERIALIZED ( SELECT clockgrove.load_first_place($1,$2,$3,$4,$5,$6,$7,$8) AS place ) SELECT place, clockgrove.world_unattended($1,$2) IS NOT NULL AS kept FROM loaded";
+const load = "88578e864cead15217e424651423f961453094cefcd365bd50cc54384c664c22";
 const save =
   "SELECT clockgrove.place_pass_facts($1::jsonb, clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::json, $5::text)) AS written";
-const read = "fe28315029293e6afc9eed3fe28e7d5b95250605a265c545fcd54af98caad8f1";
+const read = "3891ca49ecb6a12a6186d03737b59c41f47c169f862ea6bbebdbe354df450461";
 
 it.for(["single", "several"])(
   "measures private world entry in %s",

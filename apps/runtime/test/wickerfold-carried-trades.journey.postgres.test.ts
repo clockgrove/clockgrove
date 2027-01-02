@@ -103,8 +103,8 @@ it("lets Wickerfold guests without a plot trade what they carry, and tells both 
         id: expect.stringMatching(/^visitor-offer-\d+$/u),
         from: { id: ada.personaId, name: visitor(ada.personaId).name },
         to: { id: ben.personaId, name: visitor(ben.personaId).name },
-        give: { id: "wick.whistle", name: "willow whistle" },
-        want: { id: "wick.satchel", name: "oilcloth satchel" },
+        give: { id: "wick.whistle", name: "the willow whistle" },
+        want: { id: "wick.satchel", name: "the oilcloth satchel" },
       });
       const events = () => sql("SELECT count(*) FROM clockgrove.events");
       const count = Number(await events());
@@ -154,7 +154,7 @@ it("lets Wickerfold guests without a plot trade what they carry, and tells both 
       expect(await b.carry("drop", "wick.whistle")).toMatchObject(done);
       expect(await b.carry("pickup", "wick.whistle")).toMatchObject(done);
       expect(await a.offers()).toEqual([]);
-      const terms = "of willow whistle for stoppered flask has lapsed";
+      const terms = "of the willow whistle for the stoppered flask has lapsed";
       const lost = "it can no longer be delivered.";
       expect(await a.told()).toEqual([`The offer made to you ${terms}: ${lost}`]);
       expect(await b.told()).toEqual([`Your offer ${terms}: ${lost}`]);

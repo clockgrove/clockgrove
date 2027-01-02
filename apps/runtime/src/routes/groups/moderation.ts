@@ -6,6 +6,7 @@ import {
   type ModerationOperation,
   type ModerationRequest,
   moderationInputs,
+  UnusableReportMoment,
 } from "../../moderation.js";
 import type { RuntimeScope } from "../../types.js";
 import { WorldOwnerUnavailableError } from "../../world-commands.js";
@@ -82,6 +83,17 @@ export const moderationRoutes: RouteGroup<"moderation"> = {
           if (reads) note.outcome = "read";
           return jsonResponse(result);
         } catch (error) {
+          if (error instanceof UnusableReportMoment) {
+            note.authorization = "denied";
+            note.code = "authorization_refused";
+            return jsonResponse(
+              {
+                error: note.code,
+                reason: "This moment can't be used. You can report this person without it.",
+              },
+              403,
+            );
+          }
           const failure =
             error instanceof Error && "code" in error && error.code === "42501"
               ? new AuthorizationRefusedError("moderation refused")
