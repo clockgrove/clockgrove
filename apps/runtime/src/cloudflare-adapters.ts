@@ -477,6 +477,7 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
   constructor(
     protected readonly state: DurableObjectState,
     protected readonly environment: RuntimeEnvironment,
+    private readonly ownerKind: "world" | "space",
   ) {
     super(state, environment);
     this.instanceId = `cloudflare:${crypto.randomUUID()}` as RuntimeInstanceId;
@@ -485,7 +486,7 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
       replace: (value) => state.storage.put("runtime-local-state", value),
     };
     this.seat = new OwnerSeat({
-      kind: this.ownerKind(),
+      kind: this.ownerKind,
       name: state.id.name,
       storage: state.storage,
       connect: (work) => runtimeConnection(environment)(work),
@@ -510,7 +511,6 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
     });
     setTimeout(() => this.state.abort("World expired"), 0);
   }
-  protected abstract ownerKind(): "world" | "space";
   /** What this object still holds for its route goes to the route's owner in `seat`. */
   protected abstract passOn(
     scope: Pick<RuntimeScope, "tenantId" | "worldId" | "timelineId">,
@@ -529,7 +529,7 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
   }
   /** For `replace-owner`: where this object runs, whether it is the owner or a new one is tried out. */
   async measureOwner(scope: RuntimeScope, context: TrustedExecutionContext) {
-    await this.assertCommandRoute(this.ownerKind(), scope, context, OPERATE_GRANT);
+    await this.assertCommandRoute(this.ownerKind, scope, context, OPERATE_GRANT);
     return this.seat.measure();
   }
   abstract handOver(
@@ -711,8 +711,8 @@ async function tracedPass<T>(
 }
 
 export class WorldDO extends OwnerAdapter {
-  protected ownerKind() {
-    return "world" as const;
+  constructor(state: DurableObjectState, environment: RuntimeEnvironment) {
+    super(state, environment, "world");
   }
   /** A world's owner holds nothing for its route: no command comes through it. */
   protected async passOn(): Promise<void> {}
@@ -957,8 +957,8 @@ export class SpaceDO extends OwnerAdapter {
     return this.joining.run(handedOff ?? Promise.resolve(), answer);
   }
 
-  protected ownerKind() {
-    return "space" as const;
+  constructor(state: DurableObjectState, environment: RuntimeEnvironment) {
+    super(state, environment, "space");
   }
 
   /**

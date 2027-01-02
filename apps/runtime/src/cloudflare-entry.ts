@@ -7145,6 +7145,7 @@ export async function reconcileCognitiveEmbeddings(env: RuntimeEnvironment): Pro
   });
 }
 
+import { Agent } from "agents";
 import * as runtimeEntries from "./cloudflare-entry.js";
 import { countEntries, countedStub, databaseWork, retainWork } from "./database-work.js";
 
@@ -7157,6 +7158,7 @@ export function countRuntimeEntries(entries: Record<string, unknown>) {
     entries,
     [DurableObject.prototype, WorkerEntrypoint.prototype, WorkflowEntrypoint.prototype],
     WorkflowEntrypoint.prototype,
+    Agent.prototype,
   );
 }
 countRuntimeEntries(runtimeEntries);

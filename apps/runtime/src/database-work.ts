@@ -207,7 +207,13 @@ function workflowStep(step: object, name: string, trace: string) {
 }
 
 const wrapped = new WeakSet<object>();
-function instrument(target: object, name: string, bases: object[], workflow = false) {
+function instrument(
+  target: object,
+  name: string,
+  bases: object[],
+  workflow = false,
+  framework?: object,
+) {
   if (wrapped.has(target)) return;
   wrapped.add(target);
   const seen = new Set<string>(["constructor"]);
@@ -216,7 +222,13 @@ function instrument(target: object, name: string, bases: object[], workflow = fa
     proto && proto !== Object.prototype && !bases.includes(proto);
     proto = Object.getPrototypeOf(proto)
   ) {
-    for (const key of Object.getOwnPropertyNames(proto)) {
+    // The Agents SDK detects application overrides by own-property checks.
+    // Only its platform handlers are entries. Leave its lifecycle hooks inherited.
+    const keys =
+      proto === framework
+        ? ["alarm", "fetch", "webSocketMessage", "webSocketClose", "webSocketError"]
+        : Object.getOwnPropertyNames(proto);
+    for (const key of keys) {
       if (seen.has(key) || (workflow && key !== "run")) continue;
       seen.add(key);
       const descriptor = Object.getOwnPropertyDescriptor(proto, key);
@@ -268,11 +280,16 @@ function instrument(target: object, name: string, bases: object[], workflow = fa
 }
 
 /** Discover the actual export names even in bundles built without keep_names. */
-export function countEntries(exports: Record<string, unknown>, bases: object[], workflow?: object) {
+export function countEntries(
+  exports: Record<string, unknown>,
+  bases: object[],
+  workflow: object,
+  framework: object,
+) {
   for (const [name, value] of Object.entries(exports)) {
     if (name === "default" && value && typeof value === "object") instrument(value, "", []);
     if (typeof value !== "function" || !value.prototype) continue;
     if (bases.some((base) => base.isPrototypeOf(value.prototype)))
-      instrument(value.prototype, name, bases, workflow?.isPrototypeOf(value.prototype));
+      instrument(value.prototype, name, bases, workflow.isPrototypeOf(value.prototype), framework);
   }
 }
