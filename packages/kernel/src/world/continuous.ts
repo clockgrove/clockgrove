@@ -29,10 +29,9 @@ import {
   wellbeingSystemState,
 } from "../systems/wellbeing/index.js";
 import { integrateNeedsWith } from "./needs-integration.js";
+import { active, livingActorsOf } from "./things.js";
 
 export { integrateNeedsWith };
-
-import { active, livingActorsOf } from "./things.js";
 
 /** An actor's health integrated through `through`; no events, nothing stored. */
 export function wellbeingAt(

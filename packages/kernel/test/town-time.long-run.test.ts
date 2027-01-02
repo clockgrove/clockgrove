@@ -1,6 +1,7 @@
 // test-tier: 2
 // test-seconds: 35
-// test-claim: A quiet hour visits no resident and daily settlement agrees with a single month through 12,800 lives.
+// test-claim: A quiet hour visits no resident. Daily and single-step months preserve exact results
+//   through 12,800 lives with at most half the needs integrations at town scale.
 // test-reason: The month at town scale belongs with the nightly long horizons.
 
 import { createHash } from "node:crypto";
@@ -60,7 +61,25 @@ function advance(world: LifeWorld, live: LiveWorld, target: bigint) {
   return outcome.result;
 }
 
-it.each([128, 1280, 12800])("settles a quiet month for %i residents", async (size) => {
+// f6fbb3c5, before integration reuse. Command identities differ across the two paths,
+// so compare each complete, ordered event stream and its outcome to its own baseline.
+it.each([
+  [
+    128,
+    "d2dcebe29066f591d7b82d1e490f5305579831956f4a5e276d946332f9aef2ab",
+    "351aee76ac4a66581620e6378c948777457e0746f9c41f6f6ceb0f47ed6d58a4",
+  ],
+  [
+    1280,
+    "82a5673e17aa70fff6c624907c4b28ffecd8a70074ccce5a18e8e19aeaf946d4",
+    "fca2174ee5f929f4a49f453a2b4858a8568eff764c43bbef6e87feffb075eb87",
+  ],
+  [
+    12800,
+    "642211c004c0ffc1c67d1a4b5106f60685093a8c7022145f457477b7f75a8ca9",
+    "9b3fc1e2221770d371c673d19f6c8cfe0733b5d7d07d10661421086f019092b6",
+  ],
+] as const)("settles a quiet month for %i residents", async (size, dailyDigest, singleDigest) => {
   const initial = await town(size, "market");
   // Sample between rounds of decisions. One earlier wake interrupts the dry spell.
   const schedules = createScheduleQueue(
@@ -106,13 +125,21 @@ it.each([128, 1280, 12800])("settles a quiet month for %i residents", async (siz
   calls.count = 0;
   const once = advance(start, asleep, 30n * day);
   const single = calls.count;
-  console.log(
-    size,
-    daily,
-    single,
-    digest(events, live.state, live.fingerprint, world.random, world.schedules),
-    digest(once.events, asleep.state, asleep.fingerprint, once.updatedRandomState, once.schedules),
+  expect(digest(events, live.state, live.fingerprint, world.random, world.schedules)).toBe(
+    dailyDigest,
   );
+  expect(
+    digest(once.events, asleep.state, asleep.fingerprint, once.updatedRandomState, once.schedules),
+  ).toBe(singleDigest);
+  if (size === 12800) {
+    // Calls to integrateNeedsWith on f6fbb3c5, excluding setup and the undone hour.
+    const baseline = { daily: 3_648_006, single: 3_929_606 };
+    console.log("Needs integrations", { baseline, actual: { daily, single } });
+    expect(daily).toBeGreaterThan(0);
+    expect(single).toBeGreaterThan(0);
+    expect(daily).toBeLessThanOrEqual(baseline.daily / 2);
+    expect(single).toBeLessThanOrEqual(baseline.single / 2);
+  }
   expect(live.current.simulationTime).toBe(30n * day);
   expect(live.current.revision).toBe(start.state.revision + BigInt(events.length));
   expect(events.map((e) => [e.type, e.simulationTime])).toEqual(
