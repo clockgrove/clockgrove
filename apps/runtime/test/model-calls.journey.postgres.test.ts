@@ -2,7 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 7.8
 // test-claim: A scripted Talk fallback retains both routes and unknown costs through audited, paged
-//   operator reads by trace, run, command and time window.
+//   operator reads by trace, run, command and time window. Settlement shares the reply transaction.
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -49,9 +49,33 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(result.status).toBe(200);
         return decodeTalkReceipt(result.body);
       };
+      // A transaction-local marker survives the evidence subtransaction but
+      // disappears if the owner settles the call separately from the messages.
+      await owner.sql(`CREATE FUNCTION clockgrove.mark_talk_bill() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF TG_TABLE_NAME='model_calls' THEN
+            PERFORM set_config('test.settled_run',NEW.run_id,true);
+          ELSIF NOT EXISTS (SELECT FROM clockgrove.agent_runs WHERE input_message_id='first'
+              AND run_id=current_setting('test.settled_run',true)) THEN
+            RAISE EXCEPTION 'message without settlement';
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER mark_bill AFTER UPDATE OF evidence ON clockgrove.model_calls
+          FOR EACH ROW EXECUTE FUNCTION clockgrove.mark_talk_bill();
+        CREATE TRIGGER check_bill BEFORE INSERT ON clockgrove.conversation_messages
+          FOR EACH ROW WHEN (NEW.message_id='first:reply') EXECUTE FUNCTION clockgrove.mark_talk_bill()`);
       expect((await talk("first", "fixture:breaker fallback")).reply.text).toContain(
         "Good evening to you.",
       );
+      // The call evidence, bill and reply must become visible together.
+      expect(
+        await owner.sql(`SELECT (st.xmin = m.xmin)::text || '/' || st.cost_microusd
+        FROM clockgrove.model_calls c JOIN clockgrove.agent_runs r USING (tenant_id,run_id)
+        JOIN clockgrove.run_steps st USING (tenant_id,run_id)
+        JOIN clockgrove.conversation_messages m ON m.session_id=r.session_id AND m.message_id='first:reply'
+        WHERE r.input_message_id='first' AND st.kind='model_attempt' AND c.evidence IS NOT NULL`),
+      ).toBe("true/13");
       const commandId = (await talk("second", "fixture:breaker fallback unknown")).command
         ?.commandId;
       expect(commandId).toBeTruthy();

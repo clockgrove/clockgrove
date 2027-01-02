@@ -143,6 +143,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         return {
           get: store.get.bind(store),
           sealTalkInputs: store.sealTalkInputs.bind(store),
+          sealTalkArtifact: store.sealTalkArtifact.bind(store),
           put: async (...args: Parameters<typeof store.put>) => {
             if (args[1].artifactId === "stopped-capture:result") {
               expect(

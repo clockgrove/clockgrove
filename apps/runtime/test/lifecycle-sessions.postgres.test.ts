@@ -150,9 +150,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
       const first = await store.acceptTurn(participant, originalTurn);
       let fiber = (await store.claimTurn(participant, first.fiber!, "owner-before-death", 1))!;
       fiber = (await store.answerTurn(participant, fiber, { text: "A preserved reply" }))!;
-      fiber = (await store.advanceTurn(participant, fiber, "committing"))!;
-      fiber = (await store.commitTurn(participant, fiber))!;
-      await store.endTurn(participant, fiber, "completed");
+      expect(fiber.phase).toBe("completed");
       const activations = new PostgreSqlActivations(client);
       for (const config of [
         configuration,

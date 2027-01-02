@@ -286,7 +286,7 @@ CREATE FUNCTION clockgrove.guard_delivery_record() RETURNS trigger
       AND input.principal_id=NEW.principal_id AND reply.role='actor'
       AND reply.author_id=NEW.actor_id AND reply.content_artifact_id=NEW.content_artifact_id
       AND reply.message_id=input.message_id||':reply' AND ct.state='completed'
-      AND f.principal_id=NEW.principal_id AND f.phase IN ('committing','finalizing','completed')
+      AND f.principal_id=NEW.principal_id AND f.phase IN ('committing','completed')
       AND NOT EXISTS (SELECT 1 FROM clockgrove.actor_activations aa
         WHERE aa.tenant_id=input.tenant_id AND aa.session_id=input.session_id
           AND aa.message_id=input.message_id)
@@ -347,7 +347,7 @@ CREATE FUNCTION clockgrove.guard_turn_fiber() RETURNS trigger
 DECLARE
   phases constant text[] := ARRAY[
     'accepted', 'model_running', 'proposal_validating',
-    'committing', 'finalizing', 'completed'
+    'committing', 'completed'
   ];
 BEGIN
   IF TG_OP = 'INSERT' THEN
@@ -1488,7 +1488,7 @@ CREATE TABLE clockgrove.conversation_turn_fibers (
     CONSTRAINT conversation_turn_fibers_lease_holder_check CHECK (((octet_length(lease_holder) >= 1) AND (octet_length(lease_holder) <= 256))),
     CONSTRAINT conversation_turn_fibers_message_id_check CHECK (((octet_length(message_id) >= 1) AND (octet_length(message_id) <= 1024))),
     CONSTRAINT conversation_turn_fibers_outcome_code_check CHECK ((outcome_code ~ '^[a-z_]{1,64}$'::text)),
-    CONSTRAINT conversation_turn_fibers_phase_check CHECK ((phase = ANY (ARRAY['accepted'::text, 'model_running'::text, 'proposal_validating'::text, 'approval_waiting'::text, 'tool_waiting'::text, 'tool_completed'::text, 'committing'::text, 'finalizing'::text, 'completed'::text, 'rejected'::text, 'cancelled'::text, 'failed'::text, 'abandoned'::text]))),
+    CONSTRAINT conversation_turn_fibers_phase_check CHECK ((phase = ANY (ARRAY['accepted'::text, 'model_running'::text, 'proposal_validating'::text, 'approval_waiting'::text, 'tool_waiting'::text, 'tool_completed'::text, 'committing'::text, 'completed'::text, 'rejected'::text, 'cancelled'::text, 'failed'::text, 'abandoned'::text]))),
     CONSTRAINT conversation_turn_fibers_privacy_class_check CHECK ((privacy_class = 'conversation'::text)),
     CONSTRAINT conversation_turn_fibers_proposal_privacy_class_check CHECK ((proposal_privacy_class = 'private_cognition'::text)),
     CONSTRAINT conversation_turn_fibers_research_known_cost_microusd_check CHECK (((research_known_cost_microusd >= 0) AND (research_known_cost_microusd <= '9007199254740991'::bigint))),

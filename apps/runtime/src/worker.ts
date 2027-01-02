@@ -210,7 +210,11 @@ import type { McpRuntimePort } from "./mcp.js";
 import type { ModelCallPage, ModelCallSearch } from "./model-calls.js";
 import type { ModelCostQuery } from "./model-costs.js";
 import type { ModelRerun, RerunBudget } from "./model-rerun.js";
-import { DayFeedRefusedError, EntitySelectionUnavailableError } from "./observation.js";
+import {
+  assertSelection,
+  DayFeedRefusedError,
+  EntitySelectionUnavailableError,
+} from "./observation.js";
 import type { OwnerWorldPage, OwnerWorldQuery } from "./owner-worlds.js";
 import { SpaceDO } from "./owners.js";
 import {
@@ -271,6 +275,8 @@ import { visitorText } from "./visitor-text.js";
 import { VISITOR_DENIED } from "./visitors.js";
 import {
   type ActScreening,
+  type AddressedLine,
+  AddressRefused,
   assertReadsHoldings,
   authorizeVisitorReceipt,
   decodeWorldCommandInput,
@@ -1268,6 +1274,7 @@ export class RuntimeWorker {
       /** Whether even a stored receipt is answered only to an authorized caller. */
       readonly authorizeFirst?: true;
       readonly readBody?: () => Promise<unknown>;
+      readonly alongsideTurn?: (settle: () => void | Promise<void>) => void;
       readonly physicalCommand?: boolean;
       readonly preview?: true;
     } = {},
@@ -1390,7 +1397,10 @@ export class RuntimeWorker {
         !isGuestCredentialPrincipal(identified.principalId)
       )
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
-      if (!prepared.ready && !readsHoldings) return refusal(note, "world_not_ready", 409);
+      if (!prepared.ready && !readsHoldings) {
+        if (input.guestSpeech) throw new AddressRefused("selection_unavailable");
+        return refusal(note, "world_not_ready", 409);
+      }
       let context: TrustedContext;
       try {
         context = await authorize();
@@ -1604,6 +1614,15 @@ export class RuntimeWorker {
         },
         () => bindings.submit(submission, context, placed),
       );
+      if (
+        submission.guestSpeech &&
+        result.value.status === "committed" &&
+        resume &&
+        options.alongsideTurn
+      ) {
+        options.alongsideTurn(resume);
+        resume = undefined;
+      }
       if (submission.command.type === VISITOR_TEAR && result.outcome === "committed")
         await this.eraseTorn(result);
       // The question can be issued on any fresh ask. Replays return before submission.
@@ -1620,6 +1639,10 @@ export class RuntimeWorker {
       }
       return respond(result, question);
     } catch (error) {
+      if (error instanceof AddressRefused) {
+        note.outcome = "refused";
+        return jsonResponse({ error: error.code }, 409);
+      }
       if (error instanceof WorldModeRefusedError) {
         note.code = "world_mode_refused";
         return withSpeechReferral(
@@ -1815,6 +1838,9 @@ export class RuntimeWorker {
     sound?: SoundTo,
     ask?: Ask,
   ): Promise<Response | undefined> {
+    // The place session can settle the judge while the actor uses its own connection.
+    // Join the write before using the place again, including when there is no turn.
+    let settle: (() => void | Promise<void>) | undefined;
     try {
       const identified = await this.authenticator.identify(request.clone());
       const talk = decodeGuestTalkRequest(await readBoundedJson(request.clone()));
@@ -1860,13 +1886,17 @@ export class RuntimeWorker {
       // A sound can carry beyond the speaker's room. Only speech uses the guest's
       // standing and witnessed words to open a conversation outside the membership room.
       const speaking = sound === undefined;
-      const voice = await this.addressed(scope, actorId, context, note, begun, speaking).catch(
-        (error) => {
-          if (sound === undefined || !(error instanceof EntitySelectionUnavailableError))
-            throw error;
-          return this.observationRefusal(note, error);
-        },
-      );
+      // A fresh place ruling can start the actor load beside the save. Neither the
+      // ruling nor the load decides whether the resident is still there.
+      const chosen = speaking && ask !== undefined;
+      if (chosen) assertSelection(scope, context);
+      const voice = chosen
+        ? ask.voice
+        : await this.addressed(scope, actorId, context, note, begun, speaking).catch((error) => {
+            if (sound === undefined || !(error instanceof EntitySelectionUnavailableError))
+              throw error;
+            return this.observationRefusal(note, error);
+          });
       if (voice instanceof Response) return sound ? undefined : voice;
       const { conversations: stores, turns: owners } = this.bindings;
       const plainLine = this.bindings.worldCommands?.plainLine;
@@ -1883,7 +1913,7 @@ export class RuntimeWorker {
         heard?: readonly string[],
         lineNote: RequestNote = { ids: {}, authorization: "not_evaluated" },
       ) => {
-        let committed: WorldCommandResult | undefined;
+        let committed: (WorldCommandResult & { addressed?: AddressedLine }) | undefined;
         const response = await this.visitorCommand(
           request,
           {
@@ -1898,6 +1928,9 @@ export class RuntimeWorker {
             if (result.value.status === "committed") committed = result;
           },
           heard,
+          (write) => {
+            settle = write;
+          },
         );
         return committed ?? response;
       };
@@ -1905,8 +1938,13 @@ export class RuntimeWorker {
       const heardWords = sound ? undefined : [talk.text];
       const turnContext = guestTurnContext(context);
       const participant = { ...turnContext, personaId };
-      const thread = { scope, actorId, threadId: guestThread(actorId), voiceMode: voice };
-      const [say, load] = await Promise.all([
+      const thread = { scope, actorId, threadId: guestThread(actorId) };
+      const loadThread = (voiceMode: VoiceMode) =>
+        owners.loadTalk?.(participant, { ...thread, voiceMode }).then(
+          (loaded) => ({ loaded }),
+          (error: unknown) => ({ error }),
+        );
+      const [say, initial] = await Promise.all([
         line(
           {
             id: guestSaidId(talkId),
@@ -1918,10 +1956,7 @@ export class RuntimeWorker {
           heardWords,
           sayNote,
         ),
-        owners.loadTalk?.(participant, thread).then(
-          (loaded) => ({ loaded }),
-          (error: unknown) => ({ error }),
-        ),
+        voice && loadThread(voice),
       ]);
       if (say instanceof Response && sayNote.dropped !== true) return say;
       const said = say instanceof Response ? undefined : say;
@@ -1960,8 +1995,14 @@ export class RuntimeWorker {
       let refused: string | undefined;
       let session: Pick<ConversationSession, "sessionId" | "disclosure"> | undefined;
       try {
+        if (said?.addressed && said.addressed.actorId !== actorId)
+          throw new EntitySelectionUnavailableError();
+        const voiceMode = said?.addressed?.voiceMode ?? voice;
+        if (!voiceMode) throw new EntitySelectionUnavailableError();
+        const load = voiceMode === voice ? initial : await loadThread(voiceMode);
         const guestThread = {
           ...thread,
+          voiceMode,
           heardEventId: speaking && said ? ownEvent(said.events)?.eventId : undefined,
         };
         if (load && "error" in load) throw load.error;
@@ -1972,15 +2013,21 @@ export class RuntimeWorker {
             ? load.loaded
             : await stores((store) => store.open(participant, guestThread));
         if (said !== undefined) {
-          const last = await lastTalkFrame(
-            await owners.talk(actorId, participant, turnContext, {
+          const turn = owners
+            .talk(actorId, participant, turnContext, {
               scope,
               sessionId: session.sessionId,
               ...(load && { guestThread }),
               messageId: talkId,
               text: talk.text,
-            }),
-          );
+            })
+            .then(lastTalkFrame);
+          const write = settle;
+          settle = undefined;
+          const [reply, settled] = await Promise.allSettled([turn, write?.()]);
+          if (settled.status === "rejected") throw settled.reason;
+          if (reply.status === "rejected") throw reply.reason;
+          const last = reply.value;
           // The turn is durable and still running or lost its owner: the same message resumes it.
           if (last === undefined || last.type === "delta" || last.type === "tool")
             return jsonResponse({ error: "turn_interrupted" }, 503, UNAVAILABLE_RETRY);
@@ -2073,6 +2120,8 @@ export class RuntimeWorker {
       });
     } catch (error) {
       return this.observationRefusal(note, error);
+    } finally {
+      await settle?.();
     }
   }
 
@@ -2154,6 +2203,7 @@ export class RuntimeWorker {
     note: RequestNote,
     settled: (result: WorldCommandResult) => void,
     heard?: readonly string[],
+    alongsideTurn?: (settle: () => void | Promise<void>) => void,
   ): Promise<Response> {
     return this.submitWorldCommand(
       request,
@@ -2171,7 +2221,13 @@ export class RuntimeWorker {
         if (prepared.input === undefined)
           throw new AuthorizationRefusedError("tenant membership required");
         return {
-          input: { ...prepared.input, ...built.retry, ...(built.ask && { ask: built.ask }) },
+          input: {
+            ...prepared.input,
+            ...built.retry,
+            ...(built.ask && { ask: built.ask }),
+            ...(built.talkMessage !== undefined &&
+              built.type === "visitor.say" && { guestSpeech: true as const }),
+          },
           prepared,
           talkLine: built.talkMessage !== undefined,
           ...texts,
@@ -2189,7 +2245,7 @@ export class RuntimeWorker {
           referral,
         );
       },
-      { recordDenial: false },
+      { recordDenial: false, ...(alongsideTurn && { alongsideTurn }) },
     );
   }
 
@@ -2588,7 +2644,11 @@ function worldResult(
   note.outcome = replayed ?? result.outcome;
   if (note.outcome === "rejected") note.rejection = rejectionCode(result);
   if (result.value.status === "committed") note.revision = result.value.revision;
-  const { ask: _ask, ...publicResult } = result as WorldCommandResult & { ask?: Ask };
+  const {
+    ask: _ask,
+    addressed: _addressed,
+    ...publicResult
+  } = result as WorldCommandResult & { ask?: Ask; addressed?: AddressedLine };
   const visible = {
     ...publicResult,
     events: withoutGames(result.events, visitor?.type)

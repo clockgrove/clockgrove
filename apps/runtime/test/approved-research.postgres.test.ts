@@ -360,9 +360,9 @@ async function declaredWrite(timelineId: "timeline-a" | "branch-a") {
         stores: (operation) =>
           stores((store) => {
             const answerTurn = store.answerTurn.bind(store);
-            store.answerTurn = (participant, fiber, response) => {
+            store.answerTurn = (participant, fiber, response, input) => {
               answered.push(response.outcomeCode ?? response.text);
-              return answerTurn(participant, fiber, response);
+              return answerTurn(participant, fiber, response, input);
             };
             return operation(store);
           }),

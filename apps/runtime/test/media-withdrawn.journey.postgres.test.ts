@@ -513,7 +513,7 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       ).toContain("marked 1");
       expect(await checkpoints()).toBe("kept kept");
       await sql(
-        `UPDATE clockgrove.conversation_turn_fibers SET phase='finalizing' WHERE run_id='${third}'`,
+        `UPDATE clockgrove.conversation_turn_fibers SET phase='completed',lease_holder=NULL WHERE run_id='${third}'`,
       );
       expect(await checkpoints()).toBe("erased erased");
       expect(await memories(print)).toBe("about 0, differing 0, others true");

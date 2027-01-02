@@ -39,9 +39,9 @@ SDK's fiber rows. Losing all of it loses no turn.
 ## Phases
 
 ```text
-accepted → model_running → proposal_validating
-         → [approval_waiting →] tool_waiting → tool_completed → model_running (research loop)
-         → committing → finalizing → completed
+accepted → model_running → completed
+model_running → proposal_validating → committing → completed
+proposal_validating → [approval_waiting →] tool_waiting → tool_completed → model_running
 terminal: rejected | cancelled | failed | abandoned
 ```
 
@@ -51,10 +51,12 @@ checkpoint.
 | Phase | Does |
 | --- | --- |
 | `accepted` | Stores the message text as the input artifact. The first claim records the [context manifest](context-assembly.md), run and matching session message count in the transaction that enters `model_running`. |
-| `model_running` | Stores the answer as a protected artifact. A document proposal is stored beside it as a `private_cognition` artifact (`proposal_artifact_id`), so recovery commits the same proposal. |
+| `model_running` | Saves a final answer directly to `completed`. A proposal requires a separate checkpoint alongside the answer as a `private_cognition` artifact (`proposal_artifact_id`), so recovery commits the same proposal. |
 | `proposal_validating` | Decides a command proposal: the actor's grants ([capabilities](capabilities.md)) refuse it, or the owner submits the world command. The outcome is recorded as the run's `world_command_proposal` step with the move to `committing`; a retry replays the stored receipt. |
-| `committing` | In one transaction: the message, the reply, the conversation turn, any document change set, the run's commit step, and the move to `finalizing` |
-| `finalizing` | Releases the turn |
+| `committing` | Commits the checkpointed answer with any document change set. |
+| `completed` | The saved messages and delivery decision are available for replay. |
+
+For a plain reply, `talk_commit` locks the undo line, partitions, brought media, session and fiber in order and checks the lease and message count. One statement settles the model step, saves the sealed answer, sources and verdicts, preserves spoken claims and grounding, writes both messages and the turn, advances the session, completes the run and fiber and records any governed delivery. The owner builds the receipt from the returned sequences and timestamps and streams only after commit. The call record travels with the answer. If the attempt fails or loses its lease before publication, the owner settles the call separately. An interrupted inspection write or failed rerun upload leaves the bill on the model step. If another writer initializes or rotates an answer key during inference, the failed statement rolls back. The owner reseals the same answer with current keys and retries the fenced save once without repeating inference.
 
 For a newly leased guest turn, `talk_begin` includes the sealed sources of the last eligible reply alongside the number of claims heard. The owner verifies and opens inline sources under its conversation key and limits them to those claims. Older versions and spilled artifacts use the regular artifact reader.
 
@@ -66,7 +68,7 @@ The owner seals the assembled prompt locally. The publication form of `talk_read
 
 The fresh guest lease reserves referral dispatch. Its owner judges the human line and publishes the dispatch flag and decision with the prompt. Local prompt rebuilds keep that decision. Recovery can judge again if publication failed. The reply checker uses the published run for evidence. The owner measures an ordinary live guest request before publication, including referral steering. It uses the actor grants, standing configurations and bounded completed self results from begin. A guide result still requires a fresh access check. A models-off turn uses the policy ceiling. Under the same locks, the function reserves the first step against the new lease and admits usage if the reservation succeeds. The owner consumes the decision once, including any usage hook. For a measured request admitted without a webhook, publication binds the call and trace to the running step. After intervening gates the owner verifies that the lease, run and model step are still active before sending that same request. A webhook must succeed before binding. Failure of the transaction leaves the accepted lease available to recovery.
 
-When a scene reference needs a running attempt, preparation fails or an authored decision can replace the model, publication leaves spending to the separate reservation form of `talk_ready`. The claim also supplies the prompt epoch. Under the caller’s settings the statement takes shared media and undo locks, checks the epoch, then locks the physical partitions, session and fiber in order, checks life, run and lease, reserves the step and asks for usage admission only on a successful reservation. If undo or forgetting changed the epoch, the owner rebuilds once under the matching run and lease before spending. A second invalidation abandons the run and returns `conversation_busy` with the fiber still open. Until the first reply reservation, a new claim assembles current context from scratch, including the current forgotten-reply filter. Undo of the conversation itself ends the matching turn as failed. A partition revision change alone leaves the attempt intact. The owner uses that grant once, including its hook. A fallback needs its own admission. Recovery after reservation, activations and steps with tool evidence retain separate attempt and reservation checkpoints.
+When a scene reference needs a running attempt, preparation fails or an authored decision can replace the model, publication leaves spending to the separate reservation form of `talk_ready`. The claim also supplies the prompt epoch. Under the caller’s settings the statement locks the undo line and physical partitions before taking the shared media lock, checks the epoch, then locks the session and fiber in order, checks life, run and lease, reserves the step and asks for usage admission only on a successful reservation. If undo or forgetting changed the epoch, the owner rebuilds once under the matching run and lease before spending. A second invalidation abandons the run and returns `conversation_busy` with the fiber still open. Until the first reply reservation, a new claim assembles current context from scratch, including the current forgotten-reply filter. Undo of the conversation itself ends the matching turn as failed. A partition revision change alone leaves the attempt intact. The owner uses that grant once, including its hook. A fallback needs its own admission. Recovery after reservation, activations and steps with tool evidence retain separate attempt and reservation checkpoints.
 
 The activation gate and spending admission precede answer dispatch. Once the owner starts the
 answer request, it runs wake triage and, for human messages, moderation alongside it. A refused
@@ -108,10 +110,9 @@ Each claim bumps `lease_epoch` and `attempt`. Every checkpoint and the commit ar
 and the phase the holder last saw. When the fence fails, a cancel or newer claim has overtaken the
 holder, and it stops. A fenced-out commit rolls back, messages included.
 
-Every claim before `finalizing` opens a new run and closes the previous holder's as
+Every claim of an open turn opens a new run and closes the previous holder's as
 `abandoned`, outcome `owner_lost`. If the answer was checkpointed, the new run reuses it and any
-decided command's step, calling no model (resume). Otherwise the model reruns (retry). A claim at `finalizing`
-only finalizes and opens no run.
+decided command's step, calling no model (resume). Otherwise the model reruns (retry). After completion a retry replays the saved answer without a new claim or run.
 
 These paths resume a turn:
 
@@ -182,7 +183,7 @@ budget and a sequence of bounded run segments (`actor_processes`, `actor_process
 ## Proof and fault injection
 
 `apps/runtime/test/turn-fibers.journey.postgres.test.ts` runs the native owner in workerd against
-PostgreSQL. Its test owner aborts (`ctx.abort`) right after a named checkpoint, once per turn and
+PostgreSQL. Its test owner aborts (`ctx.abort`) before the answer save or right after a named checkpoint, once per turn and
 phase; production has no such hook. It proves: recovery from a crash at every boundary with each
 message stored once; abandoned attempts in the runs; coalesced duplicates; per-session ordering and
 cross-session concurrency; cancel; recovery after lost local storage; the capability hook; and an

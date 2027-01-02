@@ -2,6 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 5
 // test-claim: A warm owner saves an act and reads its look in two PostgreSQL executions across layouts and replays the same key in one.
+//   An addressed line returns the voice at save and cannot follow the speaker into another room.
 //   Concurrent players share a save, overdue steps share another, refusals explain themselves,
 //   waiting moves appear immediately and a stale or failed save never publishes a speculative move.
 
@@ -130,15 +131,19 @@ it.each(["two-players", "places", "places-rounds"] as const)(
                   throw Error("unexpected turn");
                 },
               });
-              const send = (key: string, exit?: string, who = context) =>
+              const send = (key: string, exit?: string, who = context, actorId?: string) =>
                 waiting.take(
                   {
                     scope,
+                    ...(actorId && { guestSpeech: true as const }),
                     epochs: { routingEpoch: 0n, authorityEpoch: 0n },
                     command: {
                       ...advanceCommand(provisioned.world, key, 0n, null),
                       type: exit ? "visitor.move" : "visitor.say",
-                      payload: { schemaVersion: 1, ...(exit ? { exit } : { text: key }) },
+                      payload: {
+                        schemaVersion: 1,
+                        ...(exit ? { exit } : { text: key, ...(actorId && { actorId }) }),
+                      },
                     },
                   },
                   who,
@@ -178,6 +183,19 @@ it.each(["two-players", "places", "places-rounds"] as const)(
                 expect(await send(key)).toEqual(result);
                 expect(statements()).toEqual(["receipt"]);
               }
+              if (variant === "two-players") {
+                executions.length = 0;
+                const line = await send("hello-keeper", undefined, context, "beacon.master");
+                expect(line).toMatchObject({
+                  outcome: "committed",
+                  addressed: { actorId: "beacon.master", voiceMode: "cognitive" },
+                });
+                expect(statements()).toEqual(["save"]);
+                await expect(
+                  send("silent", undefined, context, "beacon.desk"),
+                ).rejects.toMatchObject({ code: "talk_unavailable" });
+                await raw.releaseRead();
+              }
               const refused = await act("bad", "missing");
               expect(refused.result.value).toMatchObject({
                 status: "refused",
@@ -203,6 +221,15 @@ it.each(["two-players", "places", "places-rounds"] as const)(
                 spaceId: "beacon.gallery",
               });
               expect(statements()).toEqual(["save", "look"]);
+              if (variant === "two-players") {
+                await expect(
+                  send("gone", undefined, context, "beacon.master"),
+                ).rejects.toMatchObject({ code: "selection_unavailable" });
+                await raw.releaseRead();
+                expect(
+                  await sql("SELECT count(*) FROM clockgrove.events WHERE command_id='gone'"),
+                ).toBe("0");
+              }
               expect(await act("wait", "south")).toMatchObject({
                 result: { outcome: "waiting" },
                 view: {

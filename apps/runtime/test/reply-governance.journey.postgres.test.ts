@@ -124,13 +124,13 @@ it("commits each solicited private reply with one governed reservation independe
         budgetLimit: 0,
       }),
     );
-    // Admit Talk on live. At its committing checkpoint, mark the disposable scope as preview,
+    // Admit Talk on live. Just before saving the answer, mark the disposable scope as preview,
     // then release the turn so its messages and preview reservation commit in one transaction.
     const agent = (fields: object) =>
       post("/actor-agent", { scope: owner.scope, actorId: session.actorId, ...fields });
     for (const messageId of ["preview", "m".repeat(1000)]) {
       await owner.sql("UPDATE clockgrove.timelines SET kind='live'");
-      await agent({ op: "fault", phase: "hold:committing" });
+      await agent({ op: "fault", phase: "hold:model_running:answered" });
       const turn = post("/v1/runtime/talk", { ...input, messageId });
       try {
         await expect.poll(() => agent({ op: "arming" })).toMatchObject({ held: true });

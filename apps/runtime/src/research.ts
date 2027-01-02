@@ -64,9 +64,10 @@ import { readPreviewWeather } from "./preview-captured-weather.js";
 export function researchArtifactStore(
   client: PostgreSqlClient,
   keyring: Promise<WebCryptoKeyring>,
-): ArtifactStore & Pick<PostgreSqlArtifactStore, "sealTalkInputs"> {
+): ArtifactStore & Pick<PostgreSqlArtifactStore, "sealTalkInputs" | "sealTalkArtifact"> {
   const store = keyring.then((keyring) => new PostgreSqlArtifactStore(client, { keyring }));
   return {
+    sealTalkArtifact: async (...args) => (await store).sealTalkArtifact(...args),
     sealTalkInputs: async (...args) => (await store).sealTalkInputs(...args),
     get: async (...args) => (await store).get(...args),
     put: async (...args) => (await store).put(...args),

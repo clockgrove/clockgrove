@@ -28,7 +28,8 @@ const BOUNDARIES = [
   "model_running:streaming",
   "proposal_validating",
   "committing",
-  "finalizing",
+  "completed",
+  "model_running:answered",
 ];
 
 it.skipIf(isNativeWorldOwnerChild())(
@@ -67,8 +68,9 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
         decodeConversationSession(
           (await post("/v1/runtime/conversations/create", { actorId: KEEPER })).body,
         ).sessionId;
-      const talk = (sessionId: string, messageId: string) =>
-        post("/v1/runtime/talk", { sessionId, messageId, text: `hello ${messageId}` });
+      const proposed = "fixture:call world.command resource.retire";
+      const talk = (sessionId: string, messageId: string, text = `hello ${messageId}`) =>
+        post("/v1/runtime/talk", { sessionId, messageId, text });
       const status = async (sessionId: string, messageId: string) =>
         (await post("/v1/runtime/turns/status", { sessionId, messageId })).body;
       const rows = (query: string) => owner.sql(query);
@@ -81,6 +83,12 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
         const streaming = phase === "model_running:streaming";
         await agent({ op: "fault", phase: streaming ? `break:${phase}` : phase });
         const messageId = `m${index + 1}`;
+        const retry = () =>
+          talk(
+            crashed,
+            messageId,
+            phase === "proposal_validating" || phase === "committing" ? proposed : undefined,
+          );
         if (streaming) {
           const streamed = await fetch(new URL("/v1/runtime/talk", await owner.origin()), {
             method: "POST",
@@ -119,12 +127,12 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
           expect(text.startsWith('{"type":"delta","text":"[warm] "}')).toBe(true);
           expect(text).not.toContain('"receipt"');
         } else
-          expect(await talk(crashed, messageId)).toEqual({
+          expect(await retry()).toEqual({
             status: 503,
             body: { error: "turn_interrupted" },
           });
         let mutedReceipt: unknown;
-        if (phase === "finalizing") {
+        if (phase === "completed") {
           const committed = () =>
             rows(`SELECT jsonb_build_object(
               'messages',(SELECT jsonb_agg(to_jsonb(m) ORDER BY sequence) FROM clockgrove.conversation_messages m WHERE session_id='${crashed}'),
@@ -136,20 +144,20 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
             (tenant_id,world_id,timeline_id,actor_id,session_id,muted,principal_id,version,changed_at)
             VALUES ('${owner.scope.tenantId}','${owner.scope.worldId}','${owner.scope.timelineId}',
               '${KEEPER}','${crashed}',true,'principal-runtime',1,now())`);
-          const replay = await talk(crashed, messageId);
+          const replay = await retry();
           expect(replay.status, JSON.stringify(replay.body)).toBe(200);
           mutedReceipt = replay.body;
-          expect(await talk(crashed, messageId)).toEqual(replay);
+          expect(await retry()).toEqual(replay);
           expect(await talk(crashed, "muted-new-message")).toEqual(refused("conversation_muted"));
           expect(await committed()).toBe(beforeMute);
           await check(
             `SELECT phase FROM clockgrove.conversation_turn_fibers
               WHERE session_id='${crashed}' AND message_id='${messageId}'`,
-            "finalizing",
+            "completed",
           );
           await rows(`DELETE FROM clockgrove.actor_mutes WHERE session_id='${crashed}'`);
         }
-        const retried = await talk(crashed, messageId);
+        const retried = await retry();
         if (mutedReceipt !== undefined) expect(retried.body).toEqual(mutedReceipt);
         expect(retried.status).toBe(200);
         const receipt = decodeTalkReceipt(retried.body);
@@ -165,7 +173,7 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
              FROM clockgrove.conversation_messages WHERE session_id = '${crashed}'`,
         BOUNDARIES.map((_, i) => `m${i + 1}/caretaker,m${i + 1}:reply/actor`).join(","),
       );
-      // Abandoned attempts are recorded; a crash after the commit only finalizes.
+      // Abandoned attempts are recorded; a crash after the commit replays without another claim.
       expect(
         await rows(
           `SELECT string_agg(f.message_id || '@' || f.input_revision || '=' || f.phase || '/' || f.attempt || ':' ||
@@ -180,10 +188,11 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
         [
           "m1@0=completed/1:completed",
           "m2@2=completed/2:abandoned/owner_lost+completed",
-          "m3@4=completed/2:completed",
+          "m3@4=completed/1:completed",
           "m4@6=completed/2:abandoned/owner_lost+completed",
           "m5@8=completed/2:abandoned/owner_lost+completed",
-          "m6@10=completed/2:completed",
+          "m6@10=completed/1:completed",
+          "m7@12=completed/2:abandoned/owner_lost+completed",
         ].join(","),
       );
 
@@ -221,7 +230,7 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
              FROM clockgrove.conversation_messages WHERE session_id = '${ordered}'`,
         "o1@1,o1:reply@2,o3@3,o3:reply@4,o4@5,o4:reply@6",
       );
-      expect(await status(ordered, "o3")).toMatchObject({ phase: "completed", attempt: 2 });
+      expect(await status(ordered, "o3")).toMatchObject({ phase: "completed", attempt: 1 });
 
       await agent({ op: "fault", phase: "poison:model_running" });
       expect((await talk(ordered, "poison1")).status).toBe(503);
@@ -235,7 +244,7 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
 
       const cancelled = await open();
       await agent({ op: "fault", phase: "hold:proposal_validating" });
-      const held = talk(cancelled, "x1");
+      const held = talk(cancelled, "x1", proposed);
       await expect
         .poll(() => status(cancelled, "x1"))
         .toMatchObject({ phase: "proposal_validating" });
@@ -254,7 +263,7 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
       await agent({ op: "fault", phase: null });
       await agent({ op: "release" });
       expect(await held).toEqual(refused("turn_cancelled"));
-      expect(await talk(cancelled, "x1")).toEqual(refused("turn_cancelled"));
+      expect(await talk(cancelled, "x1", proposed)).toEqual(refused("turn_cancelled"));
       expect(
         (await post("/v1/runtime/turns/cancel", { sessionId: ordered, messageId: "o1" })).body,
       ).toMatchObject({ phase: "completed" });
@@ -423,7 +432,7 @@ it.skipIf(!isNativeWorldOwnerChild()).concurrent(
       const fields = {
         sessionId: session.sessionId,
         messageId: "grounded",
-        text: "fixture:breaker grounded",
+        text: "fixture:breaker fallback unknown",
       };
       const pending = post("/v1/runtime/talk", fields);
       await expect.poll(phase).toBe("model_running");
