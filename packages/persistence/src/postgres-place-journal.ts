@@ -377,6 +377,7 @@ type PlaceActArguments = [
 /** What one act brings beside its request: whom its commit notifies, the placement its caller was
  * routed under, a signal for the moment it is stepped into memory, and what counts its round trips. */
 export interface PlaceActOptions {
+  readonly playerKeys?: import("@clockgrove/application").KeyEncryptionKeys;
   readonly audienceRevision?: bigint;
   readonly ask?: PendingAsk;
   readonly settlement?: {
@@ -2380,6 +2381,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       act.metrics ?? this.#metrics,
       undefined,
       act.ask,
+      act.playerKeys,
     );
   }
 

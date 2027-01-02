@@ -90,8 +90,7 @@ function canTransfer(policy: WorldBehaviorPolicy, state: WorldState, leg: Return
 }
 
 type Purchase =
-  | Exclude<PaymentFact, { action: "shop-rent" }>
-  | Extract<StallFact, { action: "stall-buy" }>;
+  Exclude<PaymentFact, { action: "shop-rent" }> | Extract<StallFact, { action: "stall-buy" }>;
 
 function receivingPile(fact: Purchase) {
   return fact.action === "stall-buy"

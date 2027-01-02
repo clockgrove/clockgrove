@@ -22,8 +22,7 @@ export class CommandIdempotencyInvariantError extends Error {
 }
 
 export type CommandIdempotencyDecision<TResult> =
-  | Readonly<{ kind: "execute" }>
-  | Readonly<{ kind: "stored"; result: TResult }>;
+  Readonly<{ kind: "execute" }> | Readonly<{ kind: "stored"; result: TResult }>;
 
 export interface StoredCommandResult<TResult> {
   readonly commandId: CommandId;

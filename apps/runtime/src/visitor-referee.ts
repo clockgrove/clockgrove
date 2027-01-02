@@ -492,15 +492,17 @@ function nextWords(action: string, mask: ReturnType<typeof modelPlayers>["mask"]
     },
   );
   const questions: Record<string, Choice> = {};
-  // Each closed choice fits the referee's 255-option ceiling (#3486), including none.
-  for (let start = 1; start < words.length; start += 254) {
+  // Classify a standalone request for guidance alongside the act boundary, without
+  // taking a slot from the act menu or adding a call. Keep each choice under #3486's 255 options.
+  for (let start = 1; start === 1 || start < words.length; start += 253) {
     const options: Record<string, string> = { none: "No next act starts in this range" };
-    for (const [i, word] of words.slice(start, start + 254).entries())
+    options.guidance = "The visitor asks what to do, in any language";
+    for (const [i, word] of words.slice(start, start + 253).entries())
       options[String(start + i + 1)] = word.segment;
     questions[start === 1 ? "next" : "next" + start] = {
       type: "choice",
       instructions:
-        "Choose the first word of the SECOND distinct act the player wants to perform, even if either act is impossible here. Ignore connecting words. Choose none for a single act, its purpose or operands, and for speech, questions and instructions to someone else, whatever the line contains.",
+        "Choose guidance only for a standalone question about what to do. Otherwise choose the first word of the SECOND distinct act, even if either is impossible. Skip connectors. Choose none for one act, its purpose or operands, or anything said, asked or told to someone.",
       options,
     };
   }
@@ -644,6 +646,8 @@ async function answerWords(
       firstRecord ??= listed.record;
       if (listed.status === "failed")
         return { ok: true, reply: { ...listed, record: firstRecord, ...(nextAct && { nextAct }) } };
+      if (calls === 1 && listed.labels.next === "guidance")
+        return completed(firstRecord, { kind: "guidance" });
       if (calls === 1) nextAct = boundary.offset(listed);
       const label = listed.labels.q!;
       const proposal = page.proposal(label)!;

@@ -8,6 +8,7 @@ import {
 import {
   type CommandId,
   CommandIdempotencyInvariantError,
+  decodeOpaqueId,
   type PrincipalId,
   type WorldModeState,
 } from "@clockgrove/contracts";
@@ -27,7 +28,6 @@ import {
   routeOf,
   type WorldOwnerRoute,
 } from "./postgres-world-owner.js";
-import { sha256Hex } from "./r2-bucket.js";
 
 /** Who asks what for one world act. */
 export interface WorldActQuestion {
@@ -206,18 +206,13 @@ export async function decodeWorldAct<TResult>(
         expected?: Uint8Array,
       ) {
         if (!id) throw new TypeError("Missing sealed command id");
-        const bytes = bytesOf(envelope);
-        const original = bytes.length
-          ? await journalKeys.openCommand({ ...authorization, worldId: scope.worldId }, id, bytes)
-          : undefined;
-        if (
-          !original ||
-          digest !== "sha256:" + (await sha256Hex(original)) ||
-          (expected && !Buffer.from(original).equals(expected))
-        ) {
-          throw new CommandIdempotencyInvariantError(id);
-        }
-        return original;
+        return journalKeys.authenticatedCommand(
+          { ...authorization, worldId: scope.worldId },
+          id,
+          bytesOf(envelope),
+          digest,
+          expected,
+        );
       }
       if (row.sealed_hash != null)
         row.command_bytes = await open(
@@ -233,13 +228,23 @@ export async function decodeWorldAct<TResult>(
           row.needed_sealed_hash,
         );
       if (pending?.sealed != null) {
+        const warning = question.confirm !== undefined;
+        const id = warning ? decodeOpaqueId(question.confirm, "CommandId") : question.commandId;
+        if (!id) throw new TypeError("Missing sealed dispatch id");
         await open(
-          question.commandId,
+          id,
           Buffer.from(text(pending, "sealed"), "hex"),
           pending.digest,
-          question.commandBytes,
+          warning ? undefined : question.commandBytes,
         );
-        row.pending_words = { prepared: pending.prepared, answer: pending.answer };
+        row.pending_words = {
+          ...(warning && { commandId: id, hash: pending.hash }),
+          ...(await journalKeys.openReferee(
+            { ...authorization, worldId: scope.worldId },
+            id,
+            pending,
+          )),
+        };
       }
     });
   }

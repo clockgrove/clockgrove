@@ -3,7 +3,8 @@
 // test-claim: Paid deploy plans flag only unpainted newcomer and replay scenes without painting.
 // test-reason: Replay a recorded turn through the local Worker and PostgreSQL.
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -14,6 +15,7 @@ import {
   editVisitorPolicy,
   writePack,
 } from "../../packages/simulator/test/fixtures/winnability.ts";
+import { media } from "../../packages/world-toolchain/src/media.mjs";
 import { collectScenes } from "../../packages/world-toolchain/src/scenes.mjs";
 import { savePainting } from "../../packages/world-toolchain/src/shipped-scenes.mjs";
 import { planFactory } from "../../scripts/ci/media-factory-deploy.mjs";
@@ -143,4 +145,61 @@ it("reports missing newcomer and recorded paintings only for a paid painter", as
       expect((await plan(pack)).plan.reports).toEqual([reports[1], command]);
   }
   expect((await plan(pack)).plan.reports).toEqual([]);
+});
+
+it("media file painter keys match deployment and separate effort settings", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "scene-effort-"));
+  onTestFinished(() => rm(folder, { recursive: true, force: true }));
+  const pack = join(folder, "pack");
+  await cp(lighthouse, pack, { recursive: true });
+  const file = join(folder, "media.json");
+  const model = "openai/gpt-image-2.6-sunburst";
+  const picture = pictureSettings();
+  const scenes = await collectScenes(pack, picture, model);
+  const [original, { scene }] = scenes.entries().next().value;
+  const key = (identity) =>
+    createHash("sha256")
+      .update(
+        JSON.stringify(["painting", PAINTING_RECIPE, picture.pictureLookDigest, identity, scene]),
+      )
+      .digest("hex");
+  expect(original).toBe(key(model));
+  const identity = { model, quality: "medium", complexity: "low" };
+  const expected = key(identity);
+  const making = { ...routes, painter: { ...identity, maxMicrousd: 300000 } };
+  await writeFile(
+    file,
+    JSON.stringify({ paid: { making, allowanceMicrousd: 360000, limitMicrousd: 360000 } }),
+  );
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  onTestFinished(() => log.mockRestore());
+  await media(["scenes", "--pack", pack, "--media-file", file, "--limit-microusd", "0"]);
+  expect(log).toHaveBeenCalledWith(scene.place + " " + expected, "limit");
+  await savePainting(
+    join(pack, "picture/scenes"),
+    expected,
+    {
+      scene,
+      recipe: PAINTING_RECIPE,
+      pictureLookDigest: picture.pictureLookDigest,
+      painter: identity,
+      reader: "reader",
+      spentMicrousd: 0,
+      type: "image/png",
+      alt: scene.place,
+    },
+    await readFile(join(root, "packages/world-toolchain/lighthouse.png")),
+  );
+  expect((await plan(pack, making)).settings.shipped.painter).toEqual(identity);
+  const offline = await plan(pack, { sound });
+  expect(offline.settings.shipped.painter).toBe(model);
+  const manifest = offline.objects.find(({ key }) => key.endsWith(".json"));
+  expect(JSON.parse(manifest.bytes.toString())[original].alt).toBe(scene.place);
+  for (const change of [{ quality: "high" }, { complexity: "medium" }]) {
+    const changed = await plan(pack, { ...making, painter: { ...making.painter, ...change } });
+    expect(changed.settings.shipped).toBeUndefined();
+    expect(changed.plan.reports).toContain(
+      scene.place + " " + key({ ...identity, ...change }) + " missing painting",
+    );
+  }
 });

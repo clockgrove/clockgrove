@@ -16,8 +16,7 @@ import { deepFreeze } from "./validation/collections.js";
 import { validateWorldPackSource } from "./validation/validate.js";
 
 export type WorldPackResult<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: WorldPackIssue };
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: WorldPackIssue };
 
 export interface WorldPackBuild {
   readonly artifact: WorldPackArtifactRef;

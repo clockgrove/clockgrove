@@ -268,10 +268,7 @@ export class PostgreSqlRuntimeStateReader {
 }
 
 export type RuntimeOperatorAction =
-  | "repair-publication"
-  | "replay-message"
-  | "reconcile-publication"
-  | "replace-owner";
+  "repair-publication" | "replay-message" | "reconcile-publication" | "replace-owner";
 
 /** What an authorized action did; `failed` is a server failure, recorded after the rollback. */
 export type RuntimeOperatorActionOutcome =
@@ -288,9 +285,7 @@ export type RuntimeOperatorActionOutcome =
   | "failed";
 
 export type RuntimeOperatorActionDenial =
-  | "world-participation-absent"
-  | "runtime-grant-missing"
-  | "authority-mismatch";
+  "world-participation-absent" | "runtime-grant-missing" | "authority-mismatch";
 
 export interface RuntimeOperatorActionTarget {
   readonly scope: RuntimeAuthorizationScope;

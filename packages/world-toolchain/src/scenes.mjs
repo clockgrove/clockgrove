@@ -6,6 +6,7 @@ import { decodeAnswer } from "../../client/src/index.ts";
 import {
   DEFAULT_READER,
   PAINTING_RECIPE,
+  painterIdentity,
   paintingKey,
   paintingScene,
 } from "../../contracts/src/painting.ts";
@@ -18,7 +19,7 @@ import { findVisitorPack, visitorPack } from "./visitor-pack.ts";
 /** @typedef {import("../../contracts/src/painting.ts").PaintingScene} Scene */
 /** @typedef {{answer:ReturnType<typeof decodeAnswer>,scene:Scene,spaceId?:string}} Candidate */
 
-/** @param {string} pack @param {ReturnType<typeof pictureSettings>} settings @param {string} painter @param {string} [script]
+/** @param {string} pack @param {ReturnType<typeof pictureSettings>} settings @param {import("../../contracts/src/painting.ts").PainterIdentity} painter @param {string} [script]
  * @param {{launcher?:string, log?:typeof console.log, allowNoVisitors?:boolean, onReplayFailure?:()=>void}} [options] */
 export async function collectScenes(
   pack,
@@ -86,7 +87,7 @@ export async function paintScenes(pack, limit, art, making, repaint, script) {
     const settings = pictureSettings(art.look, art.files);
     if (!making.painter || !making.reader)
       throw new Error("Configure painter and reader to paint scenes.");
-    const painter = making.painter.model;
+    const painter = painterIdentity(making.painter);
     const scenes = await collectScenes(pack, settings, painter, script);
     reportPaintings(paintings, scenes, settings.pictureLookDigest, painter);
     const selected = [...scenes].filter(

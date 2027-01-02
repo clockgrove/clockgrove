@@ -12,6 +12,7 @@ import { mediaContainer } from "../container.mjs";
 import { runMedia } from "../runner.mjs";
 import { previewWind } from "../src/radio/set.js";
 import { answer, files, ink } from "./fixture.mjs";
+import { lateStore, wholeTurn } from "./late-turn.mjs";
 
 it("delivers concurrent warm turns across worlds and replaces failed renderers", async () => {
   const children = [];
@@ -85,22 +86,10 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
       },
     }),
   };
-  // Cold startup and a stopped child may outlive the turn. Await the slot's
-  // completion before checking the actual renderer output and child exits.
-  const pending = new Map();
-  const store = () => ({
-    async shipped() {},
-    async beginTurn(_, holder, clip) {
-      pending.set(clip, Promise.withResolvers());
-      return true;
-    },
-    async finishTurn(_, holder, clip, content) {
-      pending.get(clip).resolve(content);
-    },
-    collectTurn(_, holder, clip) {
-      return pending.get(clip).promise;
-    },
-  });
+  // Cold startup and a stopped child may outlive the turn. Collect those parts
+  // before checking the actual renderer output and child exits.
+  const kept = lateStore();
+  const store = () => kept;
   const slot = {
     fetch: mediaSlot({ container, retain() {} }, undefined, store, {
       async get(key) {
@@ -123,17 +112,10 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
     presents: "both",
     answer: { ...answer, look: { ...answer.look, name: "Lighthouse hall" } },
   };
-  async function complete(t, result) {
-    if (!result.clip) return result;
-    const late = await worldTurn(factory, { ...t, clip: result.clip }, "radio");
-    expect(result.content.at(-1).text).toContain(result.clip);
-    const inline = result.content.slice(0, -1);
-    return {
-      content: inline.some((block) => block.type === "audio")
-        ? [...late.content, ...inline]
-        : [...inline, ...late.content],
-    };
-  }
+  const complete = (t, result) => {
+    if (result.clip) expect(result.content.at(-1).text).toContain(result.clip);
+    return wholeTurn(factory, t, result);
+  };
   const picture = (t) => worldTurn(factory, t, "pictures");
   const types = (result) => result.content.map((block) => block.type);
   const workers = () => children.filter((child) => child.spawnargs?.at(-1) === "free");

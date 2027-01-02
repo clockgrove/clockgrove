@@ -109,7 +109,13 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
             ),
           ];
         return loose && movable(policy, entity)
-          ? [{ ...carry("pickup", "pick up"), hint: "take the thing so it is carried with you" }]
+          ? [
+              {
+                ...carry("pickup", "pick up"),
+                suggestion: true as const,
+                hint: "take the thing so it is carried with you",
+              },
+            ]
           : [];
       }),
     ];

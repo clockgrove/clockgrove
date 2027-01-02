@@ -96,7 +96,7 @@ export interface Look extends Read {
   readonly requests?: NonNullable<
     Awaited<ReturnType<PostgreSqlWorldOwnerReader["lookSnapshot"]>>
   >["requests"];
-  readonly waits?: Pick<import("../world-commands.js").PostgreSqlCommandOwner, "waited">;
+  readonly waits?: Pick<import("../world-commands.js").PostgreSqlCommandOwner, "waited" | "reader">;
   readonly introductions?: ReadonlySet<string>;
   readonly roles?: readonly string[];
   readonly view: Extract<View, { ok: true }>;

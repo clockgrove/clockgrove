@@ -121,8 +121,7 @@ export interface UsageAdmissionRequestBody {
 }
 
 export type UsageAdmissionAnswer =
-  | { readonly admit: true }
-  | { readonly admit: false; readonly reason: string };
+  { readonly admit: true } | { readonly admit: false; readonly reason: string };
 
 export const USAGE_REFUSAL_CAUSES = [
   "usage_budget_exhausted",

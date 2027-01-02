@@ -100,7 +100,7 @@ import {
   visitorBrought,
   withdrawnThings,
 } from "./postgres-visitors.js";
-import { decodeWaitedActs, waitedActsSql } from "./postgres-waiting-acts.js";
+import { openWaitedActs, waitedActsSql } from "./postgres-waiting-acts.js";
 import type { ActInstallation } from "./postgres-world-act.js";
 import {
   CLOCK_POLICY_COLUMNS,
@@ -794,6 +794,7 @@ export class PostgreSqlWorldOwnerReader {
     private readonly client: PostgreSqlClient,
     private readonly branches?: Pick<PostgreSqlBranchTimelines, "readBase">,
     readonly historyArtifacts?: ArtifactStore,
+    readonly playerKeys?: () => Promise<import("@clockgrove/application").KeyEncryptionKeys>,
   ) {}
 
   /** Directions can recall the player's own observations even when the walk was taken back. */
@@ -1408,7 +1409,13 @@ export class PostgreSqlWorldOwnerReader {
         muted: new Set<string>(row.muted),
         questions: decodeQuestions(row.undo, row.restart),
         fatalQuestion: decodeFatalQuestion(row.fatal_question),
-        waited: decodeWaitedActs(row.waited),
+        waited: await openWaitedActs(
+          this.client,
+          authorization,
+          scope.worldId,
+          row.waited,
+          this.playerKeys,
+        ),
       },
       ...route,
       ownerGeneration,

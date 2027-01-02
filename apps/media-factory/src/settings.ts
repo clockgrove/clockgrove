@@ -1,3 +1,8 @@
+import {
+  type PainterOptions,
+  painterDiagnostic,
+  painterRoute,
+} from "../../../infra/media-factory.js";
 import { DEFAULT_READER } from "./ports.js";
 
 interface MakingRoute {
@@ -5,7 +10,7 @@ interface MakingRoute {
   readonly maxCostMicrousd: number;
 }
 export interface MakingConfig {
-  readonly painter?: MakingRoute;
+  readonly painter?: MakingRoute & PainterOptions;
   readonly sound: MakingRoute;
   readonly reader?: MakingRoute;
   /** The radio play's speech and line check: the most per line, both or neither. */
@@ -34,10 +39,17 @@ export const MIN_CHECK_MICROUSD = 20_000;
 // UTF-8 prompt bytes (including its JSON instruction), one image and READ_TOKENS.
 export const MIN_READER_MICROUSD = Math.ceil((1218 + 1120) * 0.5 + 8192 * 3);
 
-// What Assetgrove reserves for this painter before any prompt: its output and the drawn layout.
-// Each piece reference adds about 13,200. A full set of 16 references takes about 281,000.
-const PAINTER = "openai/gpt-image-2.6-sunburst";
-export const MIN_PAINTER_MICROUSD = 77_000;
+export { MIN_PAINTER_MICROUSD } from "../../../infra/media-factory.js";
+
+function readPainter(value: unknown, setting: string) {
+  const parsed = painterRoute.safeParse(value);
+  if (!parsed.success)
+    throw new ConfigError(
+      `${setting} ${painterDiagnostic(parsed.error) ?? "painter requires a model and a whole positive maxMicrousd with only optional quality and complexity"}`,
+    );
+  const { maxMicrousd, ...route } = parsed.data;
+  return { ...route, maxCostMicrousd: maxMicrousd };
+}
 
 export function json(text: string, name: string): unknown {
   try {
@@ -111,14 +123,6 @@ function makingRoute(
     throw new ConfigError(
       `${name} states maxMicrousd of at least ${MIN_READER_MICROUSD} for each of qualification and the painting check`,
     );
-  if (
-    part === "painter" &&
-    chosen.trim() === PAINTER &&
-    (route.maxMicrousd as number) < MIN_PAINTER_MICROUSD
-  )
-    throw new ConfigError(
-      `${name} states maxMicrousd of at least ${MIN_PAINTER_MICROUSD}. 300000 covers a moment with every reference`,
-    );
   return { model: chosen, maxCostMicrousd: route.maxMicrousd as number };
 }
 
@@ -150,7 +154,7 @@ export function readMaking(text: string, setting = "making"): MakingConfig {
   };
   const config = {
     ...(paints && {
-      painter: makingRoute(setting, parts.painter, "painter"),
+      painter: readPainter(parts.painter, setting),
       reader: makingRoute(setting, parts.reader, "reader", DEFAULT_READER),
     }),
     sound: makingRoute(setting, parts.sound, "sound"),

@@ -41,10 +41,7 @@ import type { InstalledWorldResources } from "./postgres-world-owner.js";
 
 /** Every seed/projection boundary where a test can interrupt provisioning. */
 export type ProvisioningFaultPoint =
-  | "genesis"
-  | "projection-verified"
-  | "ready"
-  | `seed-command-${number}`;
+  "genesis" | "projection-verified" | "ready" | `seed-command-${number}`;
 
 export interface PostgreSqlWorldProvisioningTestHooks {
   /** Test-only: throws at `point`, before or after that stage's transaction commits. */

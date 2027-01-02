@@ -19,18 +19,10 @@ const AI_MARK = "trainedAlgorithmicMedia";
 
 /** Why no AI-made picture came. */
 export type Unmade =
-  | "off"
-  | "budget"
-  | "unqualified"
-  | "failed"
-  | "unmarked"
-  | "mismatch"
-  | "cant-tell"
-  | "timeout";
+  "off" | "budget" | "unqualified" | "failed" | "unmarked" | "mismatch" | "cant-tell" | "timeout";
 
 export type Checked =
-  | { readonly ok: true; readonly media: MadeMedia }
-  | { readonly ok: false; readonly why: Unmade };
+  { readonly ok: true; readonly media: MadeMedia } | { readonly ok: false; readonly why: Unmade };
 
 /** One picture to make: what is asked of the painter, how it is read and what passes. */
 export interface CheckJob<Form> {

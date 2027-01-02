@@ -11,6 +11,7 @@ import {
   createWorldState,
   discoveryNeedSenses,
   type LifecyclePolicy,
+  samePerson,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -312,7 +313,7 @@ function optionsOf({ request, pair, effects }: Prepared): string {
   const { spaceId, offers = [], menu } = request;
   const listed = [
     ...(effects ?? offers),
-    ...(menu?.acts ?? []).map(({ hint: _, ...act }) => act),
+    ...(menu?.acts ?? []).map(({ hint: _, suggestion: _suggestion, ...act }) => act),
   ].map((option) => encodeCanonicalNodeJson(option));
   return sha256Hex(
     new TextEncoder().encode(encodeCanonicalNodeJson([spaceId, pair ?? null, listed.sort()])),
@@ -435,16 +436,34 @@ function placeEnquiry(menu: VisitorWordsMenu, action: string) {
   return menu.acts.find(({ act }) => act.kind === "examine" && act.target === "here" && !act.sense);
 }
 
+function asksForDirection(action: string) {
+  return /^what (?:do|should|can) i do(?: now| next| here)?[?.!]*$/iu.test(
+    action.trim().replace(/\s+/gu, " "),
+  );
+}
+
+/** Only direct speech reaches the listener. Reported speech repeats the same resident. */
+function directionTo(menu: VisitorWordsMenu, text: string) {
+  const listeners = menu.acts.filter(
+    ({ resident, whole, act }) => resident && whole && !act.speech,
+  );
+  if (listeners.length !== 1) return undefined;
+  const { whole: _, ...talk } = listeners[0]!;
+  return { ...talk, payload: { ...talk.payload, text } };
+}
+
 /** What the model chose of a words menu: an act of the list, or none. A strike or find is neither. */
 function chosenOf(
   { request }: Prepared,
   reply: Reply,
   original?: string | null,
-): VisitorOffer | Unfit | "none" | { alternatives: string[] } | undefined {
+): VisitorOffer | Unfit | "none" | "guidance" | { alternatives: string[] } | undefined {
   const { menu } = request;
   if (!menu || reply.status !== "completed") return undefined;
   const { proposal } = reply.value;
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
+  if (proposal.kind === "guidance" || asksForDirection(request.action))
+    return directionTo(menu, request.action) ?? "guidance";
   if (proposal.kind === "none") return placeEnquiry(menu, request.action) ?? "none";
   if (proposal.kind === "which" && "offers" in proposal && Array.isArray(proposal.offers)) {
     const names = new Set<string>();
@@ -515,13 +534,23 @@ const unfit = ({ offer, operands }: Unfit) =>
 const SUGGESTED = 4;
 
 /** The refusal of words that fit no act, naming a few of different kinds that are open now. */
-function fitsNone({ acts }: VisitorWordsMenu) {
+function fitsNone({ acts }: VisitorWordsMenu, guidance?: VisitorAct) {
   const kinds = new Map<string, string>();
-  for (const { act, says, unseen, everywhere, ending, refusal } of acts)
-    if (!unseen && !everywhere && !ending && !refusal && !kinds.has(act.kind))
-      kinds.set(act.kind, says);
+  for (const { act, says, suggestion, unseen, everywhere, ending, refusal } of acts)
+    if (suggestion && !unseen && !everywhere && !ending && !refusal && !kinds.has(act.kind))
+      kinds.set(act.kind, suggestion === true ? says : suggestion);
   const open = inWords([...kinds.values()].slice(0, SUGGESTED), "or");
-  const reason = "Nothing you can do here matches that.";
+  const goals = guidance
+    ? (guidance.state.games?.open ?? []).flatMap(({ game, players }) => {
+        if (!players.some((player) => player.status === "playing" && samePerson(player, guidance)))
+          return [];
+        const declared = guidance.policy.games?.find(({ id }) => id === game);
+        return declared ? [`${declared.name}: ${declared.about}`] : [];
+      })
+    : [];
+  const reason = guidance
+    ? goals.join(" ") || "Look around to see what’s here."
+    : "Nothing you can do here matches that.";
   return refused({
     code: "no-effect",
     reason: open ? `${reason} You could ${open}.` : reason,
@@ -948,7 +977,13 @@ function ask(
       visitorDenial: "policy-denied",
     };
   const { offers, menu } = prepared.request;
-  const chosen = menu && act.referee?.words?.direct?.(named.action, menu.acts, act, confirm);
+  const direct = act.referee?.words?.direct;
+  const guidance = menu && direct && confirm === undefined && asksForDirection(named.action);
+  const chosen = guidance
+    ? directionTo(menu, named.action)
+    : menu && direct?.(named.action, menu.acts, act, confirm);
+  if (guidance && !chosen)
+    return { ...fitsNone(menu, act), visitorDenial: "policy-denied" as const };
   if (chosen)
     return {
       ...act.append(VISITOR_REFEREE, null, { receipt: { chosen, directPhrase: true } }),
@@ -1146,10 +1181,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       verifyReply(context, prepared, reply);
       const { menu } = prepared.request;
       const evidence: RefereeEvidence = askedOf(prepared, reply);
-      if (chosen === "none" || "alternatives" in chosen)
+      if (typeof chosen === "string" || "alternatives" in chosen)
         return {
-          ...(chosen === "none"
-            ? fitsNone(menu!)
+          ...(typeof chosen === "string"
+            ? fitsNone(menu!, chosen === "guidance" ? act : undefined)
             : refused({
                 code: "no-effect",
                 reason: `Which do you mean: ${inWords(chosen.alternatives, "or")}?`,
@@ -1157,8 +1192,8 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           visitorDenial: "policy-denied",
           referee: {
             ...evidence,
-            ...(chosen !== "none" && { clarification: chosen.alternatives }),
-            interpreted: { kind: chosen === "none" ? "none" : "undecided" },
+            ...(typeof chosen !== "string" && { clarification: chosen.alternatives }),
+            interpreted: { kind: typeof chosen === "string" ? "none" : "undecided" },
           },
         };
       if ("operands" in chosen)

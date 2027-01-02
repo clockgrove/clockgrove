@@ -192,57 +192,74 @@ export const usingFamily: VisitorFamily<"using"> = {
     };
     return joined({ objectUse, ...confirmation });
   },
-  offers: offersFrom(({ act, things, words }) => [
-    ...things.flatMap(({ id, name, entity, loose, held }) => {
-      if (entity.spaceId !== act.spaceId) return [];
-      const available = loose && !held && !entity.heldBy;
-      const resident = isCharacter(entity);
-      // Keep the bounded referee menu from growing by every prop in the room.
-      // A typed look (no words) lists them all.
-      if (!resident && (!available || (words && !words.toLowerCase().includes(name.toLowerCase()))))
-        return [];
-      const target = resident ? { characterId: id } : { objectId: id };
-      return [offer({ kind: "shove", ...target }, `shove ${name}`, VISITOR_SHOVE, target)];
-    }),
-    ...(act.policy.uses ?? []).flatMap((rule) => {
-      const targetId =
-        rule.spaceId === act.spaceId
-          ? rule.spaceId
-          : things.find((item) => item.objectId === rule.targetId)?.id;
-      if (!targetId) return [];
-      const tools = rule.tools
-        ? things.filter((item) => rule.tools?.includes(item.objectId))
-        : [undefined];
-      return tools.map((tool) => {
-        const action = { use: rule.name, targetId, ...(tool && { toolId: tool.id }) };
-        return offer({ kind: "use", ...action }, rule.before, VISITOR_USE, action);
+  offers: offersFrom(({ act, things, words }) => {
+    // A tool and its target together can give away a puzzle. Name only the activity.
+    let suggested = false;
+    function useOffer(action: { use: string; targetId: string; toolId?: string }, says: string) {
+      const listed = offer({ kind: "use", ...action }, says, VISITOR_USE, action);
+      if (!words || suggested || !act.locked.holdings || !act.locked.visitorAnchor) return listed;
+      const prepared = prepareUse(act, {
+        use: action.use,
+        targetId: decodeOpaqueId(action.targetId, "ObjectId"),
+        ...(action.toolId && { toolId: decodeOpaqueId(action.toolId, "ObjectId") }),
       });
-    }),
-    ...things.flatMap((tool) =>
-      (usableProperty(act.state, tool.item, "toolUses") ?? []).flatMap((use) =>
-        things.flatMap((target) =>
-          target === tool || !usableProperty(act.state, target.item, "targetUses")?.includes(use)
-            ? []
-            : [
-                offer(
-                  { kind: "use", toolId: tool.id, targetId: target.id, use },
-                  `${use} ${target.name} with ${tool.name}`,
-                  VISITOR_USE,
-                  { toolId: tool.id, targetId: target.id, use },
-                ),
-              ],
+      if (typeof prepared !== "function") return listed;
+      suggested = true;
+      return { ...listed, suggestion: action.toolId ? "use a tool" : "use something here" };
+    }
+    return [
+      ...things.flatMap(({ id, name, entity, loose, held }) => {
+        if (entity.spaceId !== act.spaceId) return [];
+        const available = loose && !held && !entity.heldBy;
+        const resident = isCharacter(entity);
+        // Keep the bounded referee menu from growing by every prop in the room.
+        // A typed look (no words) lists them all.
+        if (
+          !resident &&
+          (!available || (words && !words.toLowerCase().includes(name.toLowerCase())))
+        )
+          return [];
+        const target = resident ? { characterId: id } : { objectId: id };
+        return [offer({ kind: "shove", ...target }, `shove ${name}`, VISITOR_SHOVE, target)];
+      }),
+      ...(act.policy.uses ?? []).flatMap((rule) => {
+        const targetId =
+          rule.spaceId === act.spaceId
+            ? rule.spaceId
+            : things.find((item) => item.objectId === rule.targetId)?.id;
+        if (!targetId) return [];
+        const tools = rule.tools
+          ? things.filter((item) => rule.tools?.includes(item.objectId))
+          : [undefined];
+        return tools.map((tool) => {
+          const action = { use: rule.name, targetId, ...(tool && { toolId: tool.id }) };
+          return useOffer(action, rule.before);
+        });
+      }),
+      ...things.flatMap((tool) =>
+        (usableProperty(act.state, tool.item, "toolUses") ?? []).flatMap((use) =>
+          things.flatMap((target) =>
+            target === tool || !usableProperty(act.state, target.item, "targetUses")?.includes(use)
+              ? []
+              : [
+                  useOffer(
+                    { toolId: tool.id, targetId: target.id, use },
+                    `${use} ${target.name} with ${tool.name}`,
+                  ),
+                ],
+          ),
         ),
       ),
-    ),
-    ...things.flatMap(({ id, name, held }) => {
-      if (!held || act.locked.physicalBranch) return [];
-      const torn = tearThing(act.eventId, act.policy, act.current, act, id);
-      // One the pack's conditions stop now is still named: the refusal says why, in the author's words.
-      if (!torn.ok && torn.code !== "state-condition") return [];
-      const words = `tear up ${name} for good`;
-      return [offer({ kind: "tear", target: id }, words, VISITOR_TEAR, { target: id })];
-    }),
-  ]),
+      ...things.flatMap(({ id, name, held }) => {
+        if (!held || act.locked.physicalBranch) return [];
+        const torn = tearThing(act.eventId, act.policy, act.current, act, id);
+        // One the pack's conditions stop now is still named: the refusal says why, in the author's words.
+        if (!torn.ok && torn.code !== "state-condition") return [];
+        const words = `tear up ${name} for good`;
+        return [offer({ kind: "tear", target: id }, words, VISITOR_TEAR, { target: id })];
+      }),
+    ];
+  }),
   reads: ({ payload }, { world }) =>
     world.structure ? undefined : { named: textsIn(payload), localVisitors: true },
   run(act, decided) {
@@ -256,30 +273,41 @@ export const usingFamily: VisitorFamily<"using"> = {
     }
     if ("tear" in decided) return tear(act, decided.tear.target, decided.confirmCommandId);
     const { objectUse, confirmCommandId } = decided;
-    const { policy, current } = act;
-    const held = heldBy(act);
-    if (!held.ok) return held.refusal;
-    const rule = policy.uses?.find((rule) => rule.name === objectUse.use);
-    if (rule) {
-      let { toolId, targetId } = objectUse;
-      if (rule.targetId) {
-        const found = findOperands(act, targetId, toolId);
-        if (!found.ok) return refused(found);
-        targetId = found.first;
-        toolId = found.other;
-      } else if (toolId) {
-        const found = findOperands(act, toolId);
-        if (!found.ok) return refused(found);
-        toolId = found.first;
-      }
-      const person = actingHolder(act);
-      const settled = decideNamedUse(policy, current, { ...act, person }, rule, targetId, toolId);
-      if (!settled.ok) return refused(settled);
-      const facts = settled.transition;
-      const denial = tooTired(act, person) ?? (facts.lost && guardedPickup(act, targetId));
-      if (denial) return denial;
-      const confirm = confirming(act, objectUse, confirmCommandId !== undefined);
-      return recordUse(
+    const use = prepareUse(act, objectUse, confirmCommandId);
+    return typeof use === "function" ? use() : use;
+  },
+  replay: { [VISITOR_USE]: replayRecordedUse },
+  // For every family that records a use.
+  recover: (event) => perceiveUse(event, event.payload as VisitorUsePayload),
+};
+
+/** Decide against the current state, leaving recording to an actual command. */
+function prepareUse(act: VisitorAct, objectUse: ObjectUse, confirmCommandId?: string) {
+  const { policy, current } = act;
+  const held = heldBy(act);
+  if (!held.ok) return held.refusal;
+  const rule = policy.uses?.find((rule) => rule.name === objectUse.use);
+  if (rule) {
+    let { toolId, targetId } = objectUse;
+    if (rule.targetId) {
+      const found = findOperands(act, targetId, toolId);
+      if (!found.ok) return refused(found);
+      targetId = found.first;
+      toolId = found.other;
+    } else if (toolId) {
+      const found = findOperands(act, toolId);
+      if (!found.ok) return refused(found);
+      toolId = found.first;
+    }
+    const person = actingHolder(act);
+    const settled = decideNamedUse(policy, current, { ...act, person }, rule, targetId, toolId);
+    if (!settled.ok) return refused(settled);
+    const facts = settled.transition;
+    const denial = tooTired(act, person) ?? (facts.lost && guardedPickup(act, targetId));
+    if (denial) return denial;
+    const confirm = confirming(act, objectUse, confirmCommandId !== undefined);
+    return () =>
+      recordUse(
         worked(act, person, facts),
         settled.state,
         {
@@ -294,36 +322,37 @@ export const usingFamily: VisitorFamily<"using"> = {
               ? confirm.falls(notices)
               : confirm.warning(targetId, facts.condition, { use: rule.name }, notices),
       );
-    }
-    if (!objectUse.toolId) return refused({ code: "tool-unsupported", reason: "Choose a tool." });
-    const found = findOperands(act, objectUse.toolId, objectUse.targetId);
-    if (!found.ok) return refused(found);
-    const action = { ...objectUse, toolId: found.first, targetId: found.other! };
-    const protectedTarget = heldSkillTarget(act, {
-      kind: "use",
-      use: action.use,
-      targetId: action.targetId,
-    });
-    if (protectedTarget) return protectedTarget;
-    const confirm = confirming(act, objectUse, confirmCommandId !== undefined);
-    const person = actingHolder(act);
-    const settled = decideVisitorUse(
-      policy,
-      current,
-      { ...act, person, resident: person.kind === "character" },
-      action,
-      act.eventId,
-    );
-    if (!settled.ok) return refused(settled);
-    const { personaId: _persona, ...facts } = settled.transition;
-    if (facts.use === "consume") {
-      const denial = guardedPickup(act, facts.targetId);
-      if (denial) return denial;
-    }
-    const tired = facts.use !== "consume" && tooTired(act, person);
-    if (tired) return tired;
+  }
+  if (!objectUse.toolId) return refused({ code: "tool-unsupported", reason: "Choose a tool." });
+  const found = findOperands(act, objectUse.toolId, objectUse.targetId);
+  if (!found.ok) return refused(found);
+  const action = { ...objectUse, toolId: found.first, targetId: found.other! };
+  const protectedTarget = heldSkillTarget(act, {
+    kind: "use",
+    use: action.use,
+    targetId: action.targetId,
+  });
+  if (protectedTarget) return protectedTarget;
+  const confirm = confirming(act, objectUse, confirmCommandId !== undefined);
+  const person = actingHolder(act);
+  const settled = decideVisitorUse(
+    policy,
+    current,
+    { ...act, person, resident: person.kind === "character" },
+    action,
+    act.eventId,
+  );
+  if (!settled.ok) return refused(settled);
+  const { personaId: _persona, ...facts } = settled.transition;
+  if (facts.use === "consume") {
+    const denial = guardedPickup(act, facts.targetId);
+    if (denial) return denial;
+  }
+  const tired = facts.use !== "consume" && tooTired(act, person);
+  if (tired) return tired;
 
-    return recordUse(
+  return () =>
+    recordUse(
       worked(act, person, facts),
       settled.state,
       {
@@ -333,8 +362,4 @@ export const usingFamily: VisitorFamily<"using"> = {
       (notices) =>
         confirm.warning(facts.targetId, facts.condition, { use: objectUse.use }, notices),
     );
-  },
-  replay: { [VISITOR_USE]: replayRecordedUse },
-  // For every family that records a use.
-  recover: (event) => perceiveUse(event, event.payload as VisitorUsePayload),
-};
+}

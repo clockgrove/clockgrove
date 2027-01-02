@@ -1,7 +1,6 @@
 /** Where an event names an object playing a role: a path into its payload, or its attribution's actor. */
 export type WorldEventRolePath =
-  | readonly ["payload", ...string[]]
-  | readonly ["attribution", "effectiveActorId"];
+  readonly ["payload", ...string[]] | readonly ["attribution", "effectiveActorId"];
 
 /**
  * What a world event type declares about itself beyond its version. `actor` performed the event and

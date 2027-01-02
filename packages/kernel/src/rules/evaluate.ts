@@ -136,8 +136,7 @@ export type EvaluateRulesResult = Readonly<
 >;
 
 export type EvaluateRulesOutcome =
-  | Readonly<{ ok: true; result: EvaluateRulesResult }>
-  | Readonly<{ ok: false; error: Refusal }>;
+  Readonly<{ ok: true; result: EvaluateRulesResult }> | Readonly<{ ok: false; error: Refusal }>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

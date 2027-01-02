@@ -28,8 +28,7 @@ const ASK_TIMEOUT_MS = 2_000;
 const MAX_ANSWER_BYTES = 4_096;
 
 export type SpendAdmission =
-  | { readonly admitted: true }
-  | { readonly admitted: false; readonly cause: string };
+  { readonly admitted: true } | { readonly admitted: false; readonly cause: string };
 
 export type AdmissionAnswer =
   | {
