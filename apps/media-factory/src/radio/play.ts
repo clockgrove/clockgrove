@@ -8,11 +8,14 @@ import type { Look, LookRadio } from "../picture/look.js";
 import { MIXES_AT_ONCE } from "../picture/sounds.js";
 import type { Mixer, MixLine, MixPart, PaintingShelf, SpokenLine } from "../ports.js";
 import { atOnce } from "./at-once.js";
+import { loopBed, merged, standingBed } from "./beds.js";
 import { readMemory } from "./memory.js";
-import { placedSound, type ScriptLine, scriptOf } from "./script.js";
+import { type ScriptLine, scriptOf } from "./script.js";
 import type { NoSound, SetSound, SoundSource } from "./set.js";
 import { type SoundSet, silence, soundName } from "./set.js";
 import { type HeardTurn, readTurn, type TurnBody } from "./turn.js";
+
+export { AWAY_M } from "./beds.js";
 
 /** The first words of every AI-made clip's answer and transcript. */
 export const AI_LABEL = "Made by AI.";
@@ -28,8 +31,6 @@ export const LEAD_S = 0.3;
 export const TAIL_S = 1;
 /** Decision: the place's sound alone plays ten seconds, as the return clip (#1948) does. */
 export const AMBIENCE_S = 10;
-/** Decision: a sound heard from another place is at twice the distance, 6 dB quieter. */
-export const AWAY_M = 2;
 
 /** `quiet`: the turn has no words to say and no sound of its own. */
 export type Unsent = "off" | "budget" | "failed" | "check" | "timeout" | "quiet";
@@ -232,15 +233,12 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
       role: "bed",
       from: 0,
     });
-  for (const { sound, text, exit, distanceM, span } of standingOf(turn, script))
+  for (const { span, ...heard } of standingOf(turn, script))
     wants.push({
-      key: radio.sounds.get(sound) ?? `heard:${sound}`,
+      ...standingBed(radio, heard),
       kind: "ambience",
-      prompt: sound,
+      prompt: heard.sound,
       standing: true,
-      ...placedSound(sound, text, exit),
-      ...(exit === undefined ? {} : { distanceM: AWAY_M }),
-      ...(distanceM === undefined ? {} : { distanceM }),
       role: "bed",
       from: span.from === undefined ? 0 : { line: span.from },
       ...(span.until === undefined ? {} : { until: { line: span.until } }),
@@ -371,32 +369,21 @@ async function scene(
       continue;
     }
     const until = want.until === undefined ? end : at(want.until);
-    for (let start = from, piece = 1; start < until && seconds > 0; start += seconds, piece++) {
-      const left = until - start;
-      const file = left < seconds ? `${id}-cut` : id;
-      if (left < seconds) files.set(file, await mixer.cut(sound.bytes, left, { signal }));
-      parts.push({ id: piece === 1 ? id : `${id}-${piece}`, file, start, ...placed });
-    }
+    await loopBed(
+      mixer,
+      signal,
+      parts,
+      files,
+      { id, file: id, start: from, ...placed },
+      sound.bytes,
+      seconds,
+      until,
+    );
   }
   return { parts, files };
 }
 
 /** One transcript entry per sound: the pieces a sound is repeated in are one span. */
-function merged(transcript: readonly MixLine[]): MixLine[] {
-  const spans = new Map<string, MixLine>();
-  for (const line of transcript) {
-    const id = line.id.split("-").slice(0, 2).join("-");
-    const span = spans.get(id);
-    spans.set(
-      id,
-      span === undefined
-        ? { ...line, id }
-        : { ...span, start: Math.min(span.start, line.start), end: Math.max(span.end, line.end) },
-    );
-  }
-  return [...spans.values()];
-}
-
 export function createRadio(deps: RadioDeps): Radio {
   const { factory, look, mixer, sounds, shelf } = deps;
   const radio = look.radio;
