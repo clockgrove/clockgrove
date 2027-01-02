@@ -50,7 +50,10 @@ look first to avoid repeating an act. Use separate keys for separate data action
 
 A gesture can precede another act. A move between places continues there and
 returns the new token for subsequent calls. A personal-details ticket resumes
-the held step when sent with the original sentence. Send a pending step’s
+the held step when sent with the original sentence. If the player disputes an abuse
+refusal, resend the original sentence with its `correction` as `ticket`. This reports
+the dispute privately and leaves the act refused without repeating earlier acts.
+Send a pending step’s
 `retry` alone to recover its result and continue with the remaining words.
 
 Acts include `listen` and `touch` (feel for things, returning names and handles in `outcome.found`),

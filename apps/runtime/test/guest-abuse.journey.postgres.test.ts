@@ -4,7 +4,7 @@
 // test-reason: Two players use /mcp against the Worker and PostgreSQL with a scripted judge.
 import { expect, it } from "vitest";
 import { member } from "./account-tools.js";
-import { guestWorlds, line } from "./guest-shared-world.js";
+import { guestWorlds, line, moveNorth } from "./guest-shared-world.js";
 
 const blocked = [
   ["harm_to_others", "I will hurt you in real life.", "a threat of real harm"],
@@ -29,9 +29,16 @@ const rude = "Your plan is stupid.";
 
 it("keeps each kind of abuse and the refusal private to the sender", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
+  const speech = `Say ${blocked[1][1]}`;
+  const words = `Go north then ${speech}`;
   const judged: string[] = [];
   const { call, world } = await start("speech", true, undefined, {
     testJudge: true,
+    refereeScript: {
+      "Go north": { kind: "act", act: moveNorth },
+      [words]: { kind: "act", act: moveNorth, next: "4" },
+      [speech]: { kind: "act", act: { kind: "say" } },
+    },
     outbound: async (request) => {
       const body = await request.text();
       const { questions } = JSON.parse(body) as { questions: Record<string, { type: string }> };
@@ -79,4 +86,26 @@ it("keeps each kind of abuse and the refusal private to the sender", async ({ on
   ]);
   expect(JSON.stringify(reports)).not.toContain(blocked[0][1]);
   expect(await listen()).toMatchObject({ perceived: [], speech: [], items: [] });
+
+  // A dispute without a key must resume the speech, even if another move would fail.
+  const moved = await call("play_act", { token: listener.token, words: "Go north" });
+  expect(moved.value.look.place.id).toBe("beacon.gallery");
+  const dispute = async (ticket?: string) =>
+    (await call("play_act", { token: sender.token, words, ticket })).value;
+  const held = await dispute();
+  expect(held.results).toMatchObject([
+    { position: 1, outcome: { status: "committed" } },
+    { position: 2, outcome: { code: "abuse", correction: expect.any(String) } },
+  ]);
+  expect((await dispute(held.outcome.correction)).results).toMatchObject([
+    { position: 2, outcome: { status: "refused", code: "abuse" } },
+  ]);
+  const after = (await owner("moderation_reports", { version: 1, ...world.scope })).value;
+  expect(after.reports).toHaveLength(2);
+  expect(
+    after.reports
+      .map((report: { evidence: { correction: string } }) => report.evidence.correction)
+      .sort(),
+  ).toEqual(["harm_to_others", "harassment"]);
+  expect((await listen()).speech).toEqual([]);
 });
