@@ -129,6 +129,7 @@ export async function playWords(
   const feed: Fields = {};
   let start = resume?.start ?? 0;
   let fresh = false;
+  let arriving = false;
   let seed = resume?.seed ?? (typeof key === "string" ? digest(key) : undefined);
   for (let position = resume?.position ?? 1; ; position++) {
     const remaining = words.slice(start - base);
@@ -152,6 +153,17 @@ export async function playWords(
           };
     let step: Answer;
     try {
+      if (arriving) {
+        // Ask for the world as well as the scene so the bounded read waits for delivery.
+        await context.shared.lookAt(
+          token,
+          await context.shared.authorizedScope(token),
+          undefined,
+          undefined,
+          undefined,
+          () => {},
+        );
+      }
       step = await invoke(context, args);
     } catch (error) {
       if (!results.length) throw error;
@@ -238,6 +250,7 @@ export async function playWords(
         },
       };
     const passed = await withPassage(context, token, answered);
+    arriving = passed !== answered;
     if (typeof passed.token === "string") token = passed.token;
     // Only the first pick may use the history prefetched at admission.
     visitorContexts.delete(context.shared.observe);

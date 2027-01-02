@@ -5061,13 +5061,14 @@ function runtimeWorker(
           // A joined snapshot taken during a deferred write may be stale even if
           // that write finishes before rendering. Compare on the locked row then.
           comparisonPending ||= !!pendingLooks?.has(context.principalId);
-          // A crossing keeps the turn at its departure place. Read the destination
-          // from PostgreSQL without asking the departure owner or visiting a second owner.
-          const crossing = visit && visit.home.spaceId !== scope.spaceId;
-          if (!stored && !scope.timelineId.startsWith("branch:") && !crossing) {
+          // A sequence continuing across a passage needs the arrival check on
+          // the destination owner before it can ask for that player's next menu.
+          const local = placeFor(scope);
+          const crossing = visit && !local;
+          if (!stored && !scope.timelineId.startsWith("branch:") && (!crossing || onWorld)) {
             const read = () =>
-              place
-                ? place
+              local
+                ? local
                     .lookAround(
                       scope,
                       context,
@@ -5090,7 +5091,7 @@ function runtimeWorker(
               await privateWorlds.arrive(scope, context);
               reply = await look();
             }
-            if (place) observedPlace = await runtimeRouteName("space", scope);
+            if (local) observedPlace = await runtimeRouteName("space", scope);
             if (news && reply.news) news.value = reply.news;
             if (reply.world) onWorld?.(reply.world);
             if (reply.leader !== undefined) onLeader?.(reply.leader);
