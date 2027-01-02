@@ -3997,8 +3997,66 @@ export class PostgreSqlCommandOwner {
   }
 
   /**
+   * Step to each deadline separately so its revision, command, causes and projections
+   * are the same as if saved alone. Only another fenced, rule-free write may start
+   * from the committed memory. The caller reads the owner again at every barrier.
+   */
+  private async playedStretches(
+    place: OwnedPlace,
+    scope: RuntimeScope,
+    first: PlaceClockFacts,
+    remaining: number,
+    onStep: (commands: readonly WorldCommandResult[]) => void,
+  ): Promise<number> {
+    let facts = first;
+    for (let saves = 1; ; saves++) {
+      const group: PlaceActGroup = { speculative: false, quiet: true };
+      const answers: ReturnType<typeof advanceDueWork>[] = [];
+      let barrier = false;
+      let refused: boolean;
+      try {
+        // Three hours of minute deadlines per write fits a quiet day in eight saves (#3744).
+        while (answers.length < 180) {
+          const step = await this.dueWorkInPlace(
+            place,
+            scope,
+            facts,
+            nextThrough(facts),
+            group,
+            false,
+          );
+          answers.push(step.answer);
+          const next = place.journal.clockFacts(scope);
+          if (
+            step.stepMs === undefined ||
+            !next ||
+            next.incarnation !== first.incarnation ||
+            next.revision <= facts.revision ||
+            next.policy.version !== first.policy.version ||
+            next.nextDueAt === null ||
+            next.nextDueAt > first.policy.simulationAnchor ||
+            !place.journal.quietDeadline(next)
+          ) {
+            barrier = true;
+            break;
+          }
+          facts = next;
+        }
+      } finally {
+        // Even if a later step throws, finish the queued prefix before leaving the owner lane.
+        place.journal.release(group);
+        const steps = await Promise.all(answers);
+        onStep(steps.flatMap((step) => step.commands));
+        refused = steps.some((step) => step.status === "refused");
+      }
+      if (refused) throw new WorldCatchingUpError();
+      if (barrier || saves >= remaining) return saves;
+    }
+  }
+
+  /**
    * Lives through the time a player's act took, where time moves with play: the due work a town's
-   * alarm would run, one deadline per transaction, then the last stretch to where the act took the
+   * alarm would run, in bounded stretches, then the last stretch to where the act took the
    * clock. It stops after each step whose events a rule may answer, so the caller lets the rules
    * settle first, as they do in a town between one deadline and the next.
    */
@@ -4027,29 +4085,47 @@ export class PostgreSqlCommandOwner {
       const through = due ? nextThrough(owner) : until;
       try {
         // Keep the rule-head read above. A move's final clock step can use the same live
-        // partition as the move, with the usual batch fence and one deadline per commit.
+        // partition as the move, with the usual batch fence.
         const facts = place?.journal.clockFacts(scope);
         const lone = () => this.dueWorkStep(owner, scope, ownerGeneration, through, !due);
-        const step =
+        const held =
           place &&
           facts &&
           facts.revision === owner.revision &&
           facts.routingEpoch === owner.routingEpoch &&
           facts.policy.version === policy.version &&
           facts.continuation === owner.continuation &&
-          facts.simulationTime === simulationTime
+          facts.simulationTime === simulationTime;
+        if (
+          held &&
+          due &&
+          facts.nextDueAt === owner.nextDueAt &&
+          place.journal.quietDeadline(facts)
+        ) {
+          const saves = await this.playedStretches(
+            place,
+            scope,
+            facts,
+            OVERDUE_DEADLINE_LIMIT - steps,
+            onStep,
+          );
+          steps += saves - 1;
+        } else {
+          const step = held
             ? await (await this.dueWorkInPlace(place, scope, facts, through, undefined, !due))
                 .answer
             : await (place ? place.journal.exclusive(lone) : lone());
-        onStep(step.commands);
-        if (step.status === "refused" || (step.status === "idle" && simulationTime >= until))
-          throw new WorldCatchingUpError();
+          onStep(step.commands);
+          if (step.status === "refused" || (step.status === "idle" && simulationTime >= until))
+            throw new WorldCatchingUpError();
+        }
       } catch (error) {
         // A resident acted meanwhile, or a wait ended: what is left is read again.
         if (
           !(
-            error instanceof JournalRevisionConflictError &&
-            (error.kind === "partition" || error.kind === "clock-policy")
+            error instanceof PlaceBatchStaleError ||
+            (error instanceof JournalRevisionConflictError &&
+              (error.kind === "partition" || error.kind === "clock-policy"))
           )
         )
           throw error;

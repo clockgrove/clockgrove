@@ -356,6 +356,8 @@ export interface PlaceActGroup {
    * nothing of the group is written apart from the act, whose batch looks.
    */
   speculative: boolean;
+  /** A stretch of deadlines with no intervening rule pass. Fence the absence of authored rules. */
+  readonly quiet?: boolean;
   /** Due steps of the group were lost before they were written: their caller steps them again. */
   dropped?: boolean;
 }
@@ -1148,7 +1150,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           basisRevision: locked.revision,
           after,
           incarnation: memory.incarnation,
-          idleAdvance: settlePlayed !== undefined,
+          idleAdvance: settlePlayed !== undefined || group?.quiet === true,
           awaited: settlePlayed !== undefined || (act.followed === true && group !== undefined),
           trace: currentTrace(),
           unshown: unshownCommit(request, append, locked),
@@ -1377,6 +1379,29 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   /** Whether every act stepped so far is written or failed: nothing waits for a write. */
   get idle(): boolean {
     return this.#writing === undefined && this.#queue.length === 0;
+  }
+
+  /** Only a process deadline can pass without a scheduled actor or a standing order answering. */
+  quietDeadline(facts: PlaceClockFacts): boolean {
+    const memory = this.#memory;
+    const at = facts.nextDueAt;
+    if (
+      !memory ||
+      memory.incarnation !== facts.incarnation ||
+      memory.authoredRules ||
+      at === null ||
+      facts.continuation ||
+      memory.live.visitors.instructed?.() ||
+      memory.locked.schedules.some((schedule) => BigInt(schedule.dueAt) <= at)
+    )
+      return false;
+    // Orders, rounds and other obligations share the due index with declared processes.
+    const other = processDeadline(memory.live.head, false);
+    if (other !== null && other <= at) return false;
+    const hash = memory.locked.packContentHash;
+    return (
+      !!hash && heldContent(hash)?.resources.some((resource) => resource.kind === "rules") === false
+    );
   }
 
   /**

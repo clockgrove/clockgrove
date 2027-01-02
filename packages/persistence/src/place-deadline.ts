@@ -11,22 +11,25 @@ export function leastDue(deadlines: readonly (bigint | null)[]): bigint | null {
  * The earliest deadline among the state's processes, promises, claims, orders, offers and materials: what PostgreSQL
  * derives from the stored document as `partition_states.next_process_due_at` (`clockgrove.world_process_deadline`).
  */
-export function processDeadline({
-  processes,
-  deliveries,
-  promises,
-  claims,
-  commons,
-  orders,
-  trades,
-  pursuits,
-  residentRounds,
-  elements,
-}: LivePartition["head"]): bigint | null {
+export function processDeadline(
+  {
+    processes,
+    deliveries,
+    promises,
+    claims,
+    commons,
+    orders,
+    trades,
+    pursuits,
+    residentRounds,
+    elements,
+  }: LivePartition["head"],
+  includeProcesses = true,
+): bigint | null {
   const exposure = elements && elements.integratedAt + elements.intervalMs;
   return leastDue([
     exposure !== undefined && exposure <= 0x7fff_ffff_ffff_ffffn ? exposure : null,
-    ...(processes ?? []).map(({ nextAt }) => nextAt),
+    ...(includeProcesses ? (processes ?? []) : []).map(({ nextAt }) => nextAt),
     ...(deliveries ?? []).map(({ nextAt }) => nextAt),
     ...(promises ?? []).map(({ deadline }) => deadline),
     ...(claims ?? []).map(({ deadline }) => deadline),
