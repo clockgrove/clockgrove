@@ -456,7 +456,7 @@ const hasDrawing = (why: unknown) =>
   why === "overflow" || why === "mismatch" || why === "cant-tell";
 const paintingPending = "The world is still painting this scene. Look again to see it.";
 const foregroundMs = 2000;
-// Reserve 100 ms for storage and the reply, measured from the original turn.
+// Reserve 100 ms for the slot reply, measured from the original turn.
 const remaining = (started: number) => Math.max(0, foregroundMs - 100 - (now() - started));
 // Recollection boards have no turn handle.
 const freeCommandMs = 10_000;
@@ -856,7 +856,8 @@ export type FreeJob = {
     Turn,
     "scope" | "holder" | "answer" | "before" | "seen" | "door" | "shelfPrivacy" | "comparison"
   >;
-  started: number;
+  clip: string;
+  wait: number;
   forms: FreeForm[];
   grant: Grant;
 };
@@ -879,9 +880,34 @@ function present({ form, content }: TurnPart, presents: ClientPresents): MediaCo
   return [...content.slice(0, 1), notice(labels[form], "client_cannot")];
 }
 
+// Only bridge the gap before the admission transaction is visible. PostgreSQL
+// alone releases content. The slot and the local renderer each own their markers.
+const admitting = new Set<string>();
+function admissionKey({ scope, holder }: Pick<Turn, "scope" | "holder">, clip: string) {
+  return JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, holder, clip]);
+}
+export function admittingTurn(key: string) {
+  return admitting.has(key);
+}
+
 async function collectTurn(factory: WorldMedia, turn: Turn, clip: string) {
   const { scope, holder } = turn;
-  const saved = await factory.store(scope).collectTurn(scope.timelineId, holder, clip);
+  const key = admissionKey(turn, clip);
+  if (!factory.dispatchTurn && admittingTurn(key)) return pendingTurn(clip);
+  const read = () => factory.store(scope).collectTurn(scope.timelineId, holder, clip);
+  let saved = await read();
+  if (saved === undefined && factory.dispatchTurn) {
+    const status = await factory.service
+      .fetch("https://factory/admitting", {
+        method: "POST",
+        headers: { "x-slot": playerSlot(holder) },
+        body: key,
+      })
+      .catch(() => undefined);
+    if (status?.ok) return pendingTurn(clip);
+    // Admission can commit between the first read and the slot reply.
+    if (status?.status === 404) saved = await read();
+  }
   if (saved === undefined) return { content: [notice("Media", "unavailable")] };
   if (saved === null) return pendingTurn(clip);
   const grant = await turn.grant();
@@ -900,6 +926,7 @@ async function collectTurn(factory: WorldMedia, turn: Turn, clip: string) {
 
 async function freeTurn(factory: WorldMedia, turn: Turn, forms: FreeForm[]) {
   const started = turn.started ?? now();
+  const clip = "turn-" + crypto.randomUUID().replaceAll("-", "");
   let result: FreeResult;
   if (factory.dispatchTurn) {
     // The object owns the commands and final write even after the HTTP worker exits.
@@ -916,9 +943,10 @@ async function freeTurn(factory: WorldMedia, turn: Turn, forms: FreeForm[]) {
         ...(comparison && { comparison }),
       },
       settings: factory.settings,
-      started,
+      clip,
       forms,
       grant: await turn.grant(),
+      wait: remaining(started),
     };
     const unavailable = {
       parts: forms.map((form) => ({ form, content: [notice(labels[form], "unavailable")] })),
@@ -927,19 +955,30 @@ async function freeTurn(factory: WorldMedia, turn: Turn, forms: FreeForm[]) {
     result = await Promise.race([
       factory.dispatchTurn(playerSlot(holder), job).catch(() => unavailable),
       new Promise<FreeResult>((resolve) => {
-        timer = setTimeout(() => resolve(unavailable), remaining(started) + 50);
+        timer = setTimeout(() => resolve({ parts: [], clip }), remaining(started) + 50);
       }),
     ]);
     clearTimeout(timer);
-  } else result = await renderTurn(factory, turn, forms, started);
+    if (result !== unavailable && result.parts.length) {
+      // A lost reply must leave every part collectible, even a warm pair.
+      factory.retain(async () => {
+        await factory.service
+          .fetch("https://factory/received", {
+            method: "POST",
+            headers: { "x-slot": playerSlot(holder) },
+            body: clip,
+          })
+          .catch(() => undefined);
+      });
+    }
+  } else result = await renderTurn(factory, turn, forms, remaining(started), clip);
   const grant = factory.dispatchTurn && result.parts.length ? await turn.grant() : undefined;
   const content = result.parts.flatMap((part) => {
     if (grant && !gate(part.form, grant).allowed) return [notice(labels[part.form], "not_granted")];
     if (part.form === "pictures" && drawn(part.content)) turn.pictured?.();
     return present(part, turn.presents);
   });
-  const { clip } = result;
-  return clip ? { clip, content: [...content, ...pendingTurn(clip).content] } : { content };
+  return result.clip ? { clip, content: [...content, ...pendingTurn(clip).content] } : { content };
 }
 
 /** A single cutoff for both forms. Only the unfinished parts go on the player's shelf. */
@@ -947,9 +986,12 @@ export async function renderTurn(
   factory: WorldMedia,
   turn: Turn,
   forms: FreeForm[],
-  started: number,
+  wait: number,
+  clip: string,
+  receipt?: () => Promise<boolean>,
 ): Promise<FreeResult> {
-  const wait = remaining(started);
+  const key = admissionKey(turn, clip);
+  admitting.add(key);
   const controller = new AbortController();
   // Container readiness, art installation and final frame allowances (media-container.ts).
   const limit = setTimeout(() => controller.abort(), 30_000 + 10_000 + 40_000);
@@ -984,31 +1026,36 @@ export async function renderTurn(
     if (!part) late.push(tasks[index]!);
     else parts.push(part);
   }
-  if (!late.length) return { parts };
-  const clip = "turn-" + crypto.randomUUID().replaceAll("-", "");
-  const { scope, holder } = turn;
-  const store = factory.store(scope);
-  const things = new Set(turn.shelfPrivacy?.things);
-  JSON.stringify([turn.answer, turn.before], (key, value: unknown) => {
-    if (typeof value === "string") {
-      if (key === "mediaId") things.add(broughtObjectId(value));
-      else if (/^brought\.[a-f0-9]{32}$/u.test(value)) things.add(value);
-    }
-    return value;
-  });
-  if (!(await store.beginTurn(scope.timelineId, holder, clip, [...things]))) {
-    for (const form of forms)
-      if (!parts.some((part) => part.form === form))
-        parts.push({ form, content: [notice(labels[form], "unavailable")] });
+  if (!late.length && !receipt) {
+    admitting.delete(key);
     return { parts };
   }
   factory.retain(async () => {
-    const completed = await Promise.all(late);
-    const picture = completed.find((part) => part.form === "pictures");
-    if (picture && turn.comparison && drawn(picture.content)) picture.comparison = turn.comparison;
-    await store.finishTurn(scope.timelineId, holder, clip, JSON.stringify(completed));
+    try {
+      const outstanding = parts.length && receipt && !(await receipt()) ? tasks : late;
+      if (!outstanding.length) return;
+      const { scope, holder } = turn;
+      const store = factory.store(scope);
+      const things = new Set(turn.shelfPrivacy?.things);
+      JSON.stringify([turn.answer, turn.before], (key, value: unknown) => {
+        if (typeof value === "string") {
+          if (key === "mediaId") things.add(broughtObjectId(value));
+          else if (/^brought\.[a-f0-9]{32}$/u.test(value)) things.add(value);
+        }
+        return value;
+      });
+      if (!(await store.beginTurn(scope.timelineId, holder, clip, [...things]))) return;
+      admitting.delete(key);
+      const completed = await Promise.all(outstanding);
+      const picture = completed.find((part) => part.form === "pictures");
+      if (picture && turn.comparison && drawn(picture.content))
+        picture.comparison = turn.comparison;
+      await store.finishTurn(scope.timelineId, holder, clip, JSON.stringify(completed));
+    } finally {
+      admitting.delete(key);
+    }
   });
-  return { parts, clip };
+  return late.length ? { parts, clip } : { parts };
 }
 
 export async function worldTurn(

@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
-// test-seconds: 10
-// test-claim: Deployment caps private containers and a detached Worker job settles in the world before collection.
+// test-seconds: 18
+// test-claim: Deployment caps private containers and slot jobs survive slow admission or a late reply without repeating a drawing.
 import { randomUUID } from "node:crypto";
 import { paintingScene } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
@@ -22,6 +22,7 @@ import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("plans private slots and settles a painting after the caller disconnects", async () => {
   const { factory, inputs } = recordedFactory({
+    clips: true,
     readings: [art.readings.board, art.readings.cave, art.readings.cave],
   });
   const { paid } = factory.mediaFactory;
@@ -76,6 +77,9 @@ it("plans private slots and settles a painting after the caller disconnects", as
     const retained: Promise<unknown>[] = [];
     const events: unknown[] = [];
     const draw = Promise.withResolvers<void>();
+    const sound = Promise.withResolvers<void>();
+    const admission = Promise.withResolvers<void>();
+    const inserting = Promise.withResolvers<void>();
     const state: FactoryState = {
       retain: (work) => retained.push(work),
       container: {
@@ -96,11 +100,16 @@ it("plans private slots and settles a painting after the caller disconnects", as
             async fetch(url, init) {
               events.push(url);
               if (url.endsWith("/ready")) return new Response(null, { status: 204 });
-              if (url.endsWith("/draw")) {
-                await draw.promise;
-                const bytes = await factory.mediaCommand("draw", Buffer.from(String(init?.body)), {
-                  signal: new AbortController().signal,
-                });
+              if (url.endsWith("/draw") || url.endsWith("/sound")) {
+                const picture = url.endsWith("/draw");
+                await (picture ? draw : sound).promise;
+                const bytes = await factory.mediaCommand(
+                  picture ? "draw" : "sound",
+                  Buffer.from(String(init?.body)),
+                  {
+                    signal: new AbortController().signal,
+                  },
+                );
                 return new Response(new Uint8Array(bytes));
               }
               started.resolve();
@@ -119,12 +128,20 @@ it("plans private slots and settles a painting after the caller disconnects", as
     const fetch = mediaSlot(
       state,
       key,
-      (scope) =>
-        worldMediaStore(
+      (scope) => {
+        const store = worldMediaStore(
           (run) => withClient(owner.fixture.environment, run),
           scope,
           paid.allowanceMicrousd,
-        ),
+        );
+        const begin = store.beginTurn;
+        store.beginTurn = async (...args) => {
+          inserting.resolve();
+          await admission.promise;
+          return begin(...args);
+        };
+        return store;
+      },
       {
         async get(path) {
           return path === "factory/" + digest + ".json"
@@ -228,9 +245,43 @@ it("plans private slots and settles a painting after the caller disconnects", as
     expect(pending.clip).toMatch(/^turn-/u);
     const collect = () => worldTurn(media, { ...turn, clip: pending.clip! }, "radio");
     expect((await collect()).clip).toBe(pending.clip);
+    await inserting.promise;
+    admission.resolve();
     draw.resolve();
     await Promise.all(retained);
     expect((await collect()).content.at(-1)?.type).toBe("image");
+    // Exercise the cached picture beside a still-running clip. Only a delivery
+    // receipt may run in the HTTP worker. The slot owns both commands and storage.
+    const allowed = ["picture", "ambient_sound"] as const;
+    const both = {
+      ...turn,
+      presents: "both" as const,
+      grant: async () => ({ allowed, granted: allowed }),
+    };
+    const callerMedia = { ...media, retain: <T>(start: () => Promise<T>) => start() };
+    const mixed = await worldTurn(callerMedia, both, "both");
+    expect(mixed.clip).toMatch(/^turn-/u);
+    expect(mixed.content.at(-2)?.type).toBe("image");
+    sound.resolve();
+    await Promise.all(retained);
+    const collectedSound = await worldTurn(media, { ...both, clip: mixed.clip! }, "radio");
+    expect(collectedSound.content.map((part) => part.type)).toEqual(["text", "audio"]);
+    // Even a cached result needs a shelf if the reply misses the caller's deadline.
+    const reply = Promise.withResolvers<void>();
+    const delayed = containerFactory(() => ({
+      async fetch(request) {
+        const response = await fetch(request);
+        await reply.promise;
+        return response;
+      },
+    }));
+    const missed = await worldTurn({ ...media, ...delayed }, turn, "pictures");
+    reply.resolve();
+    expect(missed.clip).toMatch(/^turn-/u);
+    await Promise.all(retained);
+    const saved = await worldTurn(media, { ...turn, clip: missed.clip! }, "radio");
+    expect(saved.content).toEqual((await collect()).content);
+    expect(events.filter((event) => event === "http://factory/draw")).toHaveLength(1);
     const store = media.store(scope);
     expect(await store.beginTurn(scope.timelineId, holder, "lost", [])).toBe(true);
     await owner.sql(

@@ -5,6 +5,7 @@ import { makingCause } from "./media-failure.js";
 import { type Recordings, sendWithSounds } from "./sound-shelf.js";
 import {
   admittedInput,
+  admittingTurn,
   type FreeJob,
   type FreeResult,
   freeFrames,
@@ -350,6 +351,7 @@ export function mediaSlot(
     );
   }
 
+  const receipts = new Map<string, () => void>();
   const cached = freeFrames();
   async function serve(request: Request, job: string) {
     const body = await request.text();
@@ -397,8 +399,14 @@ export function mediaSlot(
     if (request.method !== "POST") return new Response(null, { status: 405 });
     if (job === "warm")
       return (await connect()) ? new Response(null, { status: 204 }) : busyResponse();
+    if (job === "received") {
+      receipts.get(await request.text())?.();
+      return new Response(null, { status: 204 });
+    }
+    if (job === "admitting")
+      return new Response(null, { status: admittingTurn(await request.text()) ? 204 : 404 });
     if (job === "turn") {
-      const { turn, grant, forms, started, settings } = (await request.json()) as FreeJob;
+      const { turn, grant, forms, wait, clip, settings } = (await request.json()) as FreeJob;
       const factory: WorldMedia = {
         settings,
         store,
@@ -414,7 +422,7 @@ export function mediaSlot(
           },
         },
       };
-      const result = await renderTurn(
+      const result = renderTurn(
         factory,
         {
           ...turn,
@@ -424,9 +432,24 @@ export function mediaSlot(
           story: async () => undefined,
         },
         forms,
-        started,
+        wait,
+        clip,
+        () =>
+          new Promise<boolean>((resolve) => {
+            // Allow one more turn budget for the caller to acknowledge inline parts.
+            const timer = setTimeout(() => {
+              receipts.delete(clip);
+              resolve(false);
+            }, 2000);
+            receipts.set(clip, () => {
+              clearTimeout(timer);
+              receipts.delete(clip);
+              resolve(true);
+            });
+          }),
       );
-      return Response.json(result);
+      state.retain(result);
+      return Response.json(await result);
     }
     if (job === "paid") {
       const work = paid((await request.json()) as PaidJob);

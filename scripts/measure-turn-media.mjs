@@ -87,6 +87,7 @@ try {
     };
     const factory = {
       ...containerFactory(() => slot),
+      retain: (start) => start(),
       settings: { look: { sounds: true }, digest },
       store,
     };
