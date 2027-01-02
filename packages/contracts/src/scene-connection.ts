@@ -378,6 +378,8 @@ type PerceptionFrame<Time> = {
       readonly detailLevel: "full";
       readonly actorId?: string;
       readonly targetId?: string;
+      /** Only for a sound change caused by this listener. */
+      readonly hearingCause?: { readonly act: string; readonly commandId: string };
       readonly waterLevels?: readonly WaterReading[];
       readonly speech?: {
         readonly kind: "say" | "emote" | "whisper";

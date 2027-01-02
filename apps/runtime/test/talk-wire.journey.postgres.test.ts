@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, check sanctions and mutes when accepting, reuse the combined claim snapshot and referral decision, reserve and admit the first step together, and reserve wake evidence after model admission.
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, open the thread in one statement, check sanctions and mutes when accepting, reuse the combined claim snapshot and referral decision, reserve and admit the first step together, and reserve wake evidence after model admission.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -66,6 +66,9 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         const position = (name: string) =>
           executions.findIndex(({ statement }) => statement.includes(`clockgrove.${name}(`));
         expect.soft(position("check_caller")).toBe(0);
+        expect(
+          executions.filter(({ statement }) => statement.includes("clockgrove.talk_open(")),
+        ).toHaveLength(1);
         const insert = executions.findIndex(({ statement }) =>
           statement.includes("INSERT INTO clockgrove.conversation_turn_fibers"),
         );

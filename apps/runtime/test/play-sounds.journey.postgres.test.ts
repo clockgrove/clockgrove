@@ -9,6 +9,7 @@ import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 
 it("speaks the change and sounds only the visitor's performed acts", async () => {
+  const stopped = "The hum stops. Why? Even the gulls are quiet.";
   const target = "beacon.lamp";
   const { factory, inputs, results, mixes } = recordedFactory({
     radio: {
@@ -20,7 +21,7 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
   });
   await lighthouseWorld(
     "",
-    async ({ tool, last }) => {
+    async ({ tool, last, sql }) => {
       const { token } = await tool("play_join", {});
       const other = await tool("play_join", {});
       const play = async (args: Body, player = token) => {
@@ -50,33 +51,46 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
         performed: { kind: "light", target },
       });
       const heard = lit.result.items.find((item: Body) => item.category === "hearing");
-      expect(heard.text).toMatch(/^The hum stops\. Why\? light \([a-f0-9-]{36}\)\.$/u);
+      expect(heard.text).toBe(stopped);
+      expect(lit.result.perceived).toContain(stopped);
+      const commandId = await sql(
+        "SELECT DISTINCT command_id FROM clockgrove.events WHERE event_type='visitor.hearing'",
+      );
+      expect(commandId).toMatch(/^[a-f0-9-]{36}$/u);
+      expect(heard.hearingCause).toEqual({
+        act: "light",
+        commandId,
+      });
       expect(lit.world.lines).toContainEqual({
-        text: "The hum stops.",
+        text: stopped,
         change: { kind: "sound-stopped", sound: "A low hum", exit: "north", distanceM: 2 },
       });
       expect(lit.effects).toMatchObject([{ name: "water." }]);
       expect(last.carried).toMatchObject({ type: "audio", mimeType: "audio/mpeg" });
-      expect(lit.parts).toContainEqual(
-        expect.objectContaining({ role: "speech", words: "The hum stops." }),
-      );
+      expect(lit.parts).toContainEqual(expect.objectContaining({ role: "speech", words: stopped }));
       const hum = (results.at(-1)!.transcript as Body[]).find(({ name }) =>
         name?.startsWith("A low hum"),
       );
-      const stop = (results.at(-1)!.transcript as Body[]).find(
-        ({ words }) => words === "The hum stops.",
-      );
+      const stop = (results.at(-1)!.transcript as Body[]).find(({ words }) => words === stopped);
       expect(hum!.start).toBe(0);
       expect(hum!.end).toBeGreaterThan(0);
       expect(hum!.end).toBeCloseTo(stop!.start, 1);
       expect(hum!.end).toBeLessThan(stop!.end);
-      expect((await tool("play_why", { token, eventIds: heard.eventIds })).events).toHaveLength(1);
+      const expected = { text: stopped, hearingCause: heard.hearingCause };
+      expect((await tool("play_why", { token, eventIds: heard.eventIds })).events).toMatchObject([
+        expected,
+      ]);
+      const view = await tool("play_view_perceptions", { token, after: 0 });
+      const recap = await tool("play_recap", { token });
+      for (const items of [view.items, recap.latest])
+        expect(items).toContainEqual(expect.objectContaining(expected));
       const listener = await play({}, other.token);
+      expect(
+        listener.result.items.find((item: Body) => item.category === "hearing"),
+      ).not.toHaveProperty("hearingCause");
       expect(listener.effects).toEqual([]);
       expect(listener.world.performed).toBeUndefined();
-      expect(listener.world.lines).toContainEqual(
-        expect.objectContaining({ text: "The hum stops." }),
-      );
+      expect(listener.world.lines).toContainEqual(expect.objectContaining({ text: stopped }));
       expect((await play({ action: { kind: "light", target } })).world.performed).toBeUndefined();
       const out = await play({ action: { kind: "extinguish", target } });
       expect(out.effects).toMatchObject([{ name: "wind." }]);
@@ -131,7 +145,7 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       expect(JSON.stringify(listened.world.lines)).not.toContain(id);
       expect(JSON.stringify(listened.world.lines)).not.toContain("Why?");
     },
-    { factory, hum: true, effects: true },
+    { factory, hum: stopped, effects: true },
   );
 }, 60_000);
 
