@@ -20,6 +20,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
 import { McpBodyTooLargeError } from "./mcp-file.js";
 import { memberPlay } from "./member-play.js";
+import { playInputRefused } from "./play-metrics.js";
 import { withParentTrace } from "./request-trace.js";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
@@ -616,6 +617,7 @@ export async function answerStatelessMcp(
     } else result = (await response.json()) as Record<string, unknown>;
     if ("error" in result) {
       const error = result.error as { code?: unknown } | null;
+      if (error?.code === -32602) playInputRefused();
       result.error = {
         code: typeof error?.code === "number" ? error.code : -32603,
         message: "mcp_request_refused",
@@ -627,6 +629,7 @@ export async function answerStatelessMcp(
       JSON.stringify(toolResult.content) !==
         JSON.stringify([{ type: "text", text: applicationErrorText }])
     ) {
+      playInputRefused();
       result.result = {
         resultType: "complete",
         isError: true,

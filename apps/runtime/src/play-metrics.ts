@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { now } from "./clock.js";
+import { type PlayObservation, playKind, playOutcome, toolOutcome } from "./play-observation.js";
 
 function counters() {
   return {
@@ -13,6 +14,7 @@ function counters() {
     databaseMs: 0,
     placeMs: 0,
     modelMs: 0,
+    modelIntervals: [] as [number, number][],
     modelCalls: 0,
     usageHookMs: 0,
     retryMs: 0,
@@ -24,7 +26,15 @@ function counters() {
 }
 
 type Counters = ReturnType<typeof counters>;
-const current = new AsyncLocalStorage<(Counters & { tool?: string }) | undefined>();
+const current = new AsyncLocalStorage<
+  | (Counters & {
+      tool?: string;
+      kind?: PlayObservation["kind"];
+      outcome?: PlayObservation["outcome"];
+      worldId?: string;
+    })
+  | undefined
+>();
 
 /** Queues can invoke a callback from another call, even when this entry is unmeasured. */
 export function capturePlayMetrics() {
@@ -38,16 +48,39 @@ export function bindPlayMetrics<A extends unknown[], R>(work: (...args: A) => R)
 }
 
 /** Start before admission so that its database work is included once the SDK call is known. */
-export async function withPlayMetrics(work: () => Promise<Response>): Promise<Response> {
+export async function withPlayMetrics(
+  work: () => Promise<Response>,
+  report: (event: PlayObservation) => void,
+): Promise<Response> {
   if (current.getStore()) return work();
   const start = now();
   return current.run(counters(), async () => {
+    let response: Response | undefined;
     try {
-      return await work();
+      response = await work();
+      return response;
     } finally {
       const call = current.getStore();
-      if (call?.tool)
-        console.log(JSON.stringify({ event: "play_call", ...call, totalMs: now() - start }));
+      if (call?.tool && call.kind) {
+        const endMs = Math.max(start, now());
+        const { modelIntervals, kind, worldId, outcome, ...logged } = call;
+        // Parallel calls and nested gateway instrumentation can cover the same wait.
+        let through = start;
+        let modelMs = 0;
+        for (const [from, to] of modelIntervals.sort(([a], [b]) => a - b)) {
+          modelMs += Math.max(0, Math.min(endMs, to) - Math.max(through, from));
+          through = Math.max(through, to);
+        }
+        console.log(JSON.stringify({ event: "play_call", ...logged, totalMs: endMs - start }));
+        report({
+          kind,
+          worldId: worldId ?? "unassigned",
+          startMs: start,
+          endMs,
+          modelMs,
+          outcome: response?.ok ? (outcome ?? "failed") : playOutcome(response?.status ?? 500),
+        });
+      }
     }
   });
 }
@@ -57,9 +90,35 @@ export function recordDoor() {
   if (call) call.door = { connections: call.connections, statements: call.statements };
 }
 
-export function identifyPlayTool(tool: string): void {
+export function identifyPlayTool(tool: string, args: Record<string, unknown> = {}): void {
   const call = current.getStore();
-  if (call) call.tool = tool;
+  if (call) {
+    call.tool = tool;
+    call.kind = playKind(tool, args);
+  }
+}
+
+export function playWorld(worldId: unknown) {
+  const call = current.getStore();
+  if (call && typeof worldId === "string") call.worldId = worldId;
+}
+
+/** The SDK can refuse invalid arguments before dispatching the registered callback. */
+export function playInputRefused() {
+  const call = current.getStore();
+  if (call?.tool) call.outcome ??= "refused";
+}
+
+export function playFailed(error: unknown): never {
+  const call = current.getStore();
+  if (call?.tool) call.outcome = "failed";
+  throw error;
+}
+
+export function playAnswer(result: Parameters<typeof toolOutcome>[0]) {
+  const call = current.getStore();
+  if (call?.tool) call.outcome = toolOutcome(result);
+  return result;
 }
 
 export function countPlay(kind: "placeVisits" | "runtimeRequests" | "looks") {
@@ -154,7 +213,9 @@ export async function playWait<T>(
   try {
     return await playStep(step, work);
   } finally {
-    call[kind] += now() - start;
+    const end = now();
+    call[kind] += end - start;
+    if (kind === "modelMs") call.modelIntervals.push([start, end]);
   }
 }
 
@@ -187,6 +248,7 @@ export function includeOwnerMetrics({ playMetrics }: OwnerMetrics): void {
   call.roundTrips += playMetrics.roundTrips;
   call.databaseMs += playMetrics.databaseMs;
   call.modelMs += playMetrics.modelMs;
+  call.modelIntervals.push(...playMetrics.modelIntervals);
   call.modelCalls += playMetrics.modelCalls;
   call.usageHookMs += playMetrics.usageHookMs;
   call.retryMs += playMetrics.retryMs;

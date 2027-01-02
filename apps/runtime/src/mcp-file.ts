@@ -72,7 +72,7 @@ function fileCall(body: unknown): FileCall | undefined {
     name.startsWith("play_") &&
     guestTools.some((tool) => tool.names.includes(name))
   )
-    identifyPlayTool(name);
+    identifyPlayTool(name, args);
   if (typeof args?.upload !== "string") return undefined;
   const { upload: _upload, ...rest } = args;
   return { name, args: rest };

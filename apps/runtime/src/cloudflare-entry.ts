@@ -327,6 +327,7 @@ import {
   measuredOwner,
   measuringPlay,
   playStep,
+  playWorld,
   recordDoor,
 } from "./play-metrics.js";
 import {
@@ -4108,6 +4109,7 @@ export function visitPlace(
           watchers: true,
         });
         const { scope, context } = await atHome(env, identified.scope, caller);
+        playWorld(scope.worldId);
         route = await runtimeRouteName("space", scope);
         const checks = admissionChecks();
         const answered =

@@ -31,6 +31,7 @@ import { GUEST_JOIN_ROUTE, GUEST_PATH, PERCEPTIONS } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { admissionChecks, guestLookup, playChecks, playRoute } from "../play-caller.js";
+import { playAnswer, playFailed, playWorld } from "../play-metrics.js";
 import {
   deletionReads,
   deletionReceipt,
@@ -777,8 +778,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
 
   /** The guest's shared-space scope: refused, with the world's reason, unless the world lets guests in. */
   async function authorizedScope(token: string) {
-    if (guest.member) return guest.member.destination(token);
-    return sharedScope((await required("games", GUEST_PATH, token)).scope);
+    const scope = guest.member
+      ? await guest.member.destination(token)
+      : sharedScope((await required("games", GUEST_PATH, token)).scope);
+    playWorld(scope.worldId);
+    return scope;
   }
   async function scopeOf(token: string) {
     const scope = await authorizedScope(token);
@@ -1704,7 +1708,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           annotations: { readOnlyHint: readOnly, destructiveHint: spec.destructive ?? false },
           ...(spec.appOnly && { _meta: appOnly }),
         },
-        (args, { mcpReq }) => answer(context, args as Fields, mcpReq._meta),
+        (args, { mcpReq }) =>
+          answer(context, args as Fields, mcpReq._meta).then(playAnswer, playFailed),
       );
     },
   });
