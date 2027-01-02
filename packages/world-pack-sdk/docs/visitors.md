@@ -32,7 +32,7 @@ Use these fields alongside `entrySpaceId`, `spaces` and `entities`. A path with
 | --- | --- |
 | `sharedGuests`, `privateGuests`, `livingOnly`, `maximumPlayers` | [Who may play and where](visitor-policy/guests.md) |
 | `commons` | [How guests share a world](visitor-policy/commons.md) |
-| `opening` | [Premise before the first look](visitor-policy/opening.md) |
+| `title`, `description`, `opening` | [Public world introduction and opening premise](visitor-policy/opening.md) |
 | `presentation` | [World presentation](visitor-policy/presentation.md) |
 | `narrator` | [Narrator voices](visitor-policy/narrator.md) |
 | `allowedMedia`, `guestMedia` | [Media kinds](visitor-policy/allowed-media.md) and the [guest subset](visitor-policy/guests.md) |

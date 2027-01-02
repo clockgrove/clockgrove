@@ -9,15 +9,24 @@ import {
 } from "../../world-pack-sdk/src/index.js";
 import { seedPack } from "./play-world.js";
 
-export async function visitorPack(directory: string): Promise<{
-  state: WorldState;
-  environment: WorldBehaviorPolicy["environment"];
-  policy: ReturnType<typeof parseVisitorPolicy> &
-    CarryingMap &
-    Pick<WorldBehaviorPolicy, "ecology" | "lifecycle" | "plots" | "utility"> & {
-      growthPolicy?: WorldBehaviorPolicy;
-    };
-}> {
+export async function visitorPack(directory: string) {
+  const visitor = await findVisitorPack(directory);
+  if (!visitor) throw new Error("The pack needs a visitor policy.");
+  return visitor;
+}
+
+export async function findVisitorPack(directory: string): Promise<
+  | {
+      state: WorldState;
+      environment: WorldBehaviorPolicy["environment"];
+      policy: ReturnType<typeof parseVisitorPolicy> &
+        CarryingMap &
+        Pick<WorldBehaviorPolicy, "ecology" | "lifecycle" | "plots" | "utility"> & {
+          growthPolicy?: WorldBehaviorPolicy;
+        };
+    }
+  | undefined
+> {
   const result = await seedPack(directory);
   if (!result.ok) throw new Error(result.error.message);
   const { source, seed } = result;
@@ -49,5 +58,5 @@ export async function visitorPack(directory: string): Promise<{
         },
       };
   }
-  throw new Error("The pack needs a visitor policy.");
+  return undefined;
 }

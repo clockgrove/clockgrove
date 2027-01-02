@@ -156,13 +156,18 @@ export async function handleGuestMcpRequest(
   };
   const listing = input?.method === "tools/list" || input?.method === "server/discover";
   let sharedFeatures = listing ? listedFeatures([]) : undefined;
-  if (guest.games && listing) {
+  let presentation = {};
+  if (guest.games && (listing || input?.method === "initialize")) {
     const metadata = await guest.games(
       new Request(new URL("/internal/guest-narrator", request.url)),
     );
     if (!metadata.ok) return metadata;
     const published = message(await metadata.json());
     sharedFeatures = listedFeatures(published?.sharedFeatures);
+    presentation = {
+      ...(typeof published?.title === "string" && { title: published.title }),
+      ...(typeof published?.description === "string" && { description: published.description }),
+    };
   }
   const response = await answerStatelessMcp(
     request,
@@ -185,6 +190,8 @@ export async function handleGuestMcpRequest(
     },
     {
       name: "clockgrove-world-guest",
+      guest: true,
+      ...presentation,
       apps: guest.apps,
       events: ({ method, arguments: args }) =>
         guestEvents(guest.runtime, shared.eventScope, {
