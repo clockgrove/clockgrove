@@ -243,6 +243,9 @@ it("starts deployed private worlds within five database flights", async () => {
       expect(
         missingSettings(environmentSchema.toJSONSchema({ io: "input" }), settings).sort(),
       ).toEqual([
+        // The painter's own defaults hold until a world tunes them.
+        "mediaFactory.paid.making.painter.complexity",
+        "mediaFactory.paid.making.painter.quality",
         // Paid media shares the factory allowance.
         "playerMedia.allowanceMicrousd",
       ]);

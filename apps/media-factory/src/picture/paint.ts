@@ -112,8 +112,8 @@ export async function paintRequest(
 const READ_PROMPT = [
   'Read the picture. JSON only: {"light":"daylight"|"illuminated"|"dark"|"cant-tell","pieces":[piece,...]|"nothing"|"cant-tell"}.',
   "daylight: Sky light seen directly or entering through a window or opening, even with lamps or fires.",
-  "illuminated: Lamp or fire light only.",
-  "dark: Neither source gives light.",
+  "illuminated: Lamp or fire light only. The lamp may be outside the picture: ground, walls or rock near the viewer show their colours and the rest fades to black.",
+  "dark: Neither source gives light, so nothing of the place can be seen.",
   "Daylit window with a lit lantern: daylight.",
   "Daylit window with an unlit lantern: daylight.",
   "Lit lantern alone: illuminated.",
