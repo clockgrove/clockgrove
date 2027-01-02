@@ -20,12 +20,24 @@ export const painterOptions = z.strictObject({
 });
 export type PainterOptions = z.infer<typeof painterOptions>;
 export const MIN_PAINTER_MICROUSD = 77_000;
-const painterMessage = "painter.maxMicrousd must be at least 77000. 300000 covers every reference";
-const painterBudget = (painter: { model: string; maxMicrousd: number }) =>
-  painter.model !== "openai/gpt-image-2.6-sunburst" || painter.maxMicrousd >= MIN_PAINTER_MICROUSD;
+const openAIImage = /^(?:openai\/)?gpt-image-2\.[56]-(?:flare|sunburst)$/;
+// Assetgrove Make 1.8.8 prices a 1024-square output at 30 µUSD/token.
+// Keep the guide's full-reference headroom for qualities above high (2000 tokens).
+const premiumMinimum = (tokens: number) => 300_000 + (tokens - 2000) * 30;
 export const painterRoute = route.extend(painterOptions.shape)
-  .refine(painterBudget, { path: ["maxMicrousd"], message: painterMessage })
-  .refine(({ model, quality }) => quality === undefined || /^(?:openai\/)?gpt-image-2\.[56]-(?:flare|sunburst)$/.test(model), {
+  .superRefine(({ model, quality, maxMicrousd }, ctx) => {
+    if (!openAIImage.test(model)) return;
+    const premium = quality === "xhigh" || quality === "max" || quality === "auto";
+    if (!premium && model !== "openai/gpt-image-2.6-sunburst") return;
+    const minimum = premium ? premiumMinimum(quality === "xhigh" ? 3500 : 8000) : MIN_PAINTER_MICROUSD;
+    if (maxMicrousd < minimum)
+      ctx.addIssue({
+        code: "custom",
+        path: ["maxMicrousd"],
+        message: `painter.maxMicrousd must be at least ${minimum} for quality ${quality ?? "high"}`,
+      });
+  })
+  .refine(({ model, quality }) => quality === undefined || openAIImage.test(model), {
     path: ["quality"], message: "painter.quality requires GPT Image 2.5 or 2.6 (flare or sunburst)",
   })
   .refine(({ model, complexity }) => complexity === undefined || /^(?:openai\/)?gpt-image-2\.6-(?:flare|sunburst)$/.test(model), {
@@ -39,7 +51,7 @@ export function painterDiagnostic(error: z.ZodError) {
       return issue.code === "custom"
         ? issue.message
         : `painter.${field} must be one of ${painterOptions.shape[field].unwrap().options.join(", ")}`;
-    if (issue.message === painterMessage) return painterMessage;
+    if (issue.code === "custom" && issue.message.startsWith("painter.maxMicrousd")) return issue.message;
   }
   return undefined;
 }

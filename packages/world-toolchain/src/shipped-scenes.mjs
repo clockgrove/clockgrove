@@ -158,7 +158,6 @@ export async function sceneInputs(directory, media, inventory = false) {
     const selected = new Set(paintings.keys());
     for (const meta of paintings.values()) {
       if (
-        typeof meta.painter !== "string" ||
         meta.painter === painter ||
         meta.recipe !== PAINTING_RECIPE ||
         meta.pictureLookDigest !== picture.pictureLookDigest

@@ -191,6 +191,10 @@ it("media file painter keys match deployment and separate effort settings", asyn
     await readFile(join(root, "packages/world-toolchain/lighthouse.png")),
   );
   expect((await plan(pack, making)).settings.shipped.painter).toEqual(identity);
+  const offline = await plan(pack, { sound });
+  expect(offline.settings.shipped.painter).toBe(model);
+  const manifest = offline.objects.find(({ key }) => key.endsWith(".json"));
+  expect(JSON.parse(manifest.bytes.toString())[original].alt).toBe(scene.place);
   for (const change of [{ quality: "high" }, { complexity: "medium" }]) {
     const changed = await plan(pack, { ...making, painter: { ...making.painter, ...change } });
     expect(changed.settings.shipped).toBeUndefined();
