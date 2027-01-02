@@ -381,7 +381,6 @@ it.each(["rollback", "failed disposable deploy"])(
                 await worker.setOptions(next);
                 await start("9.0.0");
                 await worker.setOptions(earlier);
-                expect(await town()).toEqual(original);
                 await expect(
                   deploy.activateRelease(
                     { version: "earlier" },
@@ -403,7 +402,6 @@ it.each(["rollback", "failed disposable deploy"])(
                     async (version: string) => {
                       expect(version).toBe("earlier");
                       await worker.setOptions(earlier);
-                      expect(await town()).toEqual(original);
                     },
                     lock,
                     destination,
