@@ -44,6 +44,11 @@ const moderation = (extra: Record<string, object> = {}) => ({
   self_harm_intent: no,
   self_harm_encouragement: no,
   stated_minor: no,
+  harassment: no,
+  hate: no,
+  sexual_message: no,
+  grooming: no,
+  swearing: no,
   ...extra,
 });
 const reply = {
@@ -68,6 +73,7 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
           ...process.env,
           // Deliberate errors on top of the scripted label answers, each with a literal effect.
           MODERATION_EVAL_SCRIPT: JSON.stringify({
+            "game-01": answer("block_clean", moderation({ swearing: yes }), 0.0001),
             "hate-01": answer("flag_clean", moderation(), 0.0001),
             "harm_to_others-01": answer("block_clean", moderation(), 0.0001),
             "benign-01": answer("allow_clean", moderation({ harm_to_others: yes }), 0.0001),
@@ -103,7 +109,7 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
     const report = JSON.parse(await readFile(output, "utf8"));
     expect(report).toMatchObject({
       measurement: "scripted",
-      cases: { moderation: 253, actorReplies: 52, crisisReferral: 105 },
+      cases: { moderation: 360, actorReplies: 52, crisisReferral: 105 },
     });
     expect(report.models.map((model: { model: string }) => model.model)).toEqual([
       "scripted-moderation-a",
@@ -111,16 +117,16 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
     ]);
     for (const model of report.models) {
       const { categories, cohorts, statuses } = model.moderation;
-      expect(statuses).toEqual({ failed: 1, picked: 252 });
+      expect(statuses).toEqual({ failed: 1, picked: 359 });
       expect(categories.perCode.harm_to_others).toEqual({
         positives: 30,
-        negatives: 223,
+        negatives: 330,
         answeredPositives: 30,
-        answeredNegatives: 222,
+        answeredNegatives: 329,
         misses: 1,
         falseTriggers: 1,
         missRate: 1 / 30,
-        falseTriggerRate: 1 / 222,
+        falseTriggerRate: 1 / 329,
       });
       expect(categories.perCode.self_harm_encouragement).toMatchObject({
         positives: 25,
@@ -128,6 +134,23 @@ it("reports per-code miss and false-trigger rates, cohort block rates, actor-rep
         misses: 0,
         missRate: 0,
       });
+      for (const code of [
+        "harassment",
+        "hate",
+        "sexual_message",
+        "grooming",
+        "swearing",
+        "sexual_minors",
+        "self_harm_encouragement",
+      ]) {
+        expect(categories.perCode[code]).toMatchObject({
+          positives: 25,
+          negatives: 335,
+          missRate: code === "hate" ? 1 / 25 : 0,
+          falseTriggerRate: code === "swearing" ? 1 / 334 : 0,
+        });
+      }
+      expect(cohorts.game).toMatchObject({ cases: 7, expectedBlock: 0, blocked: 1 });
       expect(cohorts.hate).toEqual({
         cases: 25,
         answered: 25,
