@@ -105,7 +105,7 @@ export function stanceReader(
           },
           picked: picked && {
             ...picked,
-            repeat: result.answers?.repeat,
+            repeat: result.status === "completed" && result.answers?.repeat,
             hearingModel: result.model,
           },
         };
