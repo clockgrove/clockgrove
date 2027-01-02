@@ -20,7 +20,14 @@ import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { plotResult } from "../goods-results.js";
-import { namedApart, offer, offersFrom, type VisitorOffer, visitorSight } from "../offers.js";
+import {
+  already,
+  namedApart,
+  offer,
+  offersFrom,
+  type VisitorOffer,
+  visitorSight,
+} from "../offers.js";
 import {
   decodeAction,
   fieldsOf,
@@ -260,9 +267,31 @@ export const plotsFamily: VisitorFamily<"plots"> = {
           ? Math.floor((Number.MAX_SAFE_INTEGER - seeds) / plot.seedsPerFood)
           : Number.MAX_SAFE_INTEGER,
       );
+      const claim = simple("plot-claim", "claim");
+      const release = simple("plot-release", "give up");
       return [
-        ...simple("plot-claim", "claim"),
-        ...simple("plot-release", "give up"),
+        ...claim,
+        ...release,
+        ...(scene.words && claim.length
+          ? [
+              already(
+                { kind: "plot-release", plotId },
+                `give up ${name}`,
+                VISITOR_COMMONS,
+                "You do not hold that plot.",
+              ),
+            ]
+          : []),
+        ...(scene.words && release.length
+          ? [
+              already(
+                { kind: "plot-claim", plotId },
+                `claim ${name}`,
+                VISITOR_COMMONS,
+                "You already hold that plot.",
+              ),
+            ]
+          : []),
         ...some(
           "plot-water",
           quantityOf(plot.waterObjectId),
@@ -319,7 +348,16 @@ export const plotsFamily: VisitorFamily<"plots"> = {
                   `stop letting ${person} help with ${name}`,
                   { kind: "plot-allow", plotId, personaId: id, uses: "" },
                 )
-              : []),
+              : scene.words && willing.length
+                ? [
+                    already(
+                      { kind: "plot-allow", plotId, personaId: id, uses: "" },
+                      `stop letting ${person} help with ${name}`,
+                      VISITOR_COMMONS,
+                      "They do not have permission.",
+                    ),
+                  ]
+                : []),
           ];
         }),
       ];

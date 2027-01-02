@@ -21,7 +21,7 @@ import { namedPlayers } from "../exclusion.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { roomMatches } from "../names.js";
-import { offer, offersFrom, type VisitorOffer, visitorScene } from "../offers.js";
+import { already, offer, offersFrom, type VisitorOffer, visitorScene } from "../offers.js";
 import { fieldsOf, holdsOnly, isRecord, isStringArray, joined, termed } from "../reading.js";
 
 function presentResidents(entities: readonly WorldEntity[], spaceId: string) {
@@ -170,7 +170,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
   events: [VISITOR_COMMONS],
   decode: ({ payload }) =>
     holdsOnly(payload, "action") ? joined({ commons: decodeCommons(payload.action) }) : undefined,
-  offers: offersFrom(({ act, policy, state, people, perceived, personaId, spaceId }) => {
+  offers: offersFrom(({ act, policy, state, people, perceived, personaId, spaceId, words }) => {
     const rules = policy.commons;
     if (!rules) return [];
     const present = rules.voters?.length
@@ -190,10 +190,13 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     const open = (
       action: CommonsAction & Readonly<Record<string, string>>,
       says: string,
-    ): VisitorOffer[] =>
-      decideCommons(policy, state.commons, actor, action).ok
-        ? [offer(action, says, VISITOR_COMMONS, { action })]
+    ): VisitorOffer[] => {
+      const decision = decideCommons(policy, state.commons, actor, action);
+      if (decision.ok) return [offer(action, says, VISITOR_COMMONS, { action })];
+      return words && decision.code === "no-change"
+        ? [already(action, says, VISITOR_COMMONS, decision.reason)]
         : [];
+    };
     const setting = (settingId: string, optionId: string) => {
       const found = rules.settings.find(({ id }) => id === settingId);
       return `${found?.name ?? settingId} to ${found?.options.find(({ id }) => id === optionId)?.label ?? optionId}`;
@@ -239,8 +242,29 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     const owned = (state.commons?.owners ?? []).flatMap(({ spaceId: id, personaIds }) =>
       personaIds.includes(personaId) ? [{ id, name: placeName(id) }] : [],
     );
+    const claim = open({ kind: "claim" }, "claim this place as your own");
     return [
-      ...open({ kind: "claim" }, "claim this place as your own"),
+      ...claim,
+      ...(words && claim.length
+        ? [
+            already(
+              { kind: "release", spaceId },
+              "give up this place",
+              VISITOR_COMMONS,
+              "You do not own this place.",
+            ),
+          ]
+        : []),
+      ...(words && owned.some(({ id }) => id === spaceId)
+        ? [
+            already(
+              { kind: "claim" },
+              "claim this place as your own",
+              VISITOR_COMMONS,
+              "You already own this place.",
+            ),
+          ]
+        : []),
       ...open({ kind: "keep" }, "tend this place, so your claim on it goes on"),
       ...composed(
         { kind: "build", exit: wayIn, returnExit: "a way back", ...NAME },
@@ -254,12 +278,21 @@ export const commonsFamily: VisitorFamily<"commons"> = {
       ),
       ...owned.flatMap(({ id, name }) => [
         ...open({ kind: "release", spaceId: id }, `give up ${name}, so you own it no longer`),
-        ...others.flatMap((person) =>
-          open(
-            { kind: "exclude", spaceId: id, personaId: person.id },
-            `keep ${person.name} out of ${name} and put them outside if inside`,
-          ),
-        ),
+        ...others.flatMap((person) => {
+          const action = { kind: "exclude", spaceId: id, personaId: person.id } as const;
+          const says = `keep ${person.name} out of ${name} and put them outside if inside`;
+          const choices = open(action, says);
+          if (words && choices[0] && !choices[0].refusal)
+            choices.push(
+              already(
+                { ...action, kind: "unexclude" },
+                `lift the exclusion of ${person.name} from ${name}`,
+                VISITOR_COMMONS,
+                "They are not excluded.",
+              ),
+            );
+          return choices;
+        }),
         ...(state.commons?.owners.find((owner) => owner.spaceId === id)?.excluded ?? []).flatMap(
           (target) =>
             open(

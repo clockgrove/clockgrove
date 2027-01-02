@@ -121,6 +121,17 @@ export function offerGift(act: VisitorAct, held: Held, give: Give) {
   return "outcome" in proposal ? proposal : tell(act, proposal.gift, "offer", proposal.evidence);
 }
 
+/** There can be one open offer from this visitor to each recipient. */
+export function outgoingGifts({ state, act, spaceId }: VisitorScene) {
+  return new Map(
+    (state.gifts ?? []).flatMap((gift) =>
+      gift.spaceId === spaceId && same(gift.from, act)
+        ? [[String(gift.to.personaId), gift.objectId] as const]
+        : [],
+    ),
+  );
+}
+
 export function replies({ state, act, people, policy, spaceId }: VisitorScene) {
   return (state.gifts ?? []).flatMap(({ from, to, objectId, id, spaceId: here }) => {
     const incoming = same(to, act);
