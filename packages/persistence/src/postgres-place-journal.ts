@@ -2924,12 +2924,7 @@ function placeFailure(error: unknown, request: JournalExecuteRequest): unknown {
   // A reused command ID, or rows of one act that PostgreSQL refuses (a data exception, class 22, or an
   // integrity violation, class 23, a muted visitor's speech, CG151), is that act's own failure, never
   // its neighbours'.
-  if (
-    code === "CG001" ||
-    code === "CG151" ||
-    code === UNDEFINED_FUNCTION ||
-    (typeof code === "string" && /^2[23]/u.test(code))
-  )
+  if (code === "CG001" || code === "CG151" || (typeof code === "string" && /^2[23]/u.test(code)))
     return new PlaceBatchStaleError(undefined, undefined, true);
   if (code === "CG041") {
     // A driver that keeps only the SQLSTATE (the runtime's Hyperdrive client) does not say which act
