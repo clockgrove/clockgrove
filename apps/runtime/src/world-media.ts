@@ -170,6 +170,11 @@ export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
 export const callsOf = (calls: unknown) =>
   typeof calls === "number" && Number.isSafeInteger(calls) && calls >= 0 ? calls : undefined;
 
+type MediaContent = (
+  | NonNullable<ReturnType<typeof blocksFor>>[number]
+  | ReturnType<typeof notice>
+)[];
+
 function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = false) {
   const end = frame.indexOf(10);
   if (end < 0) throw new Error("Missing command header");
@@ -182,7 +187,7 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
     typeof header.spentMicrousd === "number" ? header.spentMicrousd : ("unknown" as const);
   const providerRefusal = mediaProviderRefusal(header.providerRefusal);
   const panels = header.panels;
-  let content: ReturnType<typeof blocksFor>;
+  let content: MediaContent | undefined;
   if (!audio && Array.isArray(panels)) {
     if (panels.length < 3 || panels.length > 6) throw new Error("Invalid strip size");
     // Only an assembled fallback can stand in for a rejected panel.
@@ -820,7 +825,7 @@ async function oneForm(
   factory: WorldMedia,
   turn: Turn,
   form: Form,
-): Promise<{ content: NonNullable<ReturnType<typeof blocksFor>>; clip?: string }> {
+): Promise<{ content: MediaContent; clip?: string }> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
