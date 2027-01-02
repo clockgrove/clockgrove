@@ -17,6 +17,7 @@ import { playerMap } from "../player-profile.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { visitorSpace } from "../rooms.js";
+import { knownWays } from "../scene.js";
 import { declaredFacts, type ExaminedFact, placeElementFacts } from "../sensed-facts.js";
 import {
   EXAMINATION_SENSES,
@@ -25,6 +26,7 @@ import {
   readThing,
 } from "../thing-readings.js";
 import { identifiableItem, nameReading, visitorItem, visitorItemById } from "../things.js";
+import { wayShut } from "../ways.js";
 
 export { EXAMINATION_SENSES, type ExaminationSense };
 
@@ -137,7 +139,7 @@ function localMarks(
   return facts;
 }
 
-/** Only the current room and bodies visible here can be named alongside things. */
+/** A close look stays on the observer's side of a way. */
 function surroundings(
   policy: CarryingMap,
   current: MobilityState,
@@ -176,7 +178,7 @@ function surroundings(
       facts,
       text:
         [
-          ...(dark && !sightless ? ["It is too dark to see."] : []),
+          ...(dark && !sightless && !description ? ["It is too dark to see."] : []),
           ...((!sense || sense === "look") && description ? [description] : []),
           ...(!sense || sense === "listen" ? sounds : []),
           ...facts.map(({ words }) => words),
@@ -211,6 +213,25 @@ function surroundings(
       description,
       soundsAt(policy, current.state, visitor, available, undefined, heard),
     );
+  }
+  const room = visitorSpace(policy, spaceId);
+  if (room && (!sense || sense === "look")) {
+    const ways = knownWays(policy, room, undefined, visible);
+    const exit =
+      ways.find(({ name }) => target === `way:${name}`) ?? ways.find(({ name }) => target === name);
+    if (exit) {
+      const status = wayShut(policy, current.state, spaceId, exit)
+        ? "It is shut."
+        : visitorDark(policy, exit.to, current.state, visitor.senses)
+          ? "It is too dark to see into it."
+          : "It is open.";
+      return answer(
+        `way:${exit.name}`,
+        exit,
+        [],
+        [exit.description, status].filter(Boolean).join(" "),
+      );
+    }
   }
   if (target === personaId || !visible) return unknown;
   const body = current.state.visitors?.find(

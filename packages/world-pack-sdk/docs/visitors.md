@@ -6,6 +6,8 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
 - `spaces` lists records with `id`, `name`, `description`, `exits` and optional `denyEntry`.
   Each exit has a local `name` and a `to` ID in this list. Names match exactly and must be
   unique within the space. A return journey needs its own exit.
+  An optional `description` on each exit gives the words for looking along it.
+  Describe only what is visible from this side, even when shut. The engine adds its current state.
 - `entrySpaceId` names a listed space open to visitors. A space with a `denyEntry` message
   remains visible as a destination, but visitors cannot enter it. Write the reason for them.
 - `entities` lists public `id`, `name` and `description` records. Use current [world](../../../docs/world-and-play.md#world) placement
@@ -67,5 +69,6 @@ Use these fields alongside `entrySpaceId`, `spaces` and `entities`. A path with
 | `entities[].protected` | [Protection from damage](visitor-policy/games.md#protecting-a-delivery) |
 | `phaseLightWords`, `spaces[].lightWords` | [Wording for local light and time of day](visitor-policy/darkness.md) |
 | `entities[].light`, `spaces[].dark`, `spaces[].darkWhen`, `spaces[].lights`, `spaces[].exits[].lit` | [Light sources and travel in darkness](visitor-policy/darkness.md) |
+| `spaces[].exits[].description` | Details visible from this side when looking along the way |
 | `spaces[].exits[].showsDestination`, `spaces[].exits[].destinationLesson` | Whether the exit shows its destination and which [lesson](visitor-policy/people.md#know-how) reveals it |
 | `spaces[].exits[].requires` | [Conditions for passage](visitor-policy/conditions.md) |

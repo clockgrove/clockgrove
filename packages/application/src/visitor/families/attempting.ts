@@ -35,11 +35,14 @@ import {
   type VisitorMap,
   type VisitorObserver,
   validSpeechText,
+  visitorBodySenses,
   visitorConditionsOf,
+  visitorDark,
   visitorHandle,
   visitorInventory,
   visitorItem,
   visitorItemById,
+  visitorMatches,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
   type WorldSemanticEvent,
@@ -65,6 +68,7 @@ import {
 } from "../offers.js";
 import { takesApart, type VisitorOperands, withOperands } from "../operands.js";
 import { HELD_WORDS_ID, joined } from "../reading.js";
+import { lightSupplyEmpty } from "../senses.js";
 import { tooTired, worked } from "../working.js";
 
 export const VISITOR_REFEREE = "visitor.referee";
@@ -426,16 +430,50 @@ interface Unfit {
   readonly operands: Exclude<VisitorOperands, { given: unknown }>;
 }
 
-// An omitted operand can also mean an unrecognised name. Only a complete
-// place enquiry can recover the offered examination in that case.
-function placeEnquiry(menu: VisitorWordsMenu, action: string) {
+// Resolve only a unique, visible way. Travel offers can include remembered exits.
+function wayEnquiry(menu: VisitorWordsMenu, action: string) {
+  const name = /^look\s+(?:along|down|up|through)\s+(.+?)[?.!]*$/iu.exec(action.trim())?.[1];
+  if (!name) return;
+  const ways = menu.acts.flatMap((offer) => {
+    const { kind, target } = offer.act;
+    return kind === "examine" &&
+      offer.act.sense === "look" &&
+      typeof target === "string" &&
+      target.startsWith("way:")
+      ? [{ id: target, name: target.slice(4), offer }]
+      : [];
+  });
+  const matches = visitorMatches(ways, name);
+  return matches.length === 1 ? matches[0]?.offer : undefined;
+}
+
+function lookEnquiry(menu: VisitorWordsMenu, action: string, offer?: VisitorOffer) {
   if (
-    !/^(?:(?:look|listen|feel)(?: around| here| around here)?|where am i|what(?: is|['’]s) here)[?.!]*$/iu.test(
+    /^(?:(?:look|listen|feel)(?: around| here| around here)?|where am i|what(?: is|['’]s) here)[?.!]*$/iu.test(
       action.trim(),
     )
   )
-    return undefined;
-  return menu.acts.find(({ act }) => act.kind === "examine" && act.target === "here" && !act.sense);
+    return menu.acts.find(
+      ({ act }) => act.kind === "examine" && act.target === "here" && !act.sense,
+    );
+  const look = offer ?? menu.acts.find(({ act }) => act.kind === "examine" && !act.target);
+  const targets = look?.asks?.target;
+  if (!look || targets?.kind !== "one") return;
+  const name =
+    /^(?:(?:take a closer )?look(?: closely)?\s+(?:at|down|through|up|along)|inspect|examine)\s+(.+?)[?.!]*$/iu.exec(
+      action.trim(),
+    )?.[1];
+  if (name) {
+    const choices = targets.of.map(({ value, says }) => ({ id: value, name: says }));
+    if (!visitorMatches(choices, name).length)
+      return {
+        ...look,
+        refusal: { code: "no-effect", reason: "You cannot look closely at that here." },
+      };
+  }
+  if (offer || /^(?:look|inspect|examine)\b/iu.test(action.trim()))
+    return { offer: look, operands: { missing: [targets.says] } };
+  return undefined;
 }
 
 function asksForDirection(action: string) {
@@ -475,7 +513,9 @@ function chosenOf(
   if (proposal.kind === "guidance" || asksForDirection(request.action))
     return directionTo(menu, request.action) ?? "guidance";
   if (proposal.kind === "inventory" || proposal.kind === "time") return proposal.kind;
-  if (proposal.kind === "none") return placeEnquiry(menu, request.action) ?? "none";
+  const way = wayEnquiry(menu, request.action);
+  if (way) return way;
+  if (proposal.kind === "none") return lookEnquiry(menu, request.action) ?? "none";
   if (proposal.kind === "which" && "offers" in proposal && Array.isArray(proposal.offers)) {
     const names = new Set<string>();
     for (const index of proposal.offers.slice(0, SUGGESTED)) {
@@ -510,7 +550,7 @@ function chosenOf(
   if (!operands) return undefined;
   if (!("given" in operands)) {
     if (offer.act.kind === "examine" && "missing" in operands)
-      return placeEnquiry(menu, action) ?? { offer, operands };
+      return lookEnquiry(menu, action, offer) ?? { offer, operands };
     return { offer, operands };
   }
   if (offer.act.speech === "excerpt") {
@@ -541,7 +581,7 @@ const unfit = ({ offer, operands }: Unfit) =>
     }.`,
   });
 
-/** How many open acts a refusal names: enough to show the sort of thing, few enough to read. */
+/** How many local acts a refusal names: enough to show the sort of thing, few enough to read. */
 const SUGGESTED = 4;
 
 function answerQuestion(act: VisitorAct, question: "inventory" | "time") {
@@ -568,23 +608,54 @@ function answerQuestion(act: VisitorAct, question: "inventory" | "time") {
   );
 }
 
-/** The refusal of words that fit no act, naming a few of different kinds that are open now. */
-function fitsNone({ acts }: VisitorWordsMenu, guidance?: VisitorAct) {
+/** Smell and taste offers depend on hidden contents. Even naming the act would give them away. */
+function darkSuggestions({ acts, things }: VisitorWordsMenu, visitor: VisitorAct) {
+  const { policy, current, behavior } = visitor;
+  const body = visitorBodySenses(policy);
+  const carried = new Set(things.filter((thing) => thing.carried).map((thing) => thing.id));
+  const available = new Set<string>();
+  for (const { act, unseen, ending, refusal } of acts) {
+    if (unseen || ending || refusal) continue;
+    if (act.kind === "light") {
+      if (typeof act.target !== "string" || !carried.has(act.target) || available.has("light"))
+        continue;
+      const target = resolveVisitorTarget(policy, current, visitor, act.target);
+      if (!target.ok || lightSupplyEmpty(current.state, behavior.policy.processes, target.objectId))
+        continue;
+    }
+    available.add(act.kind);
+  }
+  const suggestions = [];
+  if (body.includes("hearing") && available.has("listen")) suggestions.push("listen");
+  if (body.includes("touch") && available.has("touch")) suggestions.push("feel around");
+  if (available.has("light")) suggestions.push("light a light you carry");
+  return suggestions;
+}
+
+function localSuggestions({ acts }: VisitorWordsMenu) {
   const kinds = new Map<string, string>();
   for (const { act, says, suggestion, unseen, everywhere, ending, refusal } of acts)
     if (suggestion && !unseen && !everywhere && !ending && !refusal && !kinds.has(act.kind))
       kinds.set(act.kind, suggestion === true ? says : suggestion);
-  const open = inWords([...kinds.values()].slice(0, SUGGESTED), "or");
+  return [...kinds.values()].slice(0, SUGGESTED);
+}
+
+/** The refusal of words that fit no act, naming a few of different kinds that are open now. */
+function fitsNone(menu: VisitorWordsMenu, visitor: VisitorAct, guidance: boolean) {
+  const { policy, spaceId, state, senses } = visitor;
+  const dark = visitorDark(policy, spaceId, state, senses);
+  const local = localSuggestions(menu);
+  const open = inWords(dark ? [...darkSuggestions(menu, visitor), ...local] : local, "or");
   const goals = guidance
-    ? (guidance.state.games?.open ?? []).flatMap(({ game, players }) => {
-        if (!players.some((player) => player.status === "playing" && samePerson(player, guidance)))
+    ? (visitor.state.games?.open ?? []).flatMap(({ game, players }) => {
+        if (!players.some((player) => player.status === "playing" && samePerson(player, visitor)))
           return [];
-        const declared = guidance.policy.games?.find(({ id }) => id === game);
+        const declared = visitor.policy.games?.find(({ id }) => id === game);
         return declared ? [`${declared.name}: ${declared.about}`] : [];
       })
     : [];
   const reason = guidance
-    ? goals.join(" ") || "Look around to see what’s here."
+    ? goals.join(" ") || (dark ? "It is too dark to see." : "Look around to see what’s here.")
     : "Nothing you can do here matches that.";
   return refused({
     code: "no-effect",
@@ -1018,7 +1089,7 @@ function ask(
     ? directionTo(menu, named.action)
     : menu && direct?.(named.action, menu.acts, act, confirm);
   if (guidance && !chosen)
-    return { ...fitsNone(menu, act), visitorDenial: "policy-denied" as const };
+    return { ...fitsNone(menu, act, true), visitorDenial: "policy-denied" as const };
   if (chosen)
     return {
       ...act.append(VISITOR_REFEREE, null, { receipt: { chosen, directPhrase: true } }),
@@ -1221,7 +1292,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           ...(chosen === "inventory" || chosen === "time"
             ? refused({ code: "no-effect", reason: answerQuestion(act, chosen) })
             : typeof chosen === "string"
-              ? fitsNone(menu!, chosen === "guidance" ? act : undefined)
+              ? fitsNone(menu!, act, chosen === "guidance")
               : refused({
                   code: "no-effect",
                   reason: `Which do you mean: ${inWords(chosen.alternatives, "or")}?`,

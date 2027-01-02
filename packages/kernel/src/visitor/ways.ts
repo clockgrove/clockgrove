@@ -121,6 +121,26 @@ export function meetsExitRequirement(
     : inventory.includes(entityId) && (needed === "held" || burning.includes(entityId));
 }
 
+/** An examination needs the door even when it stands outside the observer's room. */
+export function wayDoor(exit: CarryingMap["spaces"][number]["exits"][number]) {
+  return exit.requires?.state === "opened" ? exit.requires : undefined;
+}
+
+/** Only a physical closure obscures the view. A requirement to carry something does not. */
+export function wayShut(
+  policy: CarryingMap,
+  state: WorldState,
+  spaceId: SpaceId,
+  exit: CarryingMap["spaces"][number]["exits"][number],
+) {
+  const hold = livingDoor(policy, state, spaceId, exit.name);
+  const door = wayDoor(exit);
+  return (
+    (hold !== undefined && holdsFast(hold)) ||
+    (door !== undefined && !meetsExitRequirement(state, [], [], door))
+  );
+}
+
 /** Resolve an authorized action against the latest anchor. Resuming emits no transition. */
 export function decideVisitorAction(
   policy: CarryingMap,
