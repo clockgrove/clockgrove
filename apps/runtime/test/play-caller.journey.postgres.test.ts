@@ -48,7 +48,9 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         }, options);
       },
     };
+    let lookups = 0;
     const { world, call, close } = await startWorld(work, worker, true, undefined, {
+      onGuestLookup: () => lookups++,
       // Keep independent reaction workers off the wire measured for each request.
       database: { fixture, mode: "provision", manualReactions: true, manualPlayHints: true },
       onRuntimeLog: (line) => logs.push(line),
@@ -75,6 +77,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         for (const tool of ["play_act", "play_look", "play_games"]) {
           await sql("UPDATE clockgrove.world_mcp_budgets SET calls=0, work_units=0");
           executions.length = trips.length = logs.length = roundTrips = 0;
+          lookups = 0;
           const value = await ask(tool, {
             token,
             ...(tool === "play_act" && { action: { kind: "sleep", minutes: 1 } }),
@@ -93,6 +96,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
           }
           const count = (fragment: string) =>
             trips.filter(({ statement }) => statement.includes(fragment)).length;
+          if (ask === guest && tool !== "play_games") expect(lookups, tool).toBe(1);
           expectChecks(tool, 1);
           if (tool !== "play_games") {
             const door = executions[0]!;

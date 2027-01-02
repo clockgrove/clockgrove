@@ -7,12 +7,19 @@ import {
   assertNoSecretValues,
   checkGitTreeSecrets,
   checkRepositorySecrets,
+  maskSecretValues,
 } from "../../scripts/check-secrets.mjs";
 
 // Construct test values rather than committing secret-shaped bytes or exempting fixtures.
 const credential = "ghp_" + "a".repeat(36);
 
 describe("repository secret-value guard", () => {
+  it("refuses and masks a guest handle in plain text", () => {
+    const text = "guest cgg_" + "A0_-".repeat(8) + " joined";
+    expect(() => assertNoSecretValues(text)).toThrow("configuration: secret-shaped value detected");
+    expect(maskSecretValues(text, {})).toBe("guest *** joined");
+  });
+
   it("classifies pinned scoped dependency versions without hiding credential bindings", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "clockgrove-dependency-regression-"));
     const packageName = ["@example", "api-key"].join("/");

@@ -50,7 +50,7 @@ it("saves a recorded cave win as a golden, replays it and names the step a broke
   ).toBe("Saved cave/playtest-goldens/cave-win.json\n");
   const text = await readFile(join(cwd, "cave/playtest-goldens/cave-win.json"), "utf8");
   const gameId = JSON.parse(await readFile(record, "utf8")).gameId;
-  expect(text).not.toMatch(/eyJ|I won/u);
+  expect(text).not.toMatch(/cgg_[\w-]{32}|eyJ|I won/u);
   expect(text).not.toContain(gameId);
   const state = (place: string, carried: string[], score = 0) => ({ place, carried, score });
   expect(JSON.parse(text)).toEqual({

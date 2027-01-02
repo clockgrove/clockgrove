@@ -71,6 +71,7 @@ export type TrustedIssuerSetting = (
 
 /** An issuer's check with the claim mapping that turns its verified claims into engine facts. */
 export type TrustedIssuerPort = IssuerPort & {
+  readonly guestHandles?: true;
   readonly claims?: ClaimMapping;
   readonly callerKind?: "service";
 };
@@ -99,6 +100,8 @@ export interface IssuerOptions {
   /** Discovery and key fetches; the platform's fetch by default. */
   readonly fetch?: typeof fetch;
 }
+
+export const isGuestHandle = (token: string) => /^cgg_[\w-]{32}$/u.test(token);
 
 /** The token's claimed issuer, read before verification only to choose who verifies it. */
 function claimedIssuer(token: string): string {
@@ -540,6 +543,7 @@ export const identityWorldGone = async (identity: VerifiedExternalIdentity): Pro
  * verified (issuer, subject) must be linked to a Management identity. Refusals name their reason.
  */
 export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
+  private readonly guest: TrustedIssuerPort | undefined;
   private readonly byIssuer: ReadonlyMap<string, TrustedIssuerPort>;
 
   constructor(
@@ -547,7 +551,10 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
     private readonly resolveIdentity: IdentityLinkResolver,
     private readonly gone?: TokenVerifierPort["worldGone"],
   ) {
-    this.byIssuer = new Map(issuers.map((issuer) => [issuer.issuer, issuer]));
+    this.guest = issuers.find((issuer) => issuer.guestHandles);
+    this.byIssuer = new Map(
+      issuers.filter((issuer) => !issuer.guestHandles).map((issuer) => [issuer.issuer, issuer]),
+    );
   }
 
   async verifyToken(credential: string): Promise<IssuedToken> {
@@ -568,7 +575,9 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
   }
 
   private async verified(credential: string) {
-    const issuer = this.byIssuer.get(claimedIssuer(credential));
+    const issuer = isGuestHandle(credential)
+      ? this.guest
+      : this.byIssuer.get(claimedIssuer(credential));
     if (issuer === undefined) throw new TokenRefusedError("unknown-issuer");
     return { issuer, token: await issuer.verify(credential) };
   }

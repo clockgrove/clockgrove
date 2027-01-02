@@ -59,7 +59,9 @@ it("saves both sides of each warm talk in two trips", async () => {
           }, options);
         },
       };
+      let lookups = 0;
       const { call, close } = await startWorld(work, worker, true, undefined, {
+        onGuestLookup: () => lookups++,
         database: {
           fixture,
           mode: "provision",
@@ -75,6 +77,7 @@ it("saves both sides of each warm talk in two trips", async () => {
         const { token } = (await call("play_join")).value;
         expect((await call("listen", { token })).value.outcome.status).toBe("committed");
         const talk = async (text: string, talkId?: string) => {
+          lookups = 0;
           executions.length = 0;
           const { value } = await call("play_act", {
             token,
@@ -84,6 +87,7 @@ it("saves both sides of each warm talk in two trips", async () => {
             status: "committed",
             reply: { text: "I can't talk just now." },
           });
+          if (measuring) expect(lookups).toBe(1);
           if (measuring) expect(placeTrips(executions)).toEqual(["check", "save", "save", "look"]);
           return value.outcome;
         };

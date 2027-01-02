@@ -5,8 +5,13 @@
 
 import { TokenRefusedError, type VerifiedToken } from "@clockgrove/application";
 import { sha256Hex } from "@clockgrove/kernel";
-import { base64url, SignJWT } from "jose";
-import { type GuestLedger, type openGuestPasses, type Town, tokenDigest } from "./living-guests.js";
+import { base64url } from "jose";
+import {
+  type GuestLedger,
+  type openGuestPasses,
+  secretDigest,
+  type Town,
+} from "./living-guests.js";
 import { guestLookup } from "./play-caller.js";
 
 export { type GuestActionStep, openGuestActions } from "./guest-actions.js";
@@ -17,7 +22,6 @@ export {
   type GuestLedger,
   guestDefinitionKey,
   readGuestDefinition,
-  tokenDigest,
 } from "./living-guests.js";
 
 import {
@@ -75,6 +79,7 @@ export function guestIssuerPort(
 ): TrustedIssuerPort {
   return {
     issuer,
+    guestHandles: true,
     async verify(token: string): Promise<VerifiedToken> {
       let response: Response;
       let body: Record<string, unknown>;
@@ -224,6 +229,7 @@ export function openGuestIssuer(options: {
   scope: Omit<Town, "spaceId">;
   spaces: readonly string[];
   ledger: GuestLedger;
+  now: () => number;
   policy: {
     sharedFeatures?: readonly string[];
     narrator?: unknown;
@@ -239,35 +245,40 @@ export function openGuestIssuer(options: {
     tenantId: options.scope.tenantId,
     worldId: options.scope.worldId,
     timelineId: options.scope.timelineId,
-    spaceId: options.spaces[0],
+    spaceId: options.spaces[0]!,
   });
   const tokenScope = ({ claims }: Pick<IssuedToken, "claims">) => ({
     ...guestScope(),
     ...guestWorld(claims.world),
   });
-  const guest = { kind: "shared-key", ...options.guest } as const;
-  // The guest issuer's name is reserved: a configured issuer of that name is not trusted here.
-  const issuers = [...options.issuers.filter(({ issuer }) => issuer !== guest.issuer), guest];
-  const keys = { ...options.keys, [guest.issuer]: ledger.key };
-  // A local guest can resume over a long campaign without a refresh service.
-  // `world` names the private world the token plays in; what its guest may do there is the world's
-  // own record, so the claim grants nothing.
+  const { guest } = options;
+  // Reserve the installation's issuer name even when a configured issuer claims it.
+  const issuers = options.issuers.filter(({ issuer }) => issuer !== guest.issuer);
   const privateWorld = (world?: GuestWorld) => world && world.worldId !== options.scope.worldId;
-  const mintGuest = (subject: string = crypto.randomUUID(), world?: GuestWorld) =>
-    new SignJWT({
-      world,
-      ...(privateWorld(world) &&
-        ledger.privateGeneration && { privateGeneration: ledger.privateGeneration }),
-    })
-      .setProtectedHeader({ alg: "HS256" })
-      .setIssuer(guest.issuer)
-      .setAudience(guest.audience)
-      .setSubject(subject)
-      // One visitor can hold several tokens (issue 2087): each is its own, even two in one second.
-      .setJti(crypto.randomUUID())
-      .setIssuedAt()
-      .setExpirationTime("365d")
-      .sign(base64url.decode(ledger.key));
+  const mintGuest = async (
+    subject: string = crypto.randomUUID(),
+    world: GuestWorld = guestScope(),
+  ) => {
+    // 192 random bits fit in 32 base64url characters, independent of subject and world size.
+    const token = `cgg_${base64url.encode(crypto.getRandomValues(new Uint8Array(24)))}`;
+    const digest = await secretDigest(token);
+    const issuedAt = options.now();
+    ledger.issue(digest, {
+      issuer: guest.issuer,
+      audience: [guest.audience],
+      subject,
+      issuedAt,
+      // Keep a campaign resumable for a year without a refresh service.
+      expiresAt: issuedAt + 365 * 86_400_000,
+      claims: {
+        world,
+        ...(privateWorld(world) &&
+          ledger.privateGeneration && { privateGeneration: ledger.privateGeneration }),
+      },
+    });
+    return token;
+  };
+
   /**
    * `/v1/guests/guest`: a guest identity for the world's shared space, when it lets guests in.
    * A `POST` with a guest's own token and a private `world` answers a token of theirs for that world.
@@ -355,27 +366,34 @@ export function openGuestIssuer(options: {
 
   function bind(resolveIdentity: IdentityLinkResolver = async () => undefined) {
     const verifier = new TrustedIssuers(
-      composeIssuerPorts(JSON.stringify(issuers), JSON.stringify(keys), options.environment).map(
-        (port) =>
-          port.issuer !== guest.issuer
-            ? port
-            : {
-                ...port,
-                // Every check of a guest token, the runtime's own included, comes through here.
-                async verify(token: string) {
-                  const verified = await port.verify(token);
-                  if (
-                    ledger.privateGeneration &&
-                    privateWorld(guestWorld(verified.claims.world)) &&
-                    verified.claims.privateGeneration !== ledger.privateGeneration
-                  )
-                    throw new TokenRefusedError("token-expired");
-                  if (await ledger.ended(await tokenDigest(token)))
-                    throw new TokenRefusedError("token-expired");
-                  return verified;
-                },
-              },
-      ),
+      [
+        ...composeIssuerPorts(
+          JSON.stringify(issuers),
+          JSON.stringify(options.keys),
+          options.environment,
+        ),
+        {
+          issuer: guest.issuer,
+          guestHandles: true,
+          async verify(token: string) {
+            const verified = ledger.lookup(await secretDigest(token));
+            if (
+              !verified ||
+              verified.issuer !== guest.issuer ||
+              verified.audience[0] !== guest.audience
+            )
+              throw new TokenRefusedError("invalid-signature");
+            if (
+              verified.expiresAt <= options.now() ||
+              (ledger.privateGeneration &&
+                privateWorld(guestWorld(verified.claims.world)) &&
+                verified.claims.privateGeneration !== ledger.privateGeneration)
+            )
+              throw new TokenRefusedError("token-expired");
+            return verified;
+          },
+        },
+      ],
       resolveIdentity,
     );
 
@@ -441,7 +459,7 @@ export function openGuestIssuer(options: {
       if (Object.keys(fields).length) return json({ error: "invalid-body" }, 400);
       const world = guestWorld(verified.claims.world);
       if (!admits(world)) return notShared();
-      const { subject, expiresAt } = verified;
+      const { subject } = verified;
       // For living play the pass subject is the guest in the world of the verified
       // token. Keep that identity together for the lifetime of the one-use pass.
       const member = await currentStay(verified);
@@ -457,7 +475,7 @@ export function openGuestIssuer(options: {
           viewer: await viewerId(verified),
           subject: passSubject,
         },
-        { credential, expiresAt },
+        credential,
       );
       if (!issued) return json({ error: "invalid-token" }, 401);
       return json({ ...issued, expiresAt: new Date(issued.expiresAt).toISOString() });
@@ -495,7 +513,6 @@ export function openGuestIssuer(options: {
         return refusedPass();
       await member.record();
       answered.endAfterReceipt?.();
-      if (answered.revoked) await ledger.end(answered.revoked.digest, answered.revoked.expires);
       return answered.response;
     }
 
@@ -554,5 +571,5 @@ export function openGuestIssuer(options: {
     }
     return { issuePass, carryOn, claimPass, retirePasses };
   }
-  return { transfers, bind, mintGuest, keys, issuers, guest, tokenScope, guestScope };
+  return { transfers, bind, guest, tokenScope, guestScope };
 }

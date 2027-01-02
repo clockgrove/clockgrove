@@ -157,6 +157,8 @@ export interface LocalWorldOptions {
     step: "claim" | "bytes" | "check" | "answer" | "wait",
     key: string,
   ) => unknown;
+  /** Count guest issuer lookups in wire journeys without exposing the credential. */
+  readonly onGuestLookup?: () => void;
   /** Wall time in milliseconds for guest credentials, independent of simulated turns. */
   readonly guestNow?: () => number;
   /** Reseeds every random stream the pack declares; the pack's own seeds when absent. */
@@ -798,7 +800,16 @@ export async function runLocalWorld(
                   },
                 }),
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
-                ...(guests && { LIVING_GUESTS: guests.fetch }),
+                ...(guests && {
+                  LIVING_GUESTS: (request: Request) => {
+                    if (
+                      request.method === "GET" &&
+                      new URL(request.url).pathname === "/v1/guests/guest"
+                    )
+                      options.onGuestLookup?.();
+                    return guests!.fetch(request);
+                  },
+                }),
                 PROVISIONING_ENTRY: {
                   name: "clockgrove-world",
                   entrypoint: "WorldProvisioningEntrypoint",

@@ -124,7 +124,7 @@ it("records isolated guest cave runs through the installed CLI and fails when no
   for (const file of files) {
     expect(file).toMatch(/\.json$/u);
     const text = await readFile(join(folder, file), "utf8");
-    expect(text).not.toMatch(/eyJ[\w-]+\.[\w-]+\.[\w-]+/u);
+    expect(text).not.toMatch(/cgg_[\w-]{32}|eyJ[\w-]+\.[\w-]+\.[\w-]+/u);
     const record = JSON.parse(text);
     if (record.won) {
       await promisify(execFile)(

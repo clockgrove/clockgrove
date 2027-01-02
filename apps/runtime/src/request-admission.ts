@@ -115,8 +115,8 @@ export async function admitRequest(
 export const ADMITTED_HEADER = "clockgrove-request-admitted";
 
 /**
- * A guest request at the entry. Guest tokens are signed with the guest issuer's key, which only
- * its Durable Object holds, so a bearer the world's trusted issuers do not accept is left uncharged
+ * A guest request at the entry. Only the guest issuer holds its credential ledger,
+ * so a bearer the world's trusted issuers do not accept is left uncharged
  * and unmarked for the object (`admitDeferred`), which verifies it as the game does. Anything else
  * is charged here and marked. Returns the refusal, or the request to forward.
  */
