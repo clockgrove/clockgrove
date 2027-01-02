@@ -179,6 +179,34 @@ async function uniqueDeclaredWake(
   return selected;
 }
 
+export function wakeDayLength(policies: readonly unknown[]): bigint {
+  const behavior = policies.find(
+    (value) =>
+      typeof value === "object" &&
+      value !== null &&
+      "type" in value &&
+      value.type === "clockgrove.world-behavior-policy",
+  ) as { policy?: { environment?: { dayLengthMs: bigint } } } | undefined;
+  return behavior?.policy?.environment?.dayLengthMs ?? 86400000n;
+}
+
+async function readDayLength(
+  client: PostgreSqlClient,
+  participant: ConversationParticipant,
+  fiber: TurnFiber,
+) {
+  const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
+    participant,
+    fiber.scope,
+    "policies",
+  );
+  return wakeDayLength(
+    installed.resources
+      .filter((resource) => resource.kind === "policies")
+      .map((resource) => decodeResource(resource.content, resource.path)),
+  );
+}
+
 export async function shadowActorWake(
   client: PostgreSqlClient,
   participant: ConversationParticipant,
@@ -187,22 +215,9 @@ export async function shadowActorWake(
   policy: WakeTriagePolicy,
   decider: ShadowDecider | undefined,
   availableCapabilities?: () => Promise<readonly string[] | undefined>,
+  loadedDayLength?: bigint,
 ): Promise<void> {
-  const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
-    participant,
-    fiber.scope,
-  );
-  const behavior = installed.resources
-    .filter((resource) => resource.kind === "policies")
-    .map((resource) => decodeResource(resource.content, resource.path))
-    .find(
-      (value) =>
-        typeof value === "object" &&
-        value !== null &&
-        "type" in value &&
-        value.type === "clockgrove.world-behavior-policy",
-    ) as { policy?: { environment?: { dayLengthMs: bigint } } } | undefined;
-  const dayLengthMs = behavior?.policy?.environment?.dayLengthMs ?? 86400000n;
+  const dayLengthMs = loadedDayLength ?? (await readDayLength(client, participant, fiber));
   const store = new PostgreSqlWakeTriage(client);
   const declared = await uniqueDeclaredWake(
     client,

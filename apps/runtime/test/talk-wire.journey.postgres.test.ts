@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, load the route, recovery list and policies in one statement alongside the guest save, accept the initial key, sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and publish the referral decision under the original guest reservation, publish the sealed prompt and run with first-step reservation and admission in one statement, and reserve wake evidence after model admission.
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, load the route, recovery list and policies in one statement alongside the guest save, accept the initial key, sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and publish the referral decision under the original guest reservation, publish the sealed prompt and run with first-step reservation and admission in one statement, and start wake reservation immediately after dispatch using the loaded world day length.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -111,7 +111,7 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
             statement.includes("ORDER BY created_at, session_id") &&
             statement.includes("conversation_turn_fibers f"),
         );
-        if (key === "first") expect(cold).toBe(true);
+        expect(cold).toBe(key === "first");
         expect(
           executions.filter(({ statement }) => statement.includes("clockgrove.talk_load(")),
         ).toHaveLength(cold ? 1 : 0);
@@ -157,6 +157,8 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         const ranking = rankings[0]!;
         expect(ranking.statement).toContain("clockgrove.turn_exact_candidates(");
         expect(ranking.statement).toContain("clockgrove.actor_memory_access(");
+        expect(ranking.statement).toContain("clockgrove.actor_memory_facts(");
+        expect(ranking.statement).toContain("clockgrove.actor_memory_grounds(");
         expect(executions.indexOf(ranking)).toBeLessThan(reserve);
         expect(
           executions.some(({ statement }) =>
@@ -241,7 +243,18 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
           );
         expect.soft(position("reserve_turn_model_step")).toBe(-1);
         expect.soft(position("admit_usage")).toBeGreaterThan(position("reserve_wake_triage"));
-        expect.soft(position("reserve_wake_triage")).toBeGreaterThan(reserve);
+        // The owner starts the shadow only after invoking the responder. The first
+        // execution in between must open the shadow's own transaction.
+        const wake = position("reserve_wake_triage");
+        expect(wake).toBeGreaterThan(reserve);
+        const dispatch = executions
+          .slice(reserve + 1, wake)
+          .filter(({ statement }) => !statement.includes("claim_alarm("));
+        expect(dispatch.map(({ statement }) => statement)).toEqual([
+          "BEGIN",
+          expect.stringMatching(/^SELECT set_config\('app\.tenant_id'/u),
+        ]);
+        for (const trip of dispatch) expect(trip.connection).toBe(executions[wake]!.connection);
         expect
           .soft(position("finish_wake_triage"))
           .toBeGreaterThan(position("reserve_wake_triage"));
