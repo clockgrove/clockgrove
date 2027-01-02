@@ -27,7 +27,6 @@ declaredSecrets.VERCEL_AI_GATEWAY_API_KEY
 durableObjects.ACTOR_AGENT_DO
 durableObjects.SPACE_DO
 durableObjects.WORLD_DO
-environment.allowSwearing
 environment.authentication
 environment.bringing
 environment.budgets
@@ -60,7 +59,6 @@ runtime.ACTIVATION_EVENT_PAGE
 runtime.ACTOR_AGENT_DO
 runtime.ACTOR_REPLY_SHADOW_CONFIG
 runtime.AGENT_JOB_WORKFLOW
-runtime.ALLOW_SWEARING
 runtime.ANTHROPIC_API_KEY
 runtime.ARTIFACTS_BUCKET
 runtime.ARTIFACT_KEYRING

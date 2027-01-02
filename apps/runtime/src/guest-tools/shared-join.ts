@@ -96,7 +96,7 @@ export async function join(
         reason: joined.reason,
         ...(joined.retry !== undefined && { retry: joined.retry }),
         // What a name held for personal details needs to be sent again.
-        ...((joined.code === "personal-details" || joined.code === "abuse") && {
+        ...(joined.code === "personal-details" && {
           outcome: joined.outcome,
           kinds: joined.kinds,
           ...(joined.confirmation !== undefined && { confirmation: joined.confirmation }),

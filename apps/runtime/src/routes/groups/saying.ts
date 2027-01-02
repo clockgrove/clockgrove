@@ -57,9 +57,7 @@ async function say(
       note,
     );
     if (sensitive !== undefined) return sensitive;
-    const held = await server.personalDetails([say.text], say.scope, context, note, request, {
-      audience: "private",
-    });
+    const held = await server.personalDetails([say.text], say.scope, context, note, request);
     if (held !== undefined) return held;
     const addressed = await server.addressed(say.scope, say.actorId, context, note);
     if (addressed instanceof Response) return addressed;

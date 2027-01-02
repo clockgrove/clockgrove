@@ -7,7 +7,7 @@ export const ticket = {
   type: "string",
   minLength: 1,
   description:
-    "Send with the same text only. Use a personal-details confirmation to share it or a correction to dispute a refusal. An abuse correction requests review without delivery.",
+    "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong.",
 } as const;
 export function object(
   properties: Record<string, JsonSchemaType>,

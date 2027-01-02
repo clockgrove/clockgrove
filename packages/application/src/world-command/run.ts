@@ -729,11 +729,7 @@ export async function runWorldCommand(
                   admitted: visit,
                   ...(request.unheardOnly && {
                     inspect: (act: VisitorAct) =>
-                      checkSpeechAudience(
-                        act,
-                        request.unheardOnly?.startsWith("watched"),
-                        request.unheardOnly?.endsWith("-or-resident"),
-                      ),
+                      checkSpeechAudience(act, request.unheardOnly === "watched"),
                   }),
                   visitorHistory: ports.visitorHistory,
                   ...(wallTime && { wallTime }),

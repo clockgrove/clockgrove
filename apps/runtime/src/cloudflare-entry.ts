@@ -608,16 +608,6 @@ function personalDetailsPort<
   };
   return {
     policy,
-    allowSwearing: env.ALLOW_SWEARING === "true",
-    dispute: (scope, context, kind, id) =>
-      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-        new PostgreSqlVisitorModeration(client).dispute(
-          authorization(scope, context),
-          scope.worldId,
-          kind,
-          id,
-        ),
-      ),
     optOut: env.PERSONAL_DETAILS === "opt-out",
     secret: env.RUNTIME_SIGNING_SECRET ?? "",
     deferObservation: deferPlayHint,
@@ -2770,7 +2760,6 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
    * Personal details in heard text (issue 1889): "on", the default, holds them; "opt-out" lets the
    * confirmable kinds through. Published by the world's environment manifest in a later part.
    */
-  readonly ALLOW_SWEARING?: string;
   readonly PERSONAL_DETAILS?: string;
   /** The live crisis-referral judge's configuration (issue 268); absent, no message is judged. */
   readonly CRISIS_REFERRAL_CONFIG?: string;

@@ -175,7 +175,6 @@ const rules = new Map(
     owned: "Existing owner",
     "owners-full": "Owner capacity",
     "pass-refused": "Valid pass",
-    abuse: "Reword the message or dispute the refusal",
     "personal-details": "Personal details review",
     "personal-details-unavailable": "Personal details review available",
     "player-removed": "Current membership",

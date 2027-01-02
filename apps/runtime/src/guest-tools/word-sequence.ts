@@ -249,7 +249,7 @@ export async function playWords(
         secret,
       );
     }
-    if ((outcome.code === "personal-details" || outcome.code === "abuse") && secret) {
+    if (outcome.code === "personal-details" && secret) {
       for (const field of ["confirmation", "correction"]) {
         const held = outcome[field];
         if (typeof held === "string")
