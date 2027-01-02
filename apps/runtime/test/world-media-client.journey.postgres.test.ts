@@ -52,6 +52,23 @@ it("reads a visitor's picture and sound at their play origin", async () => {
         answer: { guestId: "another" },
         lines: ["invented"],
       };
+      // A cold command may miss the turn. Collect only its late parts, then
+      // require the warm view to return both inline without another render.
+      const first = await client.readTurnMedia(credential, scope, request, signal);
+      expect(first.answer?.guestId).toBe(personaId);
+      if (first.clip) {
+        const clip = first.clip;
+        const collect = () =>
+          client.readTurnMedia(credential, scope, { turnMedia: "radio", clip }, signal);
+        await expect.poll(async () => (await collect()).clip).toBeUndefined();
+        const received = [...first.content.slice(0, -1), ...(await collect()).content];
+        expect(received.map((part) => part.type).sort()).toEqual([
+          "audio",
+          "image",
+          "text",
+          "text",
+        ]);
+      }
       const turn = await client.readTurnMedia(credential, scope, request, signal);
       expect(turn.answer?.guestId).toBe(personaId);
       expect(turn.content).toEqual([
