@@ -255,10 +255,8 @@ export function openGuestIssuer(options: {
   // Reserve the installation's issuer name even when a configured issuer claims it.
   const issuers = options.issuers.filter(({ issuer }) => issuer !== guest.issuer);
   const privateWorld = (world?: GuestWorld) => world && world.worldId !== options.scope.worldId;
-  const mintGuest = async (
-    subject: string = crypto.randomUUID(),
-    world: GuestWorld = guestScope(),
-  ) => {
+  // Shared guests follow the current town across pack versions. Only explicit destinations persist.
+  const mintGuest = async (subject: string = crypto.randomUUID(), world?: GuestWorld) => {
     // 192 random bits fit in 32 base64url characters, independent of subject and world size.
     const token = `cgg_${base64url.encode(crypto.getRandomValues(new Uint8Array(24)))}`;
     const digest = await secretDigest(token);
@@ -271,7 +269,7 @@ export function openGuestIssuer(options: {
       // Keep a campaign resumable for a year without a refresh service.
       expiresAt: issuedAt + 365 * 86_400_000,
       claims: {
-        world,
+        ...(world && { world }),
         ...(privateWorld(world) &&
           ledger.privateGeneration && { privateGeneration: ledger.privateGeneration }),
       },

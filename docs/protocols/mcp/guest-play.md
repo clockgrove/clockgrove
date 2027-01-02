@@ -89,8 +89,9 @@ After a pack version change, `play_worlds` checks the player’s memberships in 
 Keep the token from `play_start` or `play_join` private to that player and destination.
 Pass it as `token` on guest tools. For HTTP, [issue or inspect a credential](http.md)
 and send it as a bearer. Each guest token is a 36-character opaque handle for one guest
-in one world. The installation keeps its SHA-256 digest, identity and destination in
-the guest issuer's SQLite store. Handles expire after 365 days. Issuance clears expired
+in one world. A shared guest follows the installation's current town across pack versions.
+A private guest keeps the same world. The guest issuer stores the handle's SHA-256 digest,
+identity and any explicit destination in SQLite. Handles expire after 365 days. Issuance clears expired
 entries. Another installation cannot accept them. Ending a token on pass transfer
 removes only that handle.
 A valid token establishes identity. Entry still depends on world policy, membership and room.
