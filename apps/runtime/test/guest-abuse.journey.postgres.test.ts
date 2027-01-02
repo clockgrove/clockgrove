@@ -106,6 +106,6 @@ it("keeps each kind of abuse and the refusal private to the sender", async ({ on
     after.reports
       .map((report: { evidence: { correction: string } }) => report.evidence.correction)
       .sort(),
-  ).toEqual(["harm_to_others", "harassment"]);
+  ).toEqual(["harassment", "harm_to_others"]);
   expect((await listen()).speech).toEqual([]);
 });
