@@ -75,6 +75,8 @@ export async function paintScenes(pack, limit, art, making, repaint, script) {
   try {
     const paintings = await readPaintings(folder);
     const settings = pictureSettings(art.look, art.files);
+    if (!making.painter || !making.reader)
+      throw new Error("Configure painter and reader to paint scenes.");
     const painter = making.painter.model;
     const scenes = await collectScenes(pack, settings, painter, script);
     reportPaintings(paintings, scenes, settings.pictureLookDigest, painter);

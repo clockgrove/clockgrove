@@ -78,11 +78,12 @@ export function createCheck<Form>(deps: CheckDeps<Form>) {
   ): Promise<Checked> => {
     const no = (why: Unmade): Checked => ({ ok: false, why });
     const models = factory.makers();
-    if (models === undefined) return no("off");
+    if (!models?.painter || !models.reader) return no("off");
     const stored = await shelf.read(name).catch(() => undefined);
     if (stored !== undefined) return { ok: true, media: stored };
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]);
-    const count = (passed: boolean) => factory.countPainting(world, models.painter, passed);
+    const painter = models.painter;
+    const count = (passed: boolean) => factory.countPainting(world, painter, passed);
     // Not counted: no call went out (off, budget), or the visitor moved on.
     const failed = (answer: Extract<Making<unknown>, { ok: false }>): Checked => {
       if (answer.error === "off" || answer.error === "budget") return no(answer.error);

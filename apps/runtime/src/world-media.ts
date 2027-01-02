@@ -187,6 +187,10 @@ function gate(form: Form, { allowed, granted }: Grant) {
   return mediaEntitlements(allowed, granted, { presents: "both", budgetSpent: false })[kinds[form]];
 }
 
+export function paints(settings: WorldMediaSettings) {
+  return !!settings.paid && "painter" in settings.paid.making;
+}
+
 export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
   if (!factory) return [];
   const { look, paid } = factory.settings;
@@ -194,7 +198,11 @@ export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
     if (!gate(form, grant).allowed) return false;
     if (form === "sound") return look && "sounds" in look;
     if (form === "radio") return paid && look && "radio" in look;
-    return form === "pictures" || (form === "painting" && !!factory.settings.shipped) || !!paid;
+    return (
+      form === "pictures" ||
+      (form === "painting" && !!factory.settings.shipped) ||
+      paints(factory.settings)
+    );
   });
 }
 
@@ -668,7 +676,7 @@ async function render(
     frame = "frame" in bill ? bill.frame : undefined;
     if (frame && !(await allowed())) return missing();
   } else {
-    if (!paid) return missing("not-configured");
+    if (!paid || (!audio && !paints(factory.settings))) return missing("not-configured");
     const scene = subject?.scene;
     if (form === "painting" && (!scene || automatic)) return missing();
     const things = [...sources];
@@ -852,6 +860,22 @@ const drawn = (content: Awaited<ReturnType<typeof render>>) =>
 
 /** Independent deadlines. Preserve picture-first presentation regardless of completion order. */
 export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
+  if (
+    (asked === "painting" || asked === "strip") &&
+    !paints(factory.settings) &&
+    !factory.settings.shippedOnly &&
+    (turn.presents === "pictures" || turn.presents === "both")
+  ) {
+    const drawing = await oneForm(factory, turn, "pictures");
+    if (drawn(drawing.content)) {
+      drawing.content.unshift({
+        type: "text",
+        text: "This world uses drawings instead of live paintings.",
+        _meta: { reason: "not-configured" },
+      });
+    }
+    return drawing;
+  }
   if (asked === "both") {
     const [picture, sound] = await Promise.all([
       oneForm(factory, turn, "pictures"),

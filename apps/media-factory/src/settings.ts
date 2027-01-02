@@ -5,9 +5,9 @@ interface MakingRoute {
   readonly maxCostMicrousd: number;
 }
 export interface MakingConfig {
-  readonly painter: MakingRoute;
+  readonly painter?: MakingRoute;
   readonly sound: MakingRoute;
-  readonly reader: MakingRoute;
+  readonly reader?: MakingRoute;
   /** The radio play's speech and line check: the most per line, both or neither. */
   readonly speech?: { readonly maxCostMicrousd: number };
   readonly check?: { readonly maxCostMicrousd: number };
@@ -126,9 +126,13 @@ function makingRoute(
 export function readMaking(text: string, setting = "making"): MakingConfig {
   const given = json(text, setting);
   const speaks = typeof given === "object" && given !== null && Object.hasOwn(given, "speech");
+  const paints = typeof given === "object" && given !== null && Object.hasOwn(given, "painter");
   const parts = exactKeys(
     given,
-    ["painter", "sound", "reader", ...(speaks ? ["speech", "check"] : [])],
+    [
+      ...(paints ? ["painter", "sound", "reader"] : ["sound"]),
+      ...(speaks ? ["speech", "check"] : []),
+    ],
     setting,
   );
   // The look file's voices name the speech model, so a route here states only its most per line.
@@ -145,14 +149,16 @@ export function readMaking(text: string, setting = "making"): MakingConfig {
     return { maxCostMicrousd: maxMicrousd as number };
   };
   const config = {
-    painter: makingRoute(setting, parts.painter, "painter"),
+    ...(paints && {
+      painter: makingRoute(setting, parts.painter, "painter"),
+      reader: makingRoute(setting, parts.reader, "reader", DEFAULT_READER),
+    }),
     sound: makingRoute(setting, parts.sound, "sound"),
-    reader: makingRoute(setting, parts.reader, "reader", DEFAULT_READER),
     ...(parts.speech === undefined
       ? {}
       : { speech: perLine(parts.speech, "speech"), check: perLine(parts.check, "check") }),
   };
-  if (config.reader.model === config.painter.model)
+  if (config.painter && config.reader?.model === config.painter.model)
     throw new ConfigError(`${setting} reader must be a different model from the painter`);
   return config;
 }

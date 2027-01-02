@@ -43,7 +43,7 @@ export interface MakingJobs {
     options: { readonly signal: AbortSignal },
   ): Promise<Making<SpokenLine | null>>;
   makers():
-    | { readonly painter: string; readonly reader: string; readonly speaks: boolean }
+    | { readonly painter?: string; readonly reader?: string; readonly speaks: boolean }
     | undefined;
   /** Counts one painting's check for the owner, per world and painter model. */
   countPainting(world: string, model: string, passed: boolean): void;
