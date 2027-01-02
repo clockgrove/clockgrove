@@ -147,8 +147,8 @@ export const BANS = new Map([
 // statement's digest.
 export const PINNED = new Map([
   [
-    "d891c994cfac0fa6167d4e0337b6254b",
-    "clockgrove.forget_turn_media(): deletes delayed media for OLD's principal and timeline only when no membership there remains in force after a crossing.",
+    "a72c8c7b22f63f131a968e056ad94400",
+    "clockgrove.forget_turn_media(): deletes delayed media for OLD's principal on that timeline and its branches only when no membership there remains in force after a crossing.",
   ],
   [
     "fdd5bdb0ffe13c2631c35e1f587c0e56",

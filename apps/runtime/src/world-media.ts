@@ -27,6 +27,7 @@ import {
 import { readCapped } from "./player-media.js";
 import { type Recordings, sendWithSounds, splitSounds } from "./sound-shelf.js";
 import { BOARD_CALLS, type JobCalls } from "./space-spend.js";
+import type { TurnLook } from "./turn-choices.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
@@ -75,6 +76,7 @@ export function warmMedia(
 export interface WorldMedia {
   warm?(key: string): Promise<void>;
   assets?: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
+  dispatchTurn?(key: string, job: FreeJob): Promise<FreeResult>;
   dispatch?(job: PaidJob): Promise<{ result: Outcome }>;
   /**
    * Starts a job that may outlive the answer and keeps it alive. It opens its own connection: on the
@@ -148,6 +150,8 @@ type Turn = {
   pending?(id: string): void;
   /** The answer holds a picture, or its description, made from `before`. */
   pictured?(): void;
+  comparison?: TurnLook;
+  collected?(look: TurnLook): Promise<void>;
   story(): Promise<
     readonly object[] | { moments: readonly object[]; sourceEvents: readonly string[] } | undefined
   >;
@@ -453,7 +457,9 @@ const hasDrawing = (why: unknown) =>
   why === "overflow" || why === "mismatch" || why === "cant-tell";
 const paintingPending = "The world is still painting this scene. Look again to see it.";
 const foregroundMs = 2000;
-// Cold command bound for a free draw or clip, including a fallback drawing.
+// Reserve 100 ms for storage and the reply, measured from the original turn.
+const remaining = (started: number) => Math.max(0, foregroundMs - 100 - (now() - started));
+// Recollection boards have no turn handle.
 const freeCommandMs = 10_000;
 // Match the factory wire value. In-process answers can include absent fields set to undefined.
 const pictureAnswer = (value: object) => decodeAnswer(JSON.parse(JSON.stringify(value)));
@@ -796,8 +802,8 @@ export async function paintWhy(
       };
 }
 
-/** The band has its own free command deadline. A failed draw cannot erase a paid result. */
-async function turnBand(factory: WorldMedia, turn: Turn) {
+/** An optional band cannot delay or erase a verified painting. */
+async function turnBand(factory: WorldMedia, turn: Turn, started: number) {
   const { answer } = turn;
   const { before, seen } = turn.bandHistory?.() ?? turn;
   const words = bandText(
@@ -808,7 +814,7 @@ async function turnBand(factory: WorldMedia, turn: Turn) {
   );
   const description = bandDescription(words);
   const { look, files, digest } = factory.settings;
-  const signal = AbortSignal.timeout(10_000);
+  const signal = AbortSignal.timeout(remaining(started));
   async function draw() {
     const response = await factory.service.fetch("https://factory/draw", {
       method: "POST",
@@ -844,7 +850,18 @@ const drawn = (content: Awaited<ReturnType<typeof render>>) =>
   content.some((part) => part.type === "text" && !!part._meta && "alt" in part._meta);
 
 type FreeForm = "pictures" | "sound";
-type TurnPart = { form: FreeForm; content: MediaContent };
+type TurnPart = { form: FreeForm; content: MediaContent; comparison?: TurnLook };
+export type FreeJob = {
+  settings: WorldMediaSettings;
+  turn: Pick<
+    Turn,
+    "scope" | "holder" | "answer" | "before" | "seen" | "door" | "shelfPrivacy" | "comparison"
+  >;
+  started: number;
+  forms: FreeForm[];
+  grant: Grant;
+};
+export type FreeResult = { parts: TurnPart[]; clip?: string };
 
 function pendingTurn(clip: string) {
   return {
@@ -870,6 +887,9 @@ async function collectTurn(factory: WorldMedia, turn: Turn, clip: string) {
   if (saved === null) return pendingTurn(clip);
   const grant = await turn.grant();
   const parts = JSON.parse(saved) as TurnPart[];
+  const picture = parts.find((part) => part.form === "pictures");
+  if (picture?.comparison && drawn(picture.content) && gate("pictures", grant).allowed)
+    await turn.collected?.(picture.comparison);
   return {
     content: parts.flatMap((part) =>
       gate(part.form, grant).allowed
@@ -879,10 +899,58 @@ async function collectTurn(factory: WorldMedia, turn: Turn, clip: string) {
   };
 }
 
-/** A single cutoff for both forms. Only the unfinished parts go on the player's shelf. */
 async function freeTurn(factory: WorldMedia, turn: Turn, forms: FreeForm[]) {
-  // Leave the final 100 ms of #3680's budget for the pending row and response.
-  const wait = foregroundMs - 100 - (now() - (turn.started ?? now()));
+  const started = turn.started ?? now();
+  let result: FreeResult;
+  if (factory.dispatchTurn) {
+    // The object owns the commands and final write even after the HTTP worker exits.
+    const { scope, holder, answer, before, seen, door, shelfPrivacy, comparison } = turn;
+    const job = {
+      turn: {
+        scope,
+        holder,
+        answer,
+        ...(before && { before }),
+        ...(seen && { seen }),
+        ...(door && { door }),
+        ...(shelfPrivacy && { shelfPrivacy }),
+        ...(comparison && { comparison }),
+      },
+      settings: factory.settings,
+      started,
+      forms,
+      grant: await turn.grant(),
+    };
+    const unavailable = {
+      parts: forms.map((form) => ({ form, content: [notice(labels[form], "unavailable")] })),
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    result = await Promise.race([
+      factory.dispatchTurn(playerSlot(holder), job).catch(() => unavailable),
+      new Promise<FreeResult>((resolve) => {
+        timer = setTimeout(() => resolve(unavailable), remaining(started) + 50);
+      }),
+    ]);
+    clearTimeout(timer);
+  } else result = await renderTurn(factory, turn, forms, started);
+  const grant = factory.dispatchTurn && result.parts.length ? await turn.grant() : undefined;
+  const content = result.parts.flatMap((part) => {
+    if (grant && !gate(part.form, grant).allowed) return [notice(labels[part.form], "not_granted")];
+    if (part.form === "pictures" && drawn(part.content)) turn.pictured?.();
+    return present(part, turn.presents);
+  });
+  const { clip } = result;
+  return clip ? { clip, content: [...content, ...pendingTurn(clip).content] } : { content };
+}
+
+/** A single cutoff for both forms. Only the unfinished parts go on the player's shelf. */
+export async function renderTurn(
+  factory: WorldMedia,
+  turn: Turn,
+  forms: FreeForm[],
+  started: number,
+): Promise<FreeResult> {
+  const wait = remaining(started);
   const controller = new AbortController();
   // Container readiness, art installation and final frame allowances (media-container.ts).
   const limit = setTimeout(() => controller.abort(), 30_000 + 10_000 + 40_000);
@@ -910,17 +978,14 @@ async function freeTurn(factory: WorldMedia, turn: Turn, forms: FreeForm[]) {
     }),
   ]);
   clearTimeout(timer);
-  const content: MediaContent = [];
+  const parts: TurnPart[] = [];
   const late: Promise<TurnPart>[] = [];
   for (const [index, form] of forms.entries()) {
     const part = ready.get(form);
     if (!part) late.push(tasks[index]!);
-    else {
-      if (form === "pictures" && drawn(part.content)) turn.pictured?.();
-      content.push(...present(part, turn.presents));
-    }
+    else parts.push(part);
   }
-  if (!late.length) return { content };
+  if (!late.length) return { parts };
   const clip = "turn-" + crypto.randomUUID().replaceAll("-", "");
   const { scope, holder } = turn;
   const store = factory.store(scope);
@@ -932,12 +997,19 @@ async function freeTurn(factory: WorldMedia, turn: Turn, forms: FreeForm[]) {
     }
     return value;
   });
-  await store.beginTurn(scope.timelineId, holder, clip, [...things]);
+  if (!(await store.beginTurn(scope.timelineId, holder, clip, [...things]))) {
+    for (const form of forms)
+      if (!parts.some((part) => part.form === form))
+        parts.push({ form, content: [notice(labels[form], "unavailable")] });
+    return { parts };
+  }
   factory.retain(async () => {
-    const parts = await Promise.all(late);
-    await store.finishTurn(scope.timelineId, holder, clip, JSON.stringify(parts));
+    const completed = await Promise.all(late);
+    const picture = completed.find((part) => part.form === "pictures");
+    if (picture && turn.comparison && drawn(picture.content)) picture.comparison = turn.comparison;
+    await store.finishTurn(scope.timelineId, holder, clip, JSON.stringify(completed));
   });
-  return { clip, content: [...content, ...pendingTurn(clip).content] };
+  return { parts, clip };
 }
 
 export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
@@ -966,7 +1038,8 @@ async function oneForm(
         : notice(labels[form], "timeout", free ? discarded : undefined),
     ];
     // A recollection board has no turn handle. Paid jobs are collectible.
-    timer = setTimeout(() => controller.abort(), free ? freeCommandMs : foregroundMs);
+    const started = turn.started ?? now();
+    timer = setTimeout(() => controller.abort(), free ? freeCommandMs : remaining(started));
     let painted = false;
     let drawFallback = false;
     let partial = false;
@@ -1011,7 +1084,7 @@ async function oneForm(
     if (partial || (drawFallback && !controller.signal.aborted)) {
       // Never store a failed command's turn-specific drawing on a shared row.
       const freeDraw = new AbortController();
-      timer = setTimeout(() => freeDraw.abort(), freeCommandMs);
+      timer = setTimeout(() => freeDraw.abort(), remaining(started));
       const fallback = await Promise.race([
         render(factory, turn, "pictures", freeDraw).catch(() => []),
         new Promise<[]>((resolve) => freeDraw.signal.addEventListener("abort", () => resolve([]))),
@@ -1035,7 +1108,7 @@ async function oneForm(
         );
       }
     } else if (painted && !controller.signal.aborted) {
-      const band = await turnBand(factory, turn);
+      const band = await turnBand(factory, turn, started);
       if (!band) return { content: [notice("Painting", "unavailable")] };
       turn.pictured?.();
       content.push(...result, ...band);

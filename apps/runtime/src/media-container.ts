@@ -5,10 +5,13 @@ import { makingCause } from "./media-failure.js";
 import { type Recordings, sendWithSounds } from "./sound-shelf.js";
 import {
   admittedInput,
+  type FreeJob,
+  type FreeResult,
   freeFrames,
   mediaBill,
   mediaRetrySeconds,
   type PaidJob,
+  renderTurn,
   type WorldMedia,
 } from "./world-media.js";
 import type { Outcome } from "./world-media-store.js";
@@ -56,6 +59,13 @@ export function containerFactory(slot: (key?: string) => Slot) {
         ).fetch(request);
       },
     },
+    async dispatchTurn(key: string, job: FreeJob) {
+      const reply = await slot(key).fetch(
+        new Request("https://factory/turn", { method: "POST", body: JSON.stringify(job) }),
+      );
+      if (!reply.ok) throw new Error("Factory unavailable");
+      return (await reply.json()) as FreeResult;
+    },
     async dispatch(job: PaidJob) {
       const reply = await slot().fetch(
         new Request("https://factory/paid", { method: "POST", body: JSON.stringify(job) }),
@@ -77,7 +87,7 @@ export function containerFactory(slot: (key?: string) => Slot) {
       }
       return (await reply.json()) as { result: Outcome };
     },
-  } satisfies Pick<WorldMedia, "service" | "dispatch" | "warm">;
+  } satisfies Pick<WorldMedia, "service" | "dispatch" | "warm" | "dispatchTurn">;
 }
 
 function busyResponse() {
@@ -387,6 +397,37 @@ export function mediaSlot(
     if (request.method !== "POST") return new Response(null, { status: 405 });
     if (job === "warm")
       return (await connect()) ? new Response(null, { status: 204 }) : busyResponse();
+    if (job === "turn") {
+      const { turn, grant, forms, started, settings } = (await request.json()) as FreeJob;
+      const factory: WorldMedia = {
+        settings,
+        store,
+        retain(start) {
+          const work = start();
+          state.retain(work);
+          return work;
+        },
+        service: {
+          fetch(url, init) {
+            const command = new Request(url, init);
+            return serve(command, new URL(command.url).pathname.slice(1));
+          },
+        },
+      };
+      const result = await renderTurn(
+        factory,
+        {
+          ...turn,
+          automatic: false,
+          presents: "both",
+          grant: async () => grant,
+          story: async () => undefined,
+        },
+        forms,
+        started,
+      );
+      return Response.json(result);
+    }
     if (job === "paid") {
       const work = paid((await request.json()) as PaidJob);
       state.retain(work);

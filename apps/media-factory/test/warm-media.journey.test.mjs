@@ -87,7 +87,7 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
   };
   const store = () => ({ async shipped() {} });
   const slot = {
-    fetch: mediaSlot({ container }, undefined, store, {
+    fetch: mediaSlot({ container, retain() {} }, undefined, store, {
       async get(key) {
         reads++;
         return { arrayBuffer: async () => art.get(key).buffer };

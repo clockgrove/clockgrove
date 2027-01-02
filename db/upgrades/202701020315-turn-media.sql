@@ -38,7 +38,19 @@ BEGIN
     PERFORM FROM clockgrove.world_memberships m WHERE m.tenant_id=t AND m.world_id=w
       AND m.timeline_id=tl AND m.principal_id=player::jsonb->>0 AND m.persona_id=player::jsonb->>1
       AND clockgrove.membership_in_force(m) FOR SHARE;
-    IF NOT FOUND THEN RETURN; END IF;
+    IF NOT FOUND THEN
+      -- A physical preview projects the membership pinned at the fork. The visitor
+      -- route checks branch access on both the original turn and collection.
+      PERFORM FROM clockgrove.fork_manifests cut
+        JOIN clockgrove.world_memberships live ON live.tenant_id=cut.tenant_id AND live.world_id=cut.world_id
+          AND live.timeline_id=cut.parent_timeline_id AND live.principal_id=player::jsonb->>0
+          AND live.persona_id=player::jsonb->>1 AND clockgrove.membership_in_force(live)
+          AND live.membership_id=cut.physical_members #>> ARRAY[live.space_id,live.principal_id,'membership']
+        CROSS JOIN LATERAL (SELECT clockgrove.branch_membership_revoked(t,w,tl,live.space_id,live.principal_id) AS revoked) member
+        WHERE cut.tenant_id=t AND cut.world_id=w AND cut.branch_timeline_id=tl AND NOT member.revoked
+        FOR SHARE OF live;
+      IF NOT FOUND THEN RETURN; END IF;
+    END IF;
     IF cardinality(shown)>0 THEN
       PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || t || '/' || w, 1930));
       IF EXISTS (SELECT FROM clockgrove.media_forgettings
@@ -53,16 +65,20 @@ BEGIN
     END IF;
     INSERT INTO clockgrove.turn_media(tenant_id,world_id,timeline_id,holder,clip,things)
       VALUES(t,w,tl,player,handle,shown);
+    RETURN QUERY SELECT handle,NULL::text;
   ELSIF operation='finish' THEN
     -- Assign the feed position in completion order. A later position must not commit first.
     PERFORM pg_advisory_xact_lock(hashtextextended('turn-media/' || t || '/' || w || '/' || tl || '/' || player, 3680));
     UPDATE clockgrove.turn_media SET content=answer, ready_at=nextval(pg_get_serial_sequence('clockgrove.turn_media','ready_at'))
       WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND holder=player AND clip=handle
-        AND content IS NULL AND expires_at>clock_timestamp();
+        AND content IS NULL AND expires_at>clock_timestamp() + interval '8 minutes';
   ELSIF operation='collect' THEN
     RETURN QUERY SELECT content,NULL::text FROM clockgrove.turn_media
       WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND holder=player AND clip=handle
-        AND expires_at>clock_timestamp();
+        -- Two minutes covers the 80 s factory limit plus settlement. An owner
+        -- lost to a restart must not promise progress for the full ten minutes.
+        AND expires_at>clock_timestamp()
+        AND (content IS NOT NULL OR expires_at>clock_timestamp() + interval '8 minutes');
   ELSIF operation='ready' THEN
     IF handle IS NULL THEN
       RETURN QUERY SELECT NULL::text,coalesce(max(ready_at),0)::text FROM clockgrove.turn_media
@@ -82,7 +98,10 @@ CREATE FUNCTION clockgrove.forget_turn_media() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
   DELETE FROM clockgrove.turn_media r WHERE r.tenant_id=OLD.tenant_id AND r.world_id=OLD.world_id
-    AND r.timeline_id=OLD.timeline_id AND r.holder::jsonb->>0=OLD.principal_id
+    AND (r.timeline_id=OLD.timeline_id OR EXISTS (
+      SELECT FROM clockgrove.fork_manifests cut WHERE cut.tenant_id=r.tenant_id AND cut.world_id=r.world_id
+        AND cut.branch_timeline_id=r.timeline_id AND cut.parent_timeline_id=OLD.timeline_id))
+    AND r.holder::jsonb->>0=OLD.principal_id
     AND NOT EXISTS (SELECT FROM clockgrove.world_memberships m WHERE m.tenant_id=OLD.tenant_id
       AND m.world_id=OLD.world_id AND m.timeline_id=OLD.timeline_id AND m.principal_id=OLD.principal_id
       AND clockgrove.membership_in_force(m));

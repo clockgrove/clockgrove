@@ -276,6 +276,12 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     answer,
                     ...(prior?.before && { before: prior.before }),
                     ...(prior?.seen && { seen: prior.seen }),
+                    ...(prior?.before && {
+                      comparison: { ...look, picture: { shownSince: prior.before } },
+                    }),
+                    collected: async (original) => {
+                      await server.bindings.rememberLook?.(scope, context, original, undefined);
+                    },
                     pictured: () => {
                       pictured = true;
                     },

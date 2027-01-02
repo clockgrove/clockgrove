@@ -307,12 +307,10 @@ export function worldMediaStore(
 
   return Object.assign(requestMedia, {
     async beginTurn(timeline: string, holder: string, clip: string, things: readonly string[]) {
-      await transaction("SELECT * FROM clockgrove.turn_media_request($1,$2,$3,$4,'begin',$5,$6)", [
-        timeline,
-        holder,
-        clip,
-        things,
-      ]);
+      return !!(await transaction(
+        "SELECT * FROM clockgrove.turn_media_request($1,$2,$3,$4,'begin',$5,$6)",
+        [timeline, holder, clip, things],
+      ));
     },
     async finishTurn(timeline: string, holder: string, clip: string, content: string) {
       await transaction(

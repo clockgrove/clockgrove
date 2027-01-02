@@ -27,8 +27,17 @@ it("keeps the comparison until the painting arrives", async () => {
   });
   const painter = Promise.withResolvers<void>();
   const command = factory.mediaCommand;
+  let holdBand = false;
+  const band = Promise.withResolvers<number>();
   factory.mediaCommand = async (...args) => {
     if (args[0] === "paint") await painter.promise;
+    if (holdBand && args[0] === "draw" && JSON.parse(args[1].toString()).layout === "band") {
+      band.resolve(performance.now());
+      await new Promise<void>((resolve) =>
+        args[2].signal.addEventListener("abort", () => resolve()),
+      );
+      args[2].signal.throwIfAborted();
+    }
     return command(...args);
   };
   await lighthouseWorld(
@@ -48,7 +57,14 @@ it("keeps the comparison until the painting arrives", async () => {
       await expect
         .poll(() => sql("SELECT count(*) FROM clockgrove.media_shelf WHERE state='making'"))
         .toBe("0");
-      expect(await look("painting")).toContain("Since your last look: you took Lamp.");
+      holdBand = true;
+      const collected = await look("painting");
+      expect(performance.now() - (await band.promise)).toBeLessThanOrEqual(2000);
+      expect(collected).toContain("Since your last look: you took Lamp.");
+      expect(
+        JSON.parse(collected).filter((block: { type: string }) => block.type === "image"),
+      ).toHaveLength(1);
+      holdBand = false;
       expect(await look("painting")).toContain("Since your last look: nothing changed.");
       await tool("play_join", { name: "Bo" });
       expect(await look("pictures")).toContain("Bo (visitor, new)");

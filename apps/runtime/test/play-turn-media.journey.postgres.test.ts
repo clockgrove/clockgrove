@@ -16,9 +16,12 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
   const command = factory.mediaCommand;
   const started: string[] = [];
   let stall = false;
+  let holdPicture = false;
+  const picture = Promise.withResolvers<void>();
   const stalled = Promise.withResolvers<void>();
   let stalledSignal: AbortSignal | undefined;
   factory.mediaCommand = async (...args) => {
+    if (holdPicture && args[0] === "draw") await picture.promise;
     if (stall && args[0] === "sound") {
       stalledSignal = args[2].signal;
       args[2].ready?.();
@@ -209,6 +212,20 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       await tool("play_act", { ...listen, turnMedia: "pictures", presents: "pictures" });
       expect(turn()[0]).toEqual({ type: "text", text: heard.outcome.text });
       expect(turn()).toContainEqual(IMAGE);
+
+      await tool("play_join", { name: "Bo" });
+      holdPicture = true;
+      const drawing = await tool("play_look", {
+        token,
+        turnMedia: "pictures",
+        presents: "pictures",
+      });
+      expect(drawing.clip).toMatch(/^turn-/u);
+      picture.resolve();
+      const shown = await collect(drawing.clip, "pictures");
+      expect(shown[0].text).toContain("Bo (visitor, new)");
+      await tool("play_look", { token, turnMedia: "pictures", presents: "pictures" });
+      expect(turn()[0].text).toContain("Bo (visitor),");
 
       stall = true;
       const delayed = await tool("play_look", { token, turnMedia: "both", presents: "both" });

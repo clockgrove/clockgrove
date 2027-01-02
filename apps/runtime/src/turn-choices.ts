@@ -112,11 +112,15 @@ export async function rememberLook(
       client,
       authorization,
       caller,
-      [...key, JSON.stringify(answer), JSON.stringify(picture.shownSince)],
+      [...key, JSON.stringify(answer), JSON.stringify(picture.shownSince), JSON.stringify(ids)],
       (
         read,
       ) => `UPDATE clockgrove.turn_choices SET last_look=CASE WHEN last_look->'answer'=$5::jsonb
-         THEN last_look-'before'-'known' ELSE jsonb_set(last_look,'{before}',$5::jsonb) END
+         THEN last_look-'before'-'known'
+         ELSE last_look || jsonb_build_object('before',$5::jsonb,'known',greatest(
+           (last_look->>'known')::int,
+           (SELECT max(ord) FROM jsonb_array_elements_text(last_look->'seen')
+              WITH ORDINALITY sightings(id,ord) WHERE $7::jsonb ? id))) END
        WHERE (${read}) AND (tenant_id,world_id,timeline_id,principal_id)=($1,$2,$3,$4)
          AND (last_look->'answer'=$5::jsonb OR last_look->'before'=$6::jsonb)`,
     );
