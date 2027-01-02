@@ -86,6 +86,18 @@ export class PostgreSqlVisitorModeration {
     return id;
   }
 
+  async dispute(
+    authorization: RuntimeAuthorizationContext,
+    worldId: string,
+    kind: string,
+    id: string,
+  ): Promise<void> {
+    await this.call(authorization, worldId, "SELECT clockgrove.dispute_refusal($1,$2,$3,$4)", [
+      kind,
+      id,
+    ]);
+  }
+
   /** The open player reports in the visitor queue, oldest first. */
   reports(authorization: RuntimeAuthorizationContext, worldId: string, afterId = "0") {
     return this.call<VisitorReport>(

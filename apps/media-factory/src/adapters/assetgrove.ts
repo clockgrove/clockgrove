@@ -43,9 +43,9 @@ export interface AssetgroveMakerConfig {
   readonly failure?: (step: ProviderStep, error: unknown) => void;
   /** Shared only by the submissions of a single factory command. */
   readonly bill?: GatewayBill;
-  readonly painter: AssetgroveRoute;
+  readonly painter?: AssetgroveRoute;
   readonly sound: AssetgroveRoute;
-  readonly reader: Omit<AssetgroveRoute, "model"> & { readonly model?: string };
+  readonly reader?: Omit<AssetgroveRoute, "model"> & { readonly model?: string };
   /** The most one spoken line may cost. Without it, and `check`, the factory speaks nothing. */
   readonly speech?: Omit<AssetgroveRoute, "model">;
   /** The most one line's check may cost. */
@@ -76,9 +76,11 @@ function micro(cost: Cost): MakeCost {
 
 /** Refuses a reader that is the painter, a route with no whole positive maximum, and no key. */
 export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
-  const reader = config.reader.model ?? DEFAULT_READER;
-  const painter = config.painter.model;
-  if (reader === painter)
+  const reader = config.reader && (config.reader.model ?? DEFAULT_READER);
+  const painter = config.painter?.model;
+  if (!!config.painter !== !!config.reader)
+    throw new MakerSetupError("Supply painter and reader together");
+  if (painter && reader === painter)
     throw new MakerSetupError("The reader must be a different model from the painter");
   const routes = [config.painter, config.sound, config.reader, config.speech, config.check];
   for (const route of routes.filter((entry) => entry !== undefined))
@@ -160,8 +162,7 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
   const speech = config.speech;
   const check = config.check;
   return {
-    painter,
-    reader,
+    ...(painter && reader && { painter, reader }),
     speaks: speech !== undefined && check !== undefined,
     // Assetgrove Make reserves Aura's 30 USD per million characters against UTF-8 bytes.
     maxSpeechBytes: (model) =>
@@ -171,10 +172,11 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
         ? (speech?.maxCostMicrousd ?? 0)
         : call === "check"
           ? (check?.maxCostMicrousd ?? 0)
-          : (call === "read" ? config.reader : call === "image" ? config.painter : config.sound)
-              .maxCostMicrousd,
+          : ((call === "read" ? config.reader : call === "image" ? config.painter : config.sound)
+              ?.maxCostMicrousd ?? 0),
     async make(request, { signal }) {
       const chosen = request.kind === "image" ? config.painter : config.sound;
+      if (!chosen) return { ok: false, error: "invalid", costMicrousd: 0 };
       const result = await submit(request.kind, chosen.maxCostMicrousd, signal, (context) =>
         make({ ...request, route: route(chosen.model, chosen.maxCostMicrousd) }, context),
       );
@@ -204,6 +206,8 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
       return { ok: false, error: "output", costMicrousd };
     },
     async read(request, { signal }) {
+      if (!config.reader || !reader || !painter)
+        return { ok: false, error: "invalid", costMicrousd: 0 };
       const { maxCostMicrousd } = config.reader;
       const result = await submit("read", maxCostMicrousd, signal, (context) =>
         readPicture(

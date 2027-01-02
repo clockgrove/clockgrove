@@ -53,12 +53,24 @@ For paid media, use this example as the value of `mediaFactory`. Review all pric
 }
 ```
 
+For sound and speech without live paintings, omit both `painter` and `reader`. Keep the same key and spending limits and use this value for `mediaFactory.paid.making`.
+
+```json
+{
+  "sound": {"model": "elevenlabs/eleven-text-to-sound-v3", "maxMicrousd": 20000},
+  "speech": {"maxMicrousd": 15000},
+  "check": {"maxMicrousd": 20000}
+}
+```
+
+The world still serves matching paintings shipped with it. When a requested painting or comic strip would need a painter, the world draws the scene for free.
+
 The caps are reservations. A painting usually bills about $0.12. The example painter reserves about 77,000 µUSD plus 13,200 for each piece it shows, up to 15. The default reader needs at least 25,745 µUSD per call. For the first painting, allow two reads, one to qualify the reader and one to check the painting. Here the 300,000 µUSD painter cap and two 30,000 µUSD reads need 360,000 µUSD together.
 
 The factory asks the voice for one line per request. At January 2027 prices, 15,000 µUSD covers 30 seconds at 450 µUSD per second plus 900 text tokens at 1 µUSD each. The job limit covers seventeen readings and checks at their full caps (595,000 µUSD). Up to sixteen readings run together, then up to sixteen checks. A play retries each mismatched or unclear line once and sends nothing unless every line passes.
 
 Add the contents of the author's `picture/look.json` as `look` and map its relative paths to base64 in `files` beside `paid`. Clips use `look.sounds` and cost nothing. Radio uses `look.radio` and the speech and check limits together. See the [factory examples](../../apps/media-factory/docs/commands.md). The world reserves the job limit against its allowance, settles the bill and keeps the verified result. A lost bill costs the full limit. Ask again for the same moment to collect a finished result.
 
-To use your recordings, put the contents of `sounds/set.json` in `set` beside `look` in `mediaFactory` or local `WORLD_MEDIA`. For example, if a place in `look.radio.places` has `"ambience": "quiet-hut"`, add `"set": {"quiet-hut": "hut.wav"}` and put the base64 recording under `hut.wav` in the same `files` map as the picture assets. Planning and local startup reject missing files. The set replaces the ready-made sounds for radio plays, ambience and memories. Omit it to keep the ready-made set. Supplied sounds cost nothing to generate. Missing sound names can still trigger paid generation.
+To use your recordings, put the contents of `sounds/set.json` in `set` beside `look` in `mediaFactory` or local `WORLD_MEDIA`. For example, if a place in `look.radio.places` has `"ambience": "quiet-hut"`, add `"set": {"quiet-hut": "hut.wav"}` and put the base64 recording under `hut.wav` in the same `files` map as the picture assets. Planning and local startup reject missing files. The set replaces the ready-made sounds for clips, radio plays, ambience and memories. Omit it to keep the ready-made set. Supplied sounds cost nothing to generate. Free clips skip missing recordings and fall back to the light bed for missing ambience. Paid plays can still generate missing sounds.
 
 On Cloudflare the deploy token needs Containers Edit. Check the cap with `pnpm world:deploy --world <dir> --environment <name> --plan`. The world Worker starts a private container on demand and stops it after five quiet minutes. The world's assets bucket holds the look, set and files by digest so a rollback can use the same inputs. Player uploads have [separate consent and settings](player-media.md#sending-a-file).

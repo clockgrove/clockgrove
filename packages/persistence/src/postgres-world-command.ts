@@ -9,6 +9,7 @@ import type {
   JournalExecuteRequest,
   JournalExecuteResult,
   JournalPostCommitNotifier,
+  KeyEncryptionKeys,
   LearnedReadFailure,
   LockedPartitionState,
   RuntimeAuthorizationContext,
@@ -111,6 +112,7 @@ import {
   unshownCommit,
   writesVisitorEvidence,
 } from "./postgres-place-visitors.js";
+import { PostgreSqlPlayerJournalKeys } from "./postgres-player-journal-keys.js";
 import { assertPreviewRunActive } from "./postgres-preview-runs.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import { queryInParts } from "./postgres-statement-parts.js";
@@ -439,6 +441,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     private readonly metrics: RuntimeMetrics = NO_METRICS,
     private readonly removePlayer?: PlayerRemoval,
     private readonly ask?: PendingAsk,
+    private readonly playerKeys?: KeyEncryptionKeys,
   ) {}
 
   async recordUtilityAnswer(request: JournalExecuteRequest, answer: unknown) {
@@ -603,6 +606,16 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         if (permanent) await giveUpReturn(false);
         const removing = this.removePlayer ? await removal(null) : undefined;
         if (previewStep) await assertPreviewRunActive(this.client, request, previewStep);
+        const visitor = isVisitorCommand(request.command.type);
+        const sealedCommand =
+          visitor && this.playerKeys
+            ? await new PostgreSqlPlayerJournalKeys(this.client, this.playerKeys).prepareCommand(
+                { ...request.authorization, worldId: request.command.target.worldId },
+                request.command.commandId,
+                request.commandBytes,
+                request.authorityDecision.outcome === "deny",
+              )
+            : undefined;
         // begin_command takes the receipt, head and state row locks; its round trip is the wait.
         const lockStarted = Date.now();
         const begun = await this.client.query(
@@ -612,7 +625,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             encodeRequest(request, {
               ask: this.ask,
               aggregate: true,
-              visitor: isVisitorCommand(request.command.type),
+              visitor,
+              sealedCommand,
             }),
             beginStage,
           ],

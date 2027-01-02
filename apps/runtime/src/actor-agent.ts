@@ -415,16 +415,17 @@ export class TurnFibers {
     if (!admitted) {
       const joined = this.accepting.get(key) ?? this.running.get(key);
       if (joined !== undefined)
-        return this.store((store) => store.acceptTurn(participant, request)).then((accepted) =>
-          joined.catch((error: unknown) => {
-            if (
-              accepted.receipt !== undefined &&
-              error instanceof ConversationRefusedError &&
-              error.code === "conversation_muted"
-            )
-              return { receipt: accepted.receipt };
-            throw error;
-          }),
+        return this.store((store) => store.acceptTurn(participant, request, this.host.holder)).then(
+          (accepted) =>
+            joined.catch((error: unknown) => {
+              if (
+                accepted.receipt !== undefined &&
+                error instanceof ConversationRefusedError &&
+                error.code === "conversation_muted"
+              )
+                return { receipt: accepted.receipt };
+              throw error;
+            }),
         );
     }
     const accepting = this.accept(participant, request, emit);
@@ -446,7 +447,9 @@ export class TurnFibers {
     const failures: string[] = [];
     for (let round = 0; accepted === undefined; ++round) {
       try {
-        accepted = await this.store((store) => store.acceptTurn(participant, request));
+        accepted = await this.store((store) =>
+          store.acceptTurn(participant, request, this.host.holder),
+        );
       } catch (error) {
         // A paired turn cannot recover or spend on an unrelated turn already occupying its session.
         if (

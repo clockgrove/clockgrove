@@ -19,13 +19,15 @@ it("manages ownership by words before anyone else joins", async ({ onTestFinishe
     undefined,
     {
       time: "either",
+      behavior: { ownership: { schemaVersion: 1 } },
       refereeScript: script,
     },
   );
   const town = (await call("play_join")).value;
   const own = (await call("play_start", { token: town.token, key: "own" })).value;
   expect(own.world.worldId).not.toBe(world.scope.worldId);
-  for (const { token } of [town, own]) {
+  for (const { token, may } of [town, own]) {
+    expect(may.inputs).toContainEqual({ kind: "own-claim" });
     for (const [words, choice] of Object.entries(script)) {
       const { value } = await call("play_act", { token, words });
       expect(value.outcome).toMatchObject({ status: "committed", ruling: { act: choice.act } });

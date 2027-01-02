@@ -298,7 +298,7 @@ export interface WorldCommandInput {
    */
   readonly visitorSpaceId?: SpaceId;
   /** Roll back before anyone hears unchecked words. Only set by the worker. */
-  readonly unheardOnly?: "watched" | "players";
+  readonly unheardOnly?: "watched" | "players" | "watched-or-resident" | "players-or-resident";
   readonly audienceRevision?: bigint;
   /** The invitations such an act rewrites, refused in the same way once they have changed. */
   readonly visitorInvited?: ListedInvitations;
@@ -649,6 +649,7 @@ function undecidedAct(
       : {
           judgement: {
             call: judgeCall,
+            branch: timelineKind === "branch",
             watchedEntry: asked.watchedEntry !== false,
             ...(place && { revision: place.revision }),
             ...(asked.players && { players: asked.players }),
@@ -1373,11 +1374,13 @@ export class PostgreSqlCommandOwner {
       },
     };
     const acts = watching ? [] : await openActs(world);
+    const seen =
+      assists && !watching && present && !body?.needs?.diedBy ? await getSight() : undefined;
     const sight =
-      assists && !watching && present && !steppedOut && !body?.needs?.diedBy
-        ? await getSight()
-        : undefined;
-    const judged = !sight
+      steppedOut && seen
+        ? sightOf(installed, current, visitorView(current, self, seen.brought), self, seen.brought)
+        : seen;
+    const projected = !sight
       ? undefined
       : await choices(
           {
@@ -1407,13 +1410,16 @@ export class PostgreSqlCommandOwner {
                     deals: requests.shopDeeds,
                   }
                 : state,
-            state: stored,
+            state: current,
             sight,
-            person: (id) => publicVisitor(stored, id),
+            person: (id) => publicVisitor(current, id),
           },
           acts,
           restore && targets ? [...targets.keys()] : [],
+          steppedOut,
         );
+    // A returning player sees only unbound forms until their next act.
+    const judged = steppedOut ? undefined : projected;
     return {
       version: 1,
       ...scope,
@@ -1429,7 +1435,9 @@ export class PostgreSqlCommandOwner {
       undo: undo && !watching && present,
       // No act brings anyone back to a world its game's ending stopped.
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
-      acts: watching ? [] : [...acts, ...(restore ? [{ kind: "restore" }] : [])],
+      acts: watching
+        ? []
+        : [...acts, ...(projected?.forms ?? []), ...(restore ? [{ kind: "restore" }] : [])],
     };
   }
 

@@ -14,7 +14,6 @@ import {
   READ_CONVERSATION_ROUTES,
 } from "../../conversations.js";
 import { OBSERVE_GRANT } from "../../inspector.js";
-import { personalDetailsSeen } from "../../personal-details.js";
 import { refuseOnlooker } from "../../world-commands.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
 import {
@@ -144,14 +143,18 @@ async function conversation(
           context,
           note,
           request,
+          { audience: "private" },
         );
     if (held !== undefined) return held;
-    personalDetailsSeen({
-      port: server.bindings.personalDetails,
-      texts: conversationTitle(route, body),
-      scope: call.scope,
+    const titleHeld = await server.personalDetails(
+      conversationTitle(route, body),
+      call.scope,
       context,
-    });
+      note,
+      request,
+      { audience: "solo" },
+    );
+    if (titleHeld) return titleHeld;
     const stores = server.bindings.conversations;
     if (stores === undefined) {
       note.outcome = "unavailable";

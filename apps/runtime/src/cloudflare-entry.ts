@@ -17,6 +17,7 @@ import {
   AuthenticationRefusedError,
   AuthorizationRefusedError,
   type CatchUpWorkflowEnvelope,
+  ConversationRefusedError,
   DispatchHintNotifier,
   decodeCatchUpWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
@@ -198,6 +199,7 @@ import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { installEngineTelemetry, observeAdapter } from "./engine-telemetry.js";
+import { erasureHooks, sweepErasureWebhooks } from "./erasure-webhooks.js";
 import { deleteObjects, sweepPlayerMedia } from "./expired-media.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
@@ -603,6 +605,16 @@ function personalDetailsPort<
   };
   return {
     policy,
+    allowSwearing: env.ALLOW_SWEARING === "true",
+    dispute: (scope, context, kind, id) =>
+      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+        new PostgreSqlVisitorModeration(client).dispute(
+          authorization(scope, context),
+          scope.worldId,
+          kind,
+          id,
+        ),
+      ),
     optOut: env.PERSONAL_DETAILS === "opt-out",
     secret: env.RUNTIME_SIGNING_SECRET ?? "",
     deferObservation: deferPlayHint,
@@ -1892,6 +1904,12 @@ export function composeTurnOwners(
     );
   };
   return {
+    loadTalk: async (participant, input) => {
+      const result = await (await owner(input.scope, input.actorId)).loadTalk(participant, input);
+      includeOwnerMetrics(result);
+      if ("error" in result) throw new ConversationRefusedError(result.error);
+      return result.loaded;
+    },
     talk: async (actorId, participant, context, request) => {
       const actor = await owner(request.scope, actorId);
       const args = [
@@ -2343,6 +2361,27 @@ export function composeUsageAdmissionHooks(
   };
 }
 
+async function deliverErasureWebhooks(env: RuntimeEnvironment) {
+  if (!env.HYPERDRIVE?.connectionString) return;
+  const sending = {
+    clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
+    readBody: boundedWorldMcpBody,
+  };
+  // Drain expired deliveries even after configuration has been removed.
+  let hooks: ReturnType<typeof erasureHooks>;
+  let invalid = false;
+  try {
+    hooks = erasureHooks(env, sending.clientOrigins);
+  } catch {
+    hooks = new Map();
+    invalid = true;
+  }
+  await withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, (client) =>
+    sweepErasureWebhooks(client, hooks, clientSender(sending)),
+  );
+  if (invalid) throw new Error("Invalid erasure webhook settings");
+}
+
 /** Posts every due usage webhook's next events (0083), as the scheduled recovery. */
 export async function deliverUsageWebhooks(env: RuntimeEnvironment) {
   if (!env.HYPERDRIVE?.connectionString) return undefined;
@@ -2692,6 +2731,7 @@ export async function cancelWorldProvisioning(env: RuntimeEnvironment, input: un
 }
 
 export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
+  readonly ERASURE_WEBHOOKS?: string;
   readonly QUALIFICATION_VERSION?: { readonly id: string };
   readonly WORLD_MODEL_CONFIG?: string;
   /** The world owner's approver of protected writes, `{"principal":…}` or `{"role":…}` (issue 359). */
@@ -2709,6 +2749,7 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
    * Personal details in heard text (issue 1889): "on", the default, holds them; "opt-out" lets the
    * confirmable kinds through. Published by the world's environment manifest in a later part.
    */
+  readonly ALLOW_SWEARING?: string;
   readonly PERSONAL_DETAILS?: string;
   /** The live crisis-referral judge's configuration (issue 268); absent, no message is judged. */
   readonly CRISIS_REFERRAL_CONFIG?: string;
@@ -2863,6 +2904,7 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
       ActorAgentDO,
       | "initialize"
       | "validateRequestEpochs"
+      | "loadTalk"
       | "talk"
       | "turnStatus"
       | "cancelTurn"
@@ -5985,6 +6027,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     withdrawals,
     searchSweep,
     newsSignals,
+    erasureWebhooks,
   ] = await Promise.allSettled([
     processWorldReactionDispatches(env),
     reconcileOpenWorldProvisioning(env),
@@ -6000,6 +6043,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     syncWithdrawals(env),
     syncMediaSearch(env),
     signalNews(env),
+    deliverErasureWebhooks(env),
   ]);
   if (reactions.status === "rejected") throw reactions.reason;
   if (provisioning.status === "rejected") throw provisioning.reason;
@@ -6013,6 +6057,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (playerMedia.status === "rejected") throw playerMedia.reason;
   if (expiredWorlds.status === "rejected") throw expiredWorlds.reason;
   if (withdrawals.status === "rejected") throw withdrawals.reason;
+  if (erasureWebhooks.status === "rejected") throw erasureWebhooks.reason;
   if (newsSignals.status === "rejected") throw newsSignals.reason;
   return {
     reactions: reactions.value,

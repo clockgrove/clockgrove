@@ -70,6 +70,8 @@ async function surface(
     "decisions",
     "elements",
     "undoing",
+    "painting",
+    "strip",
   ],
 ) {
   const raw: Record<string, unknown> = {};

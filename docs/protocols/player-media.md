@@ -174,8 +174,12 @@ include every selected reading.
 - For a place use `place:<id>` (for example `place:hill@sky=rain`), then
   `place@fact=value`, then `place.daylight` or `place.illuminated`.
   In darkness always use `place.dark`, even for a remembered place with named art.
-  Use `place.near` for nearby places. Sound beds use
-  `light.daylight`, `light.illuminated` and `light.dark`.
+  Use `place.near` for nearby places. Free clips require ten-second beds for
+  `light.daylight`, `light.illuminated` and `light.dark`. In light, a shipped
+  `radio.places[place name].ambience` recording takes priority, followed by
+  `place:<id>` in `sounds` (also ten seconds), then the light bed. Currently
+  heard standing sounds use `radio.sounds[description]` or, without a mapping,
+  `heard:<description>` in the set. See the [rim example](../../packages/world-pack-sdk/docs/visitor-policy/sounds.md#hear-the-rim-in-a-free-clip).
 
 Backdrops may use 8 MiB each. Other pieces have a 256 KiB limit.
 `"spots": {"box": [40, -20]}` fixes a room token 40 pixels right and 20 up

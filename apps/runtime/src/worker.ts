@@ -220,7 +220,6 @@ import {
   personalDetailsCall,
   personalDetailsDoor,
   personalDetailsJudged,
-  personalDetailsSeen,
 } from "./personal-details.js";
 import { countPlay } from "./play-metrics.js";
 import type { Openable } from "./player-media.js";
@@ -1469,64 +1468,71 @@ export class RuntimeWorker {
       }
       // A stored command was judged when it was first sent; its replay answers without a new call.
       const heard = decoded.heard;
-      let residentOnly = false;
-      if (
-        heard &&
-        bindings.submitUnheard &&
-        !decoded.publicIds &&
-        ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type) &&
-        personalDetailsJudged(personalDetails, input.scope, heard)
-      ) {
-        try {
-          const result = await bindings.submitUnheard(
-            {
-              ...input,
-              unheardOnly: judgement?.watchedEntry === false ? "players" : "watched",
-              ...(judgement?.revision !== undefined && { audienceRevision: judgement.revision }),
-            },
-            context,
-            prepared.placed,
-          );
-          const seen = {
-            texts: heard,
-            scope: input.scope,
-            context,
-            ...(judgement && { prepared: judgement }),
-          };
-          // Take the prepared grant before unused-grant cleanup.
-          afterwards.unshift(() => personalDetailsSeen({ port: personalDetails, ...seen }));
-          return answer(result, undefined, context.personaId, context);
-        } catch (error) {
-          if (!(error instanceof SpeechNeedsCheck)) throw error;
-          residentOnly = !error.player;
-        }
-      }
       if (heard !== undefined) {
         resume = personalDetails?.defer?.();
         const [decision, load] = await Promise.allSettled([
-          this.personalDetails(
-            heard,
-            input.scope,
+          personalDetailsDoor({
+            port: personalDetails,
+            texts: heard,
+            scope: input.scope,
             context,
-            note,
-            request,
-            judgement && { prepared: judgement },
-          ),
+            ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
+            ...(judgement && { prepared: judgement }),
+          }),
           command.type === VISITOR_JOIN && judgement && !options.preview
             ? bindings.loadJoin?.(input, context)
             : undefined,
         ]);
         if (decision.status === "rejected") throw decision.reason;
-        const held = decision.value;
+        let held = decision.value;
         if (held === undefined && load.status === "rejected") throw load.reason;
         if (held !== undefined) {
-          if (held.status === 503 && residentOnly) note.dropped = true;
-          return await refuseBeforeSubmit(held);
+          // Only the locked scene can allow a held line through as private. A dispute
+          // never submits anything, even if all listeners have since walked away.
+          const abuse = "disputed" in held ? held : undefined;
+          if (
+            bindings.submitUnheard &&
+            !decoded.publicIds &&
+            !abuse?.disputed &&
+            !abuse?.body.kinds.includes("sexual_minors") &&
+            ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type)
+          ) {
+            const watched = judgement?.watchedEntry !== false;
+            try {
+              const result = await bindings.submitUnheard(
+                {
+                  ...input,
+                  unheardOnly: abuse?.allowResident
+                    ? watched
+                      ? "watched-or-resident"
+                      : "players-or-resident"
+                    : watched
+                      ? "watched"
+                      : "players",
+                  ...(judgement?.revision !== undefined && {
+                    audienceRevision: judgement.revision,
+                  }),
+                },
+                context,
+                prepared.placed,
+              );
+              return answer(result, undefined, context.personaId, context);
+            } catch (error) {
+              if (!(error instanceof SpeechNeedsCheck)) throw error;
+              if (!error.player && abuse?.residentHold) held = await abuse.residentHold();
+              if (held.status === 503 && !error.player) note.dropped = true;
+            }
+          }
+          note.outcome = held.status === 503 ? "unavailable" : "refused";
+          return await refuseBeforeSubmit(jsonResponse(held.body, held.status));
         }
       }
-      if (decoded.seen !== undefined) {
-        const seen = { texts: decoded.seen, scope: input.scope, context };
-        afterwards.push(() => personalDetailsSeen({ port: personalDetails, ...seen }));
+      if (decoded.seen !== undefined && !judgement?.branch) {
+        const held = await this.personalDetails(decoded.seen, input.scope, context, note, request, {
+          audience: "solo",
+          ...(heard === undefined && judgement && { prepared: judgement }),
+        });
+        if (held) return await refuseBeforeSubmit(held);
       }
       const held = decoded.writing ?? decoded.attempt;
       const key = decoded.attempt && questionKey(input.scope, context);
@@ -1597,13 +1603,18 @@ export class RuntimeWorker {
     request: Request,
     scope: RuntimeScope,
     principalId: PrincipalId,
-    texts: { readonly heard?: readonly string[]; readonly sensitive?: readonly string[] },
+    texts: {
+      readonly heard?: readonly string[];
+      readonly seen?: readonly string[];
+      readonly sensitive?: readonly string[];
+    },
   ): Promise<ActScreening> {
+    const words = texts.heard ?? texts.seen;
     const judgeCall =
-      texts.heard &&
+      words &&
       (await personalDetailsCall({
         port: this.bindings.personalDetails,
-        texts: texts.heard,
+        texts: words,
         scope,
         principalId,
         ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
@@ -1847,17 +1858,26 @@ export class RuntimeWorker {
       };
       const sayNote: RequestNote = { ids: {}, authorization: "not_evaluated" };
       const heardWords = sound ? undefined : [talk.text];
-      const say = await line(
-        {
-          id: guestSaidId(talkId),
-          type: first.type,
-          payload: { schemaVersion: 1, ...first.fields },
-          spaceId,
-          ask,
-        },
-        heardWords,
-        sayNote,
-      );
+      const turnContext = guestTurnContext(context);
+      const participant = { ...turnContext, personaId };
+      const thread = { scope, actorId, threadId: guestThread(actorId), voiceMode: voice };
+      const [say, load] = await Promise.all([
+        line(
+          {
+            id: guestSaidId(talkId),
+            type: first.type,
+            payload: { schemaVersion: 1, ...first.fields },
+            spaceId,
+            ask,
+          },
+          heardWords,
+          sayNote,
+        ),
+        owners.loadTalk?.(participant, thread).then(
+          (loaded) => ({ loaded }),
+          (error: unknown) => ({ error }),
+        ),
+      ]);
       if (say instanceof Response && sayNote.dropped !== true) return say;
       const said = say instanceof Response ? undefined : say;
       note.outcome = "committed";
@@ -1884,25 +1904,26 @@ export class RuntimeWorker {
           return answered({ reply: null, reason: "They did not hear you." });
       }
 
-      const turnContext = guestTurnContext(context);
-      const participant = { ...turnContext, personaId };
       let refused: string | undefined;
-      let session: ConversationSession | undefined;
+      let session: Pick<ConversationSession, "sessionId" | "disclosure"> | undefined;
       try {
-        session = await stores((store) =>
-          store.open(participant, {
-            scope,
-            actorId,
-            threadId: guestThread(actorId),
-            heardEventId: speaking && said ? ownEvent(said.events)?.eventId : undefined,
-            voiceMode: voice,
-          }),
-        );
+        const guestThread = {
+          ...thread,
+          heardEventId: speaking && said ? ownEvent(said.events)?.eventId : undefined,
+        };
+        if (load && "error" in load) throw load.error;
+        // A dropped line still needs participant access for moderation. If open binds
+        // another ID, the next talk_begin tells the owner to reload before acceptance.
+        session =
+          load && said
+            ? load.loaded
+            : await stores((store) => store.open(participant, guestThread));
         if (said !== undefined) {
           const last = await lastTalkFrame(
             await owners.talk(actorId, participant, turnContext, {
               scope,
               sessionId: session.sessionId,
+              ...(load && { guestThread }),
               messageId: talkId,
               text: talk.text,
             }),
@@ -2150,7 +2171,7 @@ export class RuntimeWorker {
     context: TrustedContext,
     note: RequestNote,
     request: Request,
-    options?: { prepared?: PreparedJudgement; audience?: "open" },
+    options?: { prepared?: PreparedJudgement; audience?: "open" | "private" | "solo" },
   ): Promise<Response | undefined> {
     const answer = await personalDetailsDoor({
       port: this.bindings.personalDetails,

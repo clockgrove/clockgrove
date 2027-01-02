@@ -160,8 +160,8 @@ export type LineCheck = "pass" | "mismatch" | "unclear";
  * adapter logs nothing it was given.
  */
 export interface Maker {
-  readonly painter: string;
-  readonly reader: string;
+  readonly painter?: string;
+  readonly reader?: string;
   /** Whether speech and the line check are set; without both no line is spoken. */
   readonly speaks: boolean;
   /** Route-specific UTF-8 limit per line, when tighter than the speech check. */

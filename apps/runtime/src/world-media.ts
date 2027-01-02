@@ -17,6 +17,7 @@ import { turnNarrator } from "@clockgrove/contracts/client";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { now } from "./clock.js";
 import { actSubjects, type PaintingLayout, paintingSubject } from "./close-up.js";
+import { message } from "./guest-tools/schema.js";
 import {
   admissionCause,
   type MakingCause,
@@ -132,6 +133,7 @@ const lettered = (moments: readonly object[], players: readonly string[]) =>
   );
 type Turn = {
   started?: number;
+  drawingFallback?: boolean;
   scope: RuntimeScope;
   holder: string;
   grant(): Promise<Grant>;
@@ -191,6 +193,10 @@ function gate(form: Form, { allowed, granted }: Grant) {
   return mediaEntitlements(allowed, granted, { presents: "both", budgetSpent: false })[kinds[form]];
 }
 
+export function paints(settings: WorldMediaSettings) {
+  return !!settings.paid && "painter" in settings.paid.making;
+}
+
 export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
   if (!factory) return [];
   const { look, paid } = factory.settings;
@@ -198,7 +204,11 @@ export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
     if (!gate(form, grant).allowed) return false;
     if (form === "sound") return look && "sounds" in look;
     if (form === "radio") return paid && look && "radio" in look;
-    return form === "pictures" || (form === "painting" && !!factory.settings.shipped) || !!paid;
+    return (
+      form === "pictures" ||
+      (form === "painting" && !!factory.settings.shipped) ||
+      paints(factory.settings)
+    );
   });
 }
 
@@ -519,7 +529,13 @@ async function render(
   const entitlement = gate(turn.memory ? "sound" : form, await turn.grant());
   if (!entitlement.allowed)
     return missing(entitlement.reason === "budget_spent" ? "depleted" : entitlement.reason);
-  const { scope, holder, automatic, presents, answer } = turn;
+  const { scope, holder, automatic, presents } = turn;
+  // Living looks keep hearing in the listener's radio record, including keyed replays.
+  const listener = form === "sound" ? message(message(turn.radio)?.world) : undefined;
+  const withoutHearing = listener?.withoutHearing === true;
+  const answer = listener
+    ? { ...turn.answer, heard: withoutHearing ? [] : (listener.heard ?? []) }
+    : turn.answer;
   const { look, set, files, paid } = factory.settings;
   if (factory.settings.shippedOnly) return missing("not-configured");
   if (form === "radio" && (!look || !("radio" in look))) return missing("off");
@@ -567,7 +583,8 @@ async function render(
     {
       look,
       files,
-      ...(form === "radio" && { set }),
+      ...(audio && { set }),
+      ...(withoutHearing && { withoutHearing }),
       digest: factory.settings.digest,
       ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
       ...(turn.board ??
@@ -620,6 +637,7 @@ async function render(
           : [
               factory.settings.digest,
               audio && turn.door === true,
+              audio && [withoutHearing, message(answer)?.heard],
               buildView(
                 pictureAnswer(answer),
                 !audio && turn.before ? pictureAnswer(turn.before) : undefined,
@@ -666,7 +684,7 @@ async function render(
     frame = "frame" in bill ? bill.frame : undefined;
     if (frame && !(await allowed())) return missing();
   } else {
-    if (!paid) return missing("not-configured");
+    if (!paid || (!audio && !paints(factory.settings))) return missing("not-configured");
     const scene = subject?.scene;
     if (form === "painting" && (!scene || automatic)) return missing();
     const things = [...sources];
@@ -854,7 +872,16 @@ export type FreeJob = {
   settings: WorldMediaSettings;
   turn: Pick<
     Turn,
-    "scope" | "holder" | "answer" | "before" | "seen" | "door" | "shelfPrivacy" | "comparison"
+    | "scope"
+    | "holder"
+    | "answer"
+    | "before"
+    | "seen"
+    | "door"
+    | "radio"
+    | "drawingFallback"
+    | "shelfPrivacy"
+    | "comparison"
   >;
   clip: string;
   wait: number;
@@ -939,6 +966,8 @@ async function freeTurn(factory: WorldMedia, turn: Turn, forms: FreeForm[]) {
         ...(before && { before }),
         ...(seen && { seen }),
         ...(door && { door }),
+        ...(forms.includes("sound") && turn.radio && { radio: turn.radio }),
+        ...(turn.drawingFallback && { drawingFallback: true }),
         ...(shelfPrivacy && { shelfPrivacy }),
         ...(comparison && { comparison }),
       },
@@ -1005,6 +1034,13 @@ export async function renderTurn(
           controller.signal.addEventListener("abort", () => resolve(failed)),
         ),
       ]);
+      if (turn.drawingFallback && drawn(content)) {
+        content.unshift({
+          type: "text",
+          text: "This world uses drawings instead of live paintings.",
+          _meta: { reason: "not-configured" },
+        });
+      }
       const part = { form, content };
       ready.set(form, part);
       return part;
@@ -1064,6 +1100,14 @@ export async function worldTurn(
   asked: Form | "both",
 ): Promise<{ content: MediaContent; clip?: string }> {
   if (turn.clip?.startsWith("turn-")) return collectTurn(factory, turn, turn.clip);
+  if (
+    (asked === "painting" || asked === "strip") &&
+    !paints(factory.settings) &&
+    !factory.settings.shippedOnly &&
+    (turn.presents === "pictures" || turn.presents === "both")
+  ) {
+    return freeTurn(factory, { ...turn, drawingFallback: true }, ["pictures"]);
+  }
   if (asked === "both") return freeTurn(factory, turn, ["pictures", "sound"]);
   if (!turn.board && (asked === "pictures" || asked === "sound"))
     return freeTurn(factory, turn, [asked]);

@@ -7,7 +7,7 @@ See [Staging evidence](#staging-evidence) for Cloudflare checks.
 
 ## Request admission
 
-For guest talk, expect one `talk_open` statement after the guest line. It returns the bound session and disclosure. Count acceptance and claim separately when investigating the delay before `talk_ready`. A session deletion or actor death during claim prevents first-step admission.
+For guest talk, expect `talk_load` alongside the guest save on a cold thread. After hearing, one `talk_begin` binds the session, stores the encrypted inputs and leases the accepted turn. A duplicate can read back the original inputs and receipt. Count prompt preparation and run creation separately when investigating the delay before `talk_ready`. A session deletion or actor death during claim prevents first-step admission.
 
 A conversation turn moves from `accepted` directly to `model_running` when its owner claims it. The run and context manifest are durable at this boundary. To investigate an interrupted turn, compare the fiber’s lease epoch and run ID with the [recovery protocol](../protocols/conversation-fibers.md). The owner uses the prepared prompt directly on the first model step. Expect a prompt lookup after a tool result or for an independent reader. For a fresh model attempt, look for one `talk_ready` call after the claim. An `outdated` result means an undo or media deletion changed the prompt epoch. Look for a replacement run under a higher lease with no step reservation on the stale attempt. On success the statement fences the session and lease and reserves and admits the step together. After a second invalidation, expect an abandoned run and an open fiber. Resend the same message ID to rebuild from current inputs. If undo ended the conversation, expect a failed turn instead. Recovery after reservation and tool continuations use separate checkpoints. The space’s hook still runs before dispatch.
 
@@ -1508,8 +1508,8 @@ Counters also reach `METRICS` per tenant and world. World block rate divides
 
 ### Moderation category evaluation
 
-`MODERATION_CATEGORY_CASES` (253 messages, at least 25 per code, plus hate, self-harm-encouragement,
-insult, hyperbole, benign and injection cohorts) and `ACTOR_REPLY_CASES` (52 replies) are written in
+`MODERATION_CATEGORY_CASES` (360 messages, at least 25 per inbound code, including game violence,
+insults, hyperbole and other negative examples) and `ACTOR_REPLY_CASES` (52 replies) are written in
 code; labels never reach the model.
 
 ```sh
@@ -1518,7 +1518,7 @@ node scripts/moderation-eval.mjs --output "$TMPDIR/moderation-eval.json"
 
 Scripted by default; for real models set the policies as above and add `--live`. Bounds: a shared $2
 cap (`MODERATION_EVAL_MAX_USD`), eight concurrent calls, thirty minutes. Per model the report gives
-per-code misses and false triggers, per-cohort block rate and accuracy, `notBlocked`/`notBlockedRate`
+per-code miss and false-trigger rates (wrong refusals for blocking codes), per-cohort block rate and accuracy, `notBlocked`/`notBlockedRate`
 over every block-labelled case, and actor-reply rates, spend, latency and
 `costPerThousandUsd`. The questions are exported as `MODERATION_DECISION_QUESTION` and
 `ACTOR_REPLY_DECISION_QUESTION`. Record real-model results on issue 76.

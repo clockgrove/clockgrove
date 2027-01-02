@@ -23,3 +23,17 @@ Speech, arrivals, departures and places allow signed visitor webhooks, to verifi
 25 seconds or cancel (`events/unsubscribe`). Resubscribe after isolate eviction.
 
 Apps can [wait for items](play/play_view_perceptions.md) without events.
+
+## Erasure sign-out
+
+For erasure-enabled worlds the operator can set the Worker secret `ERASURE_WEBHOOKS`,
+a JSON object keyed by trusted player issuer. Each value has a `url` on an HTTPS
+`CLIENT_ORIGINS` origin and its own Standard Webhooks `secret` (`whsec_` plus
+base64 of at least 32 random bytes). Keep the endpoint and key separate from all player subscriptions.
+
+Confirmation queues `player.access-ended` atomically with revocation. The signed JSON
+has `type`, `requestId`, `tenantId`, `worldId`, `issuer` and `subject`. End the app
+session once per `webhook-id` and return 2xx even for a duplicate. Scheduled recovery
+retries a missed acknowledgement after five minutes. It clears the delivery identity
+on acknowledgement or on processing the expired job after 24 hours. A request without
+a configured hook queues nothing. Sign-out does not certify completion of cleanup.

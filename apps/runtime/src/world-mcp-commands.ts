@@ -81,11 +81,11 @@ export async function submitWorldMcpCommand(
         return { ok: false, status, code: SENSITIVE_TEXT_CODE, category } as const;
       // Held for personal details: the same command sent again with `personalDetailsTicket` set to
       // the confirmation, or to the correction of a wrong refusal, goes ahead.
-      if (error === "personal-details" && typeof correction === "string")
+      if ((error === "personal-details" || error === "abuse") && typeof correction === "string")
         return {
           ok: false,
           status,
-          code: "personal-details",
+          code: error,
           outcome,
           kinds,
           reason,

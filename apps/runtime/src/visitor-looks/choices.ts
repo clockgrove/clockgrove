@@ -3,8 +3,9 @@ import { holdingView, lookAsVisitor } from "@clockgrove/kernel";
 import { livingLook } from "../visitor-look.js";
 
 import { harmActs } from "./care-acts.js";
-import type { Look, OpenAct, SightedRead } from "./family.js";
+import type { Look, MapSight, OpenAct, SightedRead } from "./family.js";
 import { peopleHere, recognisedLook } from "./people.js";
+import { lookFamilies } from "./registered.js";
 import { withVisitorSnapshot } from "./way-back.js";
 
 type Candidate = Pick<VisitorOffer, "act" | "type" | "payload"> &
@@ -70,9 +71,10 @@ export async function choices(
     | "resources"
     | "person"
   > &
-    Pick<Look, "requests">,
+    Pick<Look, "requests"> & { sight: SightedRead["sight"] & Pick<MapSight, "brought"> },
   acts: readonly OpenAct[],
   restore: readonly string[],
+  formsOnly = false,
 ) {
   const { sight, state, visitor, authorization } = read;
   const view = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
@@ -86,7 +88,12 @@ export async function choices(
   const { shown, ways, lighting, inView } = livingLook(look);
   const people = (await peopleHere(look)).map(read.person);
   const withheld = lighting.light === "dark" ? darkAttempts : [];
+  // Families import the choice builder too. Read the registry only once it is initialized.
+  const sceneForms = lookFamilies.flatMap((family) => family.sceneForms ?? []);
   const kinds = new Set(acts.map((a) => a.kind));
+  const offered = ({ act, unseen }: VisitorOffer) => {
+    if (!unseen && sceneForms.includes(act.kind)) kinds.add(act.kind);
+  };
   const extra: Candidate[] = [];
   const add = (act: Candidate["act"], type: string, fields: object) =>
     extra.push({ act, type, payload: { schemaVersion: 1, ...fields } });
@@ -198,16 +205,46 @@ export async function choices(
       "visitor.force",
     ].includes(type);
   };
-  const judged = await withVisitorSnapshot(
-    read,
-    ways[0]?.name ?? "here",
-    (request, locked, installed, behavior) =>
-      visitorChoices(
-        [request, { ...locked, canRestore: restore.length > 0 }, installed, behavior],
-        { people, shown, extra, available, refusedSense: (act) => refusedSenses.push(act) },
-      ),
-    "own",
-  );
+  const judged = formsOnly
+    ? undefined
+    : await withVisitorSnapshot(
+        read,
+        ways[0]?.name ?? "here",
+        (request, locked, installed, behavior) =>
+          visitorChoices(
+            [request, { ...locked, canRestore: restore.length > 0 }, installed, behavior],
+            {
+              people,
+              shown,
+              extra,
+              available,
+              offered,
+              refusedSense: (act) => refusedSenses.push(act),
+            },
+          ),
+        "own",
+      );
+  if (!judged) {
+    // A step out or a newer head precludes bound choices. Collect only the kinds
+    // offered by the original look, without judging commands against a different head.
+    await withVisitorSnapshot(
+      {
+        ...read,
+        stored: {
+          ...read.stored,
+          document: { ...read.stored.document, state },
+          visitorAnchor: sight.anchor,
+          visitorSenses: sight.observer.senses,
+          holdings: { possessions: sight.possessions, presentPersonas: [] },
+          brought: sight.brought,
+        },
+      },
+      ways[0]?.name ?? "here",
+      (...args) =>
+        visitorChoices(args, { people, shown, offered, extra: [], available: () => false }),
+      "forms",
+    );
+  }
   const { ready = [], refused = [] } = judged ?? {};
   // The first allowed tool supplies the phrase. Every alternative remains in may.act.
   const unbound = new Set<string>(sight.policy.uses?.map(({ name }) => name));
@@ -217,6 +254,7 @@ export async function choices(
       : [],
   );
   return {
+    forms: sceneForms.filter((kind) => kinds.has(kind)).map((kind) => ({ kind })),
     useChoices,
     ready: ready.map(played),
     needs:
