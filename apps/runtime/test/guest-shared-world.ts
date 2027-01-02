@@ -140,6 +140,7 @@ export async function startWorld(
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     onGuestLookup?: () => void;
     guestNow?: () => number;
+    addressRequestsPerMinute?: number | undefined;
     requestsPerMinute?: number;
     modelsOff?: true;
     database?: LocalWorldOptions["database"];
@@ -272,6 +273,7 @@ export async function startWorld(
       reuseSessions: true,
       port: 0,
       requestsPerMinute: extra.requestsPerMinute,
+      addressRequestsPerMinute: extra.addressRequestsPerMinute,
       guestDirectory: state,
       ...(extra.onGuestAction && { onGuestAction: extra.onGuestAction }),
       ...(extra.onGuestLookup && { onGuestLookup: extra.onGuestLookup }),

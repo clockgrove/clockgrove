@@ -35,9 +35,13 @@ export function requestLimits({ budgets }, scope) {
     };
   };
   const ratelimits = [binding("REQUEST_LIMIT", prefix, budgets.requestsPerMinute)];
-  const { relay } = budgets;
+  const { relay, addressRequestsPerMinute } = budgets;
   if (relay)
     ratelimits.push(binding("RELAY_REQUEST_LIMIT", `${prefix}:relay`, relay.requestsPerMinute));
+  if (addressRequestsPerMinute !== undefined)
+    ratelimits.push(
+      binding("ADDRESS_REQUEST_LIMIT", `${prefix}:address`, addressRequestsPerMinute),
+    );
   return {
     ratelimits,
     vars: { RELAY_ISSUER: relay?.issuer ?? "", RELAY_SUBJECT: relay?.subject ?? "" },

@@ -196,6 +196,7 @@ const manifestShape = z.strictObject({
     budgets: z.strictObject({
       modelMonthlyUsd: z.number().nonnegative().max(10000),
       requestsPerMinute,
+      addressRequestsPerMinute: requestsPerMinute.optional(),
       relay: z.strictObject({ issuer: safe, subject: safe, requestsPerMinute }).optional(),
       databaseMinCu: z.number().min(0.25).max(16),
       databaseMaxCu: z.number().min(0.25).max(16),

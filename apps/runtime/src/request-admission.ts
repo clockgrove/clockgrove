@@ -9,6 +9,7 @@ export interface RequestAdmissionEnvironment {
   readonly PROVIDER_ENVIRONMENT?: string;
   /** The runtime's own origin, bound to this (world, environment)'s Worker alone. */
   readonly RUNTIME_ORIGIN?: string;
+  readonly ADDRESS_REQUEST_LIMIT?: RequestLimitBinding;
   readonly REQUEST_LIMIT?: RequestLimitBinding;
   readonly RELAY_REQUEST_LIMIT?: RequestLimitBinding;
   readonly RELAY_ISSUER?: string;
@@ -66,7 +67,7 @@ const isRelay = (caller: Caller, env: RequestAdmissionEnvironment) =>
   caller.issuer === env.RELAY_ISSUER &&
   caller.subject === env.RELAY_SUBJECT;
 
-// Guest MCP keeps its address budget unless the operator selected this verified program.
+// Only the selected program can spend the relay budget.
 async function relayCaller(
   program: string | null,
   env: RequestAdmissionEnvironment,
@@ -79,7 +80,12 @@ async function relayCaller(
 
 async function charge(request: Request, env: RequestAdmissionEnvironment, caller: Caller) {
   const relay = isRelay(caller, env);
-  const binding = relay ? (env.RELAY_REQUEST_LIMIT ?? env.REQUEST_LIMIT) : env.REQUEST_LIMIT;
+  const binding =
+    (caller === undefined
+      ? env.ADDRESS_REQUEST_LIMIT
+      : relay
+        ? env.RELAY_REQUEST_LIMIT
+        : undefined) ?? env.REQUEST_LIMIT;
   // Cloudflare shares a namespace across Workers in an account. Scope every counter to this world.
   const scope = env.RUNTIME_ORIGIN ?? "";
   const key =
@@ -90,6 +96,21 @@ async function charge(request: Request, env: RequestAdmissionEnvironment, caller
   return success
     ? undefined
     : refusal(429, "rate_limited", { "retry-after": String(RETRY_AFTER_SECONDS) });
+}
+
+/** The guest MCP token is a tool or event argument. A configured relay pays for its whole exchange. */
+export function guestMcpAdmission(
+  request: Request,
+  env: RequestAdmissionEnvironment,
+  verify: CallerVerifier,
+  guest: CallerVerifier | undefined,
+  program: string | null,
+): (token: string | undefined) => Promise<Response | undefined> {
+  return async (token) => {
+    if (!env.REQUEST_LIMIT) return undefined;
+    const relay = await relayCaller(program, env, verify);
+    return charge(request, env, relay ?? (await callerOf(token, guest)));
+  };
 }
 
 /** Spends one unit of the caller's request budget, refusing with 429 once it is spent. */
@@ -124,15 +145,12 @@ export async function admitGuestRequest(
   request: Request,
   env: RequestAdmissionEnvironment,
   verify: CallerVerifier,
-  program: string | null = null,
 ): Promise<Request | Response> {
   const headers = new Headers(request.headers);
   headers.delete(ADMITTED_HEADER);
   if (env.REQUEST_LIMIT !== undefined) {
     const credential = bearerOf(request);
-    const caller = program
-      ? await relayCaller(program, env, verify)
-      : await callerOf(credential, verify);
+    const caller = await callerOf(credential, verify);
     if (credential !== undefined && caller === undefined) return new Request(request, { headers });
     const refused = await charge(request, env, caller);
     if (refused !== undefined) return refused;
