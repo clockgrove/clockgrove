@@ -163,6 +163,6 @@ it("paints the visitor's look and only their recent perceptions through the budg
         { type: "text", _meta: { reason: "dark" }, text: "Painting unavailable. It is dark." },
       ]);
     },
-    { factory, art: true },
+    { holdMediaTime: true, factory, art: true },
   );
 }, 60_000);

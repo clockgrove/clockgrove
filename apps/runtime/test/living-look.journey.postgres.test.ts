@@ -96,6 +96,7 @@ it("suggests talking before examining and shows the carried light's actual readi
   };
   const { ada, run, act, client } = await journey(ctx, {
     ...factory,
+    holdMediaTime: true,
     facts: facts("visitor", { senses: ["sight", "touch"] }),
     stacks: { hammer: ["oil", 3, 8] },
     policy: ({ entities, spaces }) => ({

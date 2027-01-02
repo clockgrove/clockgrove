@@ -6,13 +6,14 @@
 import { expect, it } from "vitest";
 import { lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { collectRadio } from "./whole-turn.js";
 
 it("sounds witnessed doors and lids once, including reversals and world openings", async () => {
   const target = "beacon.lamp";
   const { factory, inputs, results, mixes } = recordedFactory({ clips: true });
   await lighthouseWorld(
     "",
-    async ({ tool, answers, last }) => {
+    async ({ whole: tool, answers, last }) => {
       const { token } = await tool("play_join", {});
       const other = await tool("play_join", {});
       const opened = await tool("play_act", {
@@ -27,21 +28,8 @@ it("sounds witnessed doors and lids once, including reversals and world openings
           turnMedia: "radio",
           presents: "sound",
         });
+        await collectRadio(tool, other.token, result.clip);
         const world = inputs.at(-1)!.world;
-        if (result.clip) {
-          await expect
-            .poll(
-              async () =>
-                (
-                  await tool("play_look", {
-                    token: other.token,
-                    clip: result.clip,
-                    presents: "sound",
-                  })
-                ).clip,
-            )
-            .toBeUndefined();
-        }
         return { world, effects: mixes.slice(start).filter(({ role }) => role === "effect") };
       };
       // A request the app cannot play produces no radio clip to carry the cue.
@@ -97,6 +85,6 @@ it("sounds witnessed doors and lids once, including reversals and world openings
       expect(await clip(token)).toHaveLength(1);
       expect(await clip(other.token)).toEqual([]);
     },
-    { factory, hum: true, effects: true, witnesses: true },
+    { holdMediaTime: true, factory, hum: true, effects: true, witnesses: true },
   );
 }, 60_000);

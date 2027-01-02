@@ -55,6 +55,6 @@ it("returns the drawing in the answer when the painting reader disagrees", async
       expect(inputs.filter((job) => job.making)).toHaveLength(2);
       expect(inputs.at(-1)?.making).toBeDefined();
     },
-    { factory, art: true },
+    { holdMediaTime: true, factory, art: true },
   );
 });

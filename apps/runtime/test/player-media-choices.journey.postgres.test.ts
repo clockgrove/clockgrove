@@ -10,7 +10,7 @@ it("remembers both switches independently and overrides them for one turn", asyn
   const { factory } = recordedFactory({ clips: true });
   await lighthouseWorld(
     "",
-    async ({ tool, answers }) => {
+    async ({ whole: tool, answers }) => {
       const { token } = await tool("play_join", {});
       const friend = await tool("play_join", {});
       const turn = async (args: Body = {}, act = false) => {

@@ -11,6 +11,7 @@ import {
 import { RADIO } from "../../media-factory/test/radio-fixtures.js";
 import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { collectRadio } from "./whole-turn.js";
 
 it("sounds another player's door and lid with the next hearing", async ({ onTestFinished }) => {
   const chest = "beacon.chest";
@@ -24,6 +25,7 @@ it("sounds another player's door and lid with the next hearing", async ({ onTest
   factory.mediaFactory.paid.limitMicrousd = 360000;
   const { call, world } = await (await guestWorlds(onTestFinished))("listeners", true, undefined, {
     ...factory,
+    holdMediaTime: true,
     time: "play",
     policy: () => ({
       livingOnly: true,
@@ -44,13 +46,7 @@ it("sounds another player's door and lid with the next hearing", async ({ onTest
   async function listen(token: string, expected: string[]) {
     const start = mixes.length;
     const { value } = await call("play_look", { token, turnMedia: "radio", presents: "sound" });
-    if (value.clip)
-      await expect
-        .poll(
-          async () =>
-            (await call("play_look", { token, clip: value.clip, presents: "sound" })).value.clip,
-        )
-        .toBeUndefined();
+    await collectRadio(call, token, value.clip);
     const parts = mixes.slice(start);
     expect(parts).toContainEqual(expect.objectContaining({ role: "speech" }));
     expect(parts.filter((p) => p.role === "effect").map((p) => p.name)).toEqual(expected);

@@ -10,9 +10,11 @@ import {
   WorldClient,
 } from "../../../packages/client/src/index.js";
 import { lighthouseWorld } from "./lighthouse-world.js";
+import { mediaClock } from "./media-time.js";
 import { recordedFactory } from "./recorded-factory.js";
 
 it("reads a visitor's picture and sound at their play origin", async () => {
+  const clock = mediaClock();
   const { factory, inputs } = recordedFactory({ clips: true });
   const command = factory.mediaCommand;
   let damage = false;
@@ -54,6 +56,7 @@ it("reads a visitor's picture and sound at their play origin", async () => {
       };
       // A cold command may miss the turn. Collect only its late parts, then
       // require the warm view to return both inline without another render.
+      clock.useRealDeadline();
       const first = await client.readTurnMedia(credential, scope, request, signal);
       expect(first.answer?.guestId).toBe(personaId);
       const collectLate = async (clip: string) => {
@@ -119,6 +122,7 @@ it("reads a visitor's picture and sound at their play origin", async () => {
       // A view already heard is not mixed again. Someone arriving makes a new one.
       await tool("play_join", { name: "Bo" });
       damage = true;
+      clock.useRealDeadline();
       const refused = await client.readTurnMedia(credential, scope, { turnMedia: "sound" }, signal);
       expect(refused.clip ? await collectLate(refused.clip) : refused.content).toEqual([
         {
@@ -129,6 +133,6 @@ it("reads a visitor's picture and sound at their play origin", async () => {
       ]);
       expect(refused.answer?.guestId).toBe(personaId);
     },
-    { art: true, factory },
+    { clock, inline: true, art: true, factory },
   );
 });

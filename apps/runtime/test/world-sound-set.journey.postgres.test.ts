@@ -14,6 +14,7 @@ import { localMedia } from "../local/media.js";
 import { mediaSlot } from "../src/media-container.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { collectRadio } from "./whole-turn.js";
 
 const set = { "quiet-hut": "hut.wav", "wick-flare": "wick.wav", "memory.knocking": "hut.wav" };
 const files = {
@@ -45,13 +46,7 @@ it("plays author recordings for a lighthouse turn and bills only checked speech"
         presents: "sound",
       });
       expect(lit.outcome.status).toBe("committed");
-      if (lit.clip)
-        await expect
-          .poll(
-            async () =>
-              (await tool("play_look", { token, clip: lit.clip, presents: "sound" })).clip,
-          )
-          .toBeUndefined();
+      await collectRadio(tool, token, lit.clip);
       expect(last.carried).toMatchObject({ type: "audio", mimeType: "audio/mpeg" });
       const result = results[0]!;
       expect(result.transcript.map((line: Body) => line.name)).toEqual(
@@ -61,7 +56,7 @@ it("plays author recordings for a lighthouse turn and bills only checked speech"
       // The recorded provider charges 1000 for a spoken line and 200 for its check.
       expect(result.spentMicrousd).toBe(speech.length * 1200);
     },
-    { factory: { ...factory, mediaFactory }, effects: true },
+    { holdMediaTime: true, factory: { ...factory, mediaFactory }, effects: true },
   );
 });
 

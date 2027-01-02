@@ -5,6 +5,7 @@
 
 import { expect, it } from "vitest";
 import { lighthouseWorld } from "./lighthouse-world.js";
+import { mediaClock } from "./media-time.js";
 import { art, recordedFactory } from "./recorded-factory.js";
 
 it("keeps the comparison until the painting arrives", async () => {
@@ -22,6 +23,8 @@ it("keeps the comparison until the painting arrives", async () => {
       states: ["It is day. The light is bright."],
     }),
   }));
+  const clock = mediaClock();
+  const makingMedia = Promise.withResolvers<void>();
   const { factory, inputs } = recordedFactory({
     readings: [art.readings.board, JSON.stringify({ light: "daylight", pieces })],
   });
@@ -29,13 +32,16 @@ it("keeps the comparison until the painting arrives", async () => {
   const command = factory.mediaCommand;
   let draws = 0;
   factory.mediaCommand = async (...args) => {
-    if (args[0] === "paint") await painter.promise;
+    if (args[0] === "paint") {
+      makingMedia.resolve();
+      await painter.promise;
+    }
     if (args[0] === "draw") draws++;
     return command(...args);
   };
   await lighthouseWorld(
     "",
-    async ({ tool, answers, sql, post, live }) => {
+    async ({ whole: tool, answers, sql, post, live }) => {
       const { token } = await tool("play_join", { name: "Ada" });
       const look = async (turnMedia: string, action?: object) => {
         const ask = { token, turnMedia, presents: "pictures", ...(action && { action }) };
@@ -44,6 +50,7 @@ it("keeps the comparison until the painting arrives", async () => {
       };
       await look("pictures");
       const pickup = { kind: "carry", act: "pickup", thingId: "beacon.lamp" };
+      clock.expireWhen(makingMedia.promise);
       expect(await look("painting", pickup)).toContain("still painting");
       expect(await look("painting")).toContain("still painting");
       painter.resolve();
@@ -83,6 +90,6 @@ it("keeps the comparison until the painting arrives", async () => {
           })),
         );
     },
-    { factory, art: true, effects: true },
+    { clock, factory, art: true, effects: true },
   );
 });

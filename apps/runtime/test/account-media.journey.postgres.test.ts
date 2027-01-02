@@ -2,12 +2,15 @@
 // test-seconds: 10
 // test-claim: A trusted issuer's player gets their own turn and only their credential can open their picture and clip.
 // test-reason: Real Worker, issuer verification, file route and real media command with recorded providers.
+
 import { randomBytes } from "node:crypto";
 import { SignJWT } from "jose";
 import { expect, it } from "vitest";
 import { member } from "./account-tools.js";
 import { lighthouseWorld } from "./lighthouse-world.js";
+import { mediaClock } from "./media-time.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { wholeTurn } from "./whole-turn.js";
 
 it("serves a player's picture and sound only to that player", async () => {
   const issuer = {
@@ -25,11 +28,16 @@ it("serves a player's picture and sound only to that player", async () => {
     .setIssuedAt()
     .setExpirationTime("5m")
     .sign(key);
+  const clock = mediaClock();
+  const makingMedia = Promise.withResolvers<void>();
   const { factory, inputs } = recordedFactory();
   const release = Promise.withResolvers<void>();
   const command = factory.mediaCommand;
   factory.mediaCommand = async (...args) => {
-    if (args[0] === "sound") await release.promise;
+    if (args[0] === "sound") {
+      makingMedia.resolve();
+      await release.promise;
+    }
     return command(...args);
   };
   await lighthouseWorld(
@@ -42,10 +50,15 @@ it("serves a player's picture and sound only to that player", async () => {
       expect(JSON.stringify(friend)).not.toContain(subject);
       expect(friend.look.people).toContainEqual({ name: "Ada", kind: "visitor", id: personaId });
       const seen = await play("play_look", { token, turnMedia: "both", presents: "both" });
-      expect(seen.blocks).toContainEqual(
+      const blocks = await wholeTurn({ clip: seen.clip, content: seen.blocks }, async (clip) => {
+        const more = await play("play_look", { token, clip, presents: "both" });
+        return { clip: more.clip, content: more.blocks };
+      });
+      expect(blocks).toContainEqual(
         expect.objectContaining({ type: "image", mimeType: "image/png" }),
       );
       expect(inputs[0]?.answer.guestId).toBe(personaId);
+      clock.expireWhen(makingMedia.promise);
       const heard = await play("play_look", { token, turnMedia: "radio", presents: "sound" });
       release.resolve();
       expect(heard.clip).toMatch(/^[a-f0-9]{64}$/u);
@@ -82,6 +95,7 @@ it("serves a player's picture and sound only to that player", async () => {
       expect((await file(friend.token)).status).toBe(404);
     },
     {
+      clock,
       factory,
       uploads: true,
       hum: true,

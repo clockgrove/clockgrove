@@ -17,6 +17,7 @@ import { answer, files, ink } from "../../media-factory/test/fixture.mjs";
 import { MediaCheckDO, MediaFactoryDO, type RuntimeEnvironment } from "../src/cloudflare-entry.js";
 import { containerFactory, type FactoryState } from "../src/media-container.js";
 import { type WorldMedia, warmMedia, worldTurn } from "../src/world-media.js";
+import { holdMediaTime } from "./media-time.js";
 
 // Supply Cloudflare's lifecycle, storage and port bridge around the real owners and HTTP host.
 function bridge(check = false) {
@@ -258,6 +259,7 @@ it("starts the next free slot without waiting for readiness or rendering a frame
   gate.resolve();
   await Promise.all(pending);
   expect(counts()).toEqual([1, 0, 0]);
+  holdMediaTime();
   const result = await worldTurn(
     factory,
     {

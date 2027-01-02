@@ -11,7 +11,7 @@ it("draws arrivals, departures, taking, lighting and movement between dark place
   const { factory } = recordedFactory();
   await lighthouseWorld(
     "",
-    async ({ tool, answers, last, post, live }) => {
+    async ({ whole: tool, answers, last, post, live }) => {
       const { token } = await tool("play_join", { name: "Ada" });
       const picture = async (action?: Body) => {
         const result = await tool(action ? "play_act" : "play_look", {

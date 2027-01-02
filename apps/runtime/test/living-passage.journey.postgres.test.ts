@@ -2,9 +2,10 @@
 // test-seconds: 20
 // test-claim: A guest crosses between two live places, sees a factory picture, a friend calls back the hammer and both journals replay.
 // test-reason: Requires the MCP server, PostgreSQL place owners, delivery queue and local media command.
-import { expect, it } from "vitest";
 
+import { expect, it } from "vitest";
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
+import { wholeTool } from "./whole-turn.js";
 
 it("walks to the lantern room and sees it through the running factory", async ({
   onTestFinished,
@@ -47,13 +48,13 @@ it("walks to the lantern room and sees it through the running factory", async ({
         .map(({ type }) => type),
     )
     .toEqual(["place.departed", "place.arrived"]);
-  const arrival = await client.callTool({
-    name: "play_look",
-    arguments: { token: crossing.token, turnMedia: "pictures", presents: "pictures" },
-  });
-  const [first] = arrival.content as { text: string }[];
+  const lookRoom = async (args: Record<string, unknown>) =>
+    (await client.callTool({ name: "play_look", arguments: args })).content as { text: string }[];
+  const request = { token: crossing.token, turnMedia: "pictures", presents: "pictures" };
+  const arrival = await wholeTool(await lookRoom(request), request, lookRoom);
+  const [first] = arrival;
   expect(JSON.parse(first!.text).look.place).toMatchObject({ id: tower, name: "Lantern room" });
-  expect(arrival.content).toContainEqual(
+  expect(arrival).toContainEqual(
     expect.objectContaining({
       type: "image",
       mimeType: "image/png",

@@ -2,6 +2,7 @@
 // test-reason: Starts a database and the recorded media command
 // test-seconds: 20
 // test-claim: Crowded looks keep the full drawing and share only a verified, affordable painting of the selected neighbours.
+
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { pictureSettings } from "../../../infra/media-factory.js";
@@ -9,11 +10,13 @@ import { command } from "../../media-factory/src/command.js";
 import type { RuntimeScope } from "../src/types.js";
 import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { holdMediaTime } from "./media-time.js";
 import { art, recordedFactory } from "./recorded-factory.js";
 import { withClient } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("draws the whole and shares a checked close-up in three crowded packs", async () => {
+  holdMediaTime();
   const readings: string[] = [];
   const { factory, inputs } = recordedFactory({ readings });
   const { look: ink, files, paid } = factory.mediaFactory;

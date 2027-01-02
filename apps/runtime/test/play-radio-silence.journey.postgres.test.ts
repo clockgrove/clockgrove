@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { RADIO } from "../../media-factory/test/radio-fixtures.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { collectRadio } from "./whole-turn.js";
 
 it("silences a latch, a floor impact and one direction of a walk", async () => {
   const lamp = "beacon.lamp";
@@ -31,13 +32,7 @@ it("silences a latch, a floor impact and one direction of a walk", async () => {
           presents: "sound",
         });
         expect(result.outcome).toMatchObject({ status: "committed", performed: { kind, target } });
-        if (result.clip)
-          await expect
-            .poll(
-              async () =>
-                (await tool("play_look", { token, clip: result.clip, presents: "sound" })).clip,
-            )
-            .toBeUndefined();
+        await collectRadio(tool, token, result.clip);
         const parts = mixes.slice(start);
         expect(parts, kind).toContainEqual(expect.objectContaining({ role: "bed" }));
         if (args.words || kind === "move")
@@ -58,6 +53,6 @@ it("silences a latch, a floor impact and one direction of a walk", async () => {
       await play({ action: { kind: "go", exit: "north" } }, "move", "north", []);
       await play({ action: { kind: "go", exit: "south" } }, "move", "south", ["Footsteps."]);
     },
-    { factory, hum: true, effects: true },
+    { holdMediaTime: true, factory, hum: true, effects: true },
   );
 }, 60_000);

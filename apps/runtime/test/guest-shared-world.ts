@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
-import { build } from "esbuild";
+import { build, type Plugin } from "esbuild";
 import { expect, type OnTestFinishedHandler, vi } from "vitest";
 import { livingRefusalCodes } from "../../../packages/client/src/living-refusals.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
@@ -83,13 +83,39 @@ export const line = (id: string, text: string, kind = "say") => ({
   text,
 });
 
+// Scope the timer binding to world-media. Keep the production implementation
+// intact and observe its factory through the test wrapper.
+const mediaTimers: Plugin = {
+  name: "media-timers",
+  setup(builder) {
+    builder.onResolve({ filter: /\/world-media\.js$/ }, ({ importer }) =>
+      importer.endsWith("/media-time-worker.ts")
+        ? undefined
+        : { path: join(import.meta.dirname, "media-time-worker.ts") },
+    );
+    builder.onLoad({ filter: /\/src\/world-media\.ts$/ }, async ({ path }) => ({
+      loader: "ts",
+      contents:
+        'import { mediaTimeout as setTimeout } from "../test/media-time-worker.js";\n' +
+        (await readFile(path, "utf8")),
+    }));
+  },
+};
+
 // The run's one build of the local Worker, or a bundle without a Wrangler deploy dry run.
-async function buildWorker(work: string) {
+export async function buildWorker(
+  work: string,
+  clock?: { inline?: boolean; controlled?: boolean },
+) {
   const built = process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
-  if (built) return built;
-  const outfile = join(work, "world-entry.js");
+  if (built && !clock) return built;
+  const outfile = join(work, clock ? "media-entry.js" : "world-entry.js");
   return build({
     entryPoints: [join(import.meta.dirname, "../local/world-entry.ts")],
+    ...(clock && {
+      plugins: [mediaTimers],
+      define: { INLINE_PARTS: String(!!clock.inline), CONTROLLED: String(!!clock.controlled) },
+    }),
     outfile,
     bundle: true,
     platform: "node",
@@ -146,6 +172,7 @@ export async function startWorld(
     database?: LocalWorldOptions["database"];
     refereeScript?: LocalWorldOptions["refereeScript"];
     clientOrigins?: LocalWorldOptions["clientOrigins"];
+    holdMediaTime?: boolean;
     mediaFactory?: LocalWorldOptions["mediaFactory"];
     mediaCommand?: LocalWorldOptions["mediaCommand"];
     spendCapMicrousd?: number;
@@ -359,14 +386,18 @@ export async function guestWorlds(onTestFinished: (handler: OnTestFinishedHandle
       await rm(work, { recursive: true, force: true });
     }
   });
-  const workerScript = buildWorker(work);
+  let workerScript: Promise<string> | undefined;
+  let mediaWorker: Promise<string> | undefined;
   return (
     name: string,
     sharedGuests: boolean,
     plain?: string,
     extra?: Parameters<typeof startWorld>[4],
   ) => {
-    const world = startWorld(join(work, name), workerScript, sharedGuests, plain, extra);
+    const worker = extra?.holdMediaTime
+      ? (mediaWorker ??= buildWorker(work, {}))
+      : (workerScript ??= buildWorker(work));
+    const world = startWorld(join(work, name), worker, sharedGuests, plain, extra);
     started.push(world);
     return world;
   };

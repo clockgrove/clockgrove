@@ -2,14 +2,19 @@
 // test-reason: Starts a database
 // test-seconds: 30
 // test-claim: Shared visitors receive only their own command output, keep their words on overload and pay once across HTTP and MCP.
+
 import { expect, it } from "vitest";
 import { localFactory } from "../../../infra/media-factory.js";
 import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
 import { turnDecoder } from "../../../packages/client/src/turn-media.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
+import { mediaClock } from "./media-time.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { type Answer, wholeTurn } from "./whole-turn.js";
 
 it("draws and paints the authenticated lighthouse turn and keeps play open on overload", async () => {
+  const clock = mediaClock();
+  const makingMedia = Promise.withResolvers<void>();
   const { factory } = recordedFactory();
   const finishPainting = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
@@ -24,7 +29,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
   };
   await lighthouseWorld(
     "",
-    async ({ tool, client, answers, post, live, sql }) => {
+    async ({ whole: tool, client, answers, post, live, sql }) => {
       const { token, personaId } = await tool("play_join", { name: "Ada" });
       const scope = { version: 1, ...live.scope };
       const route = "/v1/runtime/visitors/turn";
@@ -42,18 +47,27 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         available: ["pictures", "painting", "strip"],
         content: [],
       });
+      clock.useRealDeadline();
       const draw = await post(route, { scope, ...request }, token);
       expect(draw.status).toBe(200);
       const body = (await draw.json()) as Body;
       expect(body.answer.guestId).toBe(personaId);
-      expect(body.content[0].text).toContain("Lighthouse hall");
-      png(body.content[1]);
+      const drawing = await wholeTurn(
+        { clip: body.clip, content: body.content },
+        async (clip) =>
+          (
+            await post(route, { scope, turnMedia: "radio", clip, presents: "pictures" }, token)
+          ).json() as Promise<Answer>,
+      );
+      expect(drawing[0]!.text).toContain("Lighthouse hall");
+      png(drawing[1]!);
       await tool("play_look", { token, ...request });
-      expect(content()).toEqual(body.content);
+      expect(content()).toEqual(drawing);
       const paint = { ...request, turnMedia: "painting" };
       const charge = () =>
         sql("SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'");
       try {
+        clock.expireWhen(makingMedia.promise);
         const slow = await post(route, { scope, ...paint }, token);
         const pending = (await slow.json()) as Body;
         expect(pending.answer.guestId).toBe(personaId);
@@ -112,6 +126,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       });
       expect(refused.isError).toBe(true);
       expect(jobs).toHaveLength(2);
+      clock.expireWhen(started.promise, "none");
       const occupying = post(route, { scope, ...request }, friend.token);
       try {
         await Promise.race([
@@ -167,6 +182,8 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       }
     },
     {
+      clock,
+      inline: true,
       art: true,
       factory: {
         spendCapMicrousd: 300000,
@@ -177,7 +194,10 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         mediaCommand: async (verb, frame, options) => {
           jobs.push(verb);
           if (jobs.length > 4) throw new Error("lost command");
-          if (verb === "paint") await finishPainting.promise;
+          if (verb === "paint") {
+            makingMedia.resolve();
+            await finishPainting.promise;
+          }
           if (jobs.length === 3) {
             started.resolve();
             await release.promise;

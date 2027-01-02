@@ -8,6 +8,7 @@ import { RADIO } from "../../media-factory/test/radio-fixtures.js";
 import { adminSql } from "./admin-sql.js";
 import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { collectRadio } from "./whole-turn.js";
 import { controlClock } from "./wickerfold-world.js";
 
 it("sounds the waited drop on the dark gallery floor only on the next look", async ({
@@ -26,6 +27,7 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
   const start = await guestWorlds(onTestFinished);
   const { call, world, fixture } = await start("waiting", true, undefined, {
     ...factory,
+    holdMediaTime: true,
     time: "either",
     // Keep weather and resident decisions out of the two one-minute advances.
     steadyWeather: true,
@@ -87,14 +89,7 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
         { id: drop.outcome.id, status: "committed" },
         { status: "waiting" },
       ]);
-    if (value.clip)
-      await expect
-        .poll(
-          async () =>
-            (await call("play_look", { token: player, clip: value.clip, presents: "sound" })).value
-              .clip,
-        )
-        .toBeUndefined();
+    await collectRadio(call, player, value.clip);
     return mixes
       .slice(from)
       .filter((part) => part.role === "effect")
@@ -162,6 +157,7 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
   const clipIndex = inputs.length;
   const replay = (await call("play_act", { ...nap, turnMedia: "radio", presents: "sound" })).value;
   expect(replay.outcome).toEqual(slept.outcome);
+  await collectRadio(call, player, replay.clip);
   expect(inputs[clipIndex]!.world.lines).toEqual([]);
   for (const action of [
     { kind: "carry", act: "pickup", thingId: hammer },

@@ -2,6 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 18
 // test-claim: Deployment caps private containers and slot jobs survive slow admission or a late reply without repeating a drawing.
+
 import { randomUUID } from "node:crypto";
 import { paintingScene } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
@@ -14,6 +15,7 @@ import { containerFactory, type FactoryState, mediaSlot } from "../src/media-con
 import type { RuntimeScope } from "../src/types.js";
 import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { holdMediaTime } from "./media-time.js";
 import { art, recordedFactory } from "./recorded-factory.js";
 import { withClient } from "./world-fixture.js";
 import { enablePreviewInspection } from "./world-owner/authoring.js";
@@ -259,7 +261,22 @@ it("plans private slots and settles a painting after the caller disconnects", as
       grant: async () => ({ allowed, granted: allowed }),
     };
     const callerMedia = { ...media, retain: <T>(start: () => Promise<T>) => start() };
-    const mixed = await worldTurn(callerMedia, both, "both");
+    const clock = holdMediaTime();
+    const picture = Promise.withResolvers<void>();
+    const retain = state.retain;
+    state.retain = (work) => {
+      retain(work);
+      void work.then((part: unknown) => {
+        if (part && typeof part === "object" && "form" in part && part.form === "pictures")
+          picture.resolve();
+      });
+    };
+    const answering = worldTurn(callerMedia, both, "both");
+    await picture.promise;
+    clock.expire();
+    const mixed = await answering;
+    state.retain = retain;
+    clock.restore();
     expect(mixed.clip).toMatch(/^turn-/u);
     expect(mixed.content.at(-2)?.type).toBe("image");
     sound.resolve();
