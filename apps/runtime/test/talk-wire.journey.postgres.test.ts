@@ -96,14 +96,22 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         expect
           .soft(position("finish_wake_triage"))
           .toBeGreaterThan(position("reserve_wake_triage"));
-        expect.soft(summaries()).toMatchObject([
-          {
-            tool: "play_act",
-            connections: new Set(trips.map((t) => t.connection)).size,
-            statements: executions.length,
-            roundTrips,
-          },
-        ]);
+        // The place's own alarm can ring during a talk. Its claim, on a connection of its own, and the
+        // statement it overlaps belong to no call.
+        const alarm = executions.some(({ statement }) => statement.includes("claim_alarm("));
+        const [summary, ...others] = summaries();
+        expect(others).toEqual([]);
+        expect.soft(summary.tool).toBe("play_act");
+        const missed = {
+          connections: new Set(trips.map((t) => t.connection)).size - summary.connections,
+          statements: executions.length - summary.statements,
+          roundTrips: roundTrips - summary.roundTrips,
+        };
+        if (alarm) {
+          expect.soft(missed.connections).toBe(1);
+          expect.soft([1, 2]).toContain(missed.statements);
+          expect.soft(missed.roundTrips).toBe(missed.statements);
+        } else expect.soft(missed).toEqual({ connections: 0, statements: 0, roundTrips: 0 });
       }
     } finally {
       await close();
