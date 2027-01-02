@@ -35,7 +35,8 @@ function setupWork(kind, name, trips) {
 
 // Keep the fixture's transport. A trust-authenticated abstract socket must
 // never acquire a TCP listener. Only disposable local fixtures are measured.
-export async function databaseCommand(executable, args, { work, ...options }) {
+export async function databaseCommand(executable, args, command) {
+  const { work, ...options } = command;
   const tool = path.basename(executable);
   const env = options.env;
   const host = env?.PGHOST;

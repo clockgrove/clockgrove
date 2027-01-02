@@ -807,7 +807,7 @@ export async function psqlQuery(tools, environment, sql, options = {}) {
   );
 }
 
-/** @param {{environment?: NodeJS.ProcessEnv, input?: string | Buffer, timeoutMs?: number}} options */
+/** @param {{environment?: NodeJS.ProcessEnv, input?: string | Buffer, timeoutMs?: number, work?: string}} options */
 export async function run(executable, arguments_, options = {}) {
   const result = await databaseCommand(executable, arguments_, {
     ...options,
