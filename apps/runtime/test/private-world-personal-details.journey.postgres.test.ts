@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 25
 // test-claim: The same guest-enabled pack asks friends once, refuses strangers and never confirms passwords or IDs.
-//   Moving into earshot or watching changes which words can go ahead during a judge outage.
+//   Moving into earshot or watching changes which words can go ahead during a judge outage. The next heard turn uses the session opened for moderation.
 // test-reason: Admission, judge calls, signed tickets and committed speech cross the Worker and PostgreSQL.
 import path from "node:path";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
@@ -194,6 +194,13 @@ journey("checks the locked audience before speaking or dropping unjudged words",
     status: 200,
     body: { said: null, reply: { text: "I can't talk just now." } },
   });
+  const sessions = () =>
+    town.sql(
+      `SELECT state,message_count FROM clockgrove.conversation_sessions WHERE world_id='${scope.worldId}' AND actor_id='beacon.master'`,
+    );
+  expect(await sessions()).toBe("active|0");
+  expect(await atEntry("Good morning.")).toMatchObject({ status: 200 });
+  expect(await sessions()).toBe("active|2");
   await town.sql(
     `UPDATE clockgrove.world_memberships SET roles='{world-overseer}', grants=array_append(grants,'runtime:world-observe') WHERE ${owner}`,
   );

@@ -162,7 +162,7 @@ import {
 } from "@clockgrove/persistence";
 import type { ActivationOwners } from "./activation-routes.js";
 import { type AnswerLine, answerFields } from "./answer-lines.js";
-import { attemptSpeech, freshAttempts } from "./attempt-envelope.js";
+import { type AttemptDetails, attemptSpeech, freshAttempts } from "./attempt-envelope.js";
 import type { CanonicalRuntimeStateSource } from "./canonical-state.js";
 import { nowDate } from "./clock.js";
 import { consoleRuntimeLogger } from "./cloudflare-logs.js";
@@ -810,7 +810,7 @@ export class RuntimeWorker {
         traceId: currentTrace()?.traceId,
         authorization: note.authorization,
         outcome: note.outcome ?? (note.code === undefined ? undefined : CODE_OUTCOMES[note.code]),
-        code: note.outcome === "rejected" ? note.rejection : note.code,
+        code: note.rejection ?? note.code,
         status: response.status,
         routingEpoch: note.routingEpoch === undefined ? undefined : Number(note.routingEpoch),
         revision: note.revision === undefined ? undefined : Number(note.revision),
@@ -995,6 +995,11 @@ export class RuntimeWorker {
     const earlierAsks: CommandId[] = [];
     for (let ask = 1; ; ask++) {
       const { commandId, value } = ruled;
+      if (attempt.speech) {
+        if ("nextAct" in value && typeof value.nextAct === "number")
+          attempt.speech.nextAct = value.nextAct;
+        else delete attempt.speech.nextAct;
+      }
       let unless: string | undefined;
       if (value.status === "committed" && value.chosen && value.visitorSpaceId) {
         await attempt.beforePick?.(value.chosen.type, value.chosen.payload);
@@ -1858,17 +1863,26 @@ export class RuntimeWorker {
       };
       const sayNote: RequestNote = { ids: {}, authorization: "not_evaluated" };
       const heardWords = sound ? undefined : [talk.text];
-      const say = await line(
-        {
-          id: guestSaidId(talkId),
-          type: first.type,
-          payload: { schemaVersion: 1, ...first.fields },
-          spaceId,
-          ask,
-        },
-        heardWords,
-        sayNote,
-      );
+      const turnContext = guestTurnContext(context);
+      const participant = { ...turnContext, personaId };
+      const thread = { scope, actorId, threadId: guestThread(actorId), voiceMode: voice };
+      const [say, load] = await Promise.all([
+        line(
+          {
+            id: guestSaidId(talkId),
+            type: first.type,
+            payload: { schemaVersion: 1, ...first.fields },
+            spaceId,
+            ask,
+          },
+          heardWords,
+          sayNote,
+        ),
+        owners.loadTalk?.(participant, thread).then(
+          (loaded) => ({ loaded }),
+          (error: unknown) => ({ error }),
+        ),
+      ]);
       if (say instanceof Response && sayNote.dropped !== true) return say;
       const said = say instanceof Response ? undefined : say;
       note.outcome = "committed";
@@ -1895,25 +1909,26 @@ export class RuntimeWorker {
           return answered({ reply: null, reason: "They did not hear you." });
       }
 
-      const turnContext = guestTurnContext(context);
-      const participant = { ...turnContext, personaId };
       let refused: string | undefined;
-      let session: ConversationSession | undefined;
+      let session: Pick<ConversationSession, "sessionId" | "disclosure"> | undefined;
       try {
-        session = await stores((store) =>
-          store.open(participant, {
-            scope,
-            actorId,
-            threadId: guestThread(actorId),
-            heardEventId: speaking && said ? ownEvent(said.events)?.eventId : undefined,
-            voiceMode: voice,
-          }),
-        );
+        const guestThread = {
+          ...thread,
+          heardEventId: speaking && said ? ownEvent(said.events)?.eventId : undefined,
+        };
+        if (load && "error" in load) throw load.error;
+        // A dropped line still needs participant access for moderation. If open binds
+        // another ID, the next talk_begin tells the owner to reload before acceptance.
+        session =
+          load && said
+            ? load.loaded
+            : await stores((store) => store.open(participant, guestThread));
         if (said !== undefined) {
           const last = await lastTalkFrame(
             await owners.talk(actorId, participant, turnContext, {
               scope,
               sessionId: session.sessionId,
+              ...(load && { guestThread }),
               messageId: talkId,
               text: talk.text,
             }),
@@ -2447,7 +2462,7 @@ type Ruled = Pick<WorldCommandResult, "commandId" | "value"> & { readonly ask?: 
 
 /** A player's attempt in their own words, as each ask of the referee sends it. */
 interface Attempt {
-  readonly speech: { text?: string } | undefined;
+  readonly speech: AttemptDetails | undefined;
   readonly beforePick?:
     | ((type: string, payload: Record<string, unknown>) => Promise<void>)
     | undefined;

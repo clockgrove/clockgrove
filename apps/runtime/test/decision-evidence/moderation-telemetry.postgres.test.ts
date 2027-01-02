@@ -345,6 +345,8 @@ it("exports each moderation judgement as contentless OTLP logs, counters and Gen
           confidenceBp: null,
           latencyMs: null,
           costMicrousd: null,
+          categories: null,
+          usage: { inputTokens: null, outputTokens: null },
         } as unknown as ActorReplyShadowRecord,
       },
       undefined,

@@ -159,9 +159,9 @@ it("settles priced calls, releases refusals and retains the ceiling after a part
     } as const;
     const scripted = new ScriptedModelProvider({
       primary: [
-        { kind: "reply", chunks: ['{"q":"none"}'], inputTokens: 30, outputTokens: 8 },
+        { kind: "reply", chunks: ['{"q":"none","next":"none"}'], inputTokens: 30, outputTokens: 8 },
         { kind: "stall", chunks: ['{"proposal":'] },
-        { kind: "reply", chunks: ['{"q":"none"}'], inputTokens: 31, outputTokens: 7 },
+        { kind: "reply", chunks: ['{"q":"none","next":"none"}'], inputTokens: 31, outputTokens: 7 },
       ],
     });
     let gatewayLimit = 1000;

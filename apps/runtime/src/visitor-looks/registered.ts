@@ -22,7 +22,7 @@ const listed: {
   readonly [K in keyof LookFamilies as `${K}LookFamily`]: LookFamily<K>;
 } = list;
 
-const lookFamilies: readonly LookFamily[] = Object.values<LookFamily>(listed).sort((a, b) =>
+export const lookFamilies: readonly LookFamily[] = Object.values<LookFamily>(listed).sort((a, b) =>
   a.id < b.id ? -1 : 1,
 );
 

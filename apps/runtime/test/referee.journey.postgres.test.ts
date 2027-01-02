@@ -44,7 +44,7 @@ it(
           criteria[label]!.startsWith(`Grade 2 mark with ${pair.toolId} on ${pair.targetId}`),
         );
         return Response.json({
-          answers: { q: { type: "choice", choice } },
+          answers: { q: { type: "choice", choice }, next: { type: "choice", choice: "none" } },
           usage: { inputTokens: 100, outputTokens: 2 },
           providerMetadata: { gateway: { cost: "0.0014" } },
         });

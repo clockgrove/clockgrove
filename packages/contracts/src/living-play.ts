@@ -978,6 +978,11 @@ function turn(value: unknown, path: string) {
   const seen = fields(view)(value, path);
   return {
     ...seen,
+    ...fields({
+      results: maybe(list(fields({ position: integer, words: string, outcome }))),
+      stoppedAt: maybe(integer),
+      untried: maybe(string),
+    })(value, path),
     refusalId: maybe(string)(record(value, path).refusalId, path + ".refusalId"),
     outcome: outcome(record(value, path).outcome, path + ".outcome"),
   };

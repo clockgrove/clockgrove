@@ -105,6 +105,12 @@ it("wins every recorded cave journey and lets either player move time", async ({
         });
         for (const { input } of calls.slice(2)) {
           last = await act(token, actionOf(input.action));
+          if (transcript.length === 2) {
+            // Smallest compact UTF-8 answers to these recordings before filtering (#3670).
+            const sizes = [seen, last].map((reply) => Buffer.byteLength(JSON.stringify(reply)));
+            expect(sizes[0]).toBeLessThan(2522);
+            expect(sizes[1]).toBeLessThan(2901);
+          }
           transcript.push(told(last));
         }
         expect(transcript, file).toEqual(expected);

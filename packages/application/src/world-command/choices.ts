@@ -51,6 +51,8 @@ export function visitorChoices(
     /** Omit to judge only the supplied candidates from an existing menu. */
     readonly shown?: ReadonlyMap<string, { id: string }>;
     readonly extra: readonly Candidate[];
+    /** Scene offers before binding finite choices, including those asking for a quantity. */
+    readonly offered?: (offer: VisitorOffer) => void;
     readonly refusedSense?: (act: Candidate["act"]) => void;
     readonly available: (candidate: Candidate) => boolean;
   },
@@ -112,6 +114,7 @@ export function visitorChoices(
       if (scene) {
         const things = scene.things.filter((t) => shown.get(t.objectId)?.id === t.id);
         for (const offer of act.offers({ ...scene, things })) {
+          view.offered?.(offer);
           for (const candidate of bound(offer)) candidates.push(candidate);
         }
       }

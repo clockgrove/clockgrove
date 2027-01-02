@@ -133,8 +133,8 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                   undefined,
                   delivery,
                 );
-              // A fresh process has no cut for the unread arrival. Verify the
-              // snapshot fallback separately from a cold load with no news due.
+              // A fresh process has no cut for the unread arrival. A short history brings its own
+              // start, so this is counted apart from a cold load with no news due.
               if (variant !== "dark") {
                 const previous = await import("../src/world-commands.js");
                 const memory = await import("../src/kept-looks.js");
@@ -147,7 +147,7 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                   executions.some(({ statement }) =>
                     statement.includes("FROM clockgrove.snapshots"),
                   ),
-                ).toBe(true);
+                ).toBe(false);
                 expect(news).toHaveLength(1);
                 news.length = 0;
                 executions.length = 0;
@@ -246,8 +246,8 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                 expect(await collect(owner, kept)).toMatchObject({
                   people: [{ id: other.personaId }],
                 });
-                // The retained join cut covers the introduction and all 50 subsequent remarks.
-                expect(unreadSizes).toEqual([51]);
+                // The short history before the join, then the introduction and all 50 subsequent remarks.
+                expect(unreadSizes).toEqual([5, 51]);
                 expect(news.at(-1)?.speech.at(-1)?.text).toBe("remark-49");
                 await raw.releaseRead();
                 replaySizes.length = 0;

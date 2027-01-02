@@ -17,6 +17,7 @@ import {
   AuthenticationRefusedError,
   AuthorizationRefusedError,
   type CatchUpWorkflowEnvelope,
+  ConversationRefusedError,
   DispatchHintNotifier,
   decodeCatchUpWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
@@ -143,6 +144,8 @@ import {
   visitorWitnessed,
   WebCryptoKeyring,
   WORLD_COMMAND_TIMEOUTS,
+  type WordContext,
+  type WordHistory,
   withClientTransaction,
   withHistorySnapshot,
   withTrace,
@@ -233,6 +236,7 @@ import {
 import { join as joinGuest } from "./guest-tools/shared-join.js";
 import { type SharedGuest, SharedRefusal, sharedPlay } from "./guest-tools/shared-play.js";
 import { visitorTurn } from "./guest-tools/turn-content.js";
+import { wordWarning } from "./guest-tools/word-sequence.js";
 import { heldWordsId } from "./held-words.js";
 import { hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
@@ -1903,6 +1907,12 @@ export function composeTurnOwners(
     );
   };
   return {
+    loadTalk: async (participant, input) => {
+      const result = await (await owner(input.scope, input.actorId)).loadTalk(participant, input);
+      includeOwnerMetrics(result);
+      if ("error" in result) throw new ConversationRefusedError(result.error);
+      return result.loaded;
+    },
     talk: async (actorId, participant, context, request) => {
       const actor = await owner(request.scope, actorId);
       const args = [
@@ -2232,6 +2242,20 @@ async function atHome(
     : { scope: { ...scope, spaceId }, context: { ...context, spaceId } };
 }
 
+// Admission can prepare a command against the owning place while its input
+// still names a room in that place. Keep the room for the command envelope.
+function commandHome(
+  env: RuntimeEnvironment,
+  scope: RuntimeScope,
+  context: TrustedContext,
+  placed?: boolean,
+) {
+  const home = playDestination(scope, context.principalId)?.home;
+  return placed && (!home || home === scope.spaceId)
+    ? { scope, context }
+    : atHome(env, scope, context);
+}
+
 /**
  * Hands a world command to the owner of the place it names, whose name is worked out from that place
  * alone: no object for the whole world is asked. Only a branch's space may have to be made first.
@@ -2244,8 +2268,12 @@ export async function submitOwnedWorldCommand(
   {
     placed,
     proposingActorId,
-    place,
-  }: { placed?: boolean; proposingActorId?: string; place?: SpaceDO } = {},
+    placeFor,
+  }: {
+    placed?: boolean;
+    proposingActorId?: string;
+    placeFor?: (home: RuntimeScope) => SpaceDO | undefined;
+  } = {},
 ) {
   const { type, commandId, attribution } = input.command;
   const byActor =
@@ -2275,11 +2303,11 @@ export async function submitOwnedWorldCommand(
     scope = { ...scope, spaceId };
   }
   const room = scope.spaceId;
-  const home = placed ? { scope, context } : await atHome(env, scope, context);
+  const home = await commandHome(env, scope, context, placed);
   const route = await runtimeRouteName("space", home.scope);
   return unwrapWorldCommandRpc(
     await callWorldOwner(() =>
-      (place ?? ownerObject(env, env.SPACE_DO, route)).submitWorldCommand(
+      (placeFor?.(home.scope) ?? ownerObject(env, env.SPACE_DO, route)).submitWorldCommand(
         {
           ...input,
           scope: home.scope,
@@ -2897,6 +2925,7 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
       ActorAgentDO,
       | "initialize"
       | "validateRequestEpochs"
+      | "loadTalk"
       | "talk"
       | "turnStatus"
       | "cancelTurn"
@@ -4270,7 +4299,9 @@ export function answerPlaceTurn(
         if (!games || !retrySecret) throw new WorldOwnerUnavailableError();
         const action = args.action as { kind?: unknown; confirm?: unknown } | undefined;
         const attempt = action?.kind === "attempt";
-        const confirm = attempt ? action.confirm : args.confirm;
+        const supplied = attempt ? action.confirm : args.confirm;
+        const confirm =
+          typeof supplied === "string" ? await wordWarning(supplied, retrySecret) : undefined;
         const worker = runtimeWorker(env, composeRuntime(env), {
           place,
           looks,
@@ -4371,11 +4402,40 @@ function runtimeWorker(
   },
 ) {
   const { place, consume } = visit ?? {};
+  // A sentence can cross a place boundary within this turn. Only the departure
+  // owner is local. Route later reads and commands by their own resolved home.
+  const placeFor = (home: RuntimeScope) =>
+    visit?.home.spaceId === home.spaceId ? place : undefined;
   let preflight = !!visit;
   const afterTurn = visit?.afterTurn;
   const pendingLooks = visit?.looks.pendingLooks;
   let comparisonPending = false;
-  let words: import("@clockgrove/persistence").WordContext | undefined;
+  let words: WordContext | undefined;
+  let choice: { commandId: string; previous: NonNullable<WordHistory["previous"]> } | undefined;
+  const submit = async (input: WorldCommandInput, context: TrustedContext, placed?: boolean) => {
+    const result = await submitOwnedWorldCommand(env, input, context, {
+      ...(placed && { placed }),
+      placeFor,
+    });
+    const { value } = result;
+    if (words && value.status === "committed") {
+      // A menu choice is provisional. Only its own successful command advances
+      // the place's history, even when a new tool context reuses this turn.
+      if (value.chosen) {
+        choice = {
+          commandId: `${result.commandId}:act`,
+          previous: { act: value.chosen.act, words: input.held?.words ?? null },
+        };
+      } else {
+        words =
+          choice?.commandId === result.commandId
+            ? { ...words, revision: value.revision, wordHistory: { previous: choice.previous } }
+            : undefined;
+        choice = undefined;
+      }
+    }
+    return result;
+  };
   const connection = env.HYPERDRIVE?.connectionString ?? "";
   const rules = safetyRules(env.SAFETY_RULES);
   const bringCap = bringingCap(env.BRING_MEDIA);
@@ -4478,7 +4538,8 @@ function runtimeWorker(
   const privateWorlds = privateWorldsPort(
     (operation) => withHyperdrivePostgreSqlClient(connection, operation),
     async (scope, recovered) => {
-      const stub = place ?? ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
+      const stub =
+        placeFor(scope) ?? ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
       if (stub.attend === undefined) throw new Error("the world's clock is unavailable");
       await stub.attend(scope, recovered);
     },
@@ -4486,7 +4547,7 @@ function runtimeWorker(
       const route = await runtimeRouteName("space", scope);
       unwrapWorldCommandRpc(
         await callWorldOwner(() =>
-          (place ?? ownerObject(env, env.SPACE_DO, route)).liveThrough!(
+          (placeFor(scope) ?? ownerObject(env, env.SPACE_DO, route)).liveThrough!(
             scope,
             context,
             currentTrace()?.traceId,
@@ -4531,7 +4592,7 @@ function runtimeWorker(
       const route = await runtimeRouteName("space", scope);
       if (place && route === observedPlace) return;
       const rest = await callWorldOwner(() =>
-        (place ?? ownerObject(env, env.SPACE_DO, route)).mayRest!(scope, measuringPlay()),
+        (placeFor(scope) ?? ownerObject(env, env.SPACE_DO, route)).mayRest!(scope, measuringPlay()),
       );
       includeOwnerMetrics(rest);
       if (rest.rested) {
@@ -5130,13 +5191,14 @@ function runtimeWorker(
               ),
             );
           }
-          // A crossing keeps the turn at its departure place. Read the destination
-          // from PostgreSQL without asking the departure owner or visiting a second owner.
-          const crossing = visit && visit.home.spaceId !== scope.spaceId;
-          if (!stored && !scope.timelineId.startsWith("branch:") && !crossing) {
+          // A sequence continuing across a passage needs the arrival check on
+          // the destination owner before it can ask for that player's next menu.
+          const local = placeFor(scope);
+          const crossing = visit && !local;
+          if (!stored && !scope.timelineId.startsWith("branch:") && (!crossing || onWorld)) {
             const read = () =>
-              place
-                ? place
+              local
+                ? local
                     .lookAround(
                       scope,
                       context,
@@ -5159,7 +5221,7 @@ function runtimeWorker(
               await privateWorlds.arrive(scope, context);
               reply = await look();
             }
-            if (place) observedPlace = await runtimeRouteName("space", scope);
+            if (local) observedPlace = await runtimeRouteName("space", scope);
             if (news && reply.news) news.value = reply.news;
             if (reply.world) onWorld?.(reply.world);
             if (reply.leader !== undefined) onLeader?.(reply.leader);
@@ -5185,7 +5247,9 @@ function runtimeWorker(
           if (revision !== "stored" && scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           const checks = admissionChecks();
-          if (checks && !history && revision === false && !historyClient.getStore()) {
+          // A preview is read with its world's own authority, which a player's snapshot refuses.
+          const live = !scope.timelineId.startsWith("branch:");
+          if (live && checks && !history && revision === false && !historyClient.getStore()) {
             checks.historyRead = async (project) => {
               await livedThrough(scope, context);
               return withHyperdrivePostgreSqlClient(connection, (client) =>
@@ -5213,7 +5277,7 @@ function runtimeWorker(
                   ? false
                   : undefined,
               visit?.confirm,
-              revision === true && visit
+              revision === true && visit && placeFor(scope)
                 ? (visit.currentRevision(scope) ?? (current ? "admitted" : undefined))
                 : undefined,
             )),
@@ -5376,7 +5440,9 @@ function runtimeWorker(
           return current
             ? project(current)
             : withHyperdrivePostgreSqlClient(connection, (client) =>
-                withHistorySnapshot(client, worldAuthorization(context), project),
+                scope.timelineId.startsWith("branch:")
+                  ? project(client)
+                  : withHistorySnapshot(client, worldAuthorization(context), project),
               );
         },
         playerMentions: async (asked, caller) => {
@@ -5442,7 +5508,7 @@ function runtimeWorker(
           const { scope } = input;
           if (!placed && scope.timelineId.startsWith("branch:"))
             throw new AuthorizationRefusedError("branch command required");
-          const home = placed ? { scope, context } : await atHome(env, scope, context);
+          const home = await commandHome(env, scope, context, placed);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.previewVisitor(
               {
@@ -5455,16 +5521,8 @@ function runtimeWorker(
             ),
           );
         },
-        submitUnheard: (input, context, placed) =>
-          submitOwnedWorldCommand(env, input, context, {
-            ...(placed && { placed }),
-            ...(place && { place }),
-          }),
-        submit: (input, context, placed) =>
-          submitOwnedWorldCommand(env, input, context, {
-            ...(placed && { placed }),
-            ...(place && { place }),
-          }),
+        submitUnheard: submit,
+        submit,
         plainLine: (scope, context, actorId) => {
           const door = playDestination(scope, context.principalId);
           const prepared = door?.preparation;
