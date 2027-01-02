@@ -8,6 +8,7 @@ import { worldTurn } from "../../runtime/src/world-media.js";
 import { validateAssets } from "../src/assets.js";
 import { run } from "../src/jobs.js";
 import { ambience, answer, files, ink } from "./fixture.mjs";
+import { lateStore, wholeTurn } from "./late-turn.mjs";
 import { tone } from "./radio-fixtures.js";
 
 const wav = (hz, seconds = 10) => Buffer.from(tone(seconds, hz)).toString("base64");
@@ -73,8 +74,10 @@ it("shares radio ambience including the final partial loop", async () => {
 
 it("mixes a standing sound only while heard at the same place", async () => {
   const fetch = localMedia();
+  const store = lateStore();
   const factory = {
-    store: () => ({ async shipped() {} }),
+    store: () => store,
+    retain: (start) => start(),
     service: { fetch: (url, init) => fetch(new Request(url, init)) },
     settings: { look: { ...look, radio }, files: assets, set, digest: "rim" },
   };
@@ -86,7 +89,8 @@ it("mixes a standing sound only while heard at the same place", async () => {
     answer: at("Rim"),
   };
   const listen = async (heard) => {
-    const { content } = await worldTurn(factory, { ...turn, radio: { world: { heard } } }, "sound");
+    const asked = { ...turn, radio: { world: { heard } } };
+    const { content } = await wholeTurn(factory, asked, await worldTurn(factory, asked, "sound"));
     expect(content[1]?.type).toBe("audio");
     return content;
   };
