@@ -14,8 +14,6 @@ type Candidate = Pick<VisitorOffer, "act" | "type" | "payload"> &
 /** Attempts the menu leaves out of a dark place: listing one would tell what is fastened there. */
 const darkAttempts = ["force", "fasten", "unfasten"];
 
-const sceneForms = lookFamilies.flatMap((family) => family.sceneForms ?? []);
-
 const orderActs = new Set(["visitor.question", "visitor.detain", "visitor.hear"]);
 
 /** Translate a fully bound family offer to the corresponding guest tool inputs. */
@@ -90,6 +88,8 @@ export async function choices(
   const { shown, ways, lighting, inView } = livingLook(look);
   const people = (await peopleHere(look)).map(read.person);
   const withheld = lighting.light === "dark" ? darkAttempts : [];
+  // Families import the choice builder too. Read the registry only once it is initialized.
+  const sceneForms = lookFamilies.flatMap((family) => family.sceneForms ?? []);
   const kinds = new Set(acts.map((a) => a.kind));
   const offered = ({ act, unseen }: VisitorOffer) => {
     if (!unseen && sceneForms.includes(act.kind)) kinds.add(act.kind);
