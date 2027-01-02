@@ -450,6 +450,11 @@ export async function runLocalWorld(
 ): Promise<void> {
   if (process.env.MEDIA_DESK_SIGNING_JWK?.trim())
     throw new Error("Remove MEDIA_DESK_SIGNING_JWK before starting a local world");
+  const rawMedia = options.mediaFactory === true ? {} : options.mediaFactory;
+  if (rawMedia?.look || rawMedia?.set) {
+    const { validateAssets } = await import("../../media-factory/src/assets.js");
+    await validateAssets(rawMedia);
+  }
   const key = gatewayKey?.trim();
   const recorded = options.refereeScript;
   const cap = options.spendCapMicrousd;
@@ -680,7 +685,6 @@ export async function runLocalWorld(
               options.mediaCommand,
             )
           : undefined;
-        const rawMedia = options.mediaFactory === true ? {} : options.mediaFactory;
         const mediaSettings: WorldMedia["settings"] | undefined = rawMedia
           ? {
               ...rawMedia,

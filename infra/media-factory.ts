@@ -42,7 +42,7 @@ export const factorySettings = z
     paid: z.strictObject({ allowanceMicrousd: amount, limitMicrousd: amount, making }).optional(),
   })
   .superRefine(({ set, files }, ctx) => {
-    for (const [name, file] of Object.entries(set ?? {})) {
+    for (const [index, [name, file]] of Object.entries(set ?? {}).entries()) {
       const path = posix.normalize(file);
       if (
         !file.trim() ||
@@ -55,7 +55,7 @@ export const factorySettings = z
         ctx.addIssue({
           code: "custom",
           path: ["set", name],
-          message: `Missing or invalid sound file: ${file}`,
+          message: `set.json entry[${index}]: cannot read sound file ${JSON.stringify(file)}`,
         });
       }
     }
@@ -179,7 +179,7 @@ export function pictureDigest(look: object | undefined, pieces: readonly (readon
   return sha256(picture);
 }
 
-export function localFactory(raw: string | undefined, key: string | undefined) {
+export async function localFactory(raw: string | undefined, key: string | undefined) {
   if (!raw) return undefined;
   let settings;
   try {
@@ -199,6 +199,10 @@ export function localFactory(raw: string | undefined, key: string | undefined) {
   if (settings.paid && !key?.trim())
     throw new Error("Paid WORLD_MEDIA needs VERCEL_AI_GATEWAY_API_KEY");
   const { look, set, files, paid } = settings;
+  if (look || set) {
+    const { validateAssets } = await import("../apps/media-factory/src/assets.js");
+    await validateAssets(settings);
+  }
   return {
     ...pictureSettings(look, files),
     ...(look && { look }),

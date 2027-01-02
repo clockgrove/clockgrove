@@ -165,7 +165,8 @@ async function launch() {
     const media =
       mediaFile === undefined ? process.env.WORLD_MEDIA : await readFile(mediaFile, "utf8");
     if (mediaFile !== undefined && !media) throw new Error("--media-file is empty");
-    mediaFactory = localFactory(media, process.env.VERCEL_AI_GATEWAY_API_KEY);
+    if (media && !standalone) await import("../packages/simulator/cli/typescript-hooks.mjs");
+    mediaFactory = await localFactory(media, process.env.VERCEL_AI_GATEWAY_API_KEY);
     delete process.env.WORLD_MEDIA;
     if (process.env.PLAYER_MEDIA) playerMedia = { settings: JSON.parse(process.env.PLAYER_MEDIA) };
     const cap = values["spend-cap"];
