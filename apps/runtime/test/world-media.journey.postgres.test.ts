@@ -5,6 +5,7 @@
 import { expect, it } from "vitest";
 import { localFactory } from "../../../infra/media-factory.js";
 import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
+import { turnDecoder } from "../../../packages/client/src/turn-media.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 
@@ -14,7 +15,6 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const jobs: string[] = [];
-  let bands = 0;
   const making = {
     painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 80000 },
     reader: { maxMicrousd: 26000 },
@@ -74,20 +74,29 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       await expect.poll(charge).toBe("44000");
       await tool("play_look", { token, ...paint });
       expect(content()[0].text).toContain("Made by AI");
-      png(content()[1]);
-      expect(content().map((part: Body) => part.type)).toEqual(["text", "image", "text", "image"]);
+      expect(content()[1]).toMatchObject({ type: "image", mimeType: "image/jpeg" });
+      expect(Buffer.from(content()[1].data, "base64").subarray(0, 3).toString("hex")).toBe(
+        "ffd8ff",
+      );
+      expect(content().map((part: Body) => part.type)).toEqual(["text", "image", "text"]);
       expect(content()[0].text).toMatch(/^Made by AI\./u);
       expect(content()[0].text).not.toMatch(/carry|last look/u);
-      expect(content()[2].text).toContain("Band description: You carry: nothing.");
-      png(content()[3]);
+      expect(content()[2]).toEqual({
+        type: "text",
+        text: expect.stringMatching(/^You carry: nothing\./u),
+        _meta: {
+          alt: content()[2].text,
+          facts: { carried: [], changes: [], compared: true, conditions: expect.any(Array) },
+        },
+      });
       const paid = await post(route, { scope, ...paint }, token);
-      expect(((await paid.json()) as Body).content).toEqual(content());
+      const decoded = turnDecoder({ turnMedia: "painting" })(await paid.json());
+      expect(decoded.content).toEqual(content());
       expect(await charge()).toBe("44000");
       expect(jobs).toEqual(["draw", "paint"]);
-      expect(bands).toBe(2);
-      const degraded = await post(route, { scope, ...paint }, token);
-      expect(((await degraded.json()) as Body).content).toEqual(content().slice(0, 3));
-      expect(bands).toBe(3);
+      const bodyFacts = content()[2]._meta.facts;
+      await tool("play_act", { token, ...paint, action: { kind: "listen" } });
+      expect(content().at(-1)._meta.facts).toEqual(bodyFacts);
       const friend = await tool("play_join", { name: "Bo" });
       const forged = { ...request, answer: body.answer };
       const foreign = { ...scope, worldId: scope.worldId + "-other" };
@@ -155,11 +164,6 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
           "recording",
         ))!,
         mediaCommand: async (verb, frame, options) => {
-          if (JSON.parse(frame.toString()).layout === "band") {
-            expect(verb).toBe("draw");
-            if (++bands === 3) throw new Error("Band unavailable");
-            return factory.mediaCommand(verb, frame, options);
-          }
           jobs.push(verb);
           if (jobs.length > 4) throw new Error("lost command");
           if (verb === "paint") await finishPainting.promise;

@@ -49,7 +49,11 @@ it("keeps the comparison until the painting arrives", async () => {
         .poll(() => sql("SELECT count(*) FROM clockgrove.media_shelf WHERE state='making'"))
         .toBe("0");
       expect(await look("painting")).toContain("Since your last look: you took Lamp.");
+      expect(JSON.parse(answers.at(-1)!).content.at(-1)._meta.facts.changes).toEqual([
+        "you took Lamp",
+      ]);
       expect(await look("painting")).toContain("Since your last look: nothing changed.");
+      expect(JSON.parse(answers.at(-1)!).content.at(-1)._meta.facts.changes).toEqual([]);
       await tool("play_join", { name: "Bo" });
       expect(await look("pictures")).toContain("Bo (visitor, new)");
       expect(await look("pictures")).toContain("Bo (visitor),");

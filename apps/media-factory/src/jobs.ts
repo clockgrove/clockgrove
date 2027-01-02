@@ -25,6 +25,7 @@ async function makers(body: Header, account: ReturnType<typeof budget>): Promise
     const { assetgroveMaker } = await import("./adapters/assetgrove.js");
     maker = assetgroveMaker({
       ...config,
+      livingPainting: body.living === true && body.chain === undefined && body.panels === undefined,
       bill: account.bill,
       failure: account.failure,
       apiKey: required("AI_GATEWAY_API_KEY"),
@@ -78,22 +79,18 @@ async function picture(
   look: Look | undefined,
   factory?: MakingJobs,
   ready?: () => void,
+  report?: Report,
 ): Promise<Answer> {
   // Sound commands share this entry point and have a short foreground deadline.
   const { altText, createPaintings, createPictures, draw } = await import("./picture/index.js");
   const drawings = await import("./picture/draw.js");
   if (!factory) {
     // The local work deadline starts at READY. Load the drawing modules on cold-start time.
-    const [boardModule, bandModule] = await Promise.all([
+    const [boardModule] = await Promise.all([
       body.notebook === undefined ? undefined : import("./picture/board.js"),
-      body.layout === "band" ? import("./picture/band.js") : undefined,
       import("./picture/disclosure.js"),
     ]);
     ready?.();
-    if (bandModule) {
-      const band = bandModule.drawBand(body.answer, body.before, body.seen, look);
-      return typeof band === "string" ? { error: band } : render([band], "png");
-    }
     if (boardModule) {
       const { notebookBoard } = boardModule;
       const board = notebookBoard({ notebook: body.notebook, revealed: body.revealed }, look);
@@ -148,6 +145,7 @@ async function picture(
     look,
     shelf,
     qualification,
+    ...(report && { report }),
     captionChanges: body.living === true,
   });
   const result =
@@ -349,7 +347,7 @@ export async function run(
   if (job === "paint" && body.making === undefined) throw new ConfigError("making");
   const answer =
     job === "paint"
-      ? await picture(body, look, await makers(body, account))
+      ? await picture(body, look, await makers(body, account), undefined, report)
       : job === "sound"
         ? await sound(body, look, account, read, ready, installed)
         : undefined;

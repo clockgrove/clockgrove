@@ -57,7 +57,7 @@ import {
   type LocalClockAdvance,
 } from "../src/local-clock.js";
 import { enableLocalModelLog } from "../src/local-model-log.js";
-import { admitRequest } from "../src/request-admission.js";
+import { admitRequest, guestMcpAdmission } from "../src/request-admission.js";
 import { withRequestTrace } from "../src/request-trace.js";
 import { researchArtifactStore } from "../src/research.js";
 import { decisionWords, installLocalReferee } from "../src/visitor-referee.js";
@@ -541,23 +541,23 @@ export default {
           env.LOCAL_RECORD && request.method === "POST" ? await request.clone().text() : undefined;
         const answer = await withRequestTrace(request, () =>
           withCors(request, origins, async () => {
-            const refused = await admitRequest(
-              request,
-              env,
-              verifyCaller(env),
-              undefined,
-              request.headers.get(PROGRAM_HEADER),
-            );
-            if (refused) return refused;
+            const issuer = guestIssuer(env);
             const runtimeEnv = { ...admitted, RUNTIME_ORIGIN: origin };
             const guest = await handleGuestMcpRequest(request, {
+              admit: guestMcpAdmission(
+                request,
+                env,
+                verifyCaller(env),
+                issuer?.verify.bind(issuer),
+                request.headers.get(PROGRAM_HEADER),
+              ),
               ...(games && {
                 games: (inner: Request) => games.fetch(inner),
                 runtime: (inner: Request) => worker.fetch(inner, runtimeEnv),
                 retrySecret: env.RUNTIME_SIGNING_SECRET,
                 newsKeys: newsKeys(env),
                 visit: visitPlace(runtimeEnv),
-                charge: guestMcpCharge({ ...env, RUNTIME_ORIGIN: origin }),
+                charge: guestMcpCharge(runtimeEnv),
                 gazette: guestGazette(runtimeEnv),
                 entryHome: guestEntryHome(runtimeEnv),
                 citations: guestCitations(runtimeEnv),

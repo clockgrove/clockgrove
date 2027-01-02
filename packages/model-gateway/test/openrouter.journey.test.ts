@@ -148,7 +148,7 @@ const request = {
   messages: [{ role: "user" as const, text: "Where is the lantern?" }],
 };
 
-function gateway(limitMicrousd: number, adapters = {}) {
+function gateway(limitMicrousd: number, adapters = {}, cappedChat = false) {
   const budget = new InMemoryModelBudget(() => limitMicrousd);
   const records: ModelCallRecord[] = [];
   const decisions: { record: DecisionCallRecord; context?: ModelAccountingContext }[] = [];
@@ -156,7 +156,9 @@ function gateway(limitMicrousd: number, adapters = {}) {
     aliases: [conversation],
     adapters: { openrouter: new AiSdkRouteAdapter(credentials, recordedFetch), ...adapters },
     decisionAliases: [triage],
-    decisionAdapters: { openrouter: new AiSdkDecisionAdapter(credentials, recordedFetch) },
+    decisionAdapters: {
+      openrouter: new AiSdkDecisionAdapter(credentials, recordedFetch, { cappedChat }),
+    },
     budget,
     accounting: {
       record: (record) => void records.push(record),
@@ -272,6 +274,50 @@ describe("model calls through the OpenRouter gateway, replayed from recorded ans
     });
     expect(open.budget.spentMicrousd(SCOPE)).toBe(19);
     expect(1_000 - open.budget.spentMicrousd(SCOPE)).toBe(981);
+  });
+
+  it("bounds an opted-in crisis choice with OpenRouter chat", async () => {
+    const decide = (maxInputBytes: number) =>
+      gateway(1000, {}, true).instance.decide({
+        alias: "triage.wake",
+        callId: "crisis",
+        attribution,
+        state: "The lantern is burning.",
+        question: { type: "choice", options: { lit: "Burning", dark: "Out" } },
+        questions: { burning: { type: "boolean", instructions: "Is it lit?" } },
+        maxInputBytes,
+        maxOutputTokens: 64,
+      });
+    expect(await decide(10)).toMatchObject({ status: "failed", code: "input_too_large" });
+    expect(sent).toEqual([]);
+    replies.push(
+      json200({
+        id: "chat-1",
+        model: "openai/gpt-5-nano",
+        created: 1,
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                label: "lit",
+                confidence: 0.9,
+                probabilities: { burning: 0.8 },
+              }),
+            },
+          },
+        ],
+        usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, cost: 0.00002 },
+      }),
+    );
+    expect(await decide(8192)).toMatchObject({
+      status: "completed",
+      value: { label: "lit", confidence: 0.9 },
+      answers: { burning: { label: "true", confidence: 0.8 } },
+    });
+    expect(JSON.parse(sent[0]!.body)).toMatchObject({ max_tokens: 64 });
   });
 
   it("refuses a decision with an output cap before any request, since OpenRouter cannot enforce it", async () => {

@@ -141,7 +141,14 @@ A look lists visible fact names in `facts` (empty if omitted). For example,
 received for the place, things and people in view. A game's explicit burning flag
 supplies `lit` or `unlit` if there is no caption for that fact. Plain maps without
 a look use all visible readings. Darkness reveals no visual readings. Carried
-things appear separately in the inventory band.
+things appear separately in the painting’s text and data.
+
+Paintings always show and check each visible thing’s explicit `lit` flag, even
+when the look omits it from `facts`. The reader judges flame or glow separately
+from room lighting. When things share a source’s name, the painter and reader
+cover each one separately. A namesake without a flag is shown as out.
+An unlit variant can still select artwork, but the painting
+omits the unlit caption. Selected lit captions keep their wording.
 
 In `pieces`, append one `@fact=value` per distinct fact, in any order.
 Encode each name and value with `encodeURIComponent`. For example,
@@ -246,11 +253,20 @@ the layout, a name over 64 characters, over 8192 bytes of painter text or over
 
 Use `play_media` with either or both booleans `pictures` and `sound` to change the player's defaults for `play_look` and `play_act`. Both start off. The world stores each player's switches separately per timeline. An explicit `turnMedia` overrides one turn. On the turn route, `turnMedia: "choices"` reads the pair or updates the supplied switches, and `"preferred"` renders with those choices. Permissions and `presents` still apply.
 
-In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. The world returns checked art inline with its description or explains what is missing. A slow paid job can finish after the words arrive. A strip stays with its player. The town keeps a verified painting for everyone who perceives the same scene, even across private worlds and timelines. A scene showing another visitor, a brought or made thing or a personal find stays with the viewer in that world. The world checks permission before lookup and delivery. The inventory band is drawn separately for each look. No image or speech model is sent a player's name, whether that player is there or not: paintings, comics and radio plays call them "visitor", or "visitor 1", "visitor 2". Captions and transcripts keep names.
+In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. The world returns checked art inline with its description or explains what is missing. A slow paid job can finish after the words arrive. A strip stays with its player. The town keeps a verified painting for everyone who perceives the same scene, even across private worlds and timelines. A scene showing another visitor, a brought or made thing or a personal find stays with the viewer in that world. The world checks permission before lookup and delivery. No image or speech model is sent a player's name, whether that player is there or not: paintings, comics and radio plays call them "visitor", or "visitor 1", "visitor 2". Captions and transcripts keep names.
 
 In turn and play answers, a picture’s text block carries its complete description in `_meta.alt`, without a display prefix. A separate notice gives the player’s reason in `_meta.reason`. Common codes are `off`, `depleted`, `unavailable`, `timeout`, `check-failed` and `not-configured`. A Why strip refusal pairs `reason` with `reasonCode`. The shelf keeps the original failure for each visitor who collects it.
 
-When a drawing uses AI-made pieces, its image block carries `_meta: { madeBy: "ai", digitalSourceType: "compositeWithTrainedAlgorithmicMedia" }` on the turn route and in play tool results. This applies separately to each strip panel, fallback drawing, notebook board and inventory band. Plain drawings omit the field. Clients choose how to display the disclosure.
+On the turn route, `play_look` and `play_act`, a painting is followed by a text block. Its `text` and `_meta.alt` give the same words. The app can present `_meta.facts` itself. These fields come from the current viewer’s turn even when the painting is shared, kept or shipped.
+
+- `carried` lists the displayed names with visible state, empty when carrying nothing.
+- `lightLeft`, when present, gives the source’s `name`, numeric amount `left` (including zero) and `capacity`.
+- `conditions` lists current visible readings as sentences.
+- `changes` lists change phrases in reading order. `compared` says whether there was a previous look to compare. An empty list with `compared: true` means nothing changed.
+
+When a drawing uses AI-made pieces, its image block carries `_meta: { madeBy: "ai", digitalSourceType: "compositeWithTrainedAlgorithmicMedia" }` on the turn route and in play tool results. This applies separately to each strip panel, fallback drawing and notebook board. Plain drawings omit the field. Clients choose how to display the disclosure.
+
+New living paintings, including author-generated scenes, use full-size JPEG. The factory marks the JPEG as AI-made before the reader checks it. The shelf and shipped scenes serve the verified bytes unchanged. Read the image block’s `mimeType` to display it, including existing PNGs.
 
 For living turns the world checks the author’s `picture/scenes/` paintings first, including personal finds. The picture grant still applies. A matching scene returns inline with the inventory description, without a shelf entry or a charge. Local startup verifies file pairs. The deploy plan reports outdated and unlisted scenes. Deployment publishes only current pairs and selects their immutable manifest by digest so rollback selects the previous artwork.
 

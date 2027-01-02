@@ -1,6 +1,20 @@
 import type { GuestPlay } from "./family.js";
 import { type Fields, list, message } from "./schema.js";
 
+// Keep the pack's public introduction with the look that supplied it, outside the room description.
+export const introductions = new WeakMap<object, Fields>();
+
+export function introduction(look: object, goals: unknown) {
+  const game = message(list(goals)[0]?.game);
+  const pack = introductions.get(look);
+  const title = pack?.title ?? game?.name;
+  const about = game?.about ?? pack?.about;
+  return {
+    ...(typeof title === "string" && { title }),
+    ...(typeof about === "string" && { about }),
+  };
+}
+
 // The game read already leaves out a rule's private operands. Leave out the author's label too.
 function goal(value: unknown): string {
   const when = message(value);

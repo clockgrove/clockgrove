@@ -44,5 +44,5 @@ export async function journey(
     );
     return result.look;
   };
-  return { ...journalOf(world), ada, see, act, run };
+  return { ...journalOf(world), client: world.client, ada, see, act, run };
 }

@@ -1,7 +1,6 @@
 import { pictureLightWords as LIGHT } from "@clockgrove/contracts/client";
 // Alt text, made from the record alone: every fact the picture can show, in words.
 import {
-  buildView,
   type Light,
   type SeenPerson,
   type SeenThing,
@@ -127,46 +126,32 @@ export function changesIn(
   ];
 }
 
-/** The words beside each token in the band, in reading order. */
-export function describeBand(
+/** Visible facts for this viewer. Keep standing conditions separate from changes. */
+export function describePaintingFacts(
   view: View,
   light: TurnAnswer["lightLeft"],
   events?: TurnAnswer["changes"],
 ) {
-  const rows: { words: string; key: string; fallback?: string }[] = view.carried.map((item, i) => ({
-    words: `${i === 0 ? "You carry: " : ""}${seen(item)}${i === view.carried.length - 1 ? "." : ","}`,
-    key: `thing:${item.id}`,
-    fallback: item.lit ? "thing@lit=lit" : "thing",
-  }));
-  if (!rows.length) rows.push({ words: "You carry: nothing.", key: "you" });
-  if (light) {
-    const source = [...view.carried, ...view.things].find(({ id }) => id === light.id);
-    rows.push({
-      words: `${light.name}: ${light.left} of ${light.capacity} left.`,
-      key: `thing:${light.id}`,
-      fallback: source?.lit ? "thing@lit=lit" : "thing",
-    });
-  }
-  for (const words of visibleLines(view)) rows.push({ words, key: "you" });
-  const updates = [
+  const carried = view.carried.map(seen);
+  const conditions = visibleLines(view);
+  const changes = [
     ...(view.since ? changesIn(view.since, view.light, view.lightWords) : []),
     ...(events ?? []).map((event) => event.text),
   ];
-  if (view.since || updates.length)
-    rows.push({
-      words: `Since your last look: ${list(updates, "nothing changed")}.`,
-      key: "you",
-    });
-  return { rows, alt: rows.map((row) => row.words).join(" ") };
+  const lightLeft = light && { name: light.name, left: light.left, capacity: light.capacity };
+  const compared = !!view.since;
+  const alt = [
+    `You carry: ${list(carried, "nothing")}.`,
+    ...(lightLeft ? [`${lightLeft.name}: ${lightLeft.left} of ${lightLeft.capacity} left.`] : []),
+    ...conditions,
+    ...(compared || changes.length
+      ? [`Since your last look: ${list(changes, "nothing changed")}.`]
+      : []),
+  ].join(" ");
+  return {
+    alt,
+    facts: { carried, ...(lightLeft && { lightLeft }), conditions, changes, compared },
+  };
 }
 
-/** The band's facts remain available even when the drawing job fails. */
-export function bandText(
-  answer: TurnAnswer,
-  before?: TurnAnswer,
-  seen?: readonly string[],
-  facts?: readonly string[],
-): string {
-  const view = buildView(answer, before, seen, facts);
-  return view ? describeBand(view, answer.lightLeft, answer.changes).alt : "";
-}
+export type PaintingFacts = ReturnType<typeof describePaintingFacts>["facts"];

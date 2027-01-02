@@ -22,7 +22,7 @@
 
 OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, R2 buckets (artifacts, assets, backups; new ones made beside the database, existing ones never moved; expiry under `ephemeral/`), Hyperdrive, AI Gateway, Turnstile, an Access service token, the runtime hostname's DNS record and Worker route (no zone setting or ruleset), the Neon project, branch, database and migration role, and other roles' generated passwords.
 
-A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per verified token subject, else client IP, per Cloudflare location. Optional [`budgets.relay`](runtime.md) raises the limit for one verified issuer and subject pair.
+A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per verified token subject, else client IP, per Cloudflare location. Optional [`budgets.addressRequestsPerMinute`](runtime.md) sets a separate limit per client IP. Optional [`budgets.relay`](runtime.md) raises the limit for one verified issuer and subject pair.
 
 The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stays unbound. Keep queue names, DLQ targets and `_QUEUE_NAME` values identical. Grants, pgvector and schema belong to the [database runbook](database.md#schema-ownership-and-roles).
 
@@ -124,6 +124,11 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 ### Choosing the model gateway
 
 A world's environment manifest may set `"modelGateway": "vercel"` or `"openrouter"`; naming none publishes nothing new. Its key is a deploy secret, never JSON or a Worker variable: declare `VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY` (consumer `runtime/model-gateway`) in `<name>.secrets.json` and supply it in the deploy environment (CI: repository secrets `AI_GATEWAY_API_KEY` and `OPENROUTER_API_KEY`). The deploy publishes it as a Worker secret, the name as `MODEL_GATEWAY`. Runtime: [runtime runbook](runtime.md#choosing-the-model-gateway).
+
+With `modelGateway`, `playerMedia` or paid `mediaFactory` supplying a runtime model key, a pack with actors or a visitor policy needs both forms of crisis help before deployment, even when personal details are opted out. Choose a decision model returning probabilities on Vercel or a chat model supporting structured output on OpenRouter.
+
+- In the pack manifest's `policies`, declare a `clockgrove.crisis-referral-policy` resource with `version`, `text`, `resource` and `steering`. Check the help text and contact information for your players' country.
+- In `deploy/environments/<name>.json`, set `crisisJudge` to the [crisis referral configuration](runtime.md#crisis-referral). Supply `modelAlias`, `model`, verified input and output `priceUsdPerMTok` and `maxOutputTokens`. Make sure `maxCostMicrousd` covers the request and the entire output allowance. Deployment publishes this as `CRISIS_REFERRAL_CONFIG` and clears it when removed.
 
 A world may also set `"personalDetails"`: `"on"` (the default) or `"opt-out"`, published as `PERSONAL_DETAILS`, and a `moderationJudge` (`modelAlias`, `model`, optional `policyVersion`, `confidenceThreshold`, `maxCostMicrousd`), published as `MODERATION_SHADOW_CONFIG`. Without both `modelGateway` and `moderationJudge` the check's models are off, and the deploy refuses unless the world states `"opt-out"`; then passwords and government ids are caught only by the exact checks ([personal details](../protocols/personal-details.md)).
 

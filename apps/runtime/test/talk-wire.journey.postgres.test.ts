@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, open the thread in one statement, accept sealed inputs and lease in one statement, reuse the begin snapshot and referral decision, reserve and admit the first step together, and reserve wake evidence after model admission.
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, open the thread in one statement, accept sealed inputs and lease in one statement, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and the recorded referral decision, reserve and admit the first step together, and reserve wake evidence after model admission.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -107,6 +107,19 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
           executions.filter(({ statement }) => statement.includes("clockgrove.talk_ready(")),
         ).toHaveLength(1);
         expect(reserve).toBeGreaterThan(claim);
+        const preparation = executions.slice(insert + 1, claim).map(({ statement }) => statement);
+        expect(
+          preparation.filter((statement) =>
+            /actor_capability_policy|memory_recall_state|quietFor|runtime_personality_scene_authorized|media_forgotten_replies|actor_context_candidates|shared_guide_context|SELECT count\(\*\) >= .*FROM clockgrove\.agent_runs|SELECT sequence, message_id, role, content_artifact_id|decoded\.policy -> 'policy' -> 'stances'|data_key\.wrapped_key/iu.test(
+              statement,
+            ),
+          ),
+        ).toEqual([]);
+        expect(
+          executions
+            .slice(claim + 1, reserve)
+            .some(({ statement }) => statement.includes("aloud.heard")),
+        ).toBe(false);
         expect
           .soft(
             executions
