@@ -31,7 +31,7 @@ To size anonymous traffic separately, set `budgets.addressRequestsPerMinute` in 
 environment file (1 to 10,000) and deploy. This publishes `ADDRESS_REQUEST_LIMIT`. Without it,
 address keys use `budgets.requestsPerMinute`. Count the peak starts and joins without a token
 behind the busiest shared address in one minute, plus discovery, retries and other anonymous
-calls. Allow headroom for those bursts within what the world can serve from one unverified
+calls. Locally, use `pnpm dev:world --address-requests-per-minute <count>`. Allow headroom for those bursts within what the world can serve from one unverified
 source. Set the player limit for one active player. Verified guest calls share that player's
 counter across MCP and guest routes. Missing, forged and expired tokens spend the address limit.
 

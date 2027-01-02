@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 12
+// test-seconds: 25
 // test-claim: Twenty guests share an address, each with one budget across MCP and guest routes. Tokenless and invalid calls share the address budget.
 // test-reason: Runs a local Worker with the guest issuer, rate limit bindings and PostgreSQL.
 import { expect, it } from "vitest";
@@ -47,19 +47,40 @@ it("serves twenty guests behind one address and charges each across both routes"
     expect(joined.error).toBe(false);
     tokens.push(joined.value.token);
   }
-  // Even across a minute boundary, 49 calls exceed two address windows.
-  for (let i = 0; i < 49 && (await route()) !== 429; i++) {}
-  const forged = "cgg_" + "a".repeat(32);
-  for (const name of ["play_start", "play_join"]) expect(await tool(name)).toBe(429);
-  expect(await route(forged)).toBe(429);
-  expect(await tool("play_look", forged)).toBe(429);
+  const spare = await fetch(world.origin + "/v1/guests/guest", { method: "POST", body: "{}" });
+  expect(spare.status).toBe(201);
+  const { token: expiring } = (await spare.json()) as { token: string };
+  const minute = () => Math.floor(Date.now() / 60_000);
+  const fillAddress = async () => {
+    // Even across a minute boundary, 49 calls exceed two address windows.
+    for (let i = 0; i < 49; i++) if ((await route()) === 429) return;
+    throw new Error("The address limit did not apply");
+  };
+  await fillAddress();
+  const over: number[] = [];
   for (const token of tokens) {
     expect((await call("play_look", { token })).error).toBe(false);
     expect(await route(token)).toBe(200);
-    expect(await tool("play_look", token)).toBe(429);
+    over.push(await tool("play_look", token));
   }
+  // At most one guest can straddle the binding's minute boundary.
+  expect(over.filter((status) => status === 429).length).toBeGreaterThanOrEqual(19);
   now += 366 * 86_400_000;
-  // A newly available player bucket cannot rescue an expired token.
-  expect(await route(tokens[0])).toBe(429);
-  expect(await tool("play_look", tokens[0])).toBe(429);
+  const forged = "cgg_" + "a".repeat(32);
+  // Check the whole fallback group in one window. The spare has never spent a player unit.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await fillAddress();
+    const startMinute = minute();
+    const statuses = [
+      await tool("play_start"),
+      await tool("play_join"),
+      await route(forged),
+      await tool("play_look", forged),
+      await route(expiring),
+      await tool("play_look", expiring),
+    ];
+    if (attempt === 0 && minute() !== startMinute) continue;
+    expect(statuses).toEqual([429, 429, 429, 429, 429, 429]);
+    break;
+  }
 });
