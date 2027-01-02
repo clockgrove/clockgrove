@@ -160,7 +160,7 @@ export class PostgreSqlJournal implements Journal, JournalOutcomeReader {
     if (!(row.command_bytes instanceof Uint8Array))
       throw new TypeError("PostgreSQL returned malformed command bytes");
     if (!row.command_sealed) return new Uint8Array(row.command_bytes);
-    if (!this.playerKeys) return undefined;
+    if (!this.playerKeys || !row.command_bytes.length) return undefined;
     return new PostgreSqlPlayerJournalKeys(this.client, this.playerKeys).openCommand(
       { ...authorization, worldId: decodeOpaqueId(row.world_id, "WorldId") },
       commandId,

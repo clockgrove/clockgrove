@@ -613,6 +613,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 { ...request.authorization, worldId: request.command.target.worldId },
                 request.command.commandId,
                 request.commandBytes,
+                request.authorityDecision.outcome === "deny",
               )
             : undefined;
         // begin_command takes the receipt, head and state row locks; its round trip is the wait.

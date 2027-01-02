@@ -52,12 +52,14 @@ export class PostgreSqlPlayerJournalKeys {
     player: Player,
     command: CommandId,
     bytes: Uint8Array,
+    denied: boolean,
   ): Promise<string | undefined> {
     const scope = [player.tenantId, player.worldId, command];
     const eligible = await this.client.query(
       `SELECT pg_advisory_xact_lock(hashtextextended('player-command/' || $1 || '/' || $3, 0))
-       FROM clockgrove.worlds WHERE tenant_id=$1 AND world_id=$2 AND encrypted_player_journal`,
-      scope,
+       FROM clockgrove.worlds WHERE tenant_id=$1 AND world_id=$2 AND encrypted_player_journal
+         AND (NOT $4::boolean OR clockgrove.owns_player_journal_key($1,$2,$5))`,
+      [...scope, denied, player.principalId],
     );
     if (!eligible.rows.length) return undefined;
     const existing = await this.client.query(
@@ -68,7 +70,8 @@ export class PostgreSqlPlayerJournalKeys {
     );
     const row = existing.rows[0] as { command_bytes: Uint8Array; matches: boolean } | undefined;
     if (row) {
-      if (!row.matches) throw new CommandIdempotencyInvariantError(command);
+      if (!row.matches || !row.command_bytes.length)
+        throw new CommandIdempotencyInvariantError(command);
       const original = await this.openCommand(player, command, row.command_bytes);
       if (!original || !Buffer.from(original).equals(bytes))
         throw new CommandIdempotencyInvariantError(command);

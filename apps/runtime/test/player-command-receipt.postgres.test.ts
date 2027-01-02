@@ -68,9 +68,22 @@ it("authenticates the original player command before releasing a retry", async (
         "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id='command-sealed'",
       ),
     ).toBe("0");
+    const batch = (id: string) =>
+      first.query(
+        `SELECT clockgrove.commit_place_batch(
+        '{"tenantId":"tenant-j-a","worldId":"town","timelineId":"live","partitionId":"partition-j-a",
+          "spaceId":"space-j-a","streamId":"stream-j-a","generation":"1","revision":"0","headSequence":"0"}',
+        jsonb_build_array(jsonb_build_object('commandId',$1::text,'commandType','visitor.say',
+          'commandBytes',encode($2::bytea,'hex'),'visitor','{}'::jsonb,'by',0,'stableResult',null,'projectionDelta',null)),
+        '{"callers":[{"principalId":"principal-j-a","privacyCeiling":{"version":1,"allowedCategories":["public_scene"]}}],
+          "dispatches":[],"records":[]}', '[]')`,
+        [id, commandBytes],
+      );
+    await expect(batch(commandId)).rejects.toMatchObject({ code: "CG041" });
     const [a, b] = await Promise.all([submit(0), submit(1)]);
     expect(a.outcome).toBe("rejected");
     expect(b).toEqual(a);
+    await expect(batch(commandId)).rejects.toMatchObject({ code: "CG041" });
     expect(
       await db.truth(`SELECT command_sealed AND request_hash='sha256:'||encode(sha256(convert_to('the hidden fern','UTF8')),'hex')
  AND position(convert_to('the hidden fern','UTF8') IN command_bytes)=0 FROM clockgrove.command_receipts WHERE command_id='command-sealed'`),
@@ -100,7 +113,37 @@ it("authenticates the original player command before releasing a retry", async (
         authorityDecisionId: "authority-second",
       },
     } as JournalExecuteRequest;
-    await submit(0, other);
+    const denied = {
+      ...other,
+      authorization: { ...authorization, privacyCeiling: { version: 1, allowedCategories: [] } },
+      stableResult: { status: "denied", reasonCode: "not-authorized" },
+    } as JournalExecuteRequest;
+    const refused = await submit(0, denied, false);
+    expect(refused).toMatchObject({ outcome: "rejected", value: denied.stableResult });
+    expect(await submit(1, denied)).toEqual(refused);
+    expect(
+      await submit(1, {
+        ...denied,
+        command: request.command,
+        authorityDecision: request.authorityDecision,
+      }),
+    ).toEqual(refused);
+    expect(
+      await db.truth(`SELECT command_sealed AND octet_length(command_bytes)=0
+      AND status='rejected' AND outcome='deny' AND reason_code='not-authorized'
+      FROM clockgrove.command_receipts JOIN clockgrove.authority_decisions USING (tenant_id,command_id)
+      WHERE command_id='command-second'`),
+    ).toBe("t");
+    expect(await db.truth("SELECT count(*) FROM clockgrove.player_journal_keys")).toBe("0");
+    await submit(0, {
+      ...other,
+      command: { ...other.command, commandId: "command-third" },
+      authorityDecision: {
+        ...other.authorityDecision,
+        commandId: "command-third",
+        authorityDecisionId: "authority-third",
+      },
+    } as JournalExecuteRequest);
     await expect(read()).rejects.toBeInstanceOf(ArtifactDecryptionError);
     await expect(submit(0)).rejects.toBeInstanceOf(ArtifactDecryptionError);
   } finally {
