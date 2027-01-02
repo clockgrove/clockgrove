@@ -23,14 +23,26 @@ export async function wholeTurn(first: Answer, read: (clip: string) => Promise<A
   return [...inline.slice(0, at), ...late!.content, ...inline.slice(at)];
 }
 
+export async function readyClip(clip: string, sql: (statement: string) => Promise<string>) {
+  // Rendering time must not determine how many of the guest's 60 MCP
+  // exchanges per minute this journey spends (db/schema/12_mcp.sql).
+  expect(clip).toMatch(/^(?:turn-[a-f0-9]{32}|[a-f0-9]{64})$/u);
+  const ready = clip.startsWith("turn-")
+    ? `SELECT count(*) FROM clockgrove.turn_media WHERE clip='${clip}' AND content IS NOT NULL`
+    : `SELECT count(*) FROM clockgrove.world_media WHERE moment='${clip}' AND NOT pending AND NOT superseded`;
+  await expect.poll(() => sql(ready)).toBe("1");
+}
+
 export async function wholeTool(
   content: Body[],
   args: Body,
   read: (args: Body) => Promise<Body[]>,
+  sql?: (statement: string) => Promise<string>,
 ) {
   const [first, ...blocks] = content;
   const { clip } = JSON.parse(first!.text);
   if (!clip?.startsWith("turn-") || args.clip) return content;
+  if (sql) await readyClip(clip, sql);
   const all = await wholeTurn({ clip, content: blocks }, async (id) => {
     const [value, ...more] = await read({ token: args.token, presents: args.presents, clip: id });
     return { clip: JSON.parse(value!.text).clip, content: more };

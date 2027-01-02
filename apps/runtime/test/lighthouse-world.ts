@@ -289,7 +289,7 @@ export async function lighthouseWorld(
       const read = held.map((file) => readFile(path.join(file.parentPath, file.name)));
       return (await Promise.all(read)).some((bytes) => bytes.includes(text));
     };
-    await run({ ...(await opened(live)), uploads: checks, sql, catchUp, stored, logged });
+    await run({ ...(await opened(live, sql)), uploads: checks, sql, catchUp, stored, logged });
   });
 }
 
@@ -301,7 +301,7 @@ export interface LighthouseWorld extends Awaited<ReturnType<typeof opened>> {
   readonly logged: readonly string[];
 }
 
-async function opened(live: LocalWorldReady) {
+async function opened(live: LocalWorldReady, sql: (statement: string) => Promise<string>) {
   const { client } = eventClient("lighthouse-guest");
   const answers: string[] = [];
   /** The last answer's cache header, and the picture or sound it carried beside its text. */
@@ -327,6 +327,7 @@ async function opened(live: LocalWorldReady) {
           args,
           async (request) =>
             (await client.callTool(playerRequest("play_look", request))).content as Body[],
+          sql,
         )
       : (result.content as Body[]);
     const [first, ...more] = content;
