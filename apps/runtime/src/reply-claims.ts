@@ -350,7 +350,28 @@ export async function sourcedReply(
   judge: ShadowDecider | undefined,
   deadlineMs = DEADLINE_MS,
 ): Promise<SourcedReply> {
-  const sceneLines = context.records.find(({ key }) => key === "scene")?.text.split("\n") ?? [];
+  // The judge checks meaning. Even a supported sentence cannot quote the scene format,
+  // expose a record key, or recite the attribution supplied for a later explanation.
+  const sceneLines = context.records.flatMap(({ key, text, record, lastClaim }) =>
+    record.kind !== "scene" || lastClaim
+      ? []
+      : key === "scene"
+        ? text.split("\n")
+        : text.includes("(")
+          ? [text]
+          : [],
+  );
+  const keys = new Set([
+    context.actorId,
+    context.personaId,
+    ...context.records.flatMap(({ key, record }) => [...(key === "scene" ? [] : [key]), record.id]),
+  ]);
+  for (const { objectId, label } of context.things) if (objectId === label) keys.delete(objectId);
+  const speech = (text: string) =>
+    isSpeech(text) &&
+    !text.split(/[^\w:-]+/u).some((word) => keys.has(word)) &&
+    !sceneLines.some((line) => line && text.includes(line)) &&
+    !context.records.some(({ words }) => text === words || text.endsWith(`${words}.`));
   const byKey = new Map(context.records.map((record) => [record.key, record]));
   const phrased = reply.map(({ text, source }) => ({
     // The runtime cites a tool's result itself, from the key its sentence names.
@@ -386,13 +407,13 @@ export async function sourcedReply(
     const cited = new Set(kept.flatMap(({ source }) => source ?? []));
     const said = [...cited].flatMap((key) => {
       const record = byKey.get(key)!;
-      return fallbackClaims(record, context);
+      return fallbackClaims(record, context).filter(({ text }) => speech(text));
     });
     return { ...cuttable(said, phrasedReply), ...base };
   }
   const sent = kept.flatMap(({ text, source }, index): Sent[] => {
     const verdict = verdicts[index];
-    if (!isSpeech(text) || sceneLines.some((line) => line && text.includes(line))) return [];
+    if (!speech(text)) return [];
     if (verdict === "no_claim") return [{ text, record: undefined }];
     // A record can support only a sentence that names it.
     return (verdict === "supported" || verdict === "supported_sound") && source !== undefined

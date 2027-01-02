@@ -23,7 +23,14 @@ const things = [
   { objectId: "wick.bell", label: "bell" },
 ];
 const records = sayableRecords({
-  memories: [memory("m1", TOOK, told)],
+  memories: [
+    memory("m1", TOOK, told),
+    memory(
+      "m2",
+      "belief wick.wren took wick.bell told by persona:ash (active, confidence 6000)",
+      told,
+    ),
+  ],
   said: [],
   scene: {
     revision: "7",
@@ -113,6 +120,7 @@ it("drops a sentence that names no record the character was given, and asks no j
 
 it("gives the records' own words when the judge is late, fails or is not there", async () => {
   const reply = [{ text: "It was stolen." }, { text: "Wren broke the bell.", source: "m1" }];
+  expect((await say([{ text: "Wren broke the bell.", source: "m2" }])).text).toBe(DONT_KNOW);
   const late: ShadowDecider = { pick: () => new Promise(() => undefined) };
   // A late call may still be charged, so what it used is counted as unknown.
   expect(await say(reply, late, 1)).toMatchObject({
@@ -137,6 +145,9 @@ it("names a tool's result and a thing in sight as their records, and never what 
       { text: "sill (cave.windowsill-kind@1)", source: "scene" },
       { text: "Scene revision 7, rain intensity 0:" },
       { text: "- wick.bell: bell (thing), holds 3 water", source: "scene" },
+      { text: "bell (thing), holds 3 water", source: "wick.bell" },
+      { text: "I can see it now." },
+      { text: "Ask m1." },
       { text: "Rain is coming.", source: "[tool:abc]" },
       { text: "The bell is here.", source: "wick.bell" },
     ],

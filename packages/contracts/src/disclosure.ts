@@ -218,7 +218,8 @@ export const MEMORY_WITHHOLDING_NOTICE = "I am withholding something I remember.
 /** Machine references and scene syntax have no spoken form. */
 const REFERENCE =
   /\b(?:[\w.-]+@\d+|[\w-]+(?:\.[\w-]+)+|(?:persona|episode|belief|event|object|actor|source|tool|scene):[\w.:-]+|persona-guest-[\w-]+|[0-9a-f]{32,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/giu;
-const SCENE = /(?:^|\s)(?:- \S+:|Scene(?: revision\b|:)|\(\d+ more perceived, not listed\))/u;
+const SCENE =
+  /(?:^|\s)(?:- \S+:|Scene(?: revision\b|:)|\(\d+ more perceived, not listed\)|\[tool:|(?:belief|episode) \S+\.\S+)/u;
 const decimal = (id: string) => /^\d+\.\d+$/u.test(id);
 
 export function isSpeech(text: string): boolean {
@@ -232,7 +233,9 @@ export function memoryClaim(text: string, actorId: string, personaId: string): s
     if (decimal(id)) return id;
     if (id === actorId) {
       if (at === 0) return "I";
-      return text.slice(0, at).endsWith("relieves hunger ") ? "for me" : "me";
+      return text.startsWith("I believe ") && text.slice(at + id.length).startsWith(" (")
+        ? "for me"
+        : "me";
     }
     if (id === personaId) return "you";
     const before = text.slice(0, at);
@@ -240,7 +243,11 @@ export function memoryClaim(text: string, actorId: string, personaId: string): s
     if (id.startsWith("persona") || before.endsWith("involving ")) return "someone";
     return "it";
   });
-  return isSpeech(claim) ? claim : undefined;
+  if (!isSpeech(claim)) return;
+  return claim.replace(
+    /^There was a conversation involving (.+), me in /u,
+    "There was a conversation between $1 and me in ",
+  );
 }
 
 /** Reply sources stay beside the claims for a later question about how they are known. */
@@ -263,7 +270,7 @@ export function scriptedConversationText(
   caretakerMessages: number,
   communicationStyle?: string,
 ): string {
-  return `${communicationStyle === undefined ? "" : `[${communicationStyle}] `}Scripted fixture reply: you have said ${caretakerMessages} ${
+  return `${communicationStyle === undefined || !isSpeech(communicationStyle) ? "" : `[${communicationStyle}] `}Scripted fixture reply: you have said ${caretakerMessages} ${
     caretakerMessages === 1 ? "thing" : "things"
   } to me in this conversation.`;
 }

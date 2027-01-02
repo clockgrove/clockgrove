@@ -31,6 +31,7 @@ import {
   authoredSources,
   type ConversationReferral,
   howKnownAnswer,
+  isSpeech,
   scriptedMemoryAnswer,
   type TalkReceipt,
   type TalkStreamFrame,
@@ -707,8 +708,17 @@ export class TurnFibers {
             checkpoint = undefined;
             claimedInput = undefined;
             // A guest's talk is aloud, so the reply that is checked and kept is what is said.
-            const sayable = (response: ConversationResponse) =>
-              spokenTurn(current) ? aloud(response) : response;
+            const sayable = (response: ConversationResponse) => {
+              // An authored line can also be the fallback after a refused model call.
+              if (
+                response.sources?.some(({ record }) => record.kind === "script") &&
+                !isSpeech(response.text)
+              ) {
+                const { sources: _, cut: _cut, ...rest } = response;
+                response = { ...rest, text: scriptedMemoryAnswer([], 0) };
+              }
+              return spokenTurn(current) ? aloud(response) : response;
+            };
             if (current.previewFixtureRunKey !== undefined) {
               // A recovered declared input must select the same local responder even if this owner now has production routes.
               const grant = await this.store(

@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 9.1
-// test-claim: In a private world a character walks its routine from place to place, sees what others do near it, tells another what it learned, and that one answers who told it; replaying the world and the listener's mind from the journal gives the same with no model call.
+// test-claim: In a private world a character walks its routine from place to place, sees what others do near it, tells another what it learned, and that one records who told it; replaying the world and the listener's mind from the journal gives the same with no model call.
 // test-reason: Routine, perception, telling, memory and replay cross the kernel, the place's owner, its perception passes and Talk.
 import {
   beliefPolicyOf,
@@ -149,9 +149,9 @@ async function answersAndReplays(town: NativeWorldOwner, scope: NativeWorldOwner
       WHERE ${here} AND e.alias IS NULL`,
     "0",
   );
-  // Asked again, the companion answers from the telling, and names who told it.
+  // Asked again, the companion answers from the telling, and keeps who told it in the source.
   expect((await talk(COMPANION, QUESTION)).reply.text).toContain(
-    `I remember: There was a conversation involving someone, me in that place; I believe it relieves hunger`,
+    `I remember: There was a conversation between someone and me in that place; I believe it relieves hunger`,
   );
 
   // Replay: the world's state from its birth, and the listener's whole mind, with no model call.

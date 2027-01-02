@@ -151,7 +151,15 @@ it("guesses, goes to look, is wrong and learns so", async () => {
   const ground = `${DEPENDENT} took some of ${DISH}`;
   expect(before).toContain(`${said} (active, confidence 5400)`);
   expect(after).toContain(`${said} (contradicted, confidence 0)`);
-  const [first] = guessing.answers as Rec[];
+  expect(before).not.toContain("I guessed it from");
+  expect(after).not.toContain("I saw it");
+  const [first, second] = guessing.answers as Rec[];
+  expect(second!.sources).toContainEqual(
+    expect.objectContaining({
+      claim: `${said} (contradicted, confidence 0)`,
+      words: "I saw it",
+    }),
+  );
   const source = (first!.sources as Rec[]).find(({ record }) => record.id === guess!.beliefId);
   expect(source).toMatchObject({
     how: { way: "guessed", from: [{ text: expect.stringContaining(ground), how: { way: "saw" } }] },
