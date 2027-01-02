@@ -6,6 +6,7 @@ import worker, {
 import { activationHintNotifier } from "../src/cloudflare-entry.js";
 import { retainWork } from "../src/database-work.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
+import { hintPassDeadline } from "../src/perceptions.js";
 import { unstalled } from "../src/play-metrics.js";
 import * as entries from "./database-work.worker.js";
 
@@ -59,8 +60,8 @@ const probes = {
         })
       : Response.json({ a: 1 });
   },
-  delayed(env: RuntimeEnvironment, gate: Promise<void>, done: () => void) {
-    return unstalled(0, async () => {
+  delayed(env: RuntimeEnvironment, gate: Promise<void>, done: () => void, hint: boolean) {
+    const operation = async () => {
       await gate;
       try {
         await retainWork(
@@ -71,7 +72,9 @@ const probes = {
       } finally {
         done();
       }
-    });
+    };
+    if (!hint) return unstalled(0, operation);
+    return hintPassDeadline(operation, 0).catch((error) => error.code);
   },
   hints(env: RuntimeEnvironment, loops: Promise<unknown>[]) {
     const notifier = activationHintNotifier(env, (loop) => loops.push(loop));
@@ -96,10 +99,10 @@ export default {
   async fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path === "/buffered" || path === "/media") return probes.buffered(path === "/media");
-    if (path === "/delayed") {
+    if (path === "/delayed" || path === "/late-hint") {
       const gate = Promise.withResolvers<void>();
       const done = Promise.withResolvers<void>();
-      const answer = await probes.delayed(env, gate.promise, done.resolve);
+      const answer = await probes.delayed(env, gate.promise, done.resolve, path === "/late-hint");
       gate.resolve();
       await done.promise;
       return Response.json(answer);
