@@ -30,10 +30,10 @@ it("plays author recordings for a lighthouse turn and bills only checked speech"
       acts: { light: { "beacon.lamp": "wick-flare" } },
     },
   });
-  const mediaFactory = localFactory(
+  const mediaFactory = (await localFactory(
     JSON.stringify({ ...factory.mediaFactory, set, files }),
     crypto.randomUUID(),
-  )!;
+  ))!;
   await lighthouseWorld(
     "",
     async ({ tool, last }) => {
@@ -88,8 +88,8 @@ it("loads deployed recordings by the digest of look, set and files", async () =>
       {},
       {},
     );
-  const { assets, settings } = deploy(set);
-  expect(deploy({ ...set, "quiet-hut": "wick.wav" }).plan.digest).not.toBe(settings.digest);
+  const { assets, settings } = await deploy(set);
+  expect((await deploy({ ...set, "quiet-hut": "wick.wav" })).plan.digest).not.toBe(settings.digest);
   expect(settings).not.toHaveProperty("set");
   const require = createRequire(import.meta.url);
   const { Miniflare, convertV4MiniflareOptions } = createRequire(
@@ -153,7 +153,7 @@ it("loads deployed recordings by the digest of look, set and files", async () =>
 });
 
 it("uses ready sounds when the world omits set", async () => {
-  const settings = localFactory(
+  const settings = await localFactory(
     JSON.stringify({ look: ambience.look, files: ambience.files }),
     undefined,
   );
@@ -164,8 +164,8 @@ it("uses ready sounds when the world omits set", async () => {
   );
 });
 
-it("rejects missing recordings by filename at planning and startup", () => {
+it("rejects missing recordings by filename at planning and startup", async () => {
   const missing = { set, files: { "hut.wav": files["hut.wav"] } };
   expect(() => deployedFactory.parse({ maxInstances: 1, ...missing })).toThrow("wick.wav");
-  expect(() => localFactory(JSON.stringify(missing), undefined)).toThrow("wick.wav");
+  await expect(localFactory(JSON.stringify(missing), undefined)).rejects.toThrow("wick.wav");
 });

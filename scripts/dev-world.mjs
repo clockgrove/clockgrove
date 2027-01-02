@@ -19,7 +19,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { runMedia } from "../apps/media-factory/runner.mjs";
+import { runMedia, validateMediaAssets } from "../apps/media-factory/runner.mjs";
 import { localFactory } from "../infra/media-factory.ts";
 import { handRecord } from "../packages/world-toolchain/src/hand-record.mjs";
 import { resolveMediaFactory } from "../packages/world-toolchain/src/media-factory.mjs";
@@ -165,7 +165,17 @@ async function launch() {
     const media =
       mediaFile === undefined ? process.env.WORLD_MEDIA : await readFile(mediaFile, "utf8");
     if (mediaFile !== undefined && !media) throw new Error("--media-file is empty");
-    mediaFactory = localFactory(media, process.env.VERCEL_AI_GATEWAY_API_KEY);
+    if (media && !standalone) await import("../packages/simulator/cli/typescript-hooks.mjs");
+    mediaFactory = await localFactory(
+      media,
+      process.env.VERCEL_AI_GATEWAY_API_KEY,
+      standalone
+        ? async (assets) => {
+            executable = await resolveMediaFactory(path.join(root, "../package.json"));
+            await validateMediaAssets(assets, executable);
+          }
+        : undefined,
+    );
     delete process.env.WORLD_MEDIA;
     if (process.env.PLAYER_MEDIA) playerMedia = { settings: JSON.parse(process.env.PLAYER_MEDIA) };
     const cap = values["spend-cap"];
@@ -245,7 +255,7 @@ async function launch() {
       const inputs = await sceneInputs(directory, mediaFactory);
       if (inputs) paintings = await sceneAssets(inputs);
     }
-    if (standalone && (mediaFactory || playerMedia))
+    if (standalone && !executable && (mediaFactory || playerMedia))
       executable = await resolveMediaFactory(path.join(root, "../package.json"));
     options = {
       storage: values.ephemeral ? "ephemeral" : "saved",

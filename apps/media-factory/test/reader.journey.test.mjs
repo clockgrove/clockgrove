@@ -59,7 +59,7 @@ test("the settings reader refuses one below the least painting reservation and n
   const paid = (cap) => ({ ...example.paid, making: routes(cap) });
   expect(() => readMaking(JSON.stringify(routes(25_744)))).toThrow(/reader.*maxMicrousd.*25745/);
   expect(readMaking(JSON.stringify(routes(25_745))).reader.maxCostMicrousd).toBe(25_745);
-  expect(() => localFactory(JSON.stringify({ paid: paid(25_744) }), "offline")).toThrow(
+  await expect(localFactory(JSON.stringify({ paid: paid(25_744) }), "offline")).rejects.toThrow(
     /reader.*maxMicrousd.*25745/,
   );
   expect(deployedFactory.parse({ ...example, paid: paid(25_745) }).paid).toEqual(paid(25_745));
@@ -107,7 +107,7 @@ test("the documented painter covers a moment with every reference", async () => 
   const low = { ...making, painter: { ...making.painter, maxMicrousd: MIN_PAINTER_MICROUSD - 1 } };
   expect(() => readMaking(JSON.stringify(low))).toThrow(/painter.*maxMicrousd.*77000/);
   const paid = JSON.stringify({ paid: { ...example.paid, making: low } });
-  expect(() => localFactory(paid, "offline")).toThrow(/painter.*maxMicrousd.*77000/);
+  await expect(localFactory(paid, "offline")).rejects.toThrow(/painter.*maxMicrousd.*77000/);
 });
 
 test("a painting its price cap refuses says budget and costs nothing", async () => {

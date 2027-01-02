@@ -45,7 +45,11 @@ it("moves time by each act's length and by nothing else", {
       dayLengthMs: BigInt(DAY),
       policy: { actLengths: { move: 2 * MINUTE }, rousing: [nightfall] },
     }),
-    start("play", true, undefined, { time: "play", policy: { games: [limited] } }),
+    start("play", true, undefined, {
+      time: "play",
+      decisionAndTideIntervalMs: BigInt(2 * MINUTE),
+      policy: { games: [limited] },
+    }),
   ]);
 
   // A pack that says "play" gives no other clock; one that says "either" leaves it to the starter.
@@ -70,13 +74,31 @@ it("moves time by each act's length and by nothing else", {
     const clock = row.clock && (decodeCanonicalNode(row.clock) as { simulationAnchor: bigint });
     return { ...row, clock };
   };
+  // Compare the inserting transactions directly, including when a later rule rewrites the state.
+  const saves = async (worldId: string): Promise<[string, number, string][]> =>
+    JSON.parse(
+      await truthOf(play.fixture! as never)(
+        `SELECT json_agg(json_build_array(event_type,simulation_time,xmin) ORDER BY partition_sequence)
+       FROM clockgrove.journal_events WHERE world_id='${worldId}'
+         AND event_type IN ('ClockPolicyChanged','time.advanced','movement.region-exited','weather.changed')
+         AND partition_sequence >= (SELECT max(partition_sequence) FROM clockgrove.journal_events
+           WHERE world_id='${worldId}' AND event_type='ClockPolicyChanged')`,
+      ),
+    );
   /** How far going north moves the time of the world `started` there. */
   const north = async ({ call, fixture }: typeof play, started: object) => {
     const { token, world } = (await call("play_start", { entry: "one", ...started })).value;
     const before = await clockOf(world.worldId, fixture);
     const gone = await call("go", { token, exit: "north" });
     expect(gone.value.outcome).toMatchObject({ status: "committed" });
-    return Number((await clockOf(world.worldId, fixture)).now) - Number(before.now);
+    const after = await clockOf(world.worldId, fixture);
+    if (fixture === play.fixture) {
+      const events = await saves(world.worldId);
+      const change = events[0]!;
+      expect(change[0]).toBe("ClockPolicyChanged");
+      expect(events).toContainEqual(["time.advanced", Number(before.now) + MINUTE, change[2]]);
+    }
+    return Number(after.now) - Number(before.now);
   };
   expect(await north(play, {})).toBe(MINUTE);
   // A game's time limit is met by the time its player's acts take, and stops the world there.
@@ -89,6 +111,16 @@ it("moves time by each act's length and by nothing else", {
     return [outcome.code ?? outcome.status, clock.running];
   };
   expect(await stopped(4)).toEqual(["committed", true]);
+  const steps = await saves(timed.world.worldId);
+  const departures = steps.filter(([kind]) => kind === "movement.region-exited");
+  expect(departures).toHaveLength(2);
+  const [first, second] = departures;
+  expect(new Set([steps[0]![2], first![2], second![2]]).size).toBe(3);
+  expect(steps.slice(steps.indexOf(first!) + 1, steps.indexOf(second!))).toContainEqual([
+    "weather.changed",
+    steps[0]![1] + 2 * MINUTE,
+    expect.any(String),
+  ]);
   expect(await stopped(1)).toEqual(["committed", false]);
   expect(await stopped(2)).toEqual(["world-over", false]);
   expect((await play.call("play_games", { token: timed.token })).value.over).toBe("game-1");

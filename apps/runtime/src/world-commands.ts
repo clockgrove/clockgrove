@@ -19,6 +19,7 @@ import {
   clockRunsOnItsOwn,
   clockTarget,
   continueWorldCommand,
+  type DeclaredRule,
   decodeCanonicalNode,
   decodeClockCommand,
   decodeReadHoldings,
@@ -72,7 +73,9 @@ import {
   type StanceAsked,
   type TimelineClockPolicy,
   VISITOR_ANSWER,
+  VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_SENSE,
   VISITOR_SPEECH,
   VISITOR_WRITE,
   type VisitorSurroundings,
@@ -81,6 +84,7 @@ import {
   visitorKey,
   visitorStanding,
   visitorView,
+  WORLD_KERNEL_EVENT_TYPES,
   type WorldBehaviorPack,
   type WorldCommandJournal,
   type WorldCommandResult,
@@ -89,6 +93,7 @@ import {
   type WorldPerceptionPolicy,
   WorldTimeWorkPendingError,
   wallMsUntil,
+  watchesThing,
 } from "@clockgrove/application";
 import type { SimTimeMs } from "@clockgrove/contracts";
 import {
@@ -3267,7 +3272,24 @@ export class PostgreSqlCommandOwner {
       command.type === "visitor.commons"
         ? await readAccountEvidence(this.client, this.reader, input.scope, context, command.payload)
         : undefined;
+    const settlement = input.ask && playChecks()?.settlement;
+    // A visitor-only transition can fire perception and thing rules. Kernel events
+    // open the full rule set. In either case let the pass run at the original time.
+    const canAdvance: NonNullable<PlaceActOptions["canAdvance"]> = (pack, events) => {
+      if (!pack) return false;
+      const handled = events.some(
+        ({ type }) => type === VISITOR_MOBILITY || type === VISITOR_SENSE,
+      );
+      const physical = events.some(({ type }) => WORLD_KERNEL_EVENT_TYPES.includes(type));
+      return !pack.resources.some(({ kind, content, path }) => {
+        if (kind !== "rules") return false;
+        if (physical) return true;
+        const rule = decodeResource(content, path) as DeclaredRule;
+        return rule.trigger.kind === "perception" || (handled && watchesThing(rule));
+      });
+    };
     const placeAct = {
+      ...(settlement && command.commandId === `${settlement.commandId}:act` && { settlement }),
       fence,
       ...(input.audienceRevision !== undefined && { audienceRevision: input.audienceRevision }),
       ...(input.ask && { ask: input.ask }),
@@ -3277,6 +3299,20 @@ export class PostgreSqlCommandOwner {
       metrics: this.metrics,
       ...(place?.meter === undefined ? {} : { meter: place.meter }),
       ...place?.turn,
+      ...(place &&
+        isVisitorCommand(command.type) && {
+          canAdvance,
+          settlePlayed: async (facts: PlaceClockFacts, group: PlaceActGroup) => {
+            await this.dueWorkInPlace(
+              place,
+              input.scope,
+              facts,
+              facts.policy.simulationAnchor,
+              group,
+              true,
+            );
+          },
+        }),
     };
     const local =
       command.type === VISITOR_REFEREE && place && !place.turn?.receiptOnly && !input.probe;
@@ -3906,7 +3942,7 @@ export class PostgreSqlCommandOwner {
     place?: OwnedPlace,
   ): Promise<{ readonly owner: ClockOwnerState; readonly lived: boolean }> {
     const read = async () => {
-      const owner = await this.reader.clockOwner(scope, ownerGeneration, rules);
+      const owner = await this.reader.clockOwner(scope, ownerGeneration, rules, undefined, true);
       if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
       return owner;
     };
@@ -5493,6 +5529,7 @@ export class WorldCatchingUpError extends Error {
 export type WorldCommandRpcFailure =
   | Readonly<{ code: "speech_needs_check"; player: boolean }>
   | Readonly<{ code: "branch_refused"; reason: BranchRefusalCode }>
+  | Readonly<{ code: "world_mode_refused"; state: WorldModeState }>
   | Readonly<{ code: "world_catching_up" }>
   | Readonly<{
       code: "world_command_conflict";
@@ -5687,6 +5724,8 @@ export async function worldCommandRpc<T>(
   } catch (error) {
     // Not an answer: whoever called is told where the route's owner is now, and asks there.
     if (error instanceof OwnerMovedError) throw error;
+    if (error instanceof WorldModeRefusedError)
+      return { ok: false, failure: { code: "world_mode_refused", state: error.state } };
     if (error instanceof SpeechNeedsCheck)
       return { ok: false, failure: { code: "speech_needs_check", player: error.player } };
     if (error instanceof JournalRevisionConflictError)
@@ -5771,6 +5810,8 @@ export function unwrapWorldCommandRpc<T>(reply: WorldCommandRpcReply<T>): T {
         throw new JournalRevisionConflictError(failure.kind, failure.expected, failure.actual);
       case "durable_state_corrupt":
         throw new PartitionStateIntegrityError(failure.reason);
+      case "world_mode_refused":
+        throw new WorldModeRefusedError(failure.state);
       case "world_catching_up":
         throw new WorldCatchingUpError();
       case "authorization_refused":

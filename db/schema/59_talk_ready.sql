@@ -2,12 +2,18 @@
 -- under one life and lease fence. A tool continuation needs its own prompt instead.
 CREATE FUNCTION clockgrove.talk_ready(
   t text, w text, tl text, sess text, msg text, epoch bigint, run text,
-  max_steps integer, max_cost bigint, reserve_cost bigint, withheld boolean, audit boolean
+  max_steps integer, max_cost bigint, reserve_cost bigint, withheld boolean, audit boolean, seen bigint
 ) RETURNS TABLE(reservation text, admission jsonb)
 LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog AS $$
 DECLARE
   session_state text;
 BEGIN
+  -- The prompt already belongs to a run. Only an unclaimed artifact can be
+  -- erased here, so pass no artifact id. Take media and undo locks before life.
+  IF clockgrove.prompt_outdated(t,w,seen,NULL) THEN
+    RETURN QUERY SELECT 'outdated'::text, NULL::jsonb;
+    RETURN;
+  END IF;
   -- As in sessionActorDead, lock heads before states and read life after waiting.
   PERFORM fenced FROM clockgrove.conversation_sessions s
     CROSS JOIN LATERAL clockgrove.lock_partition_states(s.tenant_id,s.world_id,s.timeline_id,ARRAY(
@@ -43,5 +49,5 @@ BEGIN
   RETURN QUERY SELECT reservation, admission;
 END $$;
 
-REVOKE ALL ON FUNCTION clockgrove.talk_ready(text,text,text,text,text,bigint,text,integer,bigint,bigint,boolean,boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.talk_ready(text,text,text,text,text,bigint,text,integer,bigint,bigint,boolean,boolean) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.talk_ready(text,text,text,text,text,bigint,text,integer,bigint,bigint,boolean,boolean,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.talk_ready(text,text,text,text,text,bigint,text,integer,bigint,bigint,boolean,boolean,bigint) TO clockgrove_runtime;
