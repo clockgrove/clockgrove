@@ -620,16 +620,19 @@ export async function resolveSchemaRelease(found, recorded) {
  * a file sent as it is costs a round trip for each: the baseline's 4,200 or so took a deploy past
  * its limit from a distant runner. An error shows the statement's place in the file.
  */
-const asOneStatement = ([name, sql]) => {
-  const digest = sha256(sql);
-  const [outer, inner] = [`$do_${digest}$`, `$sql_${digest}$`];
-  return `DO ${outer} BEGIN EXECUTE ${inner}-- ${name}\n${sql}${inner}; END ${outer};\n`;
+const executeFile = ([name, sql]) => {
+  const tag = `$sql_${sha256(sql)}$`;
+  return `EXECUTE ${tag}-- ${name}\n${sql}${tag};\n`;
+};
+const asOneStatement = (body) => {
+  const tag = `$do_${sha256(body)}$`;
+  return `DO ${tag} BEGIN\n${body} END ${tag};\n`;
 };
 
 /** Record the same bytes that ran, in the transaction that stamps the schema. */
 export function upgradeSql(named, stamp) {
   return Buffer.concat([
-    ...named.map((file) => Buffer.from(asOneStatement(file))),
+    ...named.map((file) => Buffer.from(asOneStatement(executeFile(file)))),
     Buffer.from(recordUpgrades(named, stamp)),
   ]);
 }
@@ -702,7 +705,7 @@ export async function applyMigrations(tools, environment, options = {}) {
   const upgrade = schema && !recreate;
   // A new installation's baseline already contains every upgrade, so it only records them.
   /** @type {string | Buffer} */
-  let input = baseline.map(asOneStatement).join("") + recordUpgrades(upgrades, stamp);
+  let input;
   if (upgrade) {
     const recorded = await recordedUpgrades(async (sql) =>
       JSON.parse(await psqlQuery(tools, environment, sql)),
@@ -718,6 +721,10 @@ export async function applyMigrations(tools, environment, options = {}) {
       throw new Error("db/schema changed without an upgrade in db/upgrades");
     }
     input = upgradeSql(named, stamp);
+  } else {
+    // One psql exchange regardless of the number of files or ledger entries.
+    // Separate EXECUTEs preserve each file's statement boundary and diagnostic.
+    input = asOneStatement(baseline.map(executeFile).join("") + recordUpgrades(upgrades, stamp));
   }
   if (!upgrade) await psql(tools, environment, "CREATE EXTENSION IF NOT EXISTS vector;");
   await verifyPgvectorVersion(tools, environment);

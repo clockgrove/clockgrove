@@ -49,7 +49,10 @@ describe("@clockgrove/testkit/runtime", () => {
     expect(FakeMiniflare.made).toHaveLength(1);
     const [runtime] = FakeMiniflare.made;
     // Constructed for the first world, reconfigured once for the second.
-    expect(runtime.options).toEqual([{ storage: storages[0] }, { storage: storages[1] }]);
+    expect(runtime.options).toEqual([
+      { storage: storages[0], handleStructuredLogs: expect.any(Function) },
+      { storage: storages[1], handleStructuredLogs: expect.any(Function) },
+    ]);
     expect(storages[0]).not.toBe(storages[1]);
     expect(runtime.disposed).toBe(false);
     // The first world's storage is gone once the runtime has moved off it.

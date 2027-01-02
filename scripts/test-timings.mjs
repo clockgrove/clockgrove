@@ -22,7 +22,7 @@ export function databaseRuns(reports) {
 }
 
 export function regressions(before, after) {
-  const previous = new Map(before.map((row) => [workKey(row), row.trips]));
+  const previous = new Map(before.map((row) => [workKey(row), row]));
   const worst = before.reduce(
     (limit, row) => (row.kind === "player" ? Math.max(limit, row.trips) : limit),
     -1,
@@ -30,9 +30,13 @@ export function regressions(before, after) {
   const failures = [];
   for (const row of after) {
     const prior = previous.get(workKey(row));
-    if (prior !== undefined && row.trips > prior)
-      failures.push(`${label(row)}: ${cost(prior)} -> ${cost(row.trips)}`);
-    if (prior === undefined && row.kind === "player" && worst >= 0 && row.trips > worst)
+    // The same parallel flights can finish in different orders. While flights
+    // still overlap, a deeper draw alone doesn't establish additional work.
+    const reordered = prior && prior.flights === row.flights && row.flights > row.trips;
+    const confirmed = row.low ?? row.trips;
+    if (prior && confirmed > prior.trips && !reordered)
+      failures.push(`${label(row)}: ${cost(prior.trips)} -> ${cost(row.trips)}`);
+    if (prior === undefined && row.kind === "player" && worst >= 0 && confirmed > worst)
       failures.push(
         `${label(row)}: new, previous player maximum ${cost(worst)} -> ${cost(row.trips)}`,
       );

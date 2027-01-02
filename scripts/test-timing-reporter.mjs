@@ -19,7 +19,7 @@ export default class TestTimingReporter {
   onTestRunStart(specifications) {
     this.files.clear();
     this.complete = false;
-    if (!process.env.CLOCKGROVE_TEST_TIMINGS_DIR) return;
+    if (!process.env.CLOCKGROVE_TEST_TIMINGS_DIR || process.env.CLOCKGROVE_TEST_WORK_ONLY) return;
     mkdirSync(process.env.CLOCKGROVE_TEST_TIMINGS_DIR, { recursive: true });
     this.output = path.join(process.env.CLOCKGROVE_TEST_TIMINGS_DIR, `run-${randomUUID()}.json`);
     for (const specification of specifications)
@@ -65,13 +65,16 @@ export default class TestTimingReporter {
       reason !== "interrupted" &&
       !this.observations().some(({ result }) => result === "pending" || result === "queued");
     this.errors = errors.length;
-    printWork(
-      maxima(
-        this.observations().flatMap(({ file, work }) =>
-          (work ?? []).map((row) => ({ ...row, file })),
-        ),
+    const work = maxima(
+      this.observations().flatMap(({ file, work }) =>
+        (work ?? []).map((row) => ({ ...row, file })),
       ),
     );
+    printWork(work);
+    // Native child durations are already in the parent. Join only their work at assembly.
+    const directory = process.env.CLOCKGROVE_TEST_TIMINGS_DIR;
+    if (directory && process.env.CLOCKGROVE_TEST_WORK_ONLY)
+      writeFileSync(path.join(directory, `work-${randomUUID()}.json`), JSON.stringify(work));
     this.save();
   }
   save() {

@@ -30,7 +30,10 @@ class Work {
         traceId: this.traceId,
         ...this.local,
         mostRepeated: this.mostRepeated,
-        ...(this.tool && { longestRunWithOwners: this.inclusive.longestRun }),
+        ...(this.tool && {
+          longestRunWithOwners: this.inclusive.longestRun,
+          roundTripsWithOwners: this.inclusive.roundTrips,
+        }),
       }),
     );
     this.frequencies.clear();

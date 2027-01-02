@@ -15,11 +15,13 @@ export function currentDatabaseTestContext() {
 export function databaseWorkSink() {
   const task = currentDatabaseTestContext()?.task ?? globalThis.__vitest_worker__?.current;
   if (!task) return;
-  return (kind, name, trips) => {
+  return (kind, name, trips, flights) => {
     const rows = (task.meta.databaseWork ??= []);
     const prior = rows.find((row) => row.name === name && row.kind === kind);
-    if (prior) prior.trips = Math.max(prior.trips, trips);
-    else rows.push({ kind, name, trips });
+    const row = { kind, name, trips, ...(flights !== undefined && { flights }) };
+    if (!prior) rows.push(row);
+    else if (trips > prior.trips || (trips === prior.trips && flights > prior.flights))
+      Object.assign(prior, row);
   };
 }
 
@@ -31,9 +33,9 @@ export function runtimeLogs(forward) {
       const message = log.message;
       if (record && message.startsWith('{"event":"database_work",')) {
         const work = JSON.parse(message);
-        record("worker", work.name, work.longestRun);
+        record("worker", work.name, work.longestRun, work.roundTrips);
         if (work.longestRunWithOwners !== undefined)
-          record("player", work.name, work.longestRunWithOwners);
+          record("player", work.name, work.longestRunWithOwners, work.roundTripsWithOwners);
       }
       if (forward) forward(log);
       else if (log.level === "error" || log.level === "warn") console.error(message);

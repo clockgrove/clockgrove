@@ -4,7 +4,13 @@ export function maxima(rows) {
   const byWork = new Map();
   for (const row of rows) {
     const key = workKey(row);
-    if (!byWork.has(key) || byWork.get(key).trips < row.trips) byWork.set(key, row);
+    const prior = byWork.get(key);
+    if (
+      !prior ||
+      prior.trips < row.trips ||
+      (prior.trips === row.trips && prior.flights < row.flights)
+    )
+      byWork.set(key, row);
   }
   return [...byWork.values()].sort((a, b) => b.trips - a.trips || label(a).localeCompare(label(b)));
 }
