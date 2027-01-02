@@ -126,6 +126,7 @@ export async function planWorldDeploy({ world: directory, environment }) {
     servedAt: `https://${config.domains.runtime}`,
     buildDigest: build,
     plan: summarizePlan(environment, proposed),
+    reportRecipient: pack.reportRecipient,
     // Published by the deploy with Wrangler, after OpenTofu's stages: not in the plan above.
     ...(factory && { mediaFactory: factory.plan }),
     ...(player && { playerMedia: player.plan }),

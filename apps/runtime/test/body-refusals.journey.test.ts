@@ -45,13 +45,13 @@ it("distinguishes oversized bodies from malformed JSON and UTF-8 before play", a
     scope: { tenantId: "town", worldId: "world", timelineId: "live" },
     spaces: ["here"],
     policy: { sharedGuests: true },
+    now: unexpected,
     ledger: {
-      key: Buffer.alloc(32).toString("base64url"),
+      issue: unexpected,
+      lookup: unexpected,
       guestAction: unexpected,
       retireActions: unexpected,
       homes: unexpected,
-      ended: unexpected,
-      end: unexpected,
     },
   }).bind();
   for (const [path, max, invalid] of [

@@ -1,5 +1,6 @@
 import type { VerifiedExternalIdentity, WorldMcpAdmission } from "@clockgrove/application";
 import { decodeJwt } from "jose";
+import { isGuestHandle } from "./trusted-issuers.js";
 import { handleAdmittedWorldMcpRequest } from "./world-mcp-admission.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 
@@ -35,6 +36,7 @@ function verifyOnce(authentication: WorldMcpAuthentication): WorldMcpAuthenticat
 
 /** A verified token's OAuth client (`azp`, else `client_id`), when it names a printable one. */
 function tokenClient(token: string): string | undefined {
+  if (isGuestHandle(token)) return undefined;
   const claims = decodeJwt(token);
   const client = typeof claims.azp === "string" ? claims.azp : claims.client_id;
   return typeof client === "string" && /^[\x21-\x7e]{1,128}$/u.test(client) ? client : undefined;
