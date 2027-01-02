@@ -37,7 +37,7 @@ export const MIN_CHECK_MICROUSD = 20_000;
 
 // Assetgrove readPicture uses the same Gemini forecast for the fact board and the painting.
 // UTF-8 prompt bytes (including its JSON instruction), one image and READ_TOKENS.
-export const MIN_READER_MICROUSD = Math.ceil((1218 + 1120) * 0.5 + 8192 * 3);
+export const MIN_READER_MICROUSD = Math.ceil((1378 + 1120) * 0.5 + 8192 * 3);
 
 export { MIN_PAINTER_MICROUSD } from "../../../infra/media-factory.js";
 
