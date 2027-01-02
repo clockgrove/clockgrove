@@ -200,7 +200,10 @@ export async function localFactory(raw: string | undefined, key: string | undefi
     throw new Error("Paid WORLD_MEDIA needs VERCEL_AI_GATEWAY_API_KEY");
   const { look, set, files, paid } = settings;
   if (look || set) {
-    const { validateAssets } = await import("../apps/media-factory/src/assets.js");
+    // Schema consumers such as world-toolchain do not load the factory's codec declarations.
+    const modulePath = "../apps/media-factory/src/assets.ts";
+    const { validateAssets }: { validateAssets(input: z.infer<typeof factorySettings>): Promise<void> } =
+      await import(modulePath);
     await validateAssets(settings);
   }
   return {
