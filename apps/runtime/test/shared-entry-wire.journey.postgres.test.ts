@@ -78,6 +78,20 @@ it("measures shared joins and returns", async ({ onTestFinished }) => {
         warm.syncs + syncs,
         warm.statements + executions.length,
       );
+      // A mutation between the joining view and the report cannot move
+      // the report forward. Both statements must share one database snapshot.
+      const reportRead = executions.find((row) =>
+        row.statement.includes("SELECT stay.part, act.*"),
+      );
+      expect(reportRead).toBeDefined();
+      const connection = executions.filter((row) => row.connection === reportRead?.connection);
+      const cut = connection.findLastIndex((row) =>
+        row.statement.startsWith("BEGIN ISOLATION LEVEL REPEATABLE READ"),
+      );
+      expect(cut).toBeGreaterThanOrEqual(0);
+      const reads = connection.slice(cut + 1, connection.indexOf(reportRead!));
+      expect(reads.some((row) => row.statement.includes("clockgrove.look_replay("))).toBe(true);
+      expect(reads.some((row) => /^(COMMIT|ROLLBACK)/.test(row.statement))).toBe(false);
       expect(back.personaId).toBe(first.personaId);
       expect(back.look.people).toMatchObject([{ name: "Fern" }]);
       expect(back.away ?? null).toEqual(report.away);

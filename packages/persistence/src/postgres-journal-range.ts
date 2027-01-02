@@ -7,9 +7,9 @@ import type {
   StreamScope,
   TakenBackStretch,
 } from "@clockgrove/application";
-
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
+import { withVisitorEvidence } from "./postgres-visitors.js";
 
 /**
  * Supplies raw event rows of one stream or partition under the transaction-local tenant and
@@ -23,6 +23,59 @@ export class PostgreSqlJournalRangeSource implements JournalRangeSource {
     /** `whole`: the record, with what an undo took back; otherwise the journal in play. */
     private readonly extent: "in-play" | "whole" = "in-play",
   ) {}
+
+  /** Public scene rows plus only the two evidence types used to reconstruct physical state. */
+  async visitorPages(
+    scope: { tenantId: string; worldId: string; timelineId: string },
+    ranges: readonly { partitionId: string; from: bigint; to: bigint }[],
+    withinSeconds: number,
+  ) {
+    const { client, authorization } = this;
+    const events = new Map<string, Map<bigint, Uint8Array>>();
+    const media = new Map<string, { words: string | null; late: boolean }>();
+    const bounds = JSON.stringify(
+      ranges.map(({ partitionId, from, to }) => ({
+        id: partitionId,
+        lo: String(from),
+        hi: String(to),
+      })),
+    );
+    const args = [scope.tenantId, scope.worldId, scope.timelineId];
+    await withClientTransaction(client, { authorization }, async () => {
+      const read = async (evidence: boolean) => {
+        const result = await client.query(
+          `SELECT partition_id,partition_sequence::text AS seq,event_bytes,event_id,
+          CASE WHEN event_type='visitor.media' AND NOT EXISTS (
+            SELECT FROM clockgrove.events torn WHERE torn.tenant_id=$1 AND torn.world_id=$2
+              AND torn.timeline_id=$3 AND torn.event_type='visitor.use' AND torn.payload->>'use'='tear'
+              AND torn.payload->>'targetId'=events.payload->>'objectId')
+          THEN jsonb_build_object('words',clockgrove.brought_media_words($1,$2,$3,event_id),
+              'late',recorded_at<=statement_timestamp()-make_interval(secs=>$5)) END AS media
+          FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+          ${evidence ? "AND event_type IN ('visitor.sense','visitor.holding')" : ""}
+          AND EXISTS (SELECT FROM (SELECT id,range_agg(int8range(lo,hi,'[]')) AS spans
+            FROM jsonb_to_recordset($4) AS r(id text,lo bigint,hi bigint) GROUP BY id) requested
+            WHERE partition_id=requested.id AND partition_sequence <@ requested.spans)`,
+          [...args, bounds, withinSeconds],
+        );
+        for (const row of result.rows as {
+          partition_id: string;
+          seq: string;
+          event_bytes: Uint8Array;
+          event_id: string;
+          media: { words: string | null; late: boolean } | null;
+        }[]) {
+          if (row.media) media.set(row.event_id, row.media);
+          const bySequence = events.get(row.partition_id) ?? new Map<bigint, Uint8Array>();
+          bySequence.set(BigInt(row.seq), row.event_bytes);
+          events.set(row.partition_id, bySequence);
+        }
+      };
+      await read(false);
+      await withVisitorEvidence(client, authorization, () => read(true));
+    });
+    return { events, media };
+  }
 
   readStreamRows(scope: StreamScope, range: SequenceRange): Promise<ReadRows> {
     return this.read(

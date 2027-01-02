@@ -104,6 +104,11 @@ export async function join(
         }),
       });
     // Keep the joining look's physical cut, but consume news only after goals succeed.
+    const checks = playChecks();
+    if (checks && entered) {
+      delete checks.returned;
+      checks.returning = !entered.fresh;
+    }
     const look = entered
       ? await lookForPlay(shared, token, scope, undefined, true)
       : await lookForPlay(shared, token, scope);
@@ -114,11 +119,13 @@ export async function join(
       entering: true,
     });
     // Someone new has nothing here yet. A return stands even when its account cannot be read.
-    const checks = playChecks();
     const back: Fields =
       entered?.fresh || (existing === undefined && !member)
         ? {}
-        : await shared.observe("/v1/runtime/visitors/away", token, scope).catch((): Fields => ({}));
+        : (checks?.returned ??
+          (await shared
+            .observe("/v1/runtime/visitors/away", token, scope)
+            .catch((): Fields => ({}))));
     if (entered && checks) checks.joined = false;
     return {
       ...(opening !== undefined && { opening }),

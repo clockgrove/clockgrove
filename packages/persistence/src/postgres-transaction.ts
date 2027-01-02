@@ -71,8 +71,11 @@ function checkProjection(client: PostgreSqlClient, authority?: RuntimeAuthorizat
   if (!projection) return false;
   if (
     !authority ||
-    JSON.stringify(authorizationStatement(authority)) !==
-      JSON.stringify(authorizationStatement(projection))
+    authority.tenantId !== projection.tenantId ||
+    authority.principalId !== projection.principalId ||
+    authority.callerKind !== projection.callerKind ||
+    authority.authentication?.method !== projection.authentication?.method ||
+    JSON.stringify(authority.privacyCeiling) !== JSON.stringify(projection.privacyCeiling)
   )
     throw new Error("Visitor snapshot authority changed");
   return true;
@@ -175,6 +178,34 @@ export async function withClientTransaction<T>(
   operation: () => Promise<T>,
 ): Promise<T> {
   if (inFlight.has(client)) throw new ConcurrentClientTransactionError();
+  const projection = projections.get(client);
+  const authority = options.authorization;
+  // Scene readers deliberately drop caller credentials and narrow their ceiling.
+  // Restore the outer settings before another projection uses the connection.
+  if (
+    projection &&
+    authority &&
+    !authority.callerKind &&
+    !authority.authentication &&
+    authority.tenantId === projection.tenantId &&
+    authority.principalId === projection.principalId &&
+    authority.privacyCeiling.allowedCategories.length === 1 &&
+    authority.privacyCeiling.allowedCategories[0] === "public_scene" &&
+    projection.privacyCeiling.allowedCategories.includes("public_scene") &&
+    !options.settings
+  ) {
+    inFlight.add(client);
+    try {
+      await installAuthorization(client, authority);
+      try {
+        return await operation();
+      } finally {
+        await installAuthorization(client, projection);
+      }
+    } finally {
+      inFlight.delete(client);
+    }
+  }
   if (checkProjection(client, options.authorization)) {
     if (options.settings) throw new Error("Visitor snapshot settings changed");
     inFlight.add(client);

@@ -1560,27 +1560,40 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         await attach(token, { outcome: { status: "departing" } });
         return leaveId;
       };
-      const { answered, fresh } = await invoke(
-        report !== undefined && name === "play_leave"
-          ? { ...context, beforeLeave }
-          : namedGuest
-            ? { ...context, reportFor: attach }
-            : makes
-              ? { ...context, presents }
-              : context,
-        given,
-      ).catch(async (error: unknown) => {
-        if (!namedGuest && report !== undefined)
-          await attach(
-            entering && error instanceof SharedRefusal
-              ? (error.reportToken ?? error.body.token ?? given.token)
-              : given.token,
-            error instanceof SharedRefusal
-              ? { outcome: { status: "refused", code: error.body.error } }
-              : undefined,
-          );
-        throw error;
-      });
+      const project = async () =>
+        invoke(
+          report !== undefined && name === "play_leave"
+            ? { ...context, beforeLeave }
+            : namedGuest
+              ? { ...context, reportFor: attach }
+              : makes
+                ? { ...context, presents }
+                : context,
+          given,
+        ).catch(async (error: unknown) => {
+          if (!namedGuest && report !== undefined)
+            await attach(
+              entering && error instanceof SharedRefusal
+                ? (error.reportToken ?? error.body.token ?? given.token)
+                : given.token,
+              error instanceof SharedRefusal
+                ? { outcome: { status: "refused", code: error.body.error } }
+                : undefined,
+            );
+          throw error;
+        });
+      const group = (name === "play_recap" || name === "play_notebook") && checks?.historyRead;
+      const { answered, fresh } = group
+        ? await group(async () => {
+            const { answered, fresh } = await project();
+            return {
+              answered: spec.tell
+                ? await spec.tell(context.shared, String(given.token), answered, fresh)
+                : answered,
+              fresh,
+            };
+          })
+        : await project();
       if (
         !namedGuest &&
         report !== undefined &&
@@ -1594,7 +1607,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           ? await withOpened(context.shared, String(given.token), answered, presents)
           : { result: passed, shown: undefined };
       const result =
-        !clip && spec.tell && !checks?.joined
+        !clip && !group && spec.tell && !checks?.joined
           ? await spec.tell(context.shared, String(opened.token ?? given.token), opened, fresh)
           : opened;
       // Joining already gives a first look, without asking for media.
