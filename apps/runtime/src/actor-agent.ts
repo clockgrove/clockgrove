@@ -537,6 +537,7 @@ export class TurnFibers {
     scope: TurnFiber["scope"],
     actorId: string,
     ownerFor: (fiber: TurnFiber) => Promise<TurnFibers>,
+    keepAlive: (work: Promise<unknown>) => void,
     loaded?: readonly TurnFiber[],
   ): Promise<number> {
     const open = (
@@ -544,7 +545,7 @@ export class TurnFibers {
     ).filter((fiber) => fiber.previewFixtureRunKey === undefined);
     for (const fiber of open) {
       const owner = await ownerFor(fiber);
-      void owner.activate(participant, fiber).catch(() => undefined);
+      keepAlive(owner.activate(participant, fiber).catch(() => undefined));
     }
     return open.length;
   }

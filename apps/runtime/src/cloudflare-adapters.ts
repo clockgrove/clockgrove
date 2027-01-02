@@ -6012,6 +6012,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         snapshot.scope,
         snapshot.actorId,
         (fiber) => this.resumeOwner(snapshot.scope, snapshot.participant, fiber),
+        (work) => keepWork(this.objectState, work),
       );
     } finally {
       leave();
@@ -6091,6 +6092,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       scope,
       actorId,
       (fiber) => this.resumeOwner(scope, participant, fiber),
+      (work) => keepWork(this.objectState, work),
       open,
     );
     if (recovered > 0) {
