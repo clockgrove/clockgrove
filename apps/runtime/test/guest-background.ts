@@ -1,7 +1,7 @@
 import { authorizeRuntimePrincipal } from "@clockgrove/application";
 import { decodeBrowserScope, encodeCanonicalNode } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { checkCaller } from "@clockgrove/persistence";
+import { callerWorld, checkCaller } from "@clockgrove/persistence";
 import {
   decodeVisitorReceipt,
   type VisitorAction,
@@ -39,7 +39,7 @@ export function guestBackground(
       place,
       {
         workspace: { resolveWorkspace: async () => facts.workspace },
-        world: { resolveWorld: async () => facts.world(undefined, false) },
+        world: { resolveWorld: async () => callerWorld(facts, undefined, false) },
       },
       "runtime:world-command",
     );

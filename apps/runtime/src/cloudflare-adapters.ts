@@ -778,7 +778,7 @@ function stepSummary(text: string): string {
  * answers `world_catching_up`: 20 s, inside the space mailbox's 30 s `requestDeadlineMs`, as the
  * guest tools wait for a world that catches up.
  */
-const PLAYED_TIME_WAIT_MS = 20_000;
+export const PLAYED_TIME_WAIT_MS = 20_000;
 
 /** Decision: after the mailbox's own 30 s deadline, which says more about why an act waited. */
 const PLACE_TURN_DEADLINE_MS = 40_000;
@@ -2208,8 +2208,12 @@ export class SpaceDO extends OwnerAdapter {
 
   /** Whether a visitor's read that PostgreSQL answers waits for `liveThrough` first. */
   async mayRest(scope: RuntimeScope, measure = false) {
-    if (measure) return measuredOwner(true, async () => ({ rested: await this.checkRest(scope) }));
-    return this.checkRest(scope);
+    return measuredOwner(measure, async () => {
+      const rested = await this.checkRest(scope);
+      // Without the place in memory, a caller that read beside this check must read again.
+      const revision = this.place?.journal.clockFacts(scope)?.revision;
+      return { rested, ...(revision !== undefined && { revision: revision.toString() }) };
+    });
   }
 
   private async checkRest(scope: RuntimeScope): Promise<boolean> {

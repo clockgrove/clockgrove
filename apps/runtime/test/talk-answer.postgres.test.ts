@@ -112,6 +112,8 @@ it("saves a whole answer or leaves no line behind", async () => {
       });
       expect(caller?.play?.preparation).toBeDefined();
       const said = `guest-talk:${"1".repeat(64)}`;
+      // It crosses to its place's owner whole: a function would call back to a door that may be gone.
+      expect(structuredClone(caller)).toEqual(caller);
       await withPlayAdmission({ token: [], caller: [["speaker", caller]] }, async () => {
         const prepare = (suffix: string, type: string, text: string) => {
           const command = advanceCommand(provisioned.world, said + suffix, 0n, null);

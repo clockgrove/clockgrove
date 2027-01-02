@@ -457,29 +457,36 @@ export async function decodeEntryPlay(
     refusal: facts.refusal,
     /** False for a caller with no standing in the scope: a join, a pass or an invitation can give it. */
     stands: !scope || stands(facts),
-    // Select the applicable projection only after the route has chosen its grant and branch use.
-    world(
-      use: "read" | "command" | "conversation" | "recorded-read" | "usage-callback" | undefined,
-      privateEntry: boolean,
-    ) {
-      if (!scope) return undefined;
-      const key =
-        use === "recorded-read"
-          ? "recorded"
-          : use === "conversation" || use === "usage-callback"
-            ? "conversation"
-            : "membership";
-      return decodeAuthority(() => {
-        const own = membershipOf(facts[key] as Row | null, { privateEntry });
-        return (
-          own ??
-          (use === "read" || use === "command"
-            ? physicalOf(facts.physical as Row | null, principalId, scope, use)
-            : undefined)
-        );
-      });
+    /** What `callerWorld` reads. A caller crosses to its place's owner, so it holds only data. */
+    memberships: {
+      recorded: facts.recorded as Row | null,
+      conversation: facts.conversation as Row | null,
+      membership: facts.membership as Row | null,
+      physical: facts.physical as Row | null,
     },
   };
+}
+
+/** Selects the applicable projection once the route has chosen its grant and branch use. */
+export function callerWorld(
+  { scope, principalId, memberships }: CheckedCaller,
+  use: "read" | "command" | "conversation" | "recorded-read" | "usage-callback" | undefined,
+  privateEntry: boolean,
+) {
+  if (!scope) return undefined;
+  const key =
+    use === "recorded-read"
+      ? "recorded"
+      : use === "conversation" || use === "usage-callback"
+        ? "conversation"
+        : "membership";
+  return decodeAuthority(
+    () =>
+      membershipOf(memberships[key], { privateEntry }) ??
+      (use === "read" || use === "command"
+        ? physicalOf(memberships.physical, principalId, scope, use)
+        : undefined),
+  );
 }
 export type CheckedCaller = NonNullable<Awaited<ReturnType<typeof checkCaller>>>;
 

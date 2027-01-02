@@ -92,23 +92,22 @@ it.for(["single", "several", "ordered"])(
         };
         if (layout === "ordered") await act({ kind: "game-start", game: "race" });
         // Naming a visitor across places takes the world lock in a lone transaction.
-        // Its setup load predates that change. The first speech loads the joined place.
+        // The join itself loads the place it is in.
         const loads = () =>
-          trips.filter(({ statement }) => statement.includes("AS aggregate")).length;
+          trips.filter(({ statement }) => /AS aggregate|load_first_place/u.test(statement)).length;
         expect(loads()).toBe(1);
-        const joined = layout === "several" ? 2 : 1;
         expect((await call("play_look", { token })).value.look.place.id).toBe("beacon.hall");
         for (const text of ["Hello.", "Goodbye."]) {
           expect(await act({ kind: "say", text })).toBe("beacon.hall");
-          expect(loads()).toBe(joined);
+          expect(loads()).toBe(1);
         }
         expect(await act({ kind: "go", exit: "north" })).toBe("beacon.gallery");
-        expect(loads()).toBe(joined);
+        expect(loads()).toBe(1);
         expect(await act({ kind: "go", exit: "south" })).toBe("beacon.hall");
-        expect(loads()).toBe(joined);
+        expect(loads()).toBe(1);
         for (const exit of ["missing", "nowhere"]) {
           expect(await act({ kind: "go", exit }, "refused")).toBe("beacon.hall");
-          expect(loads()).toBe(joined);
+          expect(loads()).toBe(1);
         }
       } finally {
         await close();

@@ -295,7 +295,7 @@ it("says a look may show a rested world's old state until its due time is lived 
   expect(await rested()).toBe(true);
   await owner.liveThrough(scope, context);
   expect(await rested()).toBe(false);
-  expect(await owner.mayRest(scope)).toBe(false);
+  expect(await owner.mayRest(scope)).toMatchObject({ rested: false });
   // It rests again once nobody has been in it for an hour, however soon after.
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
   clock.unattended.mockResolvedValue(true);
@@ -321,7 +321,7 @@ it("answers a read after a restart only once what an act left is lived through",
   // An attempt that fails leaves it to the next read.
   clock.live.mockRejectedValueOnce(new WorldCatchingUpError());
   expect(await owner.liveThrough(scope, context)).toMatchObject({ ok: false });
-  expect(await owner.mayRest(scope)).toBe(true);
+  expect(await owner.mayRest(scope)).toMatchObject({ rested: true });
   const living = Promise.withResolvers<Awaited<ReturnType<typeof clock.live>>>();
   clock.live.mockReturnValueOnce(living.promise);
   let answered = false;
@@ -333,7 +333,7 @@ it("answers a read after a restart only once what an act left is lived through",
   expect(answered).toBe(false);
   living.resolve({ owner: {}, lived: true } as Awaited<typeof living.promise>);
   expect(await read).toMatchObject({ ok: true });
-  expect(await owner.mayRest(scope)).toBe(false);
+  expect(await owner.mayRest(scope)).toMatchObject({ rested: false });
 });
 
 function visitorAct(type: string, commandId: string, payload: object): WorldCommandInput {
