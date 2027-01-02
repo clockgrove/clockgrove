@@ -21,7 +21,7 @@ import * as deploy from "../../../scripts/ci/deploy.mjs";
 import { applyMigrations, databaseCreateOptions, psql, psqlQuery, withDisposableDatabase, worldDatabaseSettings } from "../../../scripts/database/lib.mjs";
 import { hostedGuestDefinition, literal, provisionHostedWorld } from "../local/hosted-fixture.js";
 import { bundleLocalWorker, HOSTED_ENTRY, type LocalDatabaseFixture } from "../local/world.js";
-import { poster } from "./guest-shared-world.js";
+import { guestScope, poster } from "./guest-shared-world.js";
 import { guestTool } from "./guest-world-probe.js";
 import { connectionString } from "./world-fixture.js";
 
@@ -142,6 +142,9 @@ it.each(["rollback", "failed disposable deploy"])(
             );
           }
           if (scenario === "rollback") {
+            const shared = await play("play_join", {});
+            const town = async () => guestScope((await worker.ready).origin, shared.token);
+            const original = await town();
             const look = async (scope: object) =>
               poster((await worker.ready).origin)(
                 "/v1/runtime/visitors/state",
@@ -152,10 +155,17 @@ it.each(["rollback", "failed disposable deploy"])(
             await worker.setOptions(options(digest, "https://other.example"));
             expect((await look(world)).status).toBe(401);
             await worker.setOptions(options(await publish("9.0.0")));
+            const fresh = await play("play_join", {});
+            const current = await guestScope((await worker.ready).origin, fresh.token);
+            expect(current.worldId).not.toBe(original.worldId);
+            expect(await town()).toEqual(current);
+            await play("play_join", { token: shared.token });
+            await play("make_pass", { token: shared.token });
             const other = await start("9.0.0");
             expect((await look(other.world)).status).toBe(403);
             await resume();
             await worker.setOptions(earlier);
+            expect(await town()).toEqual(original);
           } else {
             const source = database;
             const destination = source + "_restore";

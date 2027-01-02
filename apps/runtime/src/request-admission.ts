@@ -16,7 +16,7 @@ export interface RequestAdmissionEnvironment {
 }
 
 /**
- * Verifies a bearer token's signature, issuer, audience and expiry against the world's trusted
+ * Verifies a bearer credential against the world's trusted
  * issuers, as authentication does; it rejects any token it does not accept.
  */
 export type CallerVerifier = (
@@ -115,8 +115,8 @@ export async function admitRequest(
 export const ADMITTED_HEADER = "clockgrove-request-admitted";
 
 /**
- * A guest request at the entry. Guest tokens are signed with the guest issuer's key, which only
- * its Durable Object holds, so a bearer the world's trusted issuers do not accept is left uncharged
+ * A guest request at the entry. Only the guest issuer holds its credential ledger,
+ * so a bearer the world's trusted issuers do not accept is left uncharged
  * and unmarked for the object (`admitDeferred`), which verifies it as the game does. Anything else
  * is charged here and marked. Returns the refusal, or the request to forward.
  */

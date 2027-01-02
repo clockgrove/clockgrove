@@ -200,6 +200,7 @@ import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { installEngineTelemetry, observeAdapter } from "./engine-telemetry.js";
+import { erasureHooks, sweepErasureWebhooks } from "./erasure-webhooks.js";
 import { deleteObjects, sweepPlayerMedia } from "./expired-media.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
@@ -2364,6 +2365,27 @@ export function composeUsageAdmissionHooks(
   };
 }
 
+async function deliverErasureWebhooks(env: RuntimeEnvironment) {
+  if (!env.HYPERDRIVE?.connectionString) return;
+  const sending = {
+    clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
+    readBody: boundedWorldMcpBody,
+  };
+  // Drain expired deliveries even after configuration has been removed.
+  let hooks: ReturnType<typeof erasureHooks>;
+  let invalid = false;
+  try {
+    hooks = erasureHooks(env, sending.clientOrigins);
+  } catch {
+    hooks = new Map();
+    invalid = true;
+  }
+  await withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, (client) =>
+    sweepErasureWebhooks(client, hooks, clientSender(sending)),
+  );
+  if (invalid) throw new Error("Invalid erasure webhook settings");
+}
+
 /** Posts every due usage webhook's next events (0083), as the scheduled recovery. */
 export async function deliverUsageWebhooks(env: RuntimeEnvironment) {
   if (!env.HYPERDRIVE?.connectionString) return undefined;
@@ -2713,6 +2735,7 @@ export async function cancelWorldProvisioning(env: RuntimeEnvironment, input: un
 }
 
 export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
+  readonly ERASURE_WEBHOOKS?: string;
   readonly QUALIFICATION_VERSION?: { readonly id: string };
   readonly WORLD_MODEL_CONFIG?: string;
   /** The world owner's approver of protected writes, `{"principal":…}` or `{"role":…}` (issue 359). */
@@ -6033,6 +6056,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     withdrawals,
     searchSweep,
     newsSignals,
+    erasureWebhooks,
   ] = await Promise.allSettled([
     processWorldReactionDispatches(env),
     reconcileOpenWorldProvisioning(env),
@@ -6048,6 +6072,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     syncWithdrawals(env),
     syncMediaSearch(env),
     signalNews(env),
+    deliverErasureWebhooks(env),
   ]);
   if (reactions.status === "rejected") throw reactions.reason;
   if (provisioning.status === "rejected") throw provisioning.reason;
@@ -6061,6 +6086,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (playerMedia.status === "rejected") throw playerMedia.reason;
   if (expiredWorlds.status === "rejected") throw expiredWorlds.reason;
   if (withdrawals.status === "rejected") throw withdrawals.reason;
+  if (erasureWebhooks.status === "rejected") throw erasureWebhooks.reason;
   if (newsSignals.status === "rejected") throw newsSignals.reason;
   return {
     reactions: reactions.value,
