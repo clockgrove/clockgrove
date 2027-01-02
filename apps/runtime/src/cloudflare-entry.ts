@@ -504,7 +504,7 @@ export function statementRefused(error: unknown): boolean {
  * activation, the connection's statements count toward it.
  */
 export function withCommandOwner<T>(
-  connectionString: string,
+  connection: string | Pick<RuntimeEnvironment, "HYPERDRIVE" | "ARTIFACT_KEYRING">,
   operation: (owner: PostgreSqlCommandOwner) => Promise<T>,
   metrics: RuntimeMetrics = NO_METRICS,
   notifier?: JournalPostCommitNotifier,
@@ -513,6 +513,9 @@ export function withCommandOwner<T>(
   utility?: UtilityDriver,
   historyArtifacts?: (client: PostgreSqlClient) => PostgreSqlArtifactStore,
 ): Promise<T> {
+  const connectionString =
+    typeof connection === "string" ? connection : (connection.HYPERDRIVE?.connectionString ?? "");
+  const playerKeys = typeof connection === "string" ? undefined : artifactKeys(connection);
   return withHyperdrivePostgreSqlClient(connectionString, (client) => {
     const scoped = activation?.counted(client) ?? client;
     return operation(
@@ -520,7 +523,7 @@ export function withCommandOwner<T>(
         scoped,
         metrics,
         notifier,
-        new PostgreSqlWorldOwnerReader(scoped, undefined, historyArtifacts?.(scoped)),
+        new PostgreSqlWorldOwnerReader(scoped, undefined, historyArtifacts?.(scoped), playerKeys),
         model,
         utility,
         historyArtifacts,
@@ -1577,13 +1580,14 @@ function composeBranchTimelines(
 }
 
 export function composeWorldOwnerReader(
-  env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET" | "METRICS">,
+  env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET" | "METRICS" | "ARTIFACT_KEYRING">,
   client: PostgreSqlClient,
 ) {
   return new PostgreSqlWorldOwnerReader(
     client,
     composeBranchTimelines(env, client),
     composeArtifactStore(env, client),
+    artifactKeys(env),
   );
 }
 
@@ -1606,9 +1610,11 @@ function keyringOf(secret: string): Promise<WebCryptoKeyring> {
   return keyring;
 }
 
-/** What seals the addresses storytellers register for news; without a keyring none can. */
-export const newsKeys = ({ ARTIFACT_KEYRING }: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING">) =>
+const artifactKeys = ({ ARTIFACT_KEYRING }: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING">) =>
   ARTIFACT_KEYRING === undefined ? undefined : () => keyringOf(ARTIFACT_KEYRING);
+
+/** What seals the addresses storytellers register for news; without a keyring none can. */
+export const newsKeys = artifactKeys;
 
 function playerJournalAccess(env: RuntimeEnvironment, authorize?: () => Promise<TrustedContext>) {
   const secret = env.ARTIFACT_KEYRING;
@@ -4626,18 +4632,11 @@ function runtimeWorker(
    */
   // Only the history projections join this client. Admission, charging and
   // clock catch-up must finish outside the snapshot.
+  const snapshotOwner = (client: PostgreSqlClient) =>
+    new PostgreSqlCommandOwner(client, undefined, undefined, composeWorldOwnerReader(env, client));
   const historyOwner = <T>(read: (owner: PostgreSqlCommandOwner) => Promise<T>) => {
     const client = historyClient.getStore();
-    return client
-      ? read(
-          new PostgreSqlCommandOwner(
-            client,
-            undefined,
-            undefined,
-            composeWorldOwnerReader(env, client),
-          ),
-        )
-      : withCommandOwner(connection, read);
+    return client ? read(snapshotOwner(client)) : withCommandOwner(env, read);
   };
   let observedPlace: string | undefined;
   const livedThrough = async (asked: RuntimeScope, caller: TrustedContext) => {
@@ -5284,7 +5283,7 @@ function runtimeWorker(
             return reply.look;
           }
           await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) =>
+          return withCommandOwner(env, async (owner) =>
             owner.look(
               scope,
               context,
@@ -5396,7 +5395,7 @@ function runtimeWorker(
           await livedThrough(scope, context);
           return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             withVisitorSnapshot(client, worldAuthorization(context), (snapshot) =>
-              new PostgreSqlCommandOwner(snapshot).visitorAway(scope, context),
+              snapshotOwner(snapshot).visitorAway(scope, context),
             ),
           );
         },
@@ -5405,9 +5404,7 @@ function runtimeWorker(
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorPlot(scope, context, query),
-          );
+          return withCommandOwner(env, (owner) => owner.visitorPlot(scope, context, query));
         },
         visitorGames: async (asked, caller) => {
           const { scope, context } = await atHome(env, asked, caller);
@@ -5436,7 +5433,7 @@ function runtimeWorker(
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+          return withCommandOwner(env, (owner) =>
             owner.visitorHint(
               scope,
               context,
@@ -5549,8 +5546,16 @@ function runtimeWorker(
             words.installation.tenantId === input.scope.tenantId
               ? words
               : undefined;
-          if (fresh && !screening?.judgeCall)
-            return Promise.resolve({ tenantMember: true, ready: true, ...fresh });
+          if (fresh && !screening?.judgeCall) {
+            // History omits sealed warnings. Authenticate them in prepare, keeping
+            // the prefetched context for the rest of this fresh attempt.
+            const { confirmCommandId } = input.command.payload as { confirmCommandId?: string };
+            if (
+              confirmCommandId === undefined ||
+              fresh.wordHistory.warning?.commandId === confirmCommandId
+            )
+              return Promise.resolve({ tenantMember: true, ready: true, ...fresh });
+          }
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.prepare(
               input,

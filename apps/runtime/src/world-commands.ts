@@ -1072,7 +1072,12 @@ export class PostgreSqlCommandOwner {
           client,
           this.metrics,
           this.notifier,
-          new PostgreSqlWorldOwnerReader(client, undefined, this.historyArtifacts?.(client)),
+          new PostgreSqlWorldOwnerReader(
+            client,
+            undefined,
+            this.historyArtifacts?.(client),
+            this.reader.playerKeys,
+          ),
           this.model,
           this.utility,
           this.historyArtifacts,
@@ -3342,7 +3347,16 @@ export class PostgreSqlCommandOwner {
         return rule.trigger.kind === "perception" || (handled && watchesThing(rule));
       });
     };
+    // A confirmation reads the original warning in the single-command journal,
+    // including when a referee pick becomes a separate act.
+    const playerKeys =
+      isVisitorCommand(command.type) &&
+      typeof (command.payload as { confirmCommandId?: unknown } | null)?.confirmCommandId ===
+        "string"
+        ? await this.reader.playerKeys?.()
+        : undefined;
     const placeAct = {
+      ...(playerKeys && { playerKeys }),
       ...(settlement && command.commandId === `${settlement.commandId}:act` && { settlement }),
       fence,
       ...(input.audienceRevision !== undefined && { audienceRevision: input.audienceRevision }),
@@ -3504,6 +3518,7 @@ export class PostgreSqlCommandOwner {
                 this.metrics,
                 input.removePlayer,
                 input.ask,
+                playerKeys,
               )),
         ...(accountEvidence && { accountEvidence }),
         ...this.behaviorPorts(authorization, input.scope, place?.journal, readContent),

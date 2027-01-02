@@ -16,6 +16,8 @@ An offline export from a world with erasure must contain only anonymous physical
 
 ### Player key storage
 
+For sealed commands, the command journal encrypts the prepared referee and character dispatches and their late answers with the existing player key. Each field is bound to its command id and purpose. Never use the word history prefetch to recover a sealed warning. Act preparation authenticates the warning's original command and returns the saved decision to the confirming act. Deploy these readers before enabling the writers.
+
 Deploy the sealed act preparation upgrade before switching writers. The database matches a decided sealed retry by request digest. The command owner must authenticate the envelope and check the original bytes before using the answer, rebuilding a command, checking a prerequisite or reusing a pending referee answer. A missing player key refuses the retry. Ordinary receipts still compare bytes directly.
 
 Deploy the sealed undo upgrade before enabling encrypted writers. Undo uses the act category and, for Talk, a command-specific digest of the addressed resident. It never opens the envelope. Recording a pending referee or character answer requires the original key and matching canonical command. Utility dispatches belong to non-visitor commands.

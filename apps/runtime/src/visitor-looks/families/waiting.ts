@@ -144,7 +144,9 @@ export const waitingLookFamily: LookFamily<"waiting"> = {
             ? { acts: [{ commandId, value, act: "wait", status: "committed", events: [] }] }
             : {};
         }
-        const waited = requests?.waited ?? (await readWaitedActs(client, authorization, visitor));
+        const waited =
+          requests?.waited ??
+          (await readWaitedActs(client, authorization, visitor, waits?.reader.playerKeys));
         const position = waited.some((one) => one.commandBytes)
           ? (requests?.position ?? (await guestScenePosition(client, authorization, visitor)))
           : undefined;
