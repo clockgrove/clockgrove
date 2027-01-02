@@ -65,3 +65,8 @@ groups:
           and (clockgrove_play_calls_15m >= scalar(clockgrove_play_min_calls))
         annotations:
           summary: 'Repeated slow play in {{ $labels.clockgrove_world_id }}'
+      - alert: ClockgroveVisitorReport
+        expr: |
+          sum by (clockgrove_world_id) (sum_over_time(clockgrove_visitor_reports_event{clockgrove_world_id!=""}[15m])) > 0
+        annotations:
+          summary: 'New visitor report in {{ $labels.clockgrove_world_id }}'

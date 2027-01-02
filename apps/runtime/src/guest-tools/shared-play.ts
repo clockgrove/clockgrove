@@ -444,7 +444,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   async function lookAt(
     token: string,
     scope: Fields,
-    selection?: string | { targets: true },
+    selection?: string | { targets: true } | { joining: true },
     includeEffect: (id: unknown) => boolean = () => true,
     receipt?: typeof deletionReceipt,
     onWorld?: PrivateRead["onWorld"],
@@ -452,8 +452,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     held?: Claim["held"],
   ): Promise<SharedLook> {
     const placeId = typeof selection === "string" ? selection : undefined;
-    const internal: PrivateRead =
-      typeof selection === "object" ? selection : onWorld ? { onWorld } : {};
+    const internal: PrivateRead = {
+      ...(typeof selection === "object" && selection),
+      ...(onWorld && { onWorld }),
+    };
     // The owner checks a named room before it moves the cursor.
     if (entering !== undefined)
       internal.news = { entering, ...(placeId !== undefined && { placeId }) };

@@ -1,7 +1,7 @@
+import type { VerifiedToken } from "@clockgrove/application";
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { base64url } from "jose";
-import { now } from "./clock.js";
 import type { GuestActions, VisitorSql } from "./guest-actions.js";
 import type { RequestAdmissionEnvironment } from "./request-admission.js";
 export type Town = { tenantId: string; worldId: string; timelineId: string; spaceId: string };
@@ -10,31 +10,34 @@ export interface GuestLedger {
     ...args: Parameters<GuestActions["guestAction"]>
   ): Promise<ReturnType<GuestActions["guestAction"]>>;
   retireActions(digests: string[]): Promise<void>;
-  key: string;
-  /** Local saves invalidate private credentials independently of the town signing key. */
+  issue(digest: string, token: VerifiedToken): void;
+  lookup(digest: string): VerifiedToken | undefined;
   readonly privateGeneration?: string;
   homes(): Town[];
-  ended(digest: string): Promise<boolean>;
-  end(digest: string, expires: number): Promise<void>;
 }
 export type GuestSql = (sql: string, ...values: (string | number)[]) => Record<string, unknown>[];
 
-// One installation owns the signing key. A town stays discoverable for the lifetime of its worlds.
+// One store per installation. Only a digest of the bearer reaches disk.
 export function guestLedger(query: GuestSql, actions: GuestActions): GuestLedger {
-  query(
-    "CREATE TABLE IF NOT EXISTS signing (id INTEGER PRIMARY KEY CHECK(id=1), secret TEXT NOT NULL)",
-  );
   query("CREATE TABLE IF NOT EXISTS homes (world TEXT PRIMARY KEY, scope TEXT NOT NULL)");
-  query("CREATE TABLE IF NOT EXISTS revoked (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)");
-  query("CREATE INDEX IF NOT EXISTS revoked_expiry ON revoked(expires)");
   query(
-    "INSERT OR IGNORE INTO signing VALUES(1,?)",
-    base64url.encode(crypto.getRandomValues(new Uint8Array(32))),
+    "CREATE TABLE IF NOT EXISTS guest_tokens (digest TEXT PRIMARY KEY, identity TEXT NOT NULL, expires_at INTEGER NOT NULL)",
   );
-  const key = query("SELECT secret FROM signing WHERE id=1")[0]?.secret;
-  if (typeof key !== "string") throw new Error("Missing guest signing key");
+  query("CREATE INDEX IF NOT EXISTS guest_tokens_expiry ON guest_tokens(expires_at)");
   return {
-    key,
+    issue(digest, token) {
+      query("DELETE FROM guest_tokens WHERE expires_at <= ?", token.issuedAt);
+      query(
+        "INSERT INTO guest_tokens VALUES(?,?,?)",
+        digest,
+        JSON.stringify(token),
+        token.expiresAt,
+      );
+    },
+    lookup(digest) {
+      const row = query("SELECT identity FROM guest_tokens WHERE digest=?", digest)[0];
+      return row && (JSON.parse(String(row.identity)) as VerifiedToken);
+    },
     async guestAction(...args) {
       return actions.guestAction(...args);
     },
@@ -43,23 +46,11 @@ export function guestLedger(query: GuestSql, actions: GuestActions): GuestLedger
     },
     homes: () =>
       query("SELECT scope FROM homes").map((row) => JSON.parse(String(row.scope)) as Town),
-    async ended(digest) {
-      return query("SELECT 1 FROM revoked WHERE digest=?", digest).length > 0;
-    },
-    async end(digest, expires) {
-      query("DELETE FROM revoked WHERE expires<=?", now());
-      query("INSERT OR IGNORE INTO revoked VALUES(?,?)", digest, expires);
-    },
   };
 }
 export function recordHome(query: GuestSql, scope: Town) {
   query("INSERT OR IGNORE INTO homes VALUES(?,?)", scope.worldId, JSON.stringify(scope));
 }
-export async function tokenDigest(token: string) {
-  const bytes = new TextEncoder().encode(token.slice(0, token.lastIndexOf(".")));
-  return base64url.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
-}
-
 /**
  * Where `scripts/ci/deploy.mjs` publishes a definition in `ASSETS_BUCKET`: by its sha256, so each
  * Worker version reads the one its own `GUEST_DEFINITION` names, and a rollback to an earlier
@@ -141,22 +132,15 @@ export function openGuestPasses(db: VisitorSql, access: <T>(run: (time: number) 
       token TEXT NOT NULL, token_expires_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS guest_passes_expiry ON guest_passes(expires_at);
-    CREATE TABLE IF NOT EXISTS ended_tokens (
-      digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS ended_tokens_expiry ON ended_tokens(expires_at);
   `);
-  const ended = (digest: string) =>
-    db.query("SELECT 1 FROM ended_tokens WHERE digest = ?", digest)[0];
   const passOf = (digest: string) =>
     db.query("SELECT * FROM guest_passes WHERE digest = ?", digest)[0];
   const forgetPass = (digest: string) =>
     db.query("DELETE FROM guest_passes WHERE digest = ?", digest);
-  /** `access`, with every pass and ended token past its time forgotten first. */
+  /** `access`, with every pass past its time forgotten first. */
   const passAccess = <T>(run: (time: number) => T): T =>
     access((time) => {
       db.query("DELETE FROM guest_passes WHERE expires_at <= ?", time);
-      db.query("DELETE FROM ended_tokens WHERE expires_at <= ?", time);
       return run(time);
     });
 
@@ -177,16 +161,17 @@ export function openGuestPasses(db: VisitorSql, access: <T>(run: (time: number) 
      */
     async issuePass(
       { viewer, subject }: { viewer: string; subject: string },
-      token: { credential: string; expiresAt: number },
+      credential: string,
     ): Promise<{ pass: string; expiresAt: number } | undefined> {
       const pass = passWords();
-      const [digest, asking] = await Promise.all([
-        secretDigest(pass),
-        tokenDigest(token.credential),
-      ]);
+      const [digest, asking] = await Promise.all([secretDigest(pass), secretDigest(credential)]);
       return passAccess((time) => {
-        if (ended(asking)) return undefined;
-
+        const token = db.query(
+          "SELECT expires_at FROM guest_tokens WHERE digest=? AND expires_at>?",
+          asking,
+          time,
+        )[0];
+        if (!token) return undefined;
         const expiresAt = time + PASS_MS;
         db.query(
           "INSERT OR REPLACE INTO guest_passes VALUES (?, ?, ?, ?, ?, ?)",
@@ -194,7 +179,7 @@ export function openGuestPasses(db: VisitorSql, access: <T>(run: (time: number) 
           digest,
           subject,
           asking,
-          token.expiresAt,
+          token.expires_at!,
           expiresAt,
         );
         return { pass, expiresAt };
@@ -221,7 +206,6 @@ export function openGuestPasses(db: VisitorSql, access: <T>(run: (time: number) 
     ): Promise<
       | {
           response: Response;
-          revoked?: { digest: string; expires: number };
           endAfterReceipt?: () => void;
         }
       | undefined
@@ -235,26 +219,14 @@ export function openGuestPasses(db: VisitorSql, access: <T>(run: (time: number) 
         const response = run(time, viewer);
         if (!response) return undefined;
         forgetPass(digest);
-        const revoked = endOld
-          ? { revoked: { digest: String(row.token), expires: Number(row.token_expires_at) } }
-          : {};
-        const end = () =>
-          db.query(
-            "INSERT OR IGNORE INTO ended_tokens VALUES (?, ?)",
-            row.token!,
-            row.token_expires_at!,
-          );
-
         return {
           response,
-          ...revoked,
-          ...(endOld && { endAfterReceipt: () => passAccess(end) }),
+          ...(endOld && {
+            endAfterReceipt: () =>
+              passAccess(() => db.query("DELETE FROM guest_tokens WHERE digest=?", row.token!)),
+          }),
         };
       });
-    },
-    /** Whether its visitor ended this guest token as they carried on in another app. */
-    digestEnded(digest: string) {
-      return !!ended(digest);
     },
   };
 }

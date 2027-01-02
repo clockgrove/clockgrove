@@ -15,7 +15,7 @@ const patterns = [
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/u,
   /\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}\b/u,
   /\b(?:sk-(?:proj-)?|sk_live_|rk_live_|xox[baprs]-)[A-Za-z0-9_-]{16,}\b/u,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/u,
+  /cgg_[A-Za-z0-9_-]{32}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/u,
   /(?:postgres(?:ql)?|mysql|redis):\/\/[^\s/:]+:[^\s/@]+@/iu,
   /\bBearer\s+[A-Za-z0-9._-]{20,}/iu,
   /["']?(?:[A-Z_]*(?:API_KEY|API_TOKEN|CLIENT_SECRET|SECRET_KEY|PRIVATE_KEY|PASSWORD|AUTH_SECRET|DATABASE_URL|OTLP_TOKEN)|api[_-]?key|api[_-]?token|client[_-]?secret|password|secret)["']?\s*[:=]\s*["'][^"'\r\n]{4,}["']/u,
@@ -253,7 +253,7 @@ const secretNames = /TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|CREDENTIAL
 /**
  * `text` with each secret value replaced by `***` (GitHub's mask): the values of `env`'s
  * secret-named variables, and every span of the high-signal patterns (private keys, cloud and
- * GitHub tokens, JWTs, credentialed URLs, long bearer tokens). Decision: values under 8 characters
+ * GitHub tokens, guest handles, JWTs, credentialed URLs, long bearer tokens). Decision: values under 8 characters
  * are not masked; they are flags or ports, and masking them would hide ordinary output.
  */
 export function maskSecretValues(text, env = {}) {
