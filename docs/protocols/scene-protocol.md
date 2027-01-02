@@ -356,6 +356,7 @@ their authorized view. Controls lack projection revisions.
 - `perception`: opaque `cursor`, `resolverVersion`, inclusion `reasonCode`, `modality`,
   `detailLevel`, observer’s `spaceId`, `simulationTime` (SDK bigint), nonblank English
   `description` (4096 UTF-16 units maximum). Only `full` permits `actorId`, `targetId`,
+  `hearingCause` ({`act`, `commandId`} for the listener’s own sound change),
   `waterLevels` (one `{level, description}` per fully sensed moving body, zero for dry),
   [`speech`](perception-feed.md) or [`media`](perception-feed.md#found-media). `reduced` describes modality alone.
   Supplementary characters count as two UTF-16 units.

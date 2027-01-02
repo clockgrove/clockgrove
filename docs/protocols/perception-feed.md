@@ -39,6 +39,9 @@ is truncated. This bound allows twice the projection patch window while keeping 
 A `perception_ack` clears delivered records through that cursor. At most one recovery window
 of 128 unacknowledged records can be outstanding before backpressure forces a reconnect.
 
+A full `visitor-hearing@1` caption gives the sound change in the author’s words.
+Only the listener who caused it receives `hearingCause` with `act` and `commandId`.
+
 Private `visitor-hearing@1` records use the authorized listener’s full cursor range through
 the observed head. A public gap does not truncate those hearings. For a batch containing
 hearings, the server stops at the same outstanding limit and resumes from the last sent
