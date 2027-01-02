@@ -28,7 +28,8 @@ function bridge(check = false) {
   let starts = 0;
   let destroys = 0;
   let puts = 0;
-  const saved = new Map<string, string>();
+  type Launch = Parameters<NonNullable<FactoryState["storage"]>["put"]>[1];
+  const saved = new Map<string, Launch>();
   const launch = () => {
     server = (check ? checkContainer({}) : mediaContainer()).listen(0, "127.0.0.1");
   };
@@ -69,7 +70,7 @@ function bridge(check = false) {
       async get(key: string) {
         return saved.get(key);
       },
-      async put(key: string, value: string) {
+      async put(key: string, value: Launch) {
         saved.set(key, value);
       },
       async delete(key: string) {
@@ -154,6 +155,36 @@ it("draws after eviction, reuses live art and replaces stale launches", async ()
       role: "media",
       totalMs: expect.any(Number),
     });
+});
+
+it("logs interrupted cold starts once across retries and eviction", async () => {
+  const { state, counts } = bridge();
+  const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
+  onTestFinished(() => {
+    clock.mockRestore();
+    logs.mockRestore();
+  });
+  const warm = (owner: MediaFactoryDO) =>
+    owner.fetch(new Request("https://factory/warm", { method: "POST" }));
+  for (const id of ["retry", "evict"]) {
+    const rebuild = () =>
+      new MediaFactoryDO(state, { QUALIFICATION_VERSION: { id } } as RuntimeEnvironment);
+    const owner = rebuild();
+    vi.spyOn(state.container, "setInactivityTimeout").mockRejectedValueOnce(
+      new Error("interrupted"),
+    );
+    await expect(warm(owner)).rejects.toThrow("interrupted");
+    expect(logs.mock.calls).toHaveLength(0);
+    clock.mockReturnValue(Date.now() + 35000);
+    expect((await warm(id === "retry" ? owner : rebuild())).status).toBe(204);
+    expect((await warm(rebuild())).status).toBe(204);
+    expect(logs.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
+      { event: "media_cold_start", role: "media", totalMs: 35000 },
+    ]);
+    logs.mockClear();
+  }
+  expect(counts()).toEqual([2, 1, 0]);
 });
 
 it("reattaches the checking owner and discards a changed checker credential", async () => {

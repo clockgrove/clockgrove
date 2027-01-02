@@ -13,13 +13,15 @@ import {
 } from "./world-media.js";
 import type { Outcome } from "./world-media-store.js";
 
+type Launch = string | { fingerprint: string; startedAt: number };
+
 interface LaunchState {
   deployment?: string | undefined;
   storage?:
     | undefined
     | {
-        get(key: string): Promise<string | undefined>;
-        put(key: string, value: string): Promise<void>;
+        get(key: string): Promise<Launch | undefined>;
+        put(key: string, value: Launch): Promise<void>;
       };
 }
 
@@ -91,6 +93,7 @@ function commandSlot(
   let busy = false;
   // Reattaching is safe only for the same Worker version and exact launch credentials.
   let attached = false;
+  let cold: number | undefined;
   let starting: ReturnType<typeof ready> | undefined;
   const fingerprint =
     deployment &&
@@ -123,14 +126,16 @@ function commandSlot(
   }
   async function ready() {
     if (!attached && container.running) {
-      if (!fingerprint || (await storage?.get("launch")) !== fingerprint) await container.destroy();
+      const launch = await storage?.get("launch");
+      const saved = typeof launch === "string" ? launch : launch?.fingerprint;
+      if (!fingerprint || saved !== fingerprint) await container.destroy();
+      else if (typeof launch === "object") cold = launch.startedAt;
     }
-    let cold: number | undefined;
     if (!container.running) {
       installing = undefined;
-      // Write only while stopped. Eviction on either side of start cannot label an old process.
-      await storage?.put("launch", fingerprint || "");
+      // Bind the timer while stopped so a new owner can finish measuring this launch.
       cold = now();
+      await storage?.put("launch", { fingerprint: fingerprint || "", startedAt: cold });
       container.start(options);
     }
     attached = true;
@@ -144,14 +149,18 @@ function commandSlot(
         .fetch("http://factory/ready", { signal: AbortSignal.timeout(500) })
         .catch(() => undefined);
       if (probe?.ok) {
-        if (cold !== undefined)
+        if (cold !== undefined) {
+          const totalMs = now() - cold;
+          await storage?.put("launch", fingerprint || "");
+          cold = undefined;
           console.log(
             JSON.stringify({
               event: "media_cold_start",
               role: options.entrypoint.at(-1) === "check" ? "check" : "media",
-              totalMs: now() - cold,
+              totalMs,
             }),
           );
+        }
         return { port, digest: probe.headers.get("digest") };
       }
       await new Promise((resolve) => setTimeout(resolve, 500));
