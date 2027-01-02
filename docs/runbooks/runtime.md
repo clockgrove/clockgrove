@@ -7,6 +7,8 @@ See [Staging evidence](#staging-evidence) for Cloudflare checks.
 
 ## Request admission
 
+For guest talk, expect one `talk_open` statement after the guest line. It returns the bound session and disclosure. Count acceptance and claim separately when investigating the delay before `talk_ready`. A session deletion or actor death during claim prevents first-step admission.
+
 A conversation turn moves from `accepted` directly to `model_running` when its owner claims it. The run and context manifest are durable at this boundary. To investigate an interrupted turn, compare the fiber’s lease epoch and run ID with the [recovery protocol](../protocols/conversation-fibers.md). The owner uses the prepared prompt directly on the first model step. Expect a prompt lookup after a tool result or for an independent reader. For a fresh model attempt, look for one `talk_ready` call after the claim. An `outdated` result means an undo or media deletion changed the prompt epoch. Look for a replacement run under a higher lease with no step reservation on the stale attempt. On success the statement fences the session and lease and reserves and admits the step together. After a second invalidation, expect an abandoned run and an open fiber. Resend the same message ID to rebuild from current inputs. If undo ended the conversation, expect a failed turn instead. Recovery after reservation and tool continuations use separate checkpoints. The space’s hook still runs before dispatch.
 
 A world's protections live in its own Worker; its deploy owns no zone-wide rule. Every request,
