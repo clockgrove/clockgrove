@@ -649,6 +649,7 @@ function undecidedAct(
       : {
           judgement: {
             call: judgeCall,
+            branch: timelineKind === "branch",
             watchedEntry: asked.watchedEntry !== false,
             ...(place && { revision: place.revision }),
             ...(asked.players && { players: asked.players }),

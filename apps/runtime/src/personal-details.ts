@@ -148,6 +148,7 @@ export type PersonalDetailsAnswer =
 
 /** What the act's one question already read and admitted for the judge (issue 2051). */
 export interface PreparedJudgement {
+  readonly branch?: boolean;
   readonly watchedEntry: boolean;
   readonly revision?: bigint;
   readonly players?: readonly ModelPlayer[];

@@ -1526,9 +1526,10 @@ export class RuntimeWorker {
           return await refuseBeforeSubmit(jsonResponse(held.body, held.status));
         }
       }
-      if (decoded.seen !== undefined) {
+      if (decoded.seen !== undefined && !judgement?.branch) {
         const held = await this.personalDetails(decoded.seen, input.scope, context, note, request, {
           audience: "solo",
+          ...(heard === undefined && judgement && { prepared: judgement }),
         });
         if (held) return await refuseBeforeSubmit(held);
       }
@@ -1601,13 +1602,18 @@ export class RuntimeWorker {
     request: Request,
     scope: RuntimeScope,
     principalId: PrincipalId,
-    texts: { readonly heard?: readonly string[]; readonly sensitive?: readonly string[] },
+    texts: {
+      readonly heard?: readonly string[];
+      readonly seen?: readonly string[];
+      readonly sensitive?: readonly string[];
+    },
   ): Promise<ActScreening> {
+    const words = texts.heard ?? texts.seen;
     const judgeCall =
-      texts.heard &&
+      words &&
       (await personalDetailsCall({
         port: this.bindings.personalDetails,
-        texts: texts.heard,
+        texts: words,
         scope,
         principalId,
         ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
