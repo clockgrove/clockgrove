@@ -31,7 +31,7 @@ BEGIN
     SELECT s.session_id FROM clockgrove.conversation_sessions s
     WHERE s.tenant_id=t AND s.world_id=ANY(family)
       AND EXISTS (SELECT FROM clockgrove.conversation_participants cp
-        WHERE cp.tenant_id=t AND cp.session_id=s.session_id AND cp.principal_id=ANY(subjects))
+        WHERE cp.tenant_id=t AND cp.session_id IN (s.session_id,s.wake_of) AND cp.principal_id=ANY(subjects))
     ORDER BY s.session_id FOR UPDATE
   ) locked;
   IF threads IS NULL THEN RETURN; END IF;

@@ -351,6 +351,25 @@ it.skipIf(!isNativeWorldOwnerChild())(
           SET LOCAL app.tenant_id='${tenantId}';
           SET LOCAL app.principal_id='operator-a';
           SET LOCAL app.privacy_ceiling='{"version":1,"allowedCategories":["operator_evidence"]}';
+          SAVEPOINT ordinary;
+          DO $test$
+          BEGIN
+            UPDATE clockgrove.moderation_cases SET opened_at=now()-interval '3 years' WHERE case_id='${threat}';
+            PERFORM clockgrove.retire_moderation_records();
+            IF NOT EXISTS (SELECT FROM clockgrove.moderation_cases WHERE case_id='${threat}' AND evidence_shredded_at IS NOT NULL)
+              OR EXISTS (SELECT FROM clockgrove.moderation_case_keys WHERE case_id='${threat}')
+              OR EXISTS (SELECT FROM clockgrove.moderation_case_evidence WHERE case_id='${threat}')
+              OR NOT EXISTS (SELECT FROM clockgrove.principal_sanctions WHERE principal_id='${PRINCIPAL}')
+              THEN RAISE EXCEPTION 'changed ordinary evidence deadline'; END IF;
+            UPDATE clockgrove.world_memberships SET committed_at=now()-interval '3 years',
+              revoked_at=now()-interval '731 days' WHERE principal_id='${PRINCIPAL}';
+            PERFORM clockgrove.retire_moderation_records();
+            IF EXISTS (SELECT FROM clockgrove.moderation_cases WHERE principal_id='${PRINCIPAL}')
+              OR EXISTS (SELECT FROM clockgrove.principal_sanctions WHERE principal_id='${PRINCIPAL}')
+              OR EXISTS (SELECT FROM clockgrove.principal_sanction_journal WHERE principal_id='${PRINCIPAL}')
+              THEN RAISE EXCEPTION 'changed ordinary principal retirement'; END IF;
+          END $test$;
+          ROLLBACK TO ordinary;
           DO $test$
           DECLARE h text; t text := '${tenantId}'; w text := '${worldId}'; p text := '${PRINCIPAL}';
           BEGIN
@@ -383,6 +402,20 @@ it.skipIf(!isNativeWorldOwnerChild())(
               THEN RAISE EXCEPTION 'lost sanctioned evidence'; END IF;
           END $test$;
           SAVEPOINT deadlines;
+          DO $test$
+          DECLARE g clockgrove.moderation_case_grants;
+          BEGIN
+            SELECT * INTO STRICT g FROM clockgrove.moderation_case_grants WHERE case_id='${threat}' LIMIT 1;
+            IF NOT EXISTS (SELECT FROM clockgrove.moderation_case_window('${tenantId}','${threat}',g)
+                           WHERE flagged AND envelope IS NOT NULL AND content_artifact_id IS NULL)
+              OR NOT EXISTS (SELECT FROM clockgrove.moderation_case_window('${tenantId}','other',g)
+                             WHERE content_artifact_id IS NOT NULL)
+              THEN RAISE EXCEPTION 'missing sealed or live window'; END IF;
+            UPDATE clockgrove.moderation_cases SET erasure_pending=true WHERE case_id='other';
+            IF EXISTS (SELECT FROM clockgrove.moderation_case_window('${tenantId}','other',g))
+              THEN RAISE EXCEPTION 'review fell back to conversation'; END IF;
+          END $test$;
+          ROLLBACK TO deadlines;
           DO $test$
           BEGIN
             UPDATE clockgrove.moderation_cases SET opened_at=now()-interval '3 years' WHERE case_id='${threat}';
