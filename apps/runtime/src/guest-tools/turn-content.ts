@@ -20,10 +20,11 @@ export interface GuestTurn extends TurnSnapshot {
 export const answerChoices = new WeakMap<object, Presentation>();
 export const guestTurns = new WeakMap<Request, GuestTurn>();
 
-type Block = ShownFile | { type: "text"; text: string };
+type Block = ShownFile | { type: "text"; text: string; _meta?: { alt?: string; reason?: string } };
 
 const UNAVAILABLE: Block = {
   type: "text",
+  _meta: { reason: "unavailable" },
   text: "Pictures and sound are unavailable just now.",
 };
 
@@ -90,9 +91,7 @@ export async function visitorTurn(
     if (
       caption &&
       turn.content.some(
-        (part) =>
-          part.type === "image" ||
-          (part.type === "text" && part.text.startsWith("Picture description: ")),
+        (part) => part.type === "image" || (part.type === "text" && !!part._meta?.alt),
       )
     )
       turn.content.unshift({ type: "text", text: caption });

@@ -21,6 +21,7 @@ interface MediaTotals {
   savedMicrousd: number;
 }
 interface Report {
+  makingFailure: string | null;
   paintings: MediaTotals & {
     missing: number;
     reasons: Record<"first" | "differs" | "look-changed" | "private", number>;
@@ -201,11 +202,15 @@ export function playerMediaStore(
       );
     },
     async report() {
-      const { providerRefusal, ...report } = await query<Report & { providerRefusal: unknown }>(
-        "SELECT clockgrove.player_media_report($1,$2) AS value",
-      );
+      const { providerRefusal, makingFailure, ...report } = await query<
+        Report & { providerRefusal: unknown }
+      >("SELECT clockgrove.player_media_report($1,$2) AS value");
       const message = mediaProviderMessage(providerRefusal);
-      return message ? { ...report, providerRefusal: message } : report;
+      return {
+        ...report,
+        ...(makingFailure && { makingFailure }),
+        ...(message && { providerRefusal: message }),
+      };
     },
   };
 }

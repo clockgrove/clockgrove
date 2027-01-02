@@ -55,7 +55,11 @@ it("reads a visitor's picture and sound at their play origin", async () => {
       const turn = await client.readTurnMedia(credential, scope, request, signal);
       expect(turn.answer?.guestId).toBe(personaId);
       expect(turn.content).toEqual([
-        { type: "text", text: expect.stringContaining("Lighthouse hall") },
+        {
+          type: "text",
+          _meta: { alt: expect.stringContaining("Lighthouse hall") },
+          text: expect.stringContaining("Lighthouse hall"),
+        },
         { type: "image", mimeType: "image/png", data: expect.stringMatching(/^iVBORw0KGgo/u) },
         { type: "text", text: expect.stringContaining("Clip transcript:") },
         { type: "audio", mimeType: "audio/mpeg", data: expect.any(String) },
@@ -98,7 +102,11 @@ it("reads a visitor's picture and sound at their play origin", async () => {
       damage = true;
       const refused = await client.readTurnMedia(credential, scope, { turnMedia: "sound" }, signal);
       expect(refused.content).toEqual([
-        { type: "text", text: expect.stringContaining("unavailable") },
+        {
+          type: "text",
+          _meta: { reason: "unavailable" },
+          text: expect.stringContaining("unavailable"),
+        },
       ]);
       expect(refused.answer?.guestId).toBe(personaId);
     },

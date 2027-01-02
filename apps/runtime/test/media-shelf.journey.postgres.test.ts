@@ -39,6 +39,8 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     let paints = 0;
     let busy = false;
     let misread = false;
+    let failBoard = false;
+    let timedOut = false;
     let permitted = true;
     let hold = Promise.withResolvers<void>();
     let running = Promise.withResolvers<void>();
@@ -57,12 +59,14 @@ it("shares the verified scene and settles each explicit attempt once", async () 
         async fetch(url, init) {
           if (String(url).endsWith("/draw")) return new Response(null, { status: 503 });
           paints++;
+          if (timedOut) return new Response(null, { status: 504 });
           if (busy) return new Response(null, { status: 503 });
           running.resolve();
           await hold.promise;
-          const recorded = frames.get(misread);
+          const recorded = !failBoard && frames.get(misread);
           if (recorded) return new Response(new Uint8Array(recorded));
-          if (!JSON.parse(String(init?.body)).qualifiedReader) readings.push(art.readings.board);
+          if (!JSON.parse(String(init?.body)).qualifiedReader)
+            readings.push(failBoard ? art.readings.cave : art.readings.board);
           readings.push(misread ? art.readings.caveMisread : art.readings.cave);
           const frame = await factory.mediaCommand("paint", Buffer.from(String(init?.body)), {
             gatewayKey: randomUUID(),
@@ -91,7 +95,9 @@ it("shares the verified scene and settles each explicit attempt once", async () 
           "painting",
         )
       ).content;
-    const words = (text: string) => [{ type: "text", text }];
+    const words = (text: string, reason?: string) => [
+      { type: "text", text, ...(reason && { _meta: { reason } }) },
+    ];
     const pending = words("The world is still painting this scene. Look again to see it.");
     const opening = ask("alice", first.scope);
     expect(await Promise.race([running.promise, opening])).toBeUndefined();
@@ -100,7 +106,8 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     media.settings.pictureLookDigest = "other";
     allowance = 0;
     expect((await ask("alice", first.scope))[0]).toMatchObject({
-      text: expect.stringContaining("media budget"),
+      _meta: { reason: "depleted" },
+      text: expect.stringContaining("none left for now"),
     });
     media.settings.pictureLookDigest = "";
     allowance = cap;
@@ -128,14 +135,12 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     expect((await ask("alice"))[1]).toEqual(original);
     media.settings.pictureLookDigest = "another-look";
     expect(await ask("alice")).toEqual(
-      words(
-        "Painting unavailable. This world has used up its media budget for now, so it comes to you in words. Try again later.",
-      ),
+      words("Painting unavailable. There are none left for now. Try again later.", "depleted"),
     );
     expect(await count("true")).toBe("1");
     allowance = cap;
     busy = true;
-    expect(await ask("alice")).toEqual(words("Painting unavailable. The world is busy."));
+    expect(await ask("alice")).toEqual(words("Painting unavailable. The world is busy.", "busy"));
     media.settings.pictureLookDigest = "";
     expect((await ask("alice"))[1]).toEqual(original);
     expect(await count("true")).toBe("1");
@@ -144,7 +149,10 @@ it("shares the verified scene and settles each explicit attempt once", async () 
 
     media.settings.pictureLookDigest = "misread";
     misread = true;
-    const failed = words("Painting unavailable. The world couldn't verify the result.");
+    const failed = words(
+      "Painting unavailable. The world couldn't verify the result.",
+      "check-failed",
+    );
     let notice = await ask("alice");
     if (notice[0]?.type === "text" && notice[0].text === pending[0]!.text) {
       await Promise.all(retained);
@@ -253,5 +261,29 @@ it("shares the verified scene and settles each explicit attempt once", async () 
     expect(await count("'brought.photo'=ANY(things)")).toBe("0");
     expect((await ask("bob", scope, brought)).some((block) => block.type === "image")).toBe(false);
     expect(await charged()).toBe("626000");
+
+    // A rejected board never reached the painter. Another visitor gets the same cause.
+    await sql("DELETE FROM clockgrove.media_shelf WHERE kind='reader'");
+    media.settings.pictureLookDigest = "board";
+    failBoard = true;
+    const beforeBoard = paints;
+    const unavailable = words("Painting unavailable. It isn't available just now.", "unavailable");
+    const board = await ask("alice");
+    await Promise.all(retained);
+    const delivered =
+      board[0]?.type === "text" && board[0].text === pending[0]!.text ? await ask("alice") : board;
+    expect(delivered[0]).toEqual(unavailable[0]);
+    expect(await ask("bob")).toEqual(unavailable);
+    expect(await count("failure='unqualified'")).toBe("1");
+    expect(paints).toBe(beforeBoard + 1);
+    media.settings.pictureLookDigest = "timeout";
+    timedOut = true;
+    const timeout = words("Painting unavailable. The world took too long.", "timeout");
+    expect(await ask("alice")).toEqual(timeout);
+    expect(await ask("bob")).toEqual(timeout);
+    expect(paints).toBe(beforeBoard + 2);
+    expect(
+      await sql("SELECT media_failure FROM clockgrove.rerun_budgets WHERE purpose='media'"),
+    ).toBe("timeout");
   });
 });
