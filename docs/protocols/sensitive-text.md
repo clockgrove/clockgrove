@@ -43,7 +43,10 @@ The request fails with HTTP 422 and this body:
 ```
 
 `category` is one of the four above, and `reason` is a fixed sentence for it. No turn is spent.
-Nothing is stored, logged or sent to a model, and the detail is never echoed back.
+The rejected text is never stored, logged or echoed back. For a configured
+[crisis check](decision-shadow.md#live-crisis-referral) on speech or writing, the runtime removes
+all recognized sensitive spans before sending the remaining words to the judge. It uses a fresh
+identifier. Only the sender's refusal can include the resulting help.
 
 ## Pack exemption
 

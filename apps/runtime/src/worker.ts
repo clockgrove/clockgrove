@@ -257,6 +257,7 @@ import {
   SENSITIVE_TEXT_STATUS,
   screenSensitiveText,
   sensitiveTextRefusal,
+  withoutSensitiveText,
 } from "./sensitive-text.js";
 import type {
   IdentifiedRuntimeRequest,
@@ -1263,6 +1264,7 @@ export class RuntimeWorker {
       readonly preview?: true;
     } = {},
   ): Promise<Response> {
+    let check: Promise<SpeechReferral | undefined> | undefined;
     let input: WorldCommandInput | undefined;
     // What waits until the act has an answer, so that nothing but its question asks PostgreSQL
     // before its place does (issue 2051).
@@ -1432,10 +1434,29 @@ export class RuntimeWorker {
       note.authorization = "authorized";
       // These refusals leave no receipt to settle a provisional invitation.
       const { command, scope } = input;
+      const words =
+        decoded.writing?.words ??
+        (command.type === "visitor.say" || command.type === "visitor.whisper"
+          ? (command.payload as { text?: unknown }).text
+          : undefined);
+      const judge = () =>
+        !options.preview && typeof words === "string" && !prepared.stored
+          ? this.bindings
+              .speechReferral?.(
+                scope,
+                context,
+                decoded.sensitive
+                  ? decodeOpaqueId(crypto.randomUUID(), "CommandId")
+                  : command.commandId,
+                decoded.sensitive ? withoutSensitiveText(words) : words,
+                judgement,
+              )
+              .catch(() => undefined)
+          : undefined;
       const refuseBeforeSubmit = async (response: Response) => {
         if (command.type === VISITOR_JOIN && !options.preview && prepared.stored === undefined)
           await this.bindings.privateWorlds?.cancelEntry(scope, context);
-        return response;
+        return withSpeechReferral(response, await check);
       };
       if (decoded.sensitive !== undefined) {
         const refused = await this.sensitiveText(
@@ -1445,7 +1466,10 @@ export class RuntimeWorker {
           note,
           prepared.authored,
         );
-        if (refused !== undefined) return await refuseBeforeSubmit(refused);
+        if (refused !== undefined) {
+          check = judge();
+          return await refuseBeforeSubmit(refused);
+        }
       }
       if (decoded.refused !== undefined)
         return await refuseBeforeSubmit(refusal(note, decoded.refused, 409));
@@ -1477,19 +1501,8 @@ export class RuntimeWorker {
         const unsafe = this.freeTextSafety(context, note);
         if (unsafe !== undefined) return await refuseBeforeSubmit(unsafe);
       }
-      // A stored command was judged when it was first sent; its replay answers without a new call.
-      // Start beside submission. Talk checks its own first line at the actor owner.
-      const words =
-        decoded.writing?.words ??
-        (command.type === "visitor.say" || command.type === "visitor.whisper"
-          ? (command.payload as { text?: unknown }).text
-          : undefined);
-      const check =
-        !options.preview && !decoded.talkLine && typeof words === "string"
-          ? this.bindings
-              .speechReferral?.(scope, context, command.commandId, words, judgement)
-              .catch(() => undefined)
-          : undefined;
+      // The actor owner checks heard Talk lines. Replays never start another check.
+      if (!decoded.talkLine) check = judge();
       // Only the sender's answer gets this copy. Neither the stored receipt nor events change.
       const respond = async (
         result: WorldCommandResult,
@@ -1551,6 +1564,7 @@ export class RuntimeWorker {
         if (held === undefined && load.status === "rejected") throw load.reason;
         if (held !== undefined) {
           if (held.status === 503 && residentOnly) note.dropped = true;
+          if (decoded.talkLine) check = judge();
           return await refuseBeforeSubmit(held);
         }
       }
@@ -1604,11 +1618,14 @@ export class RuntimeWorker {
         note.code = "world_mode_refused";
         return jsonResponse({ error: "world_mode_refused", ...error.state }, 409);
       }
-      return this.worldCommandFailure(
-        note,
-        error,
-        input === undefined,
-        input !== undefined && isVisitorCommand(input.command.type),
+      return withSpeechReferral(
+        this.worldCommandFailure(
+          note,
+          error,
+          input === undefined,
+          input !== undefined && isVisitorCommand(input.command.type),
+        ),
+        await check,
       );
     } finally {
       await resume?.();
@@ -1812,7 +1829,18 @@ export class RuntimeWorker {
       const unsafe = this.freeTextSafety(context, note);
       if (unsafe !== undefined) return unsafe;
       const sensitive = await this.sensitiveText([talk.messageId, talk.text], scope, context, note);
-      if (sensitive) return sensitive;
+      if (sensitive)
+        return withSpeechReferral(
+          sensitive,
+          await this.bindings
+            .speechReferral?.(
+              scope,
+              context,
+              decodeOpaqueId(crypto.randomUUID(), "CommandId"),
+              withoutSensitiveText(talk.text),
+            )
+            .catch(() => undefined),
+        );
       const talkId = guestTalkId(context.principalId, talk);
       const who = { ...context, personaId, worldMembershipId };
       const first = sound ?? { type: "visitor.say", fields: { text: talk.text, actorId } };
@@ -1892,9 +1920,17 @@ export class RuntimeWorker {
       const said = say instanceof Response ? undefined : say;
       note.outcome = "committed";
       let receipt: TalkReceipt | undefined;
-      const answered = (body: object) => {
+      const answered = async (body: object) => {
         // For the person who spoke alone, whatever the resident answers: nobody near hears it.
-        const referral = receipt?.message.referral;
+        const referral = receipt
+          ? receipt.message.referral
+          : said
+            ? await this.bindings
+                .speechReferral?.(scope, context, said.commandId, talk.text)
+                .catch(() => undefined)
+            : say instanceof Response
+              ? ((await say.json()) as { referral?: SpeechReferral }).referral
+              : undefined;
         return jsonResponse({
           version: 1,
           said: said === undefined ? null : { commandId: said.commandId },
@@ -2534,6 +2570,18 @@ const ownEvent = <Event extends { readonly type: string }>(events: readonly Even
 
 /** A world command's committed or rejected receipt, new or (`replayed`) stored. */
 type SpeechReferral = Readonly<{ text: string; resource: string }>;
+
+async function withSpeechReferral(
+  response: Response,
+  referral?: SpeechReferral,
+): Promise<Response> {
+  if (!referral) return response;
+  const body = (await response.json()) as object;
+  return new Response(JSON.stringify({ ...body, referral }), {
+    status: response.status,
+    headers: response.headers,
+  });
+}
 
 function worldResult(
   note: RequestNote,

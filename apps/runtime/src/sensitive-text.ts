@@ -28,6 +28,7 @@ export interface SensitiveHit {
 }
 
 interface PositionedHit extends SensitiveHit {
+  readonly end: number;
   readonly index: number;
 }
 
@@ -70,7 +71,12 @@ function findPaymentCards(text: string, hits: PositionedHit[]): void {
         digits += groups[end]?.digits ?? "";
         if (digits.length > CARD_MAX_DIGITS) break;
         if (digits.length >= CARD_MIN_DIGITS && cardValidator.number(digits).isValid) {
-          hits.push({ category: "payment-card", value: digits, index: groups[start]?.index ?? 0 });
+          hits.push({
+            category: "payment-card",
+            value: digits,
+            end: groups[end]!.index + groups[end]!.digits.length,
+            index: groups[start]?.index ?? 0,
+          });
         }
       }
     }
@@ -103,10 +109,16 @@ function findIbans(text: string, hits: PositionedHit[]): void {
       for (let length = IBAN_MIN_LENGTH; length <= longest; length += 1) {
         const iban = candidate.slice(0, length);
         if (isValidIBAN(iban)) {
+          const index = run.index + start.index;
+          let end = index;
+          for (let remaining = length; remaining > 0 && end < text.length; end++) {
+            if (!/\s/u.test(text[end]!)) remaining--;
+          }
           hits.push({
             category: "bank-account",
             value: electronicFormatIBAN(iban) ?? iban,
-            index: run.index + start.index,
+            index,
+            end,
           });
           break;
         }
@@ -134,6 +146,7 @@ function findPrivateKeys(text: string, hits: PositionedHit[]): void {
       category: "private-key",
       value: header[0] + block.replace(/\s+/g, ""),
       index: header.index,
+      end: header.index + header[0].length + block.length,
     });
   }
 }
@@ -177,20 +190,39 @@ const API_KEY_MATCHERS = API_KEY_SHAPES.map(
 function findApiKeys(text: string, hits: PositionedHit[]): void {
   for (const matcher of API_KEY_MATCHERS) {
     for (const match of text.matchAll(matcher)) {
-      hits.push({ category: "api-key", value: match[0], index: match.index });
+      hits.push({
+        category: "api-key",
+        value: match[0],
+        index: match.index,
+        end: match.index + match[0].length,
+      });
     }
   }
 }
 
-export function findSensitiveText(text: string): SensitiveHit[] {
-  const normalised = text.normalize("NFKC");
+function positionedHits(normalised: string) {
   const hits: PositionedHit[] = [];
   findPaymentCards(normalised, hits);
   findIbans(normalised, hits);
   findPrivateKeys(normalised, hits);
   findApiKeys(normalised, hits);
   hits.sort((left, right) => left.index - right.index);
-  return hits.map(({ category, value }) => ({ category, value }));
+  return hits;
+}
+
+export function withoutSensitiveText(text: string): string {
+  const normalised = text.normalize("NFKC");
+  let end = 0;
+  let clean = "";
+  for (const hit of positionedHits(normalised)) {
+    if (hit.index >= end) clean += normalised.slice(end, hit.index) + "[removed]";
+    end = Math.max(end, hit.end);
+  }
+  return clean + normalised.slice(end);
+}
+
+export function findSensitiveText(text: string): SensitiveHit[] {
+  return positionedHits(text.normalize("NFKC")).map(({ category, value }) => ({ category, value }));
 }
 
 const utf8 = new TextDecoder();

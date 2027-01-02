@@ -895,11 +895,6 @@ async function assertCrisisReferral(config, resources, visitors) {
     missing.push(
       "set crisisJudge with modelAlias, model, priceUsdPerMTok and maxOutputTokens in the deployment environment",
     );
-  // AiSdkDecisionAdapter refuses capped OpenRouter decisions before sending them.
-  if (config.modelGateway === "openrouter")
-    missing.push(
-      'crisisJudge requires an enforceable output limit: set modelGateway to "vercel" and declare its key',
-    );
   assert(!missing.length, `models with talk or speech require crisis help: ${missing.join("; ")}`);
 }
 

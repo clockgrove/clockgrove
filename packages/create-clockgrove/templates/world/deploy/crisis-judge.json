@@ -1,8 +1,8 @@
 {
   "crisisJudge": {
     "modelAlias": "operator.crisis-referral",
-    "model": "google/gemini-2.5-flash-lite",
-    "priceUsdPerMTok": { "input": 0.1, "output": 0.4 },
+    "model": "perplexity/pplx-decider-v1.3",
+    "priceUsdPerMTok": { "input": 0.1, "output": 1 },
     "maxOutputTokens": 64
   }
 }

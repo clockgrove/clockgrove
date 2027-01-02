@@ -2,6 +2,7 @@
 // test-reason: Real Talk turns in a private world cross the play tool, the resident's owner and PostgreSQL
 // test-seconds: 12
 // test-claim: A player who says they mean to harm themselves is given the world's referral when the town's mode, budget or hook refuses every model call, and their reply is still checked. The town's owner sees both checks as a feature of their own in that world; one that could cost more than its cap isn't sent, and a paused world starts none. Speech, whispers and writing give private help and a stalled judge cannot hold speech.
+import { decodeVisitorCommandResult } from "@clockgrove/client";
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it, vi } from "vitest";
 import { sharedRun } from "../src/guest-tools/played-acts.js";
@@ -95,6 +96,9 @@ it("refers a player in crisis whatever the town's allowance says", async ({ onTe
         const { body, commandId } = await command(type, { text: INTENT, ...fields }, PERSON);
         const receipt = decodeCanonicalNode(canonicalResponse(body)) as { events: unknown[] };
         expect(receipt).toMatchObject({ referral: REFERRAL, value: { status: "committed" } });
+        expect(decodeVisitorCommandResult(canonicalResponse(body), commandId).referral).toEqual(
+          REFERRAL,
+        );
         const events = JSON.stringify(receipt.events, (_, v) =>
           typeof v === "bigint" ? String(v) : v,
         );
@@ -118,6 +122,9 @@ it("refers a player in crisis whatever the town's allowance says", async ({ onTe
         referral: REFERRAL,
         value: { status: "refused" },
       });
+      expect(decodeVisitorCommandResult(canonicalResponse(written.body)).referral).toEqual(
+        REFERRAL,
+      );
       expect(asked).toEqual(["message", "message", "message"]);
       // Release the provider only once the command answers, so an unbounded wait deadlocks.
       hold = true;

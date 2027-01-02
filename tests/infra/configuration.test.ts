@@ -313,9 +313,7 @@ it("requires a priced crisis judge and installed wording before deploying a spea
       crisisJudge: { ...crisisJudge, maxCostMicrousd: 30 },
     }),
   ).rejects.toThrow("increase maxCostMicrousd");
-  await expect(
-    assertProvisionableWorld(directory, { ...config, modelGateway: "openrouter" }),
-  ).rejects.toThrow("enforceable output limit");
+  await assertProvisionableWorld(directory, { ...config, modelGateway: "openrouter" });
   await expect(assertProvisionableWorld(directory, { playerMedia: {} })).rejects.toThrow(
     "set crisisJudge",
   );

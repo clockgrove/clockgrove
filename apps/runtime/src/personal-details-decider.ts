@@ -48,7 +48,11 @@ export function personalDetailsDecider(
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
+      [alias.route.provider]:
+        adapter ??
+        new AiSdkDecisionAdapter(choice.credentials, undefined, {
+          cappedChat: feature === "speech-crisis-referral",
+        }),
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
     accounting: featureAccounting(connect, scope, feature, defer),

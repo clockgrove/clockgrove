@@ -123,8 +123,10 @@ function visitorDoor(
   port: Parameters<typeof runtime>[1] = {},
   submitUnheard?: unknown,
   prepared = () => false,
+  speechReferral?: RuntimeOwnerBindings["speechReferral"],
 ) {
   const door = runtime("observer", port, {
+    ...(speechReferral && { speechReferral }),
     worldCommands: {
       prepare: async () => ({
         ready: true,
@@ -821,6 +823,40 @@ describe("personal details at the runtime's doors", () => {
     expect(JSON.stringify(owner)).toContain(generated);
     await worldCommandRpc(logger, ownerLogIds(SCOPE as never, context, "operator-command"), fail);
     expect(JSON.stringify(owner)).toContain(email);
+  });
+
+  it("returns private help through a hold and a retried command", async () => {
+    const referral = { text: "World help", resource: "World resource" };
+    const check = vi.fn(async () => referral);
+    const door = visitorDoor(vi.fn(), {}, undefined, undefined, check);
+    const send = (text: string) =>
+      door.send("/v1/runtime/commands", visitorCommand({ kind: "say", text }), undefined, true);
+    const held = await send(PHONE);
+    expect(held).toMatchObject({ status: 422, body: { error: "personal-details", referral } });
+    const refused = guestPlay(() => held);
+    expect(await refused.play.act("guest-token", "say", { text: PHONE })).toMatchObject({
+      outcome: { status: "refused", referral },
+    });
+    const card = ["4111", "1111", "1111", "1111"].join(" ");
+    expect(await send(HELLO + " " + card)).toMatchObject({
+      status: 422,
+      body: { error: "sensitive-text", referral },
+    });
+    expect(check.mock.calls.at(-1)).toContain(HELLO + " [removed]");
+    const replay = {
+      status: 200,
+      body: encodeCanonicalNode({
+        commandId: "said",
+        outcome: "committed",
+        value: { status: "committed" },
+        events: [],
+      }),
+    };
+    const attempts = [{ ...TIMEOUT, body: { ...TIMEOUT.body, referral } }, replay];
+    const { play } = guestPlay(() => attempts.shift() ?? replay);
+    expect(await play.act("guest-token", "say", { text: HELLO })).toMatchObject({
+      outcome: { status: "committed", referral },
+    });
   });
 
   it("a guest's command held after an attempt that may have committed stays pending, never refused", async () => {

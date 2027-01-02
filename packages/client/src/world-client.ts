@@ -103,6 +103,7 @@ import {
   type VisitorAction,
   type VisitorCommandResult,
   type VisitorPreview,
+  visitorHelp,
   visitorRequest,
 } from "./visitor-commands.js";
 import { decodeWhyCaptions, decodeWhyStrip } from "./why-chain.js";
@@ -1470,6 +1471,7 @@ export class WorldClient {
         );
       this.measureOutcome(answer.status, result?.status === "committed");
       if (result) return result;
+      const help = tryDecode(visitorHelp, answer.body);
       const reason = (answer.body as { reason?: unknown } | undefined)?.reason;
       if (
         (answer.status === 403 &&
@@ -1478,17 +1480,18 @@ export class WorldClient {
         (answer.status === 409 && answer.refused === "world_mode_refused")
       ) {
         const refusal = tryDecode(decodeVisitorRefusal, { code: answer.refused, reason });
-        if (refusal) return { status: "refused", refusal };
+        if (refusal) return { status: "refused", ...help, refusal };
       }
       // Held for personal details: nothing was kept; the tickets resend the same text.
       const personalDetails = personalDetailsOf(answer.body);
       if (personalDetails !== undefined)
         return {
           status: "refused",
+          ...help,
           refusal: { code: "personal-details", reason: personalDetails.reason },
           personalDetails,
         };
-      return { status: "failed", refused: answer.refused };
+      return { status: "failed", ...help, refused: answer.refused };
     });
   }
 

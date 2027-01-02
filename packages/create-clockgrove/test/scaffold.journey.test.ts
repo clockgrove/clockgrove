@@ -330,8 +330,8 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
       expect(JSON.parse(run("git", ["show", "HEAD:deploy/crisis-judge.json"], world))).toEqual({
         crisisJudge: {
           modelAlias: "operator.crisis-referral",
-          model: "google/gemini-2.5-flash-lite",
-          priceUsdPerMTok: { input: 0.1, output: 0.4 },
+          model: "perplexity/pplx-decider-v1.3",
+          priceUsdPerMTok: { input: 0.1, output: 1 },
           maxOutputTokens: 64,
         },
       });
