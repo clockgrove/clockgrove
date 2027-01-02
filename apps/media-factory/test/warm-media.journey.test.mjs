@@ -85,7 +85,22 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
       },
     }),
   };
-  const store = () => ({ async shipped() {} });
+  // Cold startup and a stopped child may outlive the turn. Await the slot's
+  // completion before checking the actual renderer output and child exits.
+  const pending = new Map();
+  const store = () => ({
+    async shipped() {},
+    async beginTurn(_, holder, clip) {
+      pending.set(clip, Promise.withResolvers());
+      return true;
+    },
+    async finishTurn(_, holder, clip, content) {
+      pending.get(clip).resolve(content);
+    },
+    collectTurn(_, holder, clip) {
+      return pending.get(clip).promise;
+    },
+  });
   const slot = {
     fetch: mediaSlot({ container, retain() {} }, undefined, store, {
       async get(key) {
@@ -103,11 +118,16 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
     presents: "both",
     answer: { ...answer, look: { ...answer.look, name: "Lighthouse hall" } },
   };
+  async function complete(t, result) {
+    if (!result.clip) return result;
+    const late = await worldTurn(factory, { ...t, clip: result.clip }, "radio");
+    return { content: [...result.content.slice(0, -1), ...late.content] };
+  }
   const picture = (t) => worldTurn(factory, t, "pictures");
   const types = (result) => result.content.map((block) => block.type);
   const workers = () => children.filter((child) => child.spawnargs?.at(-1) === "free");
   try {
-    const failed = await worldTurn(factory, turn, "both");
+    const failed = await complete(turn, await worldTurn(factory, turn, "both"));
     expect(failed.content[0].text).toContain("Picture unavailable.");
     expect(failed.content.at(-1).type).toBe("audio");
     expect(workers()[0].signalCode).toBe("SIGABRT");
@@ -196,7 +216,7 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
       const result = picture(who);
       await request;
       if (fault === "crash") child.kill("SIGKILL");
-      expect((await result).content[0].text).toContain("Picture unavailable.");
+      expect((await complete(who, await result)).content[0].text).toContain("Picture unavailable.");
       await exited;
       expect(types(await picture(who))).toEqual(["text", "image"]);
     }

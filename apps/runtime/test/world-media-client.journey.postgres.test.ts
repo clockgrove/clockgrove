@@ -56,12 +56,14 @@ it("reads a visitor's picture and sound at their play origin", async () => {
       // require the warm view to return both inline without another render.
       const first = await client.readTurnMedia(credential, scope, request, signal);
       expect(first.answer?.guestId).toBe(personaId);
-      if (first.clip) {
-        const clip = first.clip;
+      const collectLate = async (clip: string) => {
         const collect = () =>
           client.readTurnMedia(credential, scope, { turnMedia: "radio", clip }, signal);
         await expect.poll(async () => (await collect()).clip).toBeUndefined();
-        const received = [...first.content.slice(0, -1), ...(await collect()).content];
+        return (await collect()).content;
+      };
+      if (first.clip) {
+        const received = [...first.content.slice(0, -1), ...(await collectLate(first.clip))];
         expect(received.map((part) => part.type).sort()).toEqual([
           "audio",
           "image",
@@ -118,7 +120,7 @@ it("reads a visitor's picture and sound at their play origin", async () => {
       await tool("play_join", { name: "Bo" });
       damage = true;
       const refused = await client.readTurnMedia(credential, scope, { turnMedia: "sound" }, signal);
-      expect(refused.content).toEqual([
+      expect(refused.clip ? await collectLate(refused.clip) : refused.content).toEqual([
         {
           type: "text",
           _meta: { reason: "unavailable" },

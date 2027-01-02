@@ -28,15 +28,14 @@ it("keeps the comparison until the painting arrives", async () => {
   const painter = Promise.withResolvers<void>();
   const command = factory.mediaCommand;
   let holdBand = false;
+  const release = Promise.withResolvers<void>();
   const band = Promise.withResolvers<number>();
   factory.mediaCommand = async (...args) => {
     if (args[0] === "paint") await painter.promise;
     if (holdBand && args[0] === "draw" && JSON.parse(args[1].toString()).layout === "band") {
       band.resolve(performance.now());
-      await new Promise<void>((resolve) =>
-        args[2].signal.addEventListener("abort", () => resolve()),
-      );
-      args[2].signal.throwIfAborted();
+      await release.promise;
+      throw new Error("Band unavailable");
     }
     return command(...args);
   };
@@ -59,6 +58,7 @@ it("keeps the comparison until the painting arrives", async () => {
         .toBe("0");
       holdBand = true;
       const collected = await look("painting");
+      release.resolve();
       expect(performance.now() - (await band.promise)).toBeLessThanOrEqual(2000);
       expect(collected).toContain("Since your last look: you took Lamp.");
       expect(

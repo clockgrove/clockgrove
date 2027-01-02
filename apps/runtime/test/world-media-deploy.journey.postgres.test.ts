@@ -16,6 +16,7 @@ import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
 import { art, recordedFactory } from "./recorded-factory.js";
 import { withClient } from "./world-fixture.js";
+import { enablePreviewInspection } from "./world-owner/authoring.js";
 import { forkAsFixtureMember } from "./world-owner/fork.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
@@ -200,6 +201,7 @@ it("plans private slots and settles a painting after the caller disconnects", as
     expect(await charge()).toBe("86000");
 
     // Only the slot can retain work beyond the lifetime of an HTTP turn.
+    await enablePreviewInspection(owner);
     const branch = await forkAsFixtureMember(owner, "late-drawing");
     const scope = { ...job.scope, timelineId: branch.branchTimelineId } as RuntimeScope;
     const holder = await owner.sql(`SELECT json_build_array(principal_id,persona_id)::text
