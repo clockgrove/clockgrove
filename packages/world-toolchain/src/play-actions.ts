@@ -442,6 +442,9 @@ const QUIET = new Set([
   "reply",
   "question",
   "hear",
+  // The search already chooses each player’s moves independently.
+  "follow",
+  "stop-following",
   // A look only informs the player.
   "examine",
   "observe",

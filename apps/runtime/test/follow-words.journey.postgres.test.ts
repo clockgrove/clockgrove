@@ -1,9 +1,20 @@
 // test-tier: 1
-// test-seconds: 6.1
-// test-claim: Typed following requires a nearby player, moves with them and stops without cancelling unrelated orders.
+// test-seconds: 7.3
+// test-claim: Path wording reaches the referee. Typed following requires a nearby player, moves with them and stops without cancelling unrelated orders.
 // test-reason: Uses guest tools, a Worker and PostgreSQL to check private standing acts and movement.
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
+import { act } from "./guest-word-case.js";
+
+it("leaves following a path to the words referee", async ({ onTestFinished }) => {
+  const words = "follow the path north";
+  const { call } = await (await guestWorlds(onTestFinished))("follow-path", true, undefined, {
+    refereeScript: { [words]: act("move", { exit: "north" }) },
+  });
+  const { token } = (await call("play_join")).value;
+  const { value } = await call("play_act", { token, words });
+  expect(value.look.place.id).toBe("beacon.gallery");
+});
 
 it("follows a player by name and stops only following", async ({ onTestFinished }) => {
   const { call } = await (await guestWorlds(onTestFinished))("follow-words", true, undefined, {
