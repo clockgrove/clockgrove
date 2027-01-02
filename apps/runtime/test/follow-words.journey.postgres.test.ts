@@ -46,7 +46,10 @@ it("follows a player by name and stops only following", async ({ onTestFinished 
   expect((await look()).may.act).toContainEqual({ kind: "stand", instruction });
   expect((await type("follow Mira")).outcome).toMatchObject(unavailable);
   const started = await type("follow Ada");
-  expect(started.outcome).toMatchObject({ status: "committed" });
+  expect(started.outcome).toMatchObject({
+    status: "committed",
+    text: "You follow Ada. Where they go, you go.",
+  });
   expect(started.look.standing).toEqual({ private: true, instruction });
   const walk = async (exit: string) => {
     const { value } = await call("go", { token: ada.token, exit });
@@ -55,7 +58,7 @@ it("follows a player by name and stops only following", async ({ onTestFinished 
   await walk("north");
   expect((await look()).look.place.id).toBe("beacon.gallery");
   const stopped = await type("stop following");
-  expect(stopped.outcome.status).toBe("committed");
+  expect(stopped.outcome).toMatchObject({ status: "committed", text: "You stop following." });
   expect(stopped.look.standing).toEqual({ private: true, ended: "You stopped." });
   await walk("south");
   const alone = await look();

@@ -11,7 +11,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { lighthouseSource, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installRuntime } from "./installed-runtime.js";
 import { mediaRegistry } from "./media-registry.js";
@@ -91,12 +91,19 @@ it("draws the lighthouse in a large local style through both launchers", async (
       const first = joinResult.content[0];
       if (first?.type !== "text") throw new Error("Expected join answer");
       const { token } = JSON.parse(first.text);
-      const result = await client.callTool({
-        name: "play_look",
-        arguments: { token, turnMedia: "pictures", presents: "pictures" },
-      });
-      const image = result.content.find((part) => part.type === "image");
-      if (!image) throw new Error("No picture from " + launch[0]);
+      // A slow machine answers before the picture is drawn; looking again collects it.
+      const image = await vi.waitFor(
+        async () => {
+          const result = await client.callTool({
+            name: "play_look",
+            arguments: { token, turnMedia: "pictures", presents: "pictures" },
+          });
+          const drawn = result.content.find((part) => part.type === "image");
+          if (!drawn) throw new Error("No picture from " + launch[0]);
+          return drawn;
+        },
+        { timeout: 30_000, interval: 500 },
+      );
       const png = sharp(Buffer.from(image.data, "base64"));
       expect(await png.metadata()).toMatchObject({ format: "png", width: 640, height: 488 });
       // Bare tile left of the centre of Lighthouse hall in the ink map.

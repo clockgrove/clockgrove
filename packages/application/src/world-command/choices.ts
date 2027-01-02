@@ -1,5 +1,5 @@
 import { ContractDecodeError, decodeAttributionEnvelope } from "@clockgrove/contracts";
-import { emptyVisitorSenses, visitorsOf } from "@clockgrove/kernel";
+import { emptyVisitorSenses, isPlaced, visitorsOf } from "@clockgrove/kernel";
 import { AuthorizationRefusedError } from "../authentication.js";
 import { type Named, type VisitorOffer, visitorScene } from "../visitor/offers.js";
 import { admitVisitorAct } from "../visitor-command.js";
@@ -67,8 +67,8 @@ export function visitorChoices(
   const shared = snapshot.sharedWorld === true || visitorsOf(state).shared();
   // The preview locks a move, so no recipient is named. Only preview helpers on the authorised roster.
   const nearby = new Set(view.people.map((p) => p.id));
-  const presentPersonas =
-    state.visitors?.flatMap((b) => (nearby.has(b.personaId) ? [b.personaId] : [])) ?? [];
+  const present = state.visitors?.filter(isPlaced).filter((b) => nearby.has(b.personaId)) ?? [];
+  const presentPersonas = present.map((b) => b.personaId);
   const candidates: Candidate[] = [...view.extra];
   const judge = (
     type: string,
@@ -90,11 +90,14 @@ export function visitorChoices(
       return runVisit(
         { admitted, installed, referee: undefined, ...(inspect && { inspect }) },
         asked,
-        snapshot.holdings && (payload as { action?: { kind?: string } }).action?.kind === "ask-hold"
-          ? { ...snapshot, holdings: { ...snapshot.holdings, presentPersonas } }
-          : warningActHash
-            ? { ...snapshot, warningActHash }
-            : snapshot,
+        type === "visitor.stand"
+          ? { ...snapshot, visitorListeners: present }
+          : snapshot.holdings &&
+              (payload as { action?: { kind?: string } }).action?.kind === "ask-hold"
+            ? { ...snapshot, holdings: { ...snapshot.holdings, presentPersonas } }
+            : warningActHash
+              ? { ...snapshot, warningActHash }
+              : snapshot,
         attribution,
         behavior,
         state,
