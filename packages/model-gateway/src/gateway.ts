@@ -324,7 +324,9 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
           ...(local
             ? {
                 [dispatch]: local[dispatch],
-                maxOutputTokens: outputLimit,
+                // OpenRouter uses an explicit output limit to select structured chat.
+                // A reservation estimate alone must leave Decisions on its own endpoint.
+                ...(route.provider === "openrouter" ? {} : { maxOutputTokens: outputLimit }),
                 maxInputBytes: inputLimit,
               }
             : {}),
