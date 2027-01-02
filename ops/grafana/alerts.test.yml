@@ -145,3 +145,19 @@ tests:
       - alertname: ClockgrovePlaySlow
         eval_time: 20m
         exp_alerts: []
+
+  - name: One visitor report starts a world alert that expires after the window
+    interval: 1m
+    input_series:
+      - series: 'clockgrove_visitor_reports_event{clockgrove_world_id="world-runtime"}'
+        values: '_ 1'
+    alert_rule_test:
+      - alertname: ClockgroveVisitorReport
+        eval_time: 5m
+        exp_alerts:
+          - exp_labels: {clockgrove_world_id: world-runtime}
+            exp_annotations:
+              summary: New visitor report in world-runtime
+      - alertname: ClockgroveVisitorReport
+        eval_time: 20m
+        exp_alerts: []

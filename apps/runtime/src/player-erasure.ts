@@ -1,6 +1,7 @@
 import { checkCaller, type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
+import type { ErasureHooks } from "./erasure-webhooks.js";
 import type { TokenVerifierPort } from "./trusted-issuers.js";
 
 const purpose = "clockgrove-player-erasure+jwt";
@@ -15,6 +16,7 @@ export async function requestPlayerErasure(
   scope: { tenantId: string; town: string },
   credential: string,
   confirmation?: unknown,
+  hooks?: ErasureHooks,
 ) {
   if (!secret) throw new Error("Erasure confirmation signing unavailable");
   const token = await verifier.verifyToken(credential).catch(() => undefined);
@@ -68,6 +70,10 @@ export async function requestPlayerErasure(
         "app.principal_id": caller.principalId,
         "app.caller_kind": "person",
         "app.authentication_method": "issuer-token",
+        "app.erasure_delivery":
+          prompt && hooks?.has(token.issuer)
+            ? JSON.stringify({ issuer: token.issuer, subject: token.subject })
+            : "",
       },
     },
     async () => {

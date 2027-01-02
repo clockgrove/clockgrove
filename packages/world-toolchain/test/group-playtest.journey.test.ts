@@ -209,7 +209,7 @@ it("runs Claude Code players at once in a shared and a private world and checks 
         .map((line) => JSON.parse(line));
       // Every call has its tool_use and tool_result event, then one result event.
       expect([player, events.length]).toEqual([player, 2 * toolCalls + 1]);
-      expect(text).not.toMatch(/eyJ[\w-]+\.[\w-]+\.[\w-]+/u);
+      expect(text).not.toMatch(/cgg_[\w-]{32}|eyJ[\w-]+\.[\w-]+\.[\w-]+/u);
       for (const token of tokens) expect(text).not.toContain(token);
     }
     return { code: result.code ?? 0, stdout: result.stdout as string, report, transcripts };
