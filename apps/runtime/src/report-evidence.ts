@@ -4,9 +4,14 @@ import {
   VISITOR_WRITTEN,
 } from "@clockgrove/application";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import {
+  type PostgreSqlClient,
+  type PostgreSqlWorldOwnerReader,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { guestCitation } from "./guest-citations.js";
 import { readGuestPerceptions } from "./guest-perceptions.js";
+import { UnusableReportMoment } from "./moderation.js";
 import type { RuntimeScope } from "./types.js";
 import { isWorldWatcher, PostgreSqlCommandOwner } from "./world-commands.js";
 
@@ -23,7 +28,7 @@ type Moment = {
   text: string;
 };
 
-/** Resolve a player's citation against their consumed scene history, keeping journal keys private. */
+/** Resolve a player's citation against their perceived scene history, keeping journal keys private. */
 export async function reportEvidence(
   client: PostgreSqlClient,
   reader: PostgreSqlWorldOwnerReader,
@@ -44,6 +49,22 @@ export async function reportEvidence(
   const before: Moment[] = [];
   await readGuestPerceptions(client, reader, artifacts, scope, context, {
     latest: preceding,
+    ...(eventId !== undefined && {
+      async cited(journalId: string) {
+        if (guestCitation(journalId) !== eventId) return false;
+        return withClientTransaction(
+          client,
+          { authorization: context, begin: "BEGIN READ ONLY" },
+          async () => {
+            const { rows } = await client.query(
+              "SELECT clockgrove.report_before_mute($1,$2,$3) AS heard",
+              [scope.tenantId, scope.worldId, journalId],
+            );
+            return (rows[0] as { heard: boolean }).heard;
+          },
+        );
+      },
+    }),
     report(item, frame, source) {
       if (
         selected &&
@@ -87,7 +108,8 @@ export async function reportEvidence(
       if (before.length > preceding) before.shift();
     },
   });
-  if (eventId !== undefined && !selected) throw unavailable();
+  if (eventId !== undefined && !selected)
+    throw new UnusableReportMoment("Report moment unavailable");
   if (!selected) {
     const look = await new PostgreSqlCommandOwner(client, undefined, undefined, reader).look(
       scope,

@@ -61,7 +61,9 @@ it("wins Humming Cave by putting the stone found in darkness on the shelf", asyn
         const dark = await act({ kind: "extinguish", target });
         expect(dark.may.act).toContainEqual({ kind: "touch" });
         const touch = await act({ kind: "touch" });
-        expect(touch.outcome.found).toEqual([{ id: "visitor-object-1", name: "stone" }]);
+        expect(touch.outcome.found).toEqual([
+          { id: "visitor-object-1", name: "stone", article: "the" },
+        ]);
         const objectId = touch.outcome.found[0].id;
         await take(objectId);
         await go("mouth");

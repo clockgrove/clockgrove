@@ -194,7 +194,7 @@ it("keeps what a player perceived and was told, and by whom", {
       const secret = { ...told(mine, letter, " in a whisper"), private: true };
       const pointing = seen(`${mine.name} gestures: points at the well`, person(mine));
       const look = seen(
-        "You look closely at village well. A round stone well with a slate lid and a rope. You notice nothing more about it.",
+        "You look closely at the village well. A round stone well with a slate lid and a rope. You notice nothing more about it.",
         well,
       );
       const all = [
@@ -214,7 +214,7 @@ it("keeps what a player perceived and was told, and by whom", {
       expect((await read({}, friend.token)).entries).toEqual([
         arrival,
         seen(`${theirs.name} joined Wickerfold.`, person(theirs)),
-        seen(`${theirs.name} looks closely at village well.`, person(theirs), well),
+        seen(`${theirs.name} looks closely at the village well.`, person(theirs), well),
         asked,
         fromBettany,
         asked,
