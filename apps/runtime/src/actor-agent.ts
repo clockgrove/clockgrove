@@ -556,10 +556,11 @@ export class TurnFibers {
     scope: TurnFiber["scope"],
     actorId: string,
     ownerFor: (fiber: TurnFiber) => Promise<TurnFibers>,
+    loaded?: readonly TurnFiber[],
   ): Promise<number> {
-    const open = (await this.store((store) => store.openTurns(participant, scope, actorId))).filter(
-      (fiber) => fiber.previewFixtureRunKey === undefined,
-    );
+    const open = (
+      loaded ?? (await this.store((store) => store.openTurns(participant, scope, actorId)))
+    ).filter((fiber) => fiber.previewFixtureRunKey === undefined);
     for (const fiber of open) {
       const owner = await ownerFor(fiber);
       void owner.activate(participant, fiber).catch(() => undefined);

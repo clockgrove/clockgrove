@@ -125,6 +125,7 @@ import {
 } from "./postgres-transaction.js";
 import { conversationTakenBack, holdConversationInPlay, holdLine } from "./postgres-undo.js";
 import { worldOfferOf } from "./postgres-usage-admission.js";
+import { readyRuntimeSql } from "./postgres-world-owner.js";
 import { talkHistory } from "./talk-history.js";
 
 type Row = Record<string, unknown>;
@@ -258,6 +259,21 @@ interface BegunTurn {
 
 // The owner changes connections between acceptance and preparation. Only the very
 // same activation can consume this handoff. Recovery always reads PostgreSQL.
+interface GuestLoad {
+  readonly route?: Row;
+  readonly open: readonly TurnFiber[];
+  readonly policies: readonly { id: string; version: number; path: string; content: string }[];
+}
+
+const guestLoads = new WeakMap<LoadedTalk, GuestLoad>();
+
+/** Private to the owner. Neither the recovery list nor pack bytes cross the place RPC. */
+export function takeGuestLoad(thread: LoadedTalk) {
+  const load = guestLoads.get(thread);
+  guestLoads.delete(thread);
+  return load;
+}
+
 const threadSnapshots = new WeakMap<LoadedTalk, Row>();
 // Only a hint for speculative ranking. Recompute the policy from each begin before use.
 const rankingPolicies = new WeakMap<Row, { disclosure?: ActorDisclosure }>();
@@ -754,7 +770,15 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const { rows } = await authorizedRead(
       this.client,
       participant,
-      "SELECT * FROM clockgrove.talk_load(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+      `SELECT loaded.*,
+         (SELECT row_to_json(route) FROM (${readyRuntimeSql("talk")}) route) AS route,
+         (SELECT json_agg(turns) FROM (${openTurnsSql("caller.tenant", "$1", "$2", "$7", "$4")}) turns) AS recoverable,
+         (SELECT json_agg(json_build_object('id',r.resource_id,'version',r.resource_version,
+                    'path',r.path,'content',convert_from(r.content,'UTF8')) ORDER BY r.path)
+          FROM clockgrove_birth.pack_installations i
+          JOIN clockgrove_birth.pack_artifact_resources r USING (tenant_id,pack_id,pack_version)
+          WHERE i.tenant_id=caller.tenant AND i.world_id=$1 AND r.resource_kind='policies') AS policies
+       FROM clockgrove.talk_load(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10) loaded`,
       [
         worldId,
         timelineId,
@@ -776,7 +800,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
       sessionId: String(row.session_id),
       disclosure: VOICE_DISCLOSURES[row.voice_mode as VoiceMode],
     };
-    threadSnapshots.set(loaded, { ...data, ...row, existing_fiber: null });
+    const { recoverable, policies, route, ...snapshot } = data;
+    guestLoads.set(loaded, {
+      ...(route ? { route: route as Row } : {}),
+      open: ((recoverable ?? []) as Row[]).map((turn) => fiberOf(turn, input.scope)),
+      policies: (policies ?? []) as GuestLoad["policies"],
+    });
+    threadSnapshots.set(loaded, { ...snapshot, ...row, existing_fiber: null });
     return loaded;
   }
 
@@ -932,7 +962,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       retentionClass: "durable" as const,
     });
     if (!this.artifacts.sealTalkInputs) throw new Error("conversation sealing unavailable");
-    const sealed = await this.artifacts.sealTalkInputs(
+    const { sealed, initialKey } = await this.artifacts.sealTalkInputs(
       participant,
       [
         artifact(inboundArtifact, JSON.stringify(envelope), JSON_MEDIA_TYPE),
@@ -965,7 +995,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         request.previewFixtureRunKey ?? null,
         participant.privacyCeiling.allowedCategories.includes("public_scene"),
         this.messageLimit,
-        JSON.stringify(sealed),
+        JSON.stringify(initialKey ? [{ ...sealed[0], initialKey }, sealed[1]] : sealed),
         request.guestThread
           ? JSON.stringify({
               space: request.scope.spaceId,
@@ -2591,16 +2621,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
     actorId: string,
   ): Promise<readonly TurnFiber[]> {
     const rows = await this.transaction(participant, async () => {
-      const found = await this.client.query(
-        `SELECT ${FIBER_COLUMNS} FROM clockgrove.conversation_turn_fibers f
-          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
-            AND principal_id = $5 AND phase NOT IN (${TERMINAL_SQL})
-            AND (phase = 'finalizing' OR EXISTS (
-              SELECT 1 FROM clockgrove.conversation_sessions s
-              WHERE s.tenant_id=f.tenant_id AND s.session_id=f.session_id AND s.state<>'locked'))
-          ORDER BY created_at, session_id`,
-        [scope.tenantId, scope.worldId, scope.timelineId, actorId, participant.principalId],
-      );
+      const found = await this.client.query(openTurnsSql("$1", "$2", "$3", "$4", "$5"), [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        actorId,
+        participant.principalId,
+      ]);
       return found.rows as Row[];
     });
     return rows.map((row) => fiberOf(row, scope));
@@ -4171,6 +4198,22 @@ const FIBER_COLUMNS = `session_id, message_id, actor_id, principal_id, persona_i
   outcome_code, preview_fixture_run_key`;
 const FIBER_KEY = "tenant_id = $1 AND session_id = $2 AND message_id = $3";
 const TERMINAL_SQL = TERMINAL_TURN_PHASES.map((phase) => `'${phase}'`).join(", ");
+
+function openTurnsSql(
+  tenant: string,
+  world: string,
+  timeline: string,
+  actor: string,
+  principal: string,
+) {
+  return `SELECT ${FIBER_COLUMNS} FROM clockgrove.conversation_turn_fibers f
+          WHERE tenant_id = ${tenant} AND world_id = ${world} AND timeline_id = ${timeline} AND actor_id = ${actor}
+            AND principal_id = ${principal} AND phase NOT IN (${TERMINAL_SQL})
+            AND (phase = 'finalizing' OR EXISTS (
+              SELECT 1 FROM clockgrove.conversation_sessions s
+              WHERE s.tenant_id=f.tenant_id AND s.session_id=f.session_id AND s.state<>'locked'))
+          ORDER BY created_at, session_id`;
+}
 
 function fiberKey(fiber: {
   readonly scope: BrowserScope;

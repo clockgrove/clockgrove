@@ -139,6 +139,20 @@ BEGIN
     sealed @> jsonb_build_array(jsonb_build_object('artifactId',inbound_id),
                                 jsonb_build_object('artifactId',input_id))
   ) THEN RETURN jsonb_build_object('error','message_id_reused'); END IF;
+  -- A version alone cannot distinguish two creators of the first key.
+  IF sealed->0 ? 'initialKey' THEN
+    BEGIN
+      INSERT INTO clockgrove.artifact_data_keys
+        (tenant_id,world_id,privacy_class,key_version,kek_id,wrapped_key)
+        VALUES (t,w,'conversation',1,sealed#>>'{0,initialKey,kekId}',
+                decode(sealed#>>'{0,initialKey,wrapped}','hex'))
+        ON CONFLICT DO NOTHING;
+      IF NOT FOUND THEN RETURN jsonb_build_object('error','stale_key'); END IF;
+    EXCEPTION
+      WHEN insufficient_privilege THEN RAISE EXCEPTION 'artifact write refused' USING ERRCODE='CGA01';
+      WHEN foreign_key_violation THEN RAISE EXCEPTION 'unknown artifact partition' USING ERRCODE='CGA02';
+    END;
+  END IF;
   SELECT max(k.key_version) INTO version FROM clockgrove.artifact_data_keys k
     WHERE (k.tenant_id,k.world_id,k.privacy_class)=(t,w,'conversation');
   IF version IS NULL OR EXISTS (SELECT FROM jsonb_array_elements(sealed) a

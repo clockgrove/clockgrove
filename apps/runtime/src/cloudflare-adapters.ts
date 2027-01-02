@@ -14,6 +14,7 @@ import {
   type ActorReplyShadowRecord,
   AuthenticationRefusedError,
   AuthorizationRefusedError,
+  actorCommandPolicyOf,
   CAPABILITY_REGISTRY,
   type CapabilityDefinition,
   type CapabilityGrants,
@@ -62,6 +63,7 @@ import {
   type ProvisioningRefusal,
   ProvisioningStageError,
   type ProvisionWorldRequest,
+  perceptionPolicyOf,
   placeMessageCommandId,
   placeSpeedPercent,
   planQuestion,
@@ -148,6 +150,7 @@ import {
   reservePilotModelCall,
   TOOL_EVIDENCE_HEADING,
   type TraceContext,
+  takeGuestLoad,
   withClientTransaction,
   withTrace,
 } from "@clockgrove/persistence";
@@ -185,6 +188,7 @@ import {
   type SceneReferrer,
   standingOf,
 } from "./actor-model.js";
+import { type CanonicalRuntimeStateSource, canonicalStateFromRow } from "./canonical-state.js";
 import { now as clockNow, fromPlatform, nowDate, toPlatform } from "./clock.js";
 import {
   activationHintNotifier,
@@ -248,6 +252,7 @@ import {
 } from "./conversations.js";
 import {
   type CrisisReferralWorldPolicy,
+  crisisReferralWorldPolicyOf,
   judgeCrisisReply,
   readCrisisReferralWorldPolicy,
   type TurnCrisisReferral,
@@ -263,7 +268,7 @@ import {
 import { engineSpan } from "./engine-telemetry.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import { type LookNews, runWithGuestCitations } from "./guest-citations.js";
-import { readPlainLine, spokenSession, spokenTurn } from "./guest-talk.js";
+import { plainLineOf, readPlainLine, spokenSession, spokenTurn } from "./guest-talk.js";
 import { guestCommands } from "./guest-tools/listed-families.js";
 import {
   actOperands,
@@ -4349,6 +4354,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
   private async selectModelBindings(
     scope: RuntimeScope,
     authorization: RuntimeAuthorizationContext,
+    loadedKind?: unknown,
   ) {
     if (
       !this.pilotKey() &&
@@ -4369,15 +4375,17 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         throw new AuthorizationRefusedError("actor model scope mismatch");
       return;
     }
-    const kind = await withActorCapabilityClient(this.environment, (client) =>
-      withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
-        const result = await client.query(
-          "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
-          [scope.tenantId, scope.worldId, scope.timelineId],
-        );
-        return (result.rows[0] as { kind: string } | undefined)?.kind;
-      }),
-    );
+    const kind =
+      loadedKind ??
+      (await withActorCapabilityClient(this.environment, (client) =>
+        withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
+          const result = await client.query(
+            "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
+            [scope.tenantId, scope.worldId, scope.timelineId],
+          );
+          return (result.rows[0] as { kind: string } | undefined)?.kind;
+        }),
+      ));
     if (kind !== "live" && kind !== "branch")
       throw new AuthorizationRefusedError("actor model timeline unavailable");
     if (kind === "live" && this.pilotKey()) {
@@ -4576,7 +4584,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     };
   }
 
-  private shell(scope: RuntimeScope, subjectId: SubjectId) {
+  private shell(scope: RuntimeScope, subjectId: SubjectId, loaded?: CanonicalRuntimeStateSource) {
     const { route } = this.seat;
     if (route === undefined) throw new Error("named runtime route required");
     const dependencies = composeRuntime(this.environment);
@@ -4585,16 +4593,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       routeName: route,
       runtimeInstanceId: this.instanceId,
       storage: this.local,
-      canonical: dependencies.canonical,
+      canonical: loaded ?? dependencies.canonical,
       subjectId,
     });
   }
 
   async initialize(scope: RuntimeScope, context: TrustedExecutionContext, subjectId: SubjectId) {
+    return this.initializeActor(scope, context, subjectId);
+  }
+
+  private async initializeActor(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    subjectId: SubjectId,
+    loaded?: CanonicalRuntimeStateSource,
+  ) {
     // Before the block: an error thrown out of it resets the object.
     await this.seat.held();
     return this.objectState.blockConcurrencyWhile(async () => {
-      const result = await this.shell(scope, subjectId).initialize(context);
+      const result = await this.shell(scope, subjectId, loaded).initialize(context);
       await this.loadRecovery();
       return result;
     });
@@ -4896,7 +4913,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     actorId: string,
   ) {
     const context = this.#talkContexts.get(participant);
-    if (!aloud || context === undefined) return undefined;
+    if (!aloud || context === undefined || this.#talkPolicies.get(context)?.deeds === false)
+      return undefined;
     return withActorCapabilityClient(this.environment, (client) =>
       readTalkRegard(client, context, scope as RuntimeScope, actorId),
     );
@@ -4913,6 +4931,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       ? undefined
       : await this.talkRegard(participant, spokenTurn(fiber), scope, actorId);
     if (regard !== undefined && regard.kind !== "clear") return regard.line;
+    const context = this.#talkContexts.get(participant);
+    const policies = context && this.#talkPolicies.get(context);
+    if (policies) return policies.plainLine;
     return withActorCapabilityClient(this.environment, (client) =>
       readPlainLine(client, participant, scope, actorId),
     );
@@ -5509,6 +5530,39 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     if (stored && stored.id !== scheduled.id) await this.cancelSchedule(stored.id);
   }
 
+  readonly #guestPolicies = new WeakMap<LoadedTalk, { plainLine: string; deeds: boolean }>();
+  readonly #talkPolicies = new WeakMap<
+    TrustedExecutionContext,
+    { plainLine: string; deeds: boolean }
+  >();
+
+  private prepareGuest(
+    loaded: LoadedTalk,
+    context: TrustedExecutionContext,
+    scope: RuntimeScope,
+    actorId: string,
+  ) {
+    const load = takeGuestLoad(loaded);
+    if (load) {
+      const resources = load.policies.map(({ id, version, path, content }) => ({
+        id,
+        version,
+        value: decodeResource(new TextEncoder().encode(content), path),
+      }));
+      const policies = resources.map(({ value }) => value);
+      const key = `${scope.tenantId}:${scope.worldId}:${context.principalId}`;
+      this.#actorCommands.set(key, Promise.resolve(actorCommandPolicyOf(policies)));
+      this.#crisisReferralWorlds.set(key, Promise.resolve(crisisReferralWorldPolicyOf(policies)));
+      this.#guestPolicies.set(loaded, {
+        plainLine: plainLineOf(actorId, policies),
+        deeds: Boolean(perceptionPolicyOf(resources)?.deeds),
+      });
+    }
+    const policies = this.#guestPolicies.get(loaded);
+    if (policies) this.#talkPolicies.set(context, policies);
+    return load;
+  }
+
   // One hot thread per actor. Interleaving guests and eviction simply miss.
   #thread: { key: string; loading: Promise<LoadedTalk> } | undefined;
   private async loadThread(
@@ -5590,17 +5644,30 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       // Until the turn ends, not only until its stream is returned.
       const leave = await this.seat.enter();
       const begin = async () => {
-        await this.ready(scope, context, actorId);
-        this.#talkContexts.set(participant, context);
-        if (!request.previewFixtureRunKey) await this.recoverOnce(scope, participant, actorId);
+        let guest: ReturnType<typeof takeGuestLoad>;
         if (request.guestThread) {
+          const thread = request.guestThread;
+          if (
+            thread.actorId !== actorId ||
+            participant.principalId !== context.principalId ||
+            thread.scope.tenantId !== scope.tenantId ||
+            thread.scope.worldId !== scope.worldId ||
+            thread.scope.timelineId !== scope.timelineId ||
+            thread.scope.spaceId !== scope.spaceId
+          )
+            throw new AuthorizationRefusedError("guest thread scope mismatch");
           const loadedTalk = await this.loadThread(
             participant,
             request.guestThread,
             request.sessionId,
           );
+          guest = this.prepareGuest(loadedTalk, context, scope, actorId);
           request = { ...request, sessionId: loadedTalk.sessionId, loadedTalk };
         }
+        await this.ready(scope, context, actorId, guest?.route);
+        this.#talkContexts.set(participant, context);
+        if (!request.previewFixtureRunKey)
+          await this.recoverOnce(scope, participant, actorId, guest?.open);
         const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
         const writer = writable.getWriter();
         const write = (frame: TalkStreamFrame) =>
@@ -5621,6 +5688,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
             // Session identity scopes both the activation lane and the sealed inputs.
             if (this.#thread === initialThread) this.#thread = undefined;
             const loadedTalk = await this.loadThread(participant, request.guestThread);
+            this.prepareGuest(loadedTalk, context, scope, actorId);
             request = { ...request, sessionId: loadedTalk.sessionId, loadedTalk };
             return dispatch();
           })
@@ -5939,12 +6007,23 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     actorId: string,
+    route?: Record<string, unknown>,
   ): Promise<void> {
     await this.seat.held();
     this.seat.watch(scope, actorId);
     if (this.recovery?.incarnation !== this.instanceId)
-      await this.initialize(scope, context, decodeOpaqueId(actorId, "SubjectId"));
-    await this.selectModelBindings(scope, worldAuthorization(context));
+      await this.initializeActor(
+        scope,
+        context,
+        decodeOpaqueId(actorId, "SubjectId"),
+        route
+          ? {
+              loadReadyRuntimeState: async (trusted, target) =>
+                canonicalStateFromRow(trusted, target, route),
+            }
+          : undefined,
+      );
+    await this.selectModelBindings(scope, worldAuthorization(context), route?.kind);
   }
 
   /**
@@ -5955,6 +6034,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     scope: RuntimeScope,
     participant: ConversationParticipant,
     actorId: string,
+    open?: readonly TurnFiber[],
   ): Promise<void> {
     const key = `${participant.tenantId}:${participant.principalId}`;
     if (this.recoveredFor.has(key)) return;
@@ -5964,6 +6044,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       scope,
       actorId,
       (fiber) => this.resumeOwner(scope, participant, fiber),
+      open,
     );
     if (recovered > 0) {
       const recovery = await this.loadRecovery();

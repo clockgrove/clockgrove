@@ -2,6 +2,7 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   type PostgreSqlBranchTimelines,
   type PostgreSqlClient,
+  readyRuntimeSql,
   withClientTransaction,
 } from "@clockgrove/persistence";
 
@@ -38,29 +39,12 @@ export class PostgreSqlCanonicalRuntimeStateSource implements CanonicalRuntimeSt
         },
       },
       async () => {
-        return this.client.query(
-          `SELECT partition.partition_id, partition.routing_epoch, partition.head_sequence,
-                stream.stream_id
-           FROM clockgrove.worlds AS world
-           JOIN clockgrove.timelines AS timeline
-             ON timeline.tenant_id = world.tenant_id AND timeline.world_id = world.world_id
-           JOIN clockgrove.timeline_partitions AS partition
-             ON partition.tenant_id = timeline.tenant_id
-            AND partition.world_id = timeline.world_id
-            AND partition.timeline_id = timeline.timeline_id
-           JOIN clockgrove.streams AS stream
-             ON stream.tenant_id = partition.tenant_id
-            AND stream.world_id = partition.world_id
-            AND stream.timeline_id = partition.timeline_id
-            AND stream.partition_id = partition.partition_id
-            AND stream.space_id = partition.space_id
-          WHERE world.tenant_id = $1 AND world.world_id = $2
-            AND timeline.timeline_id = $3 AND partition.space_id = $4
-            AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
-          ORDER BY stream.stream_id
-          LIMIT 1`,
-          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
-        );
+        return this.client.query(readyRuntimeSql("standalone"), [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.spaceId,
+        ]);
       },
     );
     let row = result.rows[0];
@@ -74,22 +58,31 @@ export class PostgreSqlCanonicalRuntimeStateSource implements CanonicalRuntimeSt
           stream_id: base.streamId,
         };
     }
-    if (!isCanonicalRow(row)) throw new RuntimeRouteNotFoundError();
-    const routingEpoch = BigInt(row.routing_epoch);
-    return {
-      ...scope,
-      runtimeCellId: row.partition_id as CanonicalRuntimeState["runtimeCellId"],
-      routingEpoch,
-      // By design the durable routing epoch is also the authority epoch:
-      // one epoch fences routes and writers; owner generation fences stale incarnations.
-      authorityEpoch: routingEpoch,
-      projectionRevision: BigInt(row.head_sequence),
-      partitionId: row.partition_id as CanonicalRuntimeState["partitionId"],
-      primaryStreamId: row.stream_id as CanonicalRuntimeState["primaryStreamId"],
-      fidelity: "hot",
-      lifecycleStatus: "ready",
-    };
+    return canonicalStateFromRow(context, scope, row);
   }
+}
+
+export function canonicalStateFromRow(
+  context: TrustedExecutionContext,
+  scope: RuntimeScope,
+  row: unknown,
+): CanonicalRuntimeState {
+  assertTrustedScope(context, scope);
+  if (!isCanonicalRow(row)) throw new RuntimeRouteNotFoundError();
+  const routingEpoch = BigInt(row.routing_epoch);
+  return {
+    ...scope,
+    runtimeCellId: row.partition_id as CanonicalRuntimeState["runtimeCellId"],
+    routingEpoch,
+    // By design the durable routing epoch is also the authority epoch:
+    // one epoch fences routes and writers; owner generation fences stale incarnations.
+    authorityEpoch: routingEpoch,
+    projectionRevision: BigInt(row.head_sequence),
+    partitionId: row.partition_id as CanonicalRuntimeState["partitionId"],
+    primaryStreamId: row.stream_id as CanonicalRuntimeState["primaryStreamId"],
+    fidelity: "hot",
+    lifecycleStatus: "ready",
+  };
 }
 
 function assertTrustedScope(context: TrustedExecutionContext, scope: RuntimeScope): void {

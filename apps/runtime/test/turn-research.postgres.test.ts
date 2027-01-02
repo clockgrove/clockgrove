@@ -2,7 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 2.1
 // test-claim: Checkpoints encrypted research, fences old owners and reserves all model retries
-//   against bounded cost
+//   against bounded cost, including a guest whose first key lost to another session
 import {
   ArtifactAccessDeniedError,
   type ConversationParticipant,
@@ -51,6 +51,15 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
       privacyCeiling: { version: 1, allowedCategories: ["conversation"] },
     };
     try {
+      // Load before another session creates version one. A stale candidate must
+      // lose even though it has the same version number as the installed key.
+      const guestThread = {
+        scope,
+        actorId: decodeOpaqueId("actor", "ObjectId"),
+        threadId: "aloud:actor",
+        voiceMode: "cognitive" as const,
+      };
+      const loadedTalk = await store.loadTalk(participant, guestThread, "guest-session");
       const session = await store.open(participant, {
         scope,
         actorId: decodeOpaqueId("actor", "ObjectId"),
@@ -483,13 +492,6 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
         ),
       ).toBe("run-commits-first,run-ends-first");
 
-      const guestThread = {
-        scope,
-        actorId: decodeOpaqueId("actor", "ObjectId"),
-        threadId: "aloud:actor",
-        voiceMode: "cognitive" as const,
-      };
-      const loadedTalk = await store.loadTalk(participant, guestThread, "guest-session");
       const guestClaim = async (messageId: string) => {
         const accepted = await store.acceptTurn(
           participant,
@@ -525,6 +527,7 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
             point.worldId === scope.worldId,
         ),
       ).toBe(true);
+      expect((await store.turnInput(participant, guest!)).input).toBe("Hello");
       await store.endTurn(participant, guest!, "failed", "model_unavailable");
 
       await sql(`CREATE POLICY refuse_prompt ON clockgrove.artifact_references AS RESTRICTIVE
