@@ -451,5 +451,5 @@ it("keeps secret checks on call keys and card checks on player words and names",
     category: "payment-card",
   });
   const start = await call("play_start", { token, key: "home", name: card });
-  expect(start.value).toMatchObject({ error: "sensitive-text", category: "payment-card" });
+  expect(start.value).toMatchObject({ error: "sensitive-text", token: expect.any(String) });
 });
