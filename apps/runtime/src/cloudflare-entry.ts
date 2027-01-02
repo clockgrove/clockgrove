@@ -702,7 +702,7 @@ function mediaStore(
 
 export class MediaCheckDO extends DurableObject<RuntimeEnvironment> {
   private readonly handle;
-  constructor(state: { container: FactoryState["container"] }, env: RuntimeEnvironment) {
+  constructor(state: Pick<FactoryState, "container" | "storage">, env: RuntimeEnvironment) {
     super(state, env);
     const credentials: Record<string, string> = {};
     for (const name of [
@@ -718,7 +718,10 @@ export class MediaCheckDO extends DurableObject<RuntimeEnvironment> {
     }
     if (env.VERCEL_AI_GATEWAY_API_KEY)
       credentials.AI_GATEWAY_API_KEY = env.VERCEL_AI_GATEWAY_API_KEY;
-    this.handle = checkSlot(state.container, credentials);
+    this.handle = checkSlot(state.container, credentials, {
+      storage: state.storage,
+      deployment: env.QUALIFICATION_VERSION?.id,
+    });
   }
   fetch(request: Request) {
     return this.handle(request);
@@ -728,13 +731,20 @@ export class MediaCheckDO extends DurableObject<RuntimeEnvironment> {
 export class MediaFactoryDO extends DurableObject<RuntimeEnvironment> {
   private readonly handle;
   constructor(
-    state: { container: FactoryState["container"]; waitUntil(work: Promise<unknown>): void },
+    state: Pick<FactoryState, "container" | "storage"> & {
+      waitUntil(work: Promise<unknown>): void;
+    },
     env: RuntimeEnvironment,
   ) {
     super(state, env);
     const settings = JSON.parse(env.WORLD_MEDIA || "{}");
     this.handle = mediaSlot(
-      { container: state.container, retain: (work) => state.waitUntil(work) },
+      {
+        container: state.container,
+        storage: state.storage,
+        deployment: env.QUALIFICATION_VERSION?.id,
+        retain: (work) => state.waitUntil(work),
+      },
       settings.paid ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
       mediaStore(env, settings),
       env.ASSETS_BUCKET,

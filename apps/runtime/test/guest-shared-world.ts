@@ -138,6 +138,7 @@ export async function startWorld(
     recipes?: readonly object[];
     onRuntimeLog?: LocalWorldOptions["onRuntimeLog"];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
+    onGuestLookup?: () => void;
     guestNow?: () => number;
     requestsPerMinute?: number;
     modelsOff?: true;
@@ -150,6 +151,7 @@ export async function startWorld(
     playerMedia?: LocalWorldOptions["playerMedia"];
     outbound?: LocalWorldOptions["outbound"];
     testJudge?: boolean;
+    noTestIssuer?: true;
   } = {},
 ) {
   const pack = plain ?? join(work, "lighthouse");
@@ -272,9 +274,11 @@ export async function startWorld(
       requestsPerMinute: extra.requestsPerMinute,
       guestDirectory: state,
       ...(extra.onGuestAction && { onGuestAction: extra.onGuestAction }),
+      ...(extra.onGuestLookup && { onGuestLookup: extra.onGuestLookup }),
       ...(extra.guestNow && { guestNow: extra.guestNow }),
       ...(extra.clientOrigins && { clientOrigins: extra.clientOrigins }),
       ...(extra.outbound && { outbound: extra.outbound }),
+      ...(extra.noTestIssuer && { noTestIssuer: true }),
       ...(extra.testJudge && { testJudge: true }),
       sessionMs: 5 * 60_000,
       ...(sharedGuests &&

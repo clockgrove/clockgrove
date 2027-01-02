@@ -520,7 +520,7 @@ export const HARM_RESOLVER = "visitor-harm@1";
 /** The scene protocol's limit on a caption, in UTF-16 units. */
 const CAPTION_LIMIT = 4096;
 
-/** A round's words, or as many as a caption has room for: the game's own view tells them all. */
+/** Keep a caption within the scene limit without splitting a surrogate pair. */
 const clipped = (text: string): string =>
   text.length <= CAPTION_LIMIT
     ? text
@@ -1349,6 +1349,7 @@ export async function readScenePerceptions(
   const observerId = `scene:${personaId}`;
   const hearings: {
     hearing?: PerceivedSource["hearing"];
+    hearingCause?: { act: string; commandId: string };
     eventId: string;
     sequence: bigint;
     simulationTime: bigint;
@@ -1378,14 +1379,6 @@ export async function readScenePerceptions(
     // A shared guest's read (`after`) has no page: it reports every hearing since its last call.
     if (sequence <= previous) continue;
     if (request.after === undefined && hearings.length > SCENE_FEED_WINDOW) break;
-    const why =
-      request.notebook || change.act === undefined ? "" : ` Why? ${change.act} (${change.cause}).`;
-    const suffix = why.length < CAPTION_LIMIT ? why : ` Why? ${change.act}.`;
-    const available = CAPTION_LIMIT - suffix.length;
-    const text =
-      change.text.length <= available
-        ? change.text
-        : `${change.text.slice(0, available - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
     request.guestEvidence?.hearing?.(change.eventId, sequence);
     hearings.push({
       hearing: describe?.(row),
@@ -1393,20 +1386,25 @@ export async function readScenePerceptions(
       sequence,
       simulationTime,
       spaceId,
-      description: text + suffix,
+      description: clipped(change.text),
+      ...(change.act !== undefined &&
+        change.cause !== undefined && {
+          hearingCause: { act: change.act, commandId: change.cause },
+        }),
     });
   }
   // Merge private evidence with public events before advancing the socket cursor.
   let nextHearing = 0;
   const hearThrough = async (through: bigint) => {
     while (nextHearing < hearings.length && hearings[nextHearing]!.sequence <= through) {
-      const { eventId, sequence, simulationTime, description, spaceId, hearing } =
+      const { eventId, sequence, simulationTime, description, spaceId, hearing, hearingCause } =
         hearings[nextHearing++]!;
       await emit(sequence, { eventId, ...(hearing && { hearing }) }, "hearing", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(sequence),
         resolverVersion: "visitor-hearing@1",
+        ...(hearingCause && { hearingCause }),
         reasonCode: "direct-target",
         modality: "sound",
         simulationTime,

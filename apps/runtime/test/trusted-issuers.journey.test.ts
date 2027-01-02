@@ -695,11 +695,7 @@ describe("trusted issuers", () => {
     );
     const { fixture, worker, linkers } = runtime(issuer, { guest });
     fixture.setWorldGrants([decodeOpaqueId("runtime:identity-link", "GrantRef")]);
-    const token = await new SignJWT({})
-      .setProtectedHeader({ alg: "HS256" })
-      .setIssuer(GUEST)
-      .setSubject("guest-1")
-      .sign(new TextEncoder().encode("a-guest-key-of-thirty-two-bytes!"));
+    const token = "cgg_" + "a".repeat(32);
     const response = await worker.fetch(
       new Request(`http://runtime.test${IDENTITY_LINK_ROUTE}`, {
         method: "POST",

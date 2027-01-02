@@ -18,6 +18,11 @@ Use `play_start` for private play. Skip the browser handoff.
 For shops, trades, lessons, hidden hands, resident decisions, seeds, playtests or saved wins, read
 [shops, lessons, secrets and checks](references/craft.md).
 
+Read each thing's name in a sentence. If “You lit lantern” sounds wrong, keep the name
+`lantern` and add `"article": "the"` to its visitor entity. Use `"proper": true` alone
+when the name stands on its own, as with Marta, pebbles or water. Review any
+`MISSING_ARTICLE` list from the pack check before handing over the world.
+
 1. **Find the tools.** Use the harness file reader for setup, references and world files so
    no extra shell access is needed. In this skill and its references, resolve `<skill>` to
    the directory containing this file. Read `references/installed-tools.json`. Append
