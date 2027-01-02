@@ -8,6 +8,7 @@ import {
   type ConversationResponder,
   type ConversationResponse,
   contextTokenBudget,
+  type GuestModelContext,
   MODERATION_POLICY_VERSION,
   minimumInputLimitTokens,
   PREVIEW_INSPECT_INPUT_SCHEMA,
@@ -937,6 +938,7 @@ export interface ActorModelDeps {
   readonly selfResults?: (
     participant: ConversationSessionParticipant,
     session: ConversationSession,
+    recent?: readonly SelfCapabilityResult[],
   ) => Promise<readonly SelfCapabilityResult[]>;
 }
 
@@ -1009,7 +1011,7 @@ export interface PreparedModelStep {
 export type PreparedResponder = (
   ...args: [
     ...Parameters<ConversationResponder>,
-    guest?: { grants: CapabilityGrants; withheld: boolean },
+    guest?: GuestModelContext & { grants: CapabilityGrants; withheld: boolean },
   ]
 ) => Promise<PreparedModelStep>;
 
@@ -1059,8 +1061,14 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     ]);
     const { mask, encode } = players;
     const pilot = configuration === RUBRIC_PILOT_MODEL;
-    const results = pilot ? [] : ((await deps.selfResults?.(participant, session)) ?? []);
-    const standing = pilot ? [] : ((await deps.standing?.(participant, session)) ?? []);
+    const results = pilot
+      ? []
+      : ((await deps.selfResults?.(participant, session, guest?.results)) ?? []);
+    const standing = pilot
+      ? []
+      : guest
+        ? standingOf(guest.configurations)
+        : ((await deps.standing?.(participant, session)) ?? []);
     const recorded = `${
       results.length === 0
         ? ""

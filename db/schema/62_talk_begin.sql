@@ -218,6 +218,16 @@ BEGIN
 
     SELECT ARRAY(SELECT clockgrove.media_forgotten_replies(t,sess)) INTO forgotten;
     context := jsonb_build_object(
+      'configurations',coalesce((SELECT p.configurations FROM clockgrove.actor_activation_policies p
+        WHERE (p.tenant_id,p.world_id,p.timeline_id,p.actor_id)=(t,w,tl,session_row.actor_id)), '[]'),
+      'results',coalesce((SELECT jsonb_agg(to_jsonb(recent)) FROM (
+        SELECT st.tool,st.status,st.outcome_code,st.capability_evidence->'result' AS result
+        FROM clockgrove.run_steps st JOIN clockgrove.agent_runs ar USING (tenant_id,run_id)
+        WHERE st.tenant_id=t AND st.session_id=sess AND st.kind='world_command_proposal'
+          AND st.capability_evidence IS NOT NULL AND ar.status='completed'
+          AND st.tool IN (SELECT jsonb_array_elements_text(guest->'selfCapabilities'))
+        ORDER BY st.started_at DESC,st.run_id DESC LIMIT (guest->>'resultLimit')::integer
+      ) recent),'[]'),
       'revoked',coalesce((SELECT p.revoked_capabilities
         FROM clockgrove.actor_capability_policy(t,w,tl,session_row.actor_id) p),ARRAY[]::text[]),
       'recall',clockgrove.memory_recall_state(t,sess,msg,fiber.lease_epoch),

@@ -24,6 +24,7 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 
+import type { ActivationConfiguration } from "./activations.js";
 import type { DocumentProposal } from "./cognition.js";
 import type { ShadowDecider } from "./decision-shadow.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
@@ -535,10 +536,23 @@ export interface TurnInput {
   readonly said: readonly ReplySource[];
 }
 
+export interface GuestModelContext {
+  readonly configurations: readonly ActivationConfiguration[];
+  readonly results: readonly {
+    readonly capability: string;
+    readonly status: string;
+    readonly code: string | null;
+    readonly result: unknown;
+  }[];
+}
+
 /** Only the original owner of a fresh guest lease may prepare its first dispatch. */
 export interface GuestTurnPreparation {
   referral(message: string): Promise<ConversationReferral | null>;
-  price?(input: TurnInput): Promise<
+  price?(
+    input: TurnInput,
+    context: GuestModelContext,
+  ): Promise<
     | (TurnModelStepLimits & {
         readonly withheld: boolean;
         readonly call?: {

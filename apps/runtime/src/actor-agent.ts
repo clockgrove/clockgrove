@@ -11,6 +11,7 @@ import {
   type ConversationResponse,
   type ConversationStore,
   type CrisisReferralOutcome,
+  type GuestModelContext,
   type OwnerTalkRequest,
   PAIRED_FIXTURE_INPUT,
   PAIRED_FIXTURE_MODEL,
@@ -632,7 +633,10 @@ export class TurnFibers {
                   return judged?.item ?? null;
                 },
                 ...(canPrice && {
-                  price: async ({ session, caretakerMessages, input, prompt, said }: TurnInput) => {
+                  price: async (
+                    { session, caretakerMessages, input, prompt, said }: TurnInput,
+                    context: GuestModelContext,
+                  ) => {
                     const offer = price(input, prompt);
                     if (!offer) return;
                     if (this.host.prepare) {
@@ -646,7 +650,7 @@ export class TurnFibers {
                           undefined,
                           judged?.crisis?.steering,
                           said,
-                          { grants, withheld: offer.withheld },
+                          { ...context, grants, withheld: offer.withheld },
                         )
                         .catch(() => undefined);
                       // Scene selection, for example, requires a published run.

@@ -1170,7 +1170,7 @@ export interface SelfCapabilityResult {
 }
 
 /** Decision (issue 322): a prompt carries the newest 4 results, at most 16 KiB of them together. */
-const SELF_RESULTS = 4;
+export const SELF_RESULTS = 4;
 const SELF_RESULT_OCTETS = 16_384;
 
 /**
@@ -1195,21 +1195,25 @@ export function sessionSelfResults(
         ORDER BY s.started_at DESC, s.run_id DESC LIMIT ${SELF_RESULTS}`,
       [authorization.tenantId, sessionId, [...capabilities]],
     );
-    const results: SelfCapabilityResult[] = [];
-    let octets = 0;
-    for (const row of found.rows as Row[]) {
-      const entry = {
-        capability: String(row.tool),
-        status: String(row.status),
-        code: nullable(row.outcome_code),
-        result: row.result ?? null,
-      };
-      octets += new TextEncoder().encode(JSON.stringify(entry)).length;
-      if (octets > SELF_RESULT_OCTETS) break;
-      results.push(entry);
-    }
-    return results;
+    return boundedSelfResults(found.rows as Row[]);
   });
+}
+
+export function boundedSelfResults(rows: Row[]) {
+  const results: SelfCapabilityResult[] = [];
+  let octets = 0;
+  for (const row of rows) {
+    const entry = {
+      capability: String(row.tool),
+      status: String(row.status),
+      code: nullable(row.outcome_code),
+      result: row.result ?? null,
+    };
+    octets += new TextEncoder().encode(JSON.stringify(entry)).length;
+    if (octets > SELF_RESULT_OCTETS) break;
+    results.push(entry);
+  }
+  return results;
 }
 
 /** The column's CHECK (migration 0067) on the stored jsonb text form. */

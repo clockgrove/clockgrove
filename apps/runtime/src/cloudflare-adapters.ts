@@ -6668,11 +6668,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
           await withActivations(this.environment, (store) => store.configurations(address)),
         );
       },
-      selfResults: async (participant, session) => {
+      selfResults: async (participant, session, recent) => {
         const context = this.#talkContexts.get(participant);
         if (context === undefined) return [];
         const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
-        const results = await readSelfResults(this.environment, authorization, session.sessionId);
+        const results =
+          recent ?? (await readSelfResults(this.environment, authorization, session.sessionId));
         if (
           !results.some(
             (entry) => entry.capability === "guide.read" && entry.status === "succeeded",

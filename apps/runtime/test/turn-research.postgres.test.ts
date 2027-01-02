@@ -2,7 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 2.1
 // test-claim: Checkpoints encrypted research, fences old owners and reserves all model retries
-//   against bounded cost, including a guest whose first key lost to another session
+//   against bounded cost, including an admitted guest call and referral after the first key lost to another session
 import {
   ArtifactAccessDeniedError,
   type ConversationParticipant,
@@ -505,10 +505,46 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
           },
           "guest-owner",
         );
-        return store.claimTurn(participant, accepted.fiber!, "guest-owner", 1);
+        return store.claimTurn(
+          participant,
+          accepted.fiber!,
+          "guest-owner",
+          1,
+          (_, running, checkpoint) => {
+            expect(running).toBe(true);
+            expect(checkpoint?.boundStep).toMatchObject({ step: 2 });
+            expect(checkpoint?.spending).toMatchObject({ decision: "admitted" });
+          },
+          false,
+          {
+            referral: async () => ({
+              type: "crisis_referral",
+              protocol: "fixture",
+              text: "Please reach out.",
+              resource: "988",
+            }),
+            price: async ({ input }, context) => {
+              expect(input).toBe("Hello");
+              expect(context).toEqual({ configurations: [], results: [] });
+              return {
+                ...limits,
+                withheld: false,
+                call: {
+                  callId: "measured-" + messageId,
+                  traceId: "1234567890abcdef1234567890abcdef",
+                },
+              };
+            },
+          },
+        );
       };
       metrics.points.length = 0;
       const guest = await guestClaim("first");
+      expect(
+        await sql(`SELECT concat_ws('/',c.call_id,f.research_reserved_microusd,f.referral->>'protocol')
+        FROM clockgrove.model_calls c JOIN clockgrove.conversation_turn_fibers f USING (tenant_id,session_id,run_id)
+        WHERE f.session_id='guest-session' AND f.referral_checked AND f.referral_dispatched`),
+      ).toBe("measured-first/50000/fixture");
       const sizes = await sql(`SELECT string_agg(byte_length::text, ',' ORDER BY byte_length)
         FROM clockgrove.artifact_references WHERE artifact_id LIKE 'guest-session:%'`);
       const samples = metrics.points.filter((point) => point.name === "artifact_bytes");

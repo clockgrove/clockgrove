@@ -6,6 +6,7 @@ import {
   assembleContext,
   BranchRefusedError,
   type CanonicalNode,
+  type ClaimedTurnCheckpoint,
   CONTEXT_HISTORY_WINDOW,
   CONTEXT_TOKEN_BUDGET,
   type ContextInputs,
@@ -19,6 +20,7 @@ import {
   decodeCanonicalNode,
   documentDecisions,
   estimateTokens,
+  type GuestModelContext,
   type GuestTurnPreparation,
   type LoadedTalk,
   type MemoryCandidate,
@@ -35,6 +37,7 @@ import {
   recordedInputs,
   renderPrompt,
   type SceneReferenceUsage,
+  SELF_CAPABILITIES,
   type SkillValidationContext,
   StaleTalkThreadError,
   type StoredCommandProposal,
@@ -110,12 +113,14 @@ import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
 import { guideOperationBinding } from "./postgres-guide-sharing.js";
 import { principalTurnSanction } from "./postgres-moderation-sanctions.js";
 import {
+  boundedSelfResults,
   MAX_SESSION_RUNS,
   NO_CALL_USAGE,
   PostgreSqlRunRecorder,
   policyEvaluationId,
   SCRIPTED_MODEL,
   SCRIPTED_PROMPT_VERSION,
+  SELF_RESULTS,
   type TalkRunStart,
 } from "./postgres-runs.js";
 import {
@@ -227,6 +232,8 @@ const TURN_COLUMNS = `session_id, turn, input_sequence, output_sequence, model, 
 const SESSION_SCOPE = "tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND session_id = $4";
 
 interface GuestContext {
+  readonly configurations: GuestModelContext["configurations"];
+  readonly results: Row[];
   readonly loaded: Row;
   readonly epoch: string;
   readonly ranking?: {
@@ -1002,6 +1009,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
               actor: request.guestThread.actorId,
               disclosureType: DISCLOSURE_POLICY_TYPE,
               historyWindow: this.historyWindow,
+              selfCapabilities: [...SELF_CAPABILITIES],
+              resultLimit: SELF_RESULTS,
               linePrefix: ALOUD_LINE,
               replySuffix: REPLY_MESSAGE_ID_SUFFIX,
               sourcesSuffix: SOURCES_SUFFIX,
@@ -1217,7 +1226,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
             openHistory: guest.openHistory,
           });
         }
-        const limits = guestInput && (await dispatch?.price?.(guestInput));
+        const limits =
+          guestInput &&
+          (await dispatch?.price?.(guestInput, {
+            configurations: guest.configurations,
+            results: boundedSelfResults(guest.results),
+          }));
         if (limits) this.validateStepLimits(limits);
         const { rows } = await authorizedRead(
           this.client,
@@ -1388,9 +1402,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             referral: this.referralOf(row),
             ...(row.bound_step
               ? {
-                  boundStep: row.bound_step as NonNullable<
-                    import("@clockgrove/application").ClaimedTurnCheckpoint["boundStep"]
-                  >,
+                  boundStep: row.bound_step as NonNullable<ClaimedTurnCheckpoint["boundStep"]>,
                 }
               : {}),
             promptEpoch: start.promptEpoch,
