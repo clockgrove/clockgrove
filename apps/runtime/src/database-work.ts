@@ -1,0 +1,249 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { freshTraceId } from "@clockgrove/persistence";
+
+function totals() {
+  return { roundTrips: 0, statements: 0, connections: 0, longestRun: 0 };
+}
+
+type Totals = ReturnType<typeof totals>;
+const active = new AsyncLocalStorage<Work | undefined>();
+
+class Work {
+  readonly local = totals();
+  readonly inclusive = totals();
+  readonly clients = new WeakSet<object>();
+  readonly frequencies = new Map<string, number>();
+  mostRepeated = 0;
+  tool?: string;
+  pending = 1;
+  constructor(
+    readonly name: string,
+    readonly traceId: string,
+  ) {}
+
+  release() {
+    if (--this.pending) return;
+    console.log(
+      JSON.stringify({
+        event: "database_work",
+        name: this.tool ?? this.name,
+        traceId: this.traceId,
+        ...this.local,
+        mostRepeated: this.mostRepeated,
+        ...(this.tool && { longestRunWithOwners: this.inclusive.longestRun }),
+      }),
+    );
+    this.frequencies.clear();
+  }
+
+  owner() {
+    const start = this.inclusive.longestRun;
+    return (counts: Totals) => {
+      const all = this.inclusive;
+      all.roundTrips += counts.roundTrips;
+      all.connections += counts.connections;
+      all.statements += counts.statements;
+      all.longestRun = Math.max(all.longestRun, start + counts.longestRun);
+    };
+  }
+}
+
+export const databaseWork = () => active.getStore();
+
+export function captureDatabaseWork() {
+  const work = databaseWork();
+  return <T>(run: () => T) => active.run(work, run);
+}
+
+export function retainWork<T>(promise: Promise<T>) {
+  const work = databaseWork();
+  if (work) {
+    work.pending++;
+    const release = () => work.release();
+    void promise.then(release, release);
+  }
+  return promise;
+}
+
+declare const CLOCKGROVE_TEST_WORKER: boolean;
+
+export function checkDatabaseWork() {
+  if (typeof CLOCKGROVE_TEST_WORKER !== "undefined" && CLOCKGROVE_TEST_WORKER && !databaseWork())
+    throw new Error("PostgreSQL send outside counted Worker work");
+}
+
+// A flight extends only paths already completed at send time, even across connections.
+export function databaseFlight(client: object, statements: string[]) {
+  const work = databaseWork();
+  if (!work) return;
+  const { local, inclusive, frequencies, clients } = work;
+  const opening = !clients.has(client);
+  clients.add(client);
+  for (const text of statements) {
+    const count = (frequencies.get(text) ?? 0) + 1;
+    frequencies.set(text, count);
+    work.mostRepeated = Math.max(work.mostRepeated, count);
+  }
+  const runs = [local, inclusive].map((counts) => {
+    counts.roundTrips++;
+    counts.statements += statements.length;
+    if (opening) counts.connections++;
+    return counts.longestRun + 1;
+  });
+  return () => {
+    local.longestRun = Math.max(local.longestRun, runs[0]!);
+    inclusive.longestRun = Math.max(inclusive.longestRun, runs[1]!);
+  };
+}
+
+function observeStream(stream: ReadableStream) {
+  const pipe = new TransformStream();
+  retainWork(stream.pipeTo(pipe.writable));
+  return pipe.readable;
+}
+
+function answer(value: unknown) {
+  if (value instanceof Response && value.body && value.status !== 101)
+    return new Response(observeStream(value.body), value);
+  if (value instanceof ReadableStream) return observeStream(value);
+  return value;
+}
+
+function execute(name: string, traceId: string, run: () => unknown, rpc = false) {
+  const work = new Work(name, traceId);
+  return active.run(work, () => {
+    const finish = (result: unknown) => {
+      const value = answer(result);
+      return rpc ? { value, databaseCounts: work.inclusive } : value;
+    };
+    let asyncResult = false;
+    try {
+      const result = run();
+      if (result instanceof Promise) {
+        asyncResult = true;
+        return result.then(finish).finally(() => work.release());
+      }
+      return finish(result);
+    } finally {
+      // Synchronous helpers invoked from constructors must retain their return type.
+      if (!asyncResult) work.release();
+    }
+  });
+}
+
+const traceHeader = "x-clockgrove-work-trace";
+const countsHeader = "x-clockgrove-work-counts";
+const validTrace = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{32}$/u.test(value);
+
+/** Keep transport metadata outside application arguments and results. */
+export function countedStub<T>(stub: T): T {
+  if (!stub || typeof stub !== "object") return stub;
+  return new Proxy(stub, {
+    get(target, key) {
+      const call = Reflect.get(target, key);
+      if (typeof key !== "string" || typeof call !== "function" || key === "then") return call;
+      return async (...args: unknown[]) => {
+        const work = databaseWork();
+        if (!work) return call.apply(target, args);
+        const include = work.owner();
+        if (key === "fetch") {
+          const request = new Request(args[0] as Request, args[1] as RequestInit);
+          request.headers.set(traceHeader, work.traceId);
+          const response: Response = await call.call(target, request);
+          const counts = response.headers.get(countsHeader);
+          if (!counts) return response;
+          include(JSON.parse(counts));
+          const clean = new Response(response.body, response);
+          clean.headers.delete(countsHeader);
+          return clean;
+        }
+        const reply = await call.call(target, ...args, { databaseTrace: work.traceId });
+        if (!reply?.databaseCounts) return reply;
+        include(reply.databaseCounts);
+        return reply.value;
+      };
+    },
+  });
+}
+
+function workflowStep(step: object, name: string, trace: string) {
+  return new Proxy(step, {
+    get(target, key) {
+      const method = Reflect.get(target, key);
+      if (typeof method !== "function") return method;
+      if (key !== "do") return method.bind(target);
+      return (...args: unknown[]) => {
+        const callback = args.pop() as (...args: unknown[]) => unknown;
+        return method.call(target, ...args, (...input: unknown[]) =>
+          execute(name, trace, () => callback(...input)),
+        );
+      };
+    },
+  });
+}
+
+const wrapped = new WeakSet<object>();
+function instrument(target: object, name: string, bases: object[], workflow = false) {
+  if (wrapped.has(target)) return;
+  wrapped.add(target);
+  const seen = new Set<string>(["constructor"]);
+  for (
+    let proto = target;
+    proto && proto !== Object.prototype && !bases.includes(proto);
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const descriptor = Object.getOwnPropertyDescriptor(proto, key);
+      const method = descriptor?.value;
+      if (typeof method !== "function" || wrapped.has(method)) continue;
+      const entry = function (this: unknown, ...args: unknown[]) {
+        const run = () => method.apply(this, args);
+        if (databaseWork()) return run();
+        const request = key === "fetch" && args[0] instanceof Request ? args[0] : undefined;
+        const header = name && request?.headers.get(traceHeader);
+        const tag =
+          name && !request ? (args.at(-1) as { databaseTrace?: unknown } | undefined) : undefined;
+        const rpc = validTrace(tag?.databaseTrace);
+        if (rpc) args.pop();
+        const trace = rpc
+          ? String(tag?.databaseTrace)
+          : validTrace(header)
+            ? header
+            : freshTraceId();
+        if (workflow && key === "run" && args[1]) {
+          args[1] = workflowStep(args[1] as object, name + ".step", trace);
+          return run();
+        }
+        const result = execute(
+          name ? name + "." + key : key,
+          trace,
+          run,
+          rpc || validTrace(header),
+        );
+        if (!validTrace(header)) return result;
+        return Promise.resolve(result).then((reply) => {
+          const { value, databaseCounts } = reply as { value: Response; databaseCounts: Totals };
+          if (value.status === 101) return value;
+          const response = new Response(value.body, value);
+          response.headers.set(countsHeader, JSON.stringify(databaseCounts));
+          return response;
+        });
+      };
+      wrapped.add(entry);
+      Object.defineProperty(target, key, { ...descriptor, value: entry });
+    }
+  }
+}
+
+/** Discover the actual export names even in bundles built without keep_names. */
+export function countEntries(exports: Record<string, unknown>, bases: object[], workflow?: object) {
+  for (const [name, value] of Object.entries(exports)) {
+    if (name === "default" && value && typeof value === "object") instrument(value, "", []);
+    if (typeof value !== "function" || !value.prototype) continue;
+    if (bases.some((base) => base.isPrototypeOf(value.prototype)))
+      instrument(value.prototype, name, bases, workflow?.isPrototypeOf(value.prototype));
+  }
+}

@@ -395,6 +395,7 @@ export async function bundleLocalWorker(owner: string, entry = ENTRY): Promise<s
       compatibility_flags: COMPATIBILITY_FLAGS,
       // As the deployed Workers: naming every function as it is made costs a busy owner CPU.
       keep_names: false,
+      ...(process.env.VITEST && { define: { CLOCKGROVE_TEST_WORKER: "true" } }),
     }),
   );
   const bundled = await ownedSubprocess(

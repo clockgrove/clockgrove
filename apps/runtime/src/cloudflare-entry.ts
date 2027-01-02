@@ -1,4 +1,10 @@
-import { DurableObject, WorkerEntrypoint, waitUntil, env as workerEnv } from "cloudflare:workers";
+import {
+  DurableObject,
+  waitUntil as platformWaitUntil,
+  WorkerEntrypoint,
+  WorkflowEntrypoint,
+  env as workerEnv,
+} from "cloudflare:workers";
 import type {
   BeliefCheckSubject,
   IngestionWorkflowEnvelope,
@@ -753,7 +759,7 @@ export class MediaFactoryDO extends DurableObject<RuntimeEnvironment> {
         container: state.container,
         storage: state.storage,
         deployment: env.QUALIFICATION_VERSION?.id,
-        retain: (work) => state.waitUntil(work),
+        retain: (work) => state.waitUntil(retainWork(work)),
       },
       settings.paid ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
       mediaStore(env, settings),
@@ -1242,9 +1248,11 @@ export function durableObject<T>(
     DURABLE_OBJECT_LOCATION_HINT: env.DURABLE_OBJECT_LOCATION_HINT,
     OWNER_CREATION: creation,
   });
-  return namespace.get(
-    namespace.idFromName(name),
-    locationHint === undefined ? undefined : { locationHint },
+  return countedStub(
+    namespace.get(
+      namespace.idFromName(name),
+      locationHint === undefined ? undefined : { locationHint },
+    ),
   );
 }
 
@@ -7134,3 +7142,19 @@ export async function reconcileCognitiveEmbeddings(env: RuntimeEnvironment): Pro
     return published;
   });
 }
+
+import * as runtimeEntries from "./cloudflare-entry.js";
+import { countEntries, countedStub, retainWork } from "./database-work.js";
+
+function waitUntil(work: Promise<unknown>) {
+  platformWaitUntil(retainWork(work));
+}
+
+export function countRuntimeEntries(entries: Record<string, unknown>) {
+  countEntries(
+    entries,
+    [DurableObject.prototype, WorkerEntrypoint.prototype, WorkflowEntrypoint.prototype],
+    WorkflowEntrypoint.prototype,
+  );
+}
+countRuntimeEntries(runtimeEntries);

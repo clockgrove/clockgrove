@@ -17,7 +17,7 @@ import { quietWire, type RoundTrip, wire } from "./world-owner/round-trips.js";
 it("counts the resident owner on first and later talks", async ({ onTestFinished }) => {
   const work = await mkdtemp(join(tmpdir(), "talk-wire-"));
   onTestFinished(() => rm(work, { recursive: true, force: true }));
-  const worker = bundleLocalWorker(work);
+  const worker = bundleLocalWorker(work, join(import.meta.dirname, "database-work.worker.ts"));
   const trips: RoundTrip[] = [];
   const executions: RoundTrip[] = [];
   let roundTrips = 0;
@@ -72,7 +72,7 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         }, options);
       },
     };
-    const { call, close } = await startWorld(work, worker, true, undefined, {
+    const { call, close, world } = await startWorld(work, worker, true, undefined, {
       // Keep independent reaction workers off the wire measured for each request.
       database: { fixture, mode: "provision", manualReactions: true, manualPlayHints: true },
       onRuntimeLog: (line) => logs.push(line),
@@ -80,6 +80,26 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
       modelsOff: true,
     });
     try {
+      const lines = () =>
+        logs.filter((line) => line.includes('"database_work"')).map((line) => JSON.parse(line));
+      const outside = await (await fetch(world.origin + "/untracked")).text();
+      expect(outside).toContain("PostgreSQL send outside counted Worker work");
+      expect(outside).toContain("execute");
+      expect(await (await fetch(world.origin + "/parallel")).text()).toBe("done");
+      await expect
+        .poll(() => lines().filter((line) => line.name === "SpaceDO.parallelStatements"))
+        .toEqual([
+          {
+            event: "database_work",
+            name: "SpaceDO.parallelStatements",
+            traceId: expect.stringMatching(/^[0-9a-f]{32}$/u),
+            roundTrips: 1,
+            longestRun: 1,
+            statements: 2,
+            connections: 1,
+            mostRepeated: 2,
+          },
+        ]);
       const { token } = (await call("play_join")).value;
       for (const key of ["first", "later"]) {
         await quietWire(trips);
@@ -98,6 +118,24 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         const summaries = () =>
           logs.filter((line) => line.includes('"play_call"')).map((line) => JSON.parse(line));
         await expect.poll(summaries).not.toHaveLength(0);
+        await expect
+          .poll(() =>
+            lines().reduce(
+              (sum, line) => ({
+                statements: sum.statements + line.statements,
+                roundTrips: sum.roundTrips + line.roundTrips,
+              }),
+              { statements: 0, roundTrips: 0 },
+            ),
+          )
+          .toEqual({ statements: executions.length, roundTrips });
+        const counts = lines();
+        const player = counts.find((line) => line.name === "play_act");
+        const actor = counts.find((line) => line.name === "ActorAgentDO.playTalk");
+        expect(actor.traceId).toBe(player.traceId);
+        expect(player.longestRunWithOwners).toBeGreaterThan(player.longestRun);
+        expect(player.longestRunWithOwners).toBeGreaterThanOrEqual(actor.longestRun);
+        expect(JSON.stringify(counts)).not.toMatch(/Hello|beacon|master/u);
         const position = (name: string) =>
           executions.findIndex(({ statement }) => statement.includes(`clockgrove.${name}(`));
         expect.soft(position("check_caller")).toBe(0);

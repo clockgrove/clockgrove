@@ -258,6 +258,7 @@ import {
   type TurnCrisisReferral,
 } from "./crisis-referral.js";
 import { compareDatabaseFlights, databaseRoundTrip } from "./database-distance.js";
+import { retainWork } from "./database-work.js";
 import { storeDecisionEvidence } from "./decision-evidence.js";
 import {
   type DecisionRecorder,
@@ -490,7 +491,7 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
       connect: (work) => runtimeConnection(environment)(work),
       metrics: () => this.metrics,
       logger: () => this.logger,
-      beside: (work) => state.waitUntil(outsidePlaySession(work)),
+      beside: (work) => keepWork(state, outsidePlaySession(work)),
       measures: () => this.measuresItself(),
       colo: () => this.dataCenter(),
       roundTrip: (client) => this.roundTrip(client),
@@ -944,7 +945,8 @@ export class SpaceDO extends OwnerAdapter {
         // Yield the RPC answer before starting independent passes. Outside the turn these
         // use their own connections, never the caller's admission or its journal session.
         if (hints.length)
-          this.state.waitUntil(
+          keepWork(
+            this.state,
             (handedOff ?? new Promise<void>((resolve) => setTimeout(resolve, 0))).then(() =>
               this.sendPlayHints(hints),
             ),
@@ -1316,7 +1318,7 @@ export class SpaceDO extends OwnerAdapter {
           ),
         ),
       ),
-    (work) => this.state.waitUntil(work),
+    (work) => keepWork(this.state, work),
     () => this.state.getWebSockets?.() ?? [],
   );
   /** One membership lookup: the current grants and ceiling, never an attachment's stale copy. */
@@ -1406,7 +1408,8 @@ export class SpaceDO extends OwnerAdapter {
       }
     })();
     this.sceneFanout = work;
-    this.state.waitUntil(
+    keepWork(
+      this.state,
       work.finally(() => {
         if (this.sceneFanout === work) {
           this.sceneFanout = undefined;
@@ -2791,7 +2794,7 @@ export class SpaceDO extends OwnerAdapter {
     );
   }
   /** Where time moves with play, what models answered after the step that asked went on. */
-  private readonly lateChoices = new LateChoices((work) => this.state.waitUntil(work), {
+  private readonly lateChoices = new LateChoices((work) => keepWork(this.state, work), {
     get: (actorId) => this.state.storage.get<HeldChoice | null>(`${LATE_CHOICE}${actorId}`),
     put: async (actorId, held) => {
       await this.state.storage.put(`${LATE_CHOICE}${actorId}`, held);
@@ -2912,7 +2915,7 @@ export class SpaceDO extends OwnerAdapter {
             this.scheduleRulePass(result, unshown, act?.rules.promise, transition),
           );
         const send = async () => {
-          const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
+          const waitUntil = (work: Promise<unknown>) => keepWork(this.state, work);
           const hint = () => activationHintNotifier(this.environment, waitUntil).notify(result);
           if (timelineKind !== "branch" && (transition?.facts.hints ?? true))
             waitUntil(act ? act.answer.promise.then(hint) : hint());
@@ -2931,7 +2934,7 @@ export class SpaceDO extends OwnerAdapter {
             outsidePlaySession(() =>
               Promise.allSettled([rules(), ...(deferPlayHint(send) ? [] : [send()])]),
             );
-          if (after) this.state.waitUntil(after.then(schedule));
+          if (after) keepWork(this.state, after.then(schedule));
           else await schedule();
         }
         if (
@@ -2975,7 +2978,7 @@ export class SpaceDO extends OwnerAdapter {
     };
     if (this.#consolidating) return;
     this.#consolidating = this.drainConsolidation();
-    this.state.waitUntil(this.#consolidating);
+    keepWork(this.state, this.#consolidating);
   }
 
   private async drainConsolidation(): Promise<void> {
@@ -3086,7 +3089,8 @@ export class SpaceDO extends OwnerAdapter {
           if (!branch && done.learned) this.place?.journal.learnedChanged(done.learned);
           const checks = done.beliefChecks;
           if (!branch && checks?.length) {
-            this.state.waitUntil(
+            keepWork(
+              this.state,
               tracedPass("belief_check", currentTrace()!, first.worldId, () =>
                 recordBeliefCheckPass(this.environment, first, checks, this.beliefCheckAdapter()),
               ).catch((error: unknown) =>
@@ -3103,7 +3107,8 @@ export class SpaceDO extends OwnerAdapter {
           }
           const candidates = done.salienceCandidates;
           if (!branch && candidates?.length) {
-            this.state.waitUntil(
+            keepWork(
+              this.state,
               tracedPass("salience_scoring", currentTrace()!, first.worldId, () =>
                 recordSalienceScoringPass(
                   this.environment,
@@ -3129,7 +3134,8 @@ export class SpaceDO extends OwnerAdapter {
         // Perceptions recorded, even by a pass that later failed, may wake their actors (issue 484);
         // the hint is not chained, so it never holds back the owner's next pass.
         if (recorded && !branch)
-          this.state.waitUntil(
+          keepWork(
+            this.state,
             hintPerceivers(this.environment, first).catch((error: unknown) =>
               logActivationHintFailure(
                 this.logger,
@@ -3141,7 +3147,7 @@ export class SpaceDO extends OwnerAdapter {
       }
     });
     this.#perceptions = this.#perceptions.then(pass);
-    this.state.waitUntil(this.#perceptions);
+    keepWork(this.state, this.#perceptions);
   }
   #rules: Promise<void> = Promise.resolve();
   /**
@@ -3206,7 +3212,7 @@ export class SpaceDO extends OwnerAdapter {
       this.#recoverRules = false;
     });
     this.#rules = this.#rules.then(pass);
-    this.state.waitUntil(this.#rules);
+    keepWork(this.state, this.#rules);
   }
   /** A rule firing's command, admitted to the owner's lane as any command is. */
   private submitRuleCommand(
@@ -3355,7 +3361,7 @@ export class SpaceDO extends OwnerAdapter {
         );
       this.resetIfSuperseded(error);
     },
-    retain: (work) => this.state.waitUntil(work),
+    retain: (work) => keepWork(this.state, work),
   });
   /** Named configuration with documented defaults (`SPACE_MAILBOX_BOUNDS`). */
   protected mailboxBounds(): OwnerMailboxBounds {
@@ -3491,7 +3497,7 @@ export class SpaceDO extends OwnerAdapter {
       return mode?.mode !== "read_only" && mode?.mode !== "paused";
     },
     arm: async (scope) => this.retainAlarm(scope, await this.claimAlarmGeneration(scope)),
-    retain: (work) => this.state.waitUntil(work),
+    retain: (work) => keepWork(this.state, work),
   });
 
   /**
@@ -3506,7 +3512,8 @@ export class SpaceDO extends OwnerAdapter {
     const advance = () => outsidePlaySession(() => this.playedThrough(scope));
     const living = earlier.then(advance, advance);
     this.played = living;
-    this.state.waitUntil(
+    keepWork(
+      this.state,
       living
         .catch((error: unknown) => {
           // The next read lives through what is left (`liveThrough`), if no alarm has by then.
@@ -4453,7 +4460,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       connect: (work) => runtimeConnection(this.environment)(work),
       metrics: () => analyticsEngineMetrics(this.environment.METRICS),
       logger: () => runtimeLogger(this.environment),
-      beside: (work) => this.objectState.waitUntil(outsidePlaySession(work)),
+      beside: (work) => keepWork(this.objectState, outsidePlaySession(work)),
       measures: () => this.measuresItself(),
       colo: () => this.dataCenter(),
       roundTrip: (client) => this.roundTrip(client),
@@ -4716,7 +4723,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
 
   private shadowAccounting() {
     return shadowAccountingConnection(runtimeConnection(this.environment), (work) =>
-      this.objectState.waitUntil(work),
+      keepWork(this.objectState, work),
     );
   }
 
@@ -4880,7 +4887,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
   }
   /** Telemetry for a recorded judgement (issue 270), behind `waitUntil`: the turn never awaits it. */
   private observeModeration(principalId: string, judgement: ModerationJudgement): void {
-    const waitUntil = (work: Promise<unknown>) => this.objectState.waitUntil(work);
+    const waitUntil = (work: Promise<unknown>) => keepWork(this.objectState, work);
     waitUntil(
       emitModerationJudgement({
         judgement,
@@ -4987,7 +4994,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     }
     if (policy === undefined) return;
     const judgingPolicy = policy;
-    this.objectState.waitUntil(
+    keepWork(
+      this.objectState,
       (prompt === undefined
         ? this.stores()((store) => store.turnInput(participant, fiber)).then(
             (input) => input.prompt,
@@ -5756,7 +5764,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
               await writer.close();
             } else await writer.abort(error);
           });
-        this.objectState.waitUntil(done.finally(leave));
+        keepWork(this.objectState, done.finally(leave));
         return readable;
       };
       return begin().catch((error: unknown) => {
@@ -5849,7 +5857,10 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       }
     };
     // TurnFibers records failed attempts; background failure remains resumable from canonical state.
-    this.objectState.waitUntil(this.acting(resume).catch(() => undefined));
+    keepWork(
+      this.objectState,
+      this.acting(resume).catch(() => undefined),
+    );
   }
 
   /** A turn's durable status; reading it also resumes the turn if this owner is not running it. */
@@ -6198,7 +6209,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     // A receipt write must never consume the live referral judge's response deadline.
     const write = this.decisionRecorder(participant, fiber, "conversation");
     const recordDecision: DecisionRecorder = async (request, outcome, artifactId) => {
-      this.objectState.waitUntil(recordDecisionEvidence(write, request, outcome, artifactId));
+      keepWork(this.objectState, recordDecisionEvidence(write, request, outcome, artifactId));
     };
     return {
       referral: {
@@ -6225,7 +6236,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
           decider: this.crisisReferralDecider(policy, fiber, recordDecision),
         }),
       count: (label) => {
-        this.objectState.waitUntil(
+        keepWork(
+          this.objectState,
           Promise.resolve().then(() =>
             analyticsEngineMetrics(this.environment.METRICS).record({
               name: "crisis_referrals",
@@ -8051,4 +8063,8 @@ export class TransferRecoveryWorkflow extends WorkflowEntrypoint<
     if (resumed.payload !== probe.nonce) throw new Error("Mismatched deployment event");
     return wroteCheckpoint ? "continued" : `replayed:${saved}:${resumed.payload}`;
   }
+}
+
+function keepWork(state: { waitUntil(work: Promise<unknown>): void }, work: Promise<unknown>) {
+  state.waitUntil(retainWork(work));
 }
