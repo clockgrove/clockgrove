@@ -58,8 +58,8 @@ try {
   );
   if (process.argv.includes("--repeat")) {
     const observations = new Map();
-    for (const transport of ["socket", "loopback"]) {
-      const dir = path.join(directory, transport);
+    for (const run of ["first", "second"]) {
+      const dir = path.join(directory, run);
       await initializeTimings(dir);
       for (const args of [
         [
@@ -76,7 +76,6 @@ try {
           stdio: "inherit",
           env: {
             ...process.env,
-            CLOCKGROVE_TEST_DB_TRANSPORT: transport,
             CLOCKGROVE_TEST_TIMINGS_DIR: dir,
           },
         });
@@ -99,11 +98,11 @@ try {
         );
       for (const row of rows) {
         if (!observations.has(label(row))) observations.set(label(row), {});
-        observations.get(label(row))[transport] = row.trips;
+        observations.get(label(row))[run] = row.trips;
       }
     }
-    for (const [name, { socket, loopback }] of observations)
-      console.log(socket === loopback ? "steady" : "varies", socket, loopback, name);
+    for (const [name, { first, second }] of observations)
+      console.log(first === second ? "steady" : "varies", first, second, name);
   }
 } finally {
   rmSync(directory, { recursive: true, force: true });
