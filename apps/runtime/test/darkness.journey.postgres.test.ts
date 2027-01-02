@@ -182,6 +182,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
       light: "dark",
       moves: 0,
       ok: true,
+      introduction: {},
       spaceId: "beacon.hall",
       name: "Darkness",
       description: "It is too dark to see.",
