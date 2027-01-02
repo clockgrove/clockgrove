@@ -109,6 +109,21 @@ it("serializes world spending and only releases the current holder's painting", 
       "100000",
     );
     expect(calls).toBe(1);
+    for (const cause of ["budget", "not-configured"] as const) {
+      const radio = { ...next, medium: "sound" as const, moment: cause };
+      const denied = await current(radio, async () => ({
+        spentMicrousd: 0,
+        ...(cause === "budget" ? { rejection: cause } : { cause }),
+      }));
+      expect(denied).toEqual({ status: "failed", cause });
+      expect(await current({ ...radio, collect: true }, lost)).toEqual(denied);
+      expect(
+        await current(radio, async () => ({ frame: original.frame, spentMicrousd: 0 })),
+      ).toEqual({
+        status: "made",
+        frame: original.frame,
+      });
+    }
     const { scope } = await startPrivateWorld(owner);
     const privateStore = worldMediaStore(
       (run) => withClient(owner.fixture.environment, run),

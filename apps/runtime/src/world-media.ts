@@ -15,7 +15,13 @@ import {
 import { turnNarrator } from "@clockgrove/contracts/client";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { actSubjects, type PaintingLayout, paintingSubject } from "./close-up.js";
-import { type MakingCause, makingCause, notice, playerReason } from "./media-failure.js";
+import {
+  admissionCause,
+  type MakingCause,
+  makingCause,
+  notice,
+  playerReason,
+} from "./media-failure.js";
 import { readCapped } from "./player-media.js";
 import { type Recordings, sendWithSounds, splitSounds } from "./sound-shelf.js";
 import { BOARD_CALLS, type JobCalls } from "./space-spend.js";
@@ -691,8 +697,7 @@ async function render(
       if (scene) collectedFailure?.();
       return missing();
     }
-    if (result.status === "withheld")
-      return missing(result.cause === "usage_budget_exhausted" ? "depleted" : "unavailable");
+    if (result.status === "withheld") return missing(playerReason(admissionCause(result.cause)));
     if (result.status === "failed") {
       const reason = playerReason(result.cause);
       const message = missing(

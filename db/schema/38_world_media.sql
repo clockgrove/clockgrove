@@ -31,9 +31,17 @@ CREATE UNIQUE INDEX world_media_pending ON clockgrove.world_media (tenant_id,wor
   WHERE pending AND NOT superseded;
 
 -- Keep only fixed causes in the receipt and the owner's report.
+CREATE FUNCTION clockgrove.media_usage_refusal(reason text)
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $$
+  SELECT reason IS NOT NULL AND reason IN ('branch_stopped','preview_model_budget_exhausted',
+    'usage_admission_refused','usage_admission_unavailable','usage_budget_exhausted',
+    'usage_budget_unknown','world_mode_paused','world_mode_restricted');
+$$;
+REVOKE ALL ON FUNCTION clockgrove.media_usage_refusal(text) FROM PUBLIC;
+
 CREATE FUNCTION clockgrove.making_failure(reason text)
 RETURNS text LANGUAGE sql IMMUTABLE STRICT SET search_path TO pg_catalog AS $$
-  SELECT CASE WHEN reason IN ('off','budget','unqualified','failed','unmarked','mismatch','cant-tell',
+  SELECT CASE WHEN clockgrove.media_usage_refusal(reason) OR reason IN ('off','budget','unqualified','failed','unmarked','mismatch','cant-tell',
     'timeout','overflow','dark','unchanged','invalid','nothing','superseded','short','no-radio','no-sounds',
     'busy','key','credit','rate','not-configured','cancelled','provider','output','check','quiet','unclear') THEN reason
     WHEN reason='budget-spent' THEN 'budget' ELSE 'failed' END;
@@ -146,8 +154,11 @@ BEGIN
       WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m
         AND expires_at IS NULL AND NOT things @> shown;
   END IF;
-  -- Automatic requests may try again after a temporary provider refusal.
-  IF failure_reason IN ('key','credit','rate') THEN was_busy := true; END IF;
+  -- A fresh request may recheck temporary refusals. Never repeat paid budget failures.
+  IF failure_reason IN ('key','credit','rate') OR clockgrove.media_usage_refusal(failure_reason)
+     OR (bill=0 AND failure_reason IN ('budget','not-configured')) THEN
+    was_busy := true;
+  END IF;
   IF automatic AND NOT was_busy AND failure_reason IS NOT NULL THEN
     RETURN QUERY SELECT 'failed'::text,NULL::bytea,failure_reason;
     RETURN;
@@ -172,7 +183,7 @@ BEGIN
   ELSE
     status := clockgrove.reserve_making(t,town,job,reserve);
     IF status='reserved' THEN
-      -- A busy receipt has no outstanding work or frame to retain.
+      -- A retryable receipt has no outstanding work or frame to retain.
       IF was_busy THEN
         DELETE FROM clockgrove.world_media
           WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
@@ -206,7 +217,7 @@ BEGIN
     WHERE tenant_id=t AND world_id=w AND dispatch=job AND pending AND (expires_at IS NULL OR expires_at>now())
     RETURNING ceiling,superseded,medium,joins,spent INTO held,dropped,k,joined,bill;
   IF NOT FOUND THEN RETURN false; END IF;
-  IF k='sound' AND NOT was_busy THEN
+  IF k='sound' AND NOT was_busy AND NOT clockgrove.media_usage_refusal(refusal) THEN
     PERFORM clockgrove.count_media(t,town,k,CASE WHEN answer IS NULL THEN 'failed' ELSE 'made' END,bill);
     IF joined>0 AND answer IS NOT NULL AND NOT dropped THEN
       PERFORM clockgrove.count_media(t,town,k,'joined',bill::numeric*joined,'',0);

@@ -11,7 +11,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { NO_CALL } from "./cost-totals.js";
-import { type MakingCause, makingCause } from "./media-failure.js";
+import { admissionCause, type MakingCause, makingCause } from "./media-failure.js";
 import { type MadeSound, type Recordings, type SoundCache, soundShelf } from "./sound-shelf.js";
 import {
   BOARD_CALLS,
@@ -195,12 +195,13 @@ export function worldMediaStore(
         ...(asked && { calls: asked }),
       }));
     if (hold?.admitted === false) {
+      const refusal = admissionCause(hold.cause);
       await (shelf
         ? transaction("SELECT clockgrove.finish_media_shelf($1,$2,$3,$4,$5,$6,$7,$8,$9)", [
             dispatch,
             0,
             null,
-            "busy",
+            refusal,
             readerKey,
             null,
             null,
@@ -209,7 +210,7 @@ export function worldMediaStore(
             dispatch,
             0,
             null,
-            "busy",
+            refusal,
           ]));
       return { status: "withheld", cause: hold.cause };
     }

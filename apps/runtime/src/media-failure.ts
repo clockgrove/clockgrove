@@ -1,6 +1,6 @@
 import { MEDIA_REFUSAL_SENTENCES } from "@clockgrove/contracts";
 
-/** Only fixed factory outcomes can reach the shelf, owner report or local log. */
+/** Only fixed admission and factory outcomes can reach the shelf, owner report or local log. */
 const causes = {
   off: "off",
   budget: "depleted",
@@ -21,6 +21,14 @@ const causes = {
   short: "short",
   "no-radio": "off",
   "no-sounds": "off",
+  branch_stopped: "unavailable",
+  preview_model_budget_exhausted: "depleted",
+  usage_admission_refused: "unavailable",
+  usage_admission_unavailable: "unavailable",
+  usage_budget_exhausted: "depleted",
+  usage_budget_unknown: "unavailable",
+  world_mode_paused: "unavailable",
+  world_mode_restricted: "unavailable",
   busy: "busy",
   key: "not-configured",
   credit: "depleted",
@@ -38,6 +46,11 @@ export function makingCause(value: unknown): MakingCause {
   return typeof value === "string" && Object.hasOwn(causes, value)
     ? (value as MakingCause)
     : "failed";
+}
+
+/** Hook refusals may append a private explanation after the code. */
+export function admissionCause(cause: string) {
+  return makingCause(cause.split(":", 1)[0]);
 }
 
 export function playerReason(value: unknown) {

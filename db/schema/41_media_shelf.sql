@@ -168,7 +168,7 @@ BEGIN
   SELECT budget_world INTO town FROM clockgrove.media_shelf
     WHERE tenant_id=t AND origin_world=w AND dispatch=job;
   PERFORM FROM clockgrove.rerun_budgets WHERE tenant_id=t AND world_id=town AND purpose='media' FOR UPDATE;
-  IF reason IN ('busy','budget') THEN
+  IF reason IN ('busy','budget') OR clockgrove.media_usage_refusal(reason) THEN
     SELECT ceiling INTO refund FROM clockgrove.media_shelf
       WHERE tenant_id=t AND origin_world=w AND dispatch=job AND state='making' FOR UPDATE;
     IF FOUND THEN
