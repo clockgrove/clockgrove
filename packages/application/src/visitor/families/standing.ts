@@ -18,6 +18,7 @@ import { computePayloadHash } from "../../journal-verification.js";
 import { jobOf, nextJob } from "../../world-command/standing-work.js";
 import { refused, type VisitorAct } from "../act.js";
 import { visitorOf } from "../bodies.js";
+import { playerName } from "../commons-results.js";
 import type { VisitorFamily } from "../family.js";
 import { installedMap } from "../mobility.js";
 import { already, offer, offersFrom } from "../offers.js";
@@ -36,6 +37,30 @@ const notFollowing = "You are not following anyone.";
 function following(act: VisitorAct) {
   const standing = visitorsOf(act.state).body(act)?.standing;
   return standing && "instruction" in standing && standing.instruction.kind === "follow";
+}
+
+/** What the player set going: the world goes on with it, so nothing else would tell them. */
+function begun(act: VisitorAct, instruction: StandingInstruction) {
+  switch (instruction.kind) {
+    case "follow":
+      return `You follow ${playerName(act, instruction.personaId)}. Where they go, you go.`;
+    case "lift":
+      return `You are ready to lift with ${playerName(act, instruction.personaId)}.`;
+    case "task":
+      return instruction.task === "listen"
+        ? "You keep listening as time passes."
+        : "You keep feeling your way as time passes.";
+    case "work":
+      return "You will keep at it as time passes.";
+    case "wait":
+      return instruction.perception === "arrival"
+        ? "You wait for someone to arrive."
+        : "You wait for a sound.";
+    case "until":
+      return "You settle down to wait.";
+    case "stop":
+      return "You stopped.";
+  }
 }
 
 export const standingFamily: VisitorFamily<"standing"> = {
@@ -113,6 +138,9 @@ export const standingFamily: VisitorFamily<"standing"> = {
     if (decision.onlyFollowing && !following(act))
       return refused({ code: "no-effect", reason: notFollowing });
     const { instruction } = decision;
+    const receipt = {
+      actText: decision.onlyFollowing ? "You stop following." : begun(act, instruction),
+    };
     if (instruction.kind === "work") {
       const job = jobOf(instruction, act);
       if (!job)
@@ -127,7 +155,7 @@ export const standingFamily: VisitorFamily<"standing"> = {
       const due = nextJob(instruction, now, job.takes, busy);
       if (BigInt(due) <= now)
         return refused({ code: "policy-denied", reason: "Choose a time still to come." });
-      return act.append("visitor.standing", { cause: act.eventId, instruction, due });
+      return act.append("visitor.standing", { cause: act.eventId, instruction, due }, { receipt });
     }
     let leader: string | undefined;
     if (instruction.kind === "follow" || instruction.kind === "lift") {
@@ -159,6 +187,7 @@ export const standingFamily: VisitorFamily<"standing"> = {
       instruction.kind === "stop"
         ? { cause, ended: "You stopped.", by: cause }
         : { cause, instruction, ...(leader && { leader }) },
+      { receipt },
     );
   },
   facts: {

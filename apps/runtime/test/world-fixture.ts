@@ -161,7 +161,7 @@ export async function withClient<T>(
 
 /** Admin SQL against `database`, trimmed, as psql prints it: one in-process session per call. */
 export function truthOf(
-  fixture: DatabaseFixture,
+  fixture: Pick<DatabaseFixture, "environment">,
   database = fixture.environment.PGDATABASE!,
 ): (sql: string) => Promise<string> {
   return (sql) => adminSql({ ...fixture.environment, PGDATABASE: database }, sql);

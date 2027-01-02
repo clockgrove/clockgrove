@@ -28,6 +28,7 @@ import {
 } from "./guest-shared-world.js";
 import { act, type Case, type FamilyWords, PHOTO } from "./guest-word-case.js";
 import { wickerfold } from "./wickerfold-world.js";
+import { truthOf } from "./world-fixture.js";
 
 const tallowmere = fileURLToPath(new URL("../../../worlds/tallowmere", import.meta.url));
 
@@ -290,6 +291,8 @@ it("turns a guest's own words into one act of every family, or none", {
   });
   expect(JSON.stringify(afterTear)).not.toContain(NOTE);
   // With someone else in the world, the part they divided off can be claimed as their own.
+  // By now one guest may have made a minute's calls, which no player does.
+  await truthOf(world.fixture!)("UPDATE clockgrove.world_mcp_budgets SET calls=0, work_units=0");
   await sayEach(world, token, casesOf("company"));
 
   // The same attempt sent again answers from its receipts: the model is not asked a second time.
