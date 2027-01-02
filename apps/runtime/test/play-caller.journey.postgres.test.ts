@@ -48,6 +48,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         }, options);
       },
     };
+    // Two issuer GETs per guest move, measured before shortening credentials (#3651).
     let lookups = 0;
     const { world, call, close } = await startWorld(work, worker, true, undefined, {
       onGuestLookup: () => lookups++,
@@ -96,7 +97,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
           }
           const count = (fragment: string) =>
             trips.filter(({ statement }) => statement.includes(fragment)).length;
-          if (ask === guest && tool !== "play_games") expect(lookups, tool).toBe(1);
+          if (ask === guest && tool !== "play_games") expect(lookups, tool).toBe(2);
           expectChecks(tool, 1);
           if (tool !== "play_games") {
             const door = executions[0]!;

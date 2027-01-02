@@ -62,6 +62,7 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
       guest: "Sam",
     });
     expect(started.personaId).toBeTruthy();
+    expect(started.token.length).toBeLessThanOrEqual(60);
     const say = { token, action: { kind: "say", text: "I see the light." }, key: "before-deploy" };
     const said = await first.call("play_act", say);
     expect(said.value.outcome.status).toBe("committed");
@@ -71,6 +72,7 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
       first.call("play_start", { entry: "anyone" }),
       first.call("play_start", { entry: "one" }),
     ]);
+    expect(signed.token.split(".").length).toBe(3);
     expect(signed.world?.tenantId, signed.error).toBe(world.tenantId);
     await first.close();
     const next = await launch("9.0.0");
@@ -81,6 +83,7 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
         guest: "Sam",
         worldName: started.worldName,
       });
+      expect(resumed.token.length).toBeLessThanOrEqual(60);
       expect(resumed.personaId).toBe(started.personaId);
       expect(resumed.world).toEqual(started.world);
       expect((await next.call("play_look", { token })).error).toBe(false);
@@ -97,6 +100,7 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
       const guest = async (tool: string, args: Body) => (await next.call(tool, args)).value;
       const player = await member(next.world.origin, next.world.player.credential);
       const returned = await player("play_join", { worldId: signed.world.worldId });
+      expect(returned.token.split(".").length).toBe(3);
       expect(returned.world, returned.error).toEqual(signed.world);
       await Promise.all(
         (

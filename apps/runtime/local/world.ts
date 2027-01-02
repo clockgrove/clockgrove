@@ -803,10 +803,11 @@ export async function runLocalWorld(
                 ...(guests && {
                   LIVING_GUESTS: (request: Request) => {
                     if (
+                      options.onGuestLookup &&
                       request.method === "GET" &&
                       new URL(request.url).pathname === "/v1/guests/guest"
                     )
-                      options.onGuestLookup?.();
+                      options.onGuestLookup();
                     return guests!.fetch(request);
                   },
                 }),

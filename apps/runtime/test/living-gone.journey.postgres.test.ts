@@ -33,8 +33,9 @@ it("tells a player that their private world is gone", async () => {
   };
   const { tenantId, ...untenanted } = kept.world;
   const stranger = await mint(untenanted);
-  expect(await guestScope(world.origin, stranger)).toEqual(kept.world);
-  expect(JSON.parse(atob(stranger.split(".")[1]!)).world.tenantId).toBe(tenantId);
+  const destination = await guestScope(world.origin, stranger);
+  expect(destination).toEqual(kept.world);
+  expect(destination.tenantId).toBe(tenantId);
   const refused = await look(stranger, kept.world);
   expect(refused[0]).toBe(403);
   await sql(`UPDATE clockgrove_birth.kept_worlds SET surrendered = true

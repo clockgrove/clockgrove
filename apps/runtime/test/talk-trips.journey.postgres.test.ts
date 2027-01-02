@@ -59,6 +59,7 @@ it("saves both sides of each warm talk in two trips", async () => {
           }, options);
         },
       };
+      // Two issuer GETs per guest move, measured before shortening credentials (#3651).
       let lookups = 0;
       const { call, close } = await startWorld(work, worker, true, undefined, {
         onGuestLookup: () => lookups++,
@@ -87,7 +88,7 @@ it("saves both sides of each warm talk in two trips", async () => {
             status: "committed",
             reply: { text: "I can't talk just now." },
           });
-          if (measuring) expect(lookups).toBe(1);
+          if (measuring) expect(lookups).toBe(2);
           if (measuring) expect(placeTrips(executions)).toEqual(["check", "save", "save", "look"]);
           return value.outcome;
         };
