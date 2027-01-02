@@ -2,6 +2,8 @@
 // sounds, with a transcript naming the fact each sound stands for.
 
 import type { MixedClip, Mixer, MixPart } from "../ports.js";
+import { loopBed, merged, standingBed } from "../radio/beds.js";
+import type { SoundSet } from "../radio/set-files.js";
 import { ConfigError } from "../settings.js";
 import { person, placeSentence, seen } from "./alt.js";
 import { BED_SOUNDS, type Look, type LookSound, soundField } from "./look.js";
@@ -46,6 +48,7 @@ export class SoundError extends ConfigError {}
 export interface Chosen {
   readonly key: string;
   readonly part: MixPart;
+  readonly recording?: Uint8Array;
 }
 
 function names(entries: readonly { readonly name: string }[]): string {
@@ -53,24 +56,50 @@ function names(entries: readonly { readonly name: string }[]): string {
 }
 
 /**
- * The sounds for one record, in the clip's order: the bed for the light, then up to four effects:
+ * The sounds for one record, in the clip's order: the place and audible beds, then up to four effects:
  * anything new, an inhabitant, another visitor, then things in view and carried with a sound of
  * their own. Each part's name is the fact, in the alt text's words.
  */
-export function chooseSounds(view: View, sounds: ReadonlyMap<string, LookSound>): Chosen[] {
-  const bed = `light.${lightCategory(view.light)}`;
+export function chooseSounds(
+  view: View,
+  sounds: ReadonlyMap<string, LookSound>,
+  radio?: Look["radio"],
+  set: SoundSet = new Map(),
+  heard?: ReturnType<typeof decodeAnswer>["heard"],
+  withoutHearing = false,
+): Chosen[] {
+  const light = lightCategory(view.light);
+  const named = light !== "dark" && !withoutHearing;
+  const ambience = named ? radio?.places.get(view.place)?.ambience : undefined;
+  const recording = ambience === undefined ? undefined : set.get(ambience);
+  const place = view.spaceId && `place:${view.spaceId}`;
+  const fallback = named && place && sounds.has(place) ? place : `light.${light}`;
   const chosen: Chosen[] = [
     {
-      key: bed,
+      ...(recording && ambience !== undefined
+        ? { key: ambience, recording: recording.bytes }
+        : { key: fallback }),
       part: {
-        id: "bed",
-        file: "bed",
+        id: "bed-1",
+        file: "bed-1",
         role: "bed",
         start: 0,
         name: placeSentence(view.place, view),
       },
     },
   ];
+  for (const entry of withoutHearing ? [] : (heard ?? [])) {
+    const { key, ...placed } = standingBed(radio, entry);
+    const sound = set.get(key);
+    if (!sound) continue;
+    const id = `bed-${chosen.length + 1}`;
+    chosen.push({
+      key,
+      recording: sound.bytes,
+      part: { id, file: id, role: "bed", start: 0, ...placed },
+    });
+  }
+  const beds = chosen.length;
   const effects: { key: string; name: string }[] = [];
   if (sounds.has("door")) effects.push({ key: "door", name: "A door." });
   const fresh = [...view.things, ...view.carried, ...view.people].filter((entry) => entry.new);
@@ -86,7 +115,7 @@ export function chooseSounds(view: View, sounds: ReadonlyMap<string, LookSound>)
   view.things.forEach(thing("Here"));
   view.carried.forEach(thing("You carry"));
   for (const effect of effects.filter(({ key }) => sounds.has(key))) {
-    const index = chosen.length - 1;
+    const index = chosen.length - beds;
     const start = EFFECT_STARTS[index];
     if (start === undefined) break;
     chosen.push({
@@ -123,6 +152,7 @@ export interface Sounds {
     answer: unknown,
     before?: unknown,
     seen?: unknown,
+    withoutHearing?: boolean,
   ): Promise<Clip | "invalid" | "nothing" | "busy">;
 }
 
@@ -131,9 +161,10 @@ export interface Sounds {
  * file is measured first: the beds must be ten seconds and the effects at most two.
  */
 export async function createSounds(
-  look: Pick<Look, "sounds"> | undefined,
+  look: Pick<Look, "sounds" | "radio"> | undefined,
   mixer: Mixer,
   installation?: MixCache,
+  set: SoundSet = new Map(),
 ): Promise<Sounds | undefined> {
   if (look === undefined || look.sounds.size === 0) return undefined;
   const sounds = new Map(look.sounds);
@@ -166,7 +197,8 @@ export async function createSounds(
         bytes: Buffer.from(sound.bytes.buffer, sound.bytes.byteOffset, sound.bytes.byteLength),
         seconds,
       });
-    const bed = (BED_SOUNDS as readonly string[]).includes(sound.key);
+    const bed =
+      sound.key.startsWith("place:") || (BED_SOUNDS as readonly string[]).includes(sound.key);
     if (bed && Math.abs(seconds - CLIP_SECONDS) > BED_TOLERANCE_S)
       throw invalid(`must play for ${CLIP_SECONDS} seconds`);
     if (!bed && seconds > EFFECT_MAX_S)
@@ -174,11 +206,13 @@ export async function createSounds(
   }
   let mixing = 0;
   return {
-    async clip(answer, before, seen) {
+    async clip(answer, before, seen, withoutHearing = false) {
+      let current: ReturnType<typeof decodeAnswer>;
       let view: View | undefined;
       try {
+        current = decodeAnswer(answer);
         view = buildView(
-          decodeAnswer(answer),
+          current,
           before === undefined ? undefined : decodeAnswer(before),
           decodeSeen(seen),
         );
@@ -190,10 +224,14 @@ export async function createSounds(
       mixing += 1;
       let mixed: MixedClip;
       try {
-        const chosen = chooseSounds(view, sounds);
-        // The schedule depends only on installed sound keys. Keep no player words:
+        const chosen = chooseSounds(view, sounds, look.radio, set, current.heard, withoutHearing);
+        // The schedule depends on installed keys and listener position. Keep no player words:
         // reattach this view's names to the mastered track by part id on every hit.
-        const key = JSON.stringify(chosen.map(({ key }) => key));
+        const key = JSON.stringify(
+          chosen.map(({ key, recording, part }) =>
+            recording ? [key, part.pan, part.direction, part.distanceM] : key,
+          ),
+        );
         const cached = installation?.tracks?.get(key);
         if (cached) {
           const { audio, timing } = cached;
@@ -206,15 +244,23 @@ export async function createSounds(
             }),
           };
         } else {
-          mixed = await mixer.mix(
-            chosen.map(({ part }) => part),
-            new Map(chosen.map(({ key, part }) => [part.file, sounds.get(key)!.bytes])),
-            { signal: AbortSignal.timeout(MIX_DEADLINE_MS) },
-          );
+          const signal = AbortSignal.timeout(MIX_DEADLINE_MS);
+          const files = new Map<string, Uint8Array>();
+          const parts: MixPart[] = [];
+          for (const { key, part, recording } of chosen) {
+            files.set(part.file, recording ?? sounds.get(key)!.bytes);
+            if (!recording) parts.push(part);
+            else {
+              const seconds = await mixer.seconds(recording, { signal });
+              await loopBed(mixer, signal, parts, files, part, recording, seconds, CLIP_SECONDS);
+            }
+          }
+          const result = await mixer.mix(parts, files, { signal });
+          mixed = { ...result, transcript: merged(result.transcript) };
           if (installation) {
             const { transcript, ...audio } = mixed;
             const tracks = (installation.tracks ??= new Map());
-            // Three light beds with and without a door, plus room for effect variants.
+            // Bound mastered audio across places, listener positions and effect variants.
             if (tracks.size >= 16) tracks.delete(tracks.keys().next().value!);
             tracks.set(key, {
               audio,

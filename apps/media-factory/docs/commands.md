@@ -55,7 +55,7 @@ For a play, list in `visitors` the names of players its words mention who aren't
 
 Radio splits Aura speech at word boundaries where possible to fit the speech limit (30 µUSD per UTF-8 byte). Each piece has its own speech reservation and check.
 
-A clip needs the style's sounds. A play or `ambience` needs its radio settings. Ambience can use just the built-in set without routes or keys. Pass a custom `set` like set.json with its files in `files`. The line command speaks and checks one line through the live provider.
+A clip needs the style's sounds. Pass the same `set` and `files` as for radio to hear place ambience and standing sounds from `answer.heard`. The free clip uses only shipped recordings. See the [rim example](../../../packages/world-pack-sdk/docs/visitor-policy/sounds.md#hear-the-rim-in-a-free-clip). A play or `ambience` needs its radio settings. Ambience can use just the built-in set without routes or keys. Pass a custom `set` like set.json with its files in `files`. The line command speaks and checks one line through the live provider.
 
 In a living world, set `radio.acts.fasten`, `unfasten`, `force` or `bar` to a map from exit name or thing handle to sound key. For example, `"fasten": {"north": "bolt"}` replaces the door sound for that exit. Barring uses the barred thing’s handle. Bracing with a carried object uses its material and the floor.
 

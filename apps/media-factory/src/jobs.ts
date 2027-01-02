@@ -215,11 +215,25 @@ async function sound(
         const bytes = doorSound();
         source = new Map(source).set("door", { key: "door", path: "", bytes });
       }
-      sounds = await createSounds({ sounds: source }, mixer, installed);
+      const { readySet, parseSet } = await import("./radio/set.js");
+      const set =
+        installed?.set ?? (body.set === undefined ? readySet() : await parseSet(body.set, read));
+      if (installed) installed.set = set;
+      sounds = await createSounds(
+        { sounds: source, ...(look?.radio && { radio: look.radio }) },
+        mixer,
+        installed,
+        set,
+      );
       if (installed && sounds) installed[kind] = sounds;
     }
     if (!sounds) return { error: "no-sounds" };
-    const clip = await sounds.clip(body.answer, body.before, body.seen);
+    const clip = await sounds.clip(
+      body.answer,
+      body.before,
+      body.seen,
+      body.withoutHearing === true,
+    );
     if (typeof clip === "string") return { error: clip };
     return { type: clip.type, bytes: clip.bytes, transcript: clip.transcript };
   }
@@ -299,6 +313,7 @@ async function sound(
 export type Installation = MixCache & {
   look?: Look;
   mixer?: Mixer;
+  set?: import("./radio/set-files.js").SoundSet;
   door?: Sounds;
   ordinary?: Sounds;
 };
