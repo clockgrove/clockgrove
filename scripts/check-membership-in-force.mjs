@@ -62,8 +62,8 @@ const EXPRESSION = 2;
 // exactly one read. A stale entry fails.
 export const ALLOWED = new Map([
   [
-    "clockgrove.request_player_erasure(text,text,text,jsonb):history",
-    "Check that the subject played in this family, including former players. Only the separate live owner check or verified self authorizes the request.",
+    "clockgrove.request_player_erasure(text,text,jsonb):history",
+    "Check that the subject played in this family, including former players. Only the verified player can request erasure.",
   ],
   [
     "clockgrove.retire_player_journal(text,text,text):world_memberships",
