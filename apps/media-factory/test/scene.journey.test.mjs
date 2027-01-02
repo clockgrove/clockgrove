@@ -41,7 +41,8 @@ const hash = (data) => createHash("sha256").update(data).digest("hex");
 test("only the scene reaches the painter, reader and board", async () => {
   const scene = paintingScene(answer);
   const facts = factsOf(scene);
-  expect(facts).toEqual(JSON.parse(art.readings.cave));
+  const reading = JSON.parse(art.readings.cave);
+  expect(facts).toEqual({ ...reading, lightUnseen: true });
   expect(BOARD_FACTS).toEqual(JSON.parse(art.readings.board));
   expect(readRequest(await factBoard()).prompt).not.toMatch(/carried|gauge|band/iu);
   const request = await paintRequest(scene, look);
@@ -54,6 +55,21 @@ test("only the scene reaches the painter, reader and board", async () => {
   ]);
   const hall = await paintRequest(paintingScene(art.cave[2]), look);
   expect(hall.prompt).not.toMatch(/"Coin"|"Lantern"|gauge|carried|band/u);
+  // A lamp in the player's hand is out of the picture. One that stands there is listed.
+  const standing = { ...scene, things: [{ name: "Lantern", piece: "thing", lit: true }] };
+  expect(request.prompt).toContain("add no lamp, candle or flame");
+  expect((await paintRequest(standing, look)).prompt).not.toContain("add no lamp");
+  // Only the brief of the place the player is in reaches the painter.
+  const entry = { ...look.places.values().next().value };
+  const briefed = {
+    ...look,
+    places: new Map(
+      ["Long cave", "Bat hall"].map((name) => [name, { ...entry, brief: `Inside ${name}.` }]),
+    ),
+  };
+  const told = (await paintRequest(scene, briefed)).prompt;
+  expect(told).toContain('must not appear. It adds no piece and no lettering: "Inside Long cave."');
+  expect(told).not.toContain("Inside Bat hall.");
   const rope = { name: "Rope", piece: "thing" };
   for (const [job, room] of [
     [
@@ -70,7 +86,7 @@ test("only the scene reaches the painter, reader and board", async () => {
     const layout = await sharp(Buffer.from(svg)).png().toBuffer();
     expect(job.references[0].bytes).toEqual(new Uint8Array(layout));
   }
-  expect(compare(facts, decodeForm(facts))).toBe("match");
+  expect(compare(facts, decodeForm(reading))).toBe("match");
   // The reader often leaves sample out where no art matches. A wrong match still fails.
   const sampled = (from, to) => ({
     ...BOARD_FACTS,
@@ -85,7 +101,7 @@ test("only the scene reaches the painter, reader and board", async () => {
   ])
     expect(compare(BOARD_FACTS, decodeForm(sampled(from, to)))).toBe("mismatch");
   for (const kind of ["carried", "gauge"]) {
-    const extra = { ...facts, pieces: [...facts.pieces, { kind, words: "Lantern" }] };
+    const extra = { ...reading, pieces: [...facts.pieces, { kind, words: "Lantern" }] };
     expect(compare(facts, decodeForm(extra))).toBe("mismatch");
   }
 });
@@ -409,7 +425,7 @@ test("common key stays identical for daylight and lantern turns without states",
   const cave = paintingScene(answer);
   expect(await key(cave)).toBe("f1b15a1a4838de3f184e3853b66da1aee74c8f0f374da917c6efe25c219f9df9");
   expect(hash(await bytes(cave))).toBe(
-    "a37a376b9f8847c28773781746fa0049338f44e46d809bc6268cd621a4c156af",
+    "e7ca3995fa6c759de863e47ed75f124d741f69ba1750eac5781371d0372f7980",
   );
   expect(await paintingKey(paintingScene(ada[1], thingIds), pictureLookDigest, "painter")).toBe(
     "25b23b3d47f443ee5dd346d3f9bde199c51f1db1b6687a0b2a05463921bbaf57",

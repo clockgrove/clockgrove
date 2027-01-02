@@ -222,6 +222,22 @@ list of signs already painted there. Preserve those signs where visible.
 Only the selected backdrop's strings are exempt from piece counting.
 All other lettering must belong to the requested scene.
 
+Give each entry in `places` a `brief` of up to 1,500 characters. The painter
+knows only the names, the references and what the brief says, and makes up the
+rest. Say where the viewer stands and looks, what the backdrop shows and
+where, the hour, where the light comes from and how far it reaches, where each
+way out is so its arrow can point there, and what must never appear:
+
+```json
+"The Gullet": {
+  "short": "The Gullet",
+  "sign": "scene.gullet",
+  "brief": "You stand in the crack and look down the passage. Two wet walls lean in and pinch to a black gap, the way down. The only light is the lantern in your hand, outside the picture: orange on the nearest slabs, slate blue a little higher, black above and in the gap. Solid rock overhead. No sky, no daylight, no lamp."
+}
+```
+
+The brief adds no piece and no lettering, and changing it makes new paintings.
+
 Optional `backdropLight` maps a backdrop key to the colour of its light, such
 as `{"place@light=dark": "#8f93c8"}` for a moonlit street or `"#ff9a7a"` for a
 forge. The drawing multiplies the people and things in the place by it, so one
