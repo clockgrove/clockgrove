@@ -55,13 +55,24 @@ it("rotates an entire failed page and acknowledges only confirmed bucket removal
 
   let outage = true;
   const attempts: string[] = [];
+  let heldTogether = "";
   const env = {
     HYPERDRIVE: { connectionString: connectionString(db.fixture.environment) },
     ARTIFACTS_BUCKET: {
       async delete(key: string) {
         const hash = basename(key);
         attempts.push(hash);
-        if (outage && (attempts.length === 1 || hashes.slice(2, 102).includes(hash)))
+        const first = attempts.length === 1;
+        if (first) {
+          // Inspect the first bucket call while its transaction is still open.
+          heldTogether = await sql(`SELECT max(keys) FROM (
+            SELECT count(*) AS keys FROM pg_locks WHERE locktype='advisory' AND granted
+              AND mode='ExclusiveLock' AND objsubid=1 AND (classid::bigint << 32 | objid::bigint)
+                IN (SELECT hashtextextended('stored-object/' || storage_key,2164)
+                    FROM clockgrove_birth.expired_objects)
+              GROUP BY pid) locks`);
+        }
+        if (outage && (first || hashes.slice(2, 102).includes(hash)))
           throw new Error(`could not delete ${key}`);
         await rm(join(directory, hash));
       },
@@ -70,6 +81,7 @@ it("rotates an entire failed page and acknowledges only confirmed bucket removal
 
   expect(await expireKeptWorlds(env)).toEqual({ worlds: 1, objects: 1 });
   expect(attempts).toHaveLength(2);
+  expect(heldTogether).toBe("1");
   expect(await sql("SELECT storage_key FROM clockgrove_birth.expired_objects")).toBe(
     prefix + attempts[0],
   );

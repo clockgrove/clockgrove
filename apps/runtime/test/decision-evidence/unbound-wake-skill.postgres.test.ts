@@ -23,6 +23,7 @@ import {
   ACTOR,
   configurePolicyWake,
   governedWakeSkill,
+  probeWakeAdmission,
   runTriageFixture,
   staySkillTemplate,
   triageAnswer,
@@ -62,17 +63,10 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
     };
     const time = Number(owner.world.birth.state.simulationTime);
     const due = (options = policy) =>
-      owner.withSqlClient((client) =>
-        consolidationStoreFor(client, "local").due(
-          owner.scope,
-          [ACTOR],
-          consolidationSlot(time, options),
-          time,
-          1,
-          options,
-        ),
-      );
-    expect(await due()).toEqual([{ actorId: ACTOR, runningId: null }]);
+      probeWakeAdmission(owner, ACTOR, consolidationSlot(time, options), time, options);
+    expect(await due()).toEqual([
+      { job: expect.objectContaining({ actorId: ACTOR }), recover: false },
+    ]);
     const revoked = (capabilities: string[]) =>
       post("configure", {
         configuration,
@@ -94,7 +88,9 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
     expect(await due()).toEqual([]);
     expect(await opening()).toEqual({ status: "not-due" });
     await revoked([]);
-    expect(await due()).toEqual([{ actorId: ACTOR, runningId: null }]);
+    expect(await due()).toEqual([
+      { job: expect.objectContaining({ actorId: ACTOR }), recover: false },
+    ]);
     await run("disagreeing-vote");
     expect(await due()).toEqual([]);
     const scope = decodeBrowserScope(owner.scope);
@@ -206,7 +202,9 @@ it("observes a sole governed rule on public policy wakes, including nonagreeing 
     await archive("skills/second/SKILL.md", "remove-ambiguous-source");
     await run("current-head");
     const single = { ...policy, distillationWindow: 1, distillationMinimumChoices: 1 };
-    expect(await due(single)).toEqual([{ actorId: ACTOR, runningId: null }]);
+    expect(await due(single)).toEqual([
+      { job: expect.objectContaining({ actorId: ACTOR }), recover: false },
+    ]);
     await archive(path, "archive-trained-source");
     expect(await due(single)).toEqual([]);
     expect(await opening(single)).toEqual({ status: "not-due" });

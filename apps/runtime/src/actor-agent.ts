@@ -3,6 +3,7 @@ import {
   type CapabilityDefinition,
   type CapabilityEvidence,
   type CapabilityGrants,
+  type ClaimedTurnCheckpoint,
   type ClaimedTurnInput,
   type ConversationParticipant,
   ConversationRefusedError,
@@ -20,6 +21,8 @@ import {
   type TurnCommandRecord,
   type TurnFiber,
   type TurnInput,
+  type TurnModelStepLimits,
+  type TurnModelStepReservation,
   type TurnToolCall,
 } from "@clockgrove/application";
 import {
@@ -184,6 +187,11 @@ export interface TurnFiberHost {
     /** What asks; the turn's own step when absent. Each source holds a reservation of its own. */
     source?: "run_fallback" | "reply_judge",
   ): Promise<AdmissionAnswer>;
+  readyModelStep?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    limits: TurnModelStepLimits,
+  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | AdmissionAnswer>;
   authoredResponse?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -579,15 +587,19 @@ export class TurnFibers {
     if (await this.awaitingApproval(participant, accepted)) return { refused: "conversation_busy" };
     // Refresh admission before claiming so the attempt records its canonical revision.
     await this.host.grants?.(participant, accepted);
+    let initialModelAttempt = false;
     let claimedInput: ClaimedTurnInput | undefined;
+    let checkpoint: ClaimedTurnCheckpoint | undefined;
     let fiber = await this.store((store) =>
       store.claimTurn(
         participant,
         accepted,
         this.host.holder,
         this.host.capabilityRevision(),
-        (input) => {
+        (input, running, recorded) => {
+          checkpoint = recorded;
           claimedInput = input;
+          initialModelAttempt = running === true;
         },
       ),
     );
@@ -604,6 +616,15 @@ export class TurnFibers {
             const { session, caretakerMessages, input, prompt, said } =
               claimedInput ?? (await this.store((store) => store.turnInput(participant, current)));
             // A tool result changes the prompt for the next step.
+            const ready =
+              initialModelAttempt &&
+              this.host.research &&
+              current.outcomeCode !== "provider_blocked"
+                ? this.host.readyModelStep
+                : undefined;
+            initialModelAttempt = false;
+            const recorded = checkpoint;
+            checkpoint = undefined;
             claimedInput = undefined;
             // A guest's talk is aloud, so the reply that is checked and kept is what is said.
             const sayable = (response: ConversationResponse) =>
@@ -656,7 +677,7 @@ export class TurnFibers {
               break;
             }
             replyPrompt = prompt;
-            const referral = await this.referralTurn(participant, current, input);
+            const referral = await this.referralTurn(participant, current, input, recorded);
             const steering = referral?.crisis?.steering;
             const deterministic = await this.host.deterministicResponse?.(participant, current, {
               session,
@@ -731,10 +752,12 @@ export class TurnFibers {
             const autonomous = await this.host.beforeModel?.(participant, current, modelInput);
             const shadow = () =>
               this.host.shadowModel?.(participant, current, modelInput, autonomous === true);
-            await this.store(
-              (store) => store.beginModelTurn?.(participant, current) ?? Promise.resolve(),
-            );
+            if (!ready)
+              await this.store(
+                (store) => store.beginModelTurn?.(participant, current) ?? Promise.resolve(),
+              );
             let response: ConversationResponse | undefined;
+            let initialAdmission: AdmissionAnswer | undefined;
             let prepared: PreparedModelStep | undefined;
             let reservePreviewRoute: (() => Promise<SpendAdmission>) | undefined;
             // A route beside the step's first (a fallback, or its reply's judge) reserves its own
@@ -820,13 +843,18 @@ export class TurnFibers {
                 .prepare?.(session, caretakerMessages, input, prompt, turn, steering, said)
                 .catch(() => undefined);
               const reserveMicrousd = prepared?.reserveMicrousd ?? policy.modelStepReserveMicrousd;
-              const reserved = await this.store((store) =>
-                store.reserveModelStep!(participant, current, {
-                  maxModelSteps: policy.maxModelSteps,
-                  maxCostMicrousd: policy.maxCostMicrousd,
-                  reserveMicrousd,
-                }),
-              );
+              const limits = {
+                maxModelSteps: policy.maxModelSteps,
+                maxCostMicrousd: policy.maxCostMicrousd,
+                reserveMicrousd,
+              };
+              const result = ready
+                ? await ready(participant, current, limits)
+                : await this.store((store) =>
+                    store.reserveModelStep!(participant, current, limits),
+                  );
+              if (typeof result !== "string") initialAdmission = result;
+              const reserved = typeof result === "string" ? result : "reserved";
               if (reserved === "fenced") return this.settled(participant, current);
               if (reserved !== "reserved") {
                 response = {
@@ -836,7 +864,8 @@ export class TurnFibers {
               }
             }
             if (response === undefined) {
-              const admission = await this.host.admit?.(participant, current, "model_call");
+              const admission =
+                initialAdmission ?? (await this.host.admit?.(participant, current, "model_call"));
               if (admission?.admitted) reservePreviewRoute = admission.reservePreviewRoute;
               if (admission?.admitted === false)
                 response = {
@@ -1335,9 +1364,13 @@ export class TurnFibers {
     participant: ConversationParticipant,
     fiber: TurnFiber,
     message: string,
+    checkpoint?: ClaimedTurnCheckpoint,
   ): Promise<ReferralTurn | undefined> {
     if (this.host.crisisReferral === undefined) return undefined;
-    const decided = await this.store((store) => store.readTurnReferral(participant, fiber));
+    // An absent decision in a claimed snapshot means the judgement is still due.
+    const decided = checkpoint
+      ? checkpoint.referral
+      : await this.store((store) => store.readTurnReferral(participant, fiber));
     if (decided === null) return undefined;
     let crisis: TurnCrisisReferral | undefined;
     try {

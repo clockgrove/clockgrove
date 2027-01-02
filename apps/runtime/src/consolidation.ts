@@ -338,20 +338,23 @@ export function withConsolidationPorts<T>(
 export function consolidationStoreFor(
   client: PostgreSqlClient,
   providerEnvironment: string | undefined,
+  connect: ConsolidationConnection = (operation) => operation(client),
 ) {
   return new PostgreSqlConsolidationStore(client, (scope, participant) =>
-    currentWakeCapabilities(
-      client,
-      providerEnvironment,
-      decodeBrowserScope({
-        tenantId: scope.tenantId,
-        worldId: scope.worldId,
-        timelineId: scope.timelineId,
-        spaceId: scope.spaceId,
-      }),
-      scope.actorId,
-      participant.sessionId,
-      decodeOpaqueId(participant.principalId, "PrincipalId"),
+    connect((runtime) =>
+      currentWakeCapabilities(
+        runtime,
+        providerEnvironment,
+        decodeBrowserScope({
+          tenantId: scope.tenantId,
+          worldId: scope.worldId,
+          timelineId: scope.timelineId,
+          spaceId: scope.spaceId,
+        }),
+        scope.actorId,
+        participant.sessionId,
+        decodeOpaqueId(participant.principalId, "PrincipalId"),
+      ),
     ),
   );
 }
@@ -396,7 +399,7 @@ export async function startDueConsolidation(
     const actorIds = commit.present.filter((id) => consolidationOn(policy, id));
 
     signal.throwIfAborted();
-    const store = consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT);
+    const store = consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT, connect);
     const rebuilding = policy.consolidation
       ? await store.rebuildSummaries(
           scope,
@@ -412,29 +415,15 @@ export async function startDueConsolidation(
       : [];
     if (rebuilding.length > 0) return rebuilding.map((job) => ({ job, recover: true }));
     if (actorIds.length === 0) return [];
-    const due = await store.due(
+    const jobs = await store.openDue(
       scope,
       actorIds,
       consolidationSlot(simulationTime, policy),
       simulationTime,
       worldModelGateway(env).key ? CONSOLIDATION_PAGE - 3 : CONSOLIDATION_PAGE,
       policy,
+      signal,
     );
-    const jobs: { readonly job: ConsolidationJobRecord; readonly recover: boolean }[] = [];
-    for (const actor of due) {
-      signal.throwIfAborted();
-      const actorScope = { ...scope, actorId: actor.actorId };
-      if (actor.runningId !== null) {
-        const job = await store.read(actorScope, actor.runningId);
-        if (job !== undefined) jobs.push({ job, recover: true });
-      } else {
-        const opening = await openConsolidation(
-          { ...installed, store, decider: undefined },
-          { scope: actorScope, simulationTime },
-        );
-        if (opening.status === "opened") jobs.push({ job: opening.job, recover: false });
-      }
-    }
     if (policy.consolidation && worldModelGateway(env).key) {
       const families = await store.dueFamilies(
         scope,
@@ -444,11 +433,10 @@ export async function startDueConsolidation(
       const audiences = [
         { kind: "space", id: scope.spaceId },
         { kind: "world", id: scope.worldId },
-        ...families.map((id) => ({ kind: "family" as const, id })),
+        ...families.slice(0, 1).map((id) => ({ kind: "family" as const, id })),
       ] as const;
-      let familyOpened = false;
+
       for (const audience of audiences) {
-        if (audience.kind === "family" && familyOpened) break;
         signal.throwIfAborted();
         const sharedScope = { ...scope, actorId: null, audience } as ConsolidationJobScope;
         const due = await store.dueShared(sharedScope, consolidationSlot(simulationTime, policy));
@@ -457,7 +445,6 @@ export async function startDueConsolidation(
           const job = await store.read(sharedScope, due);
           if (job !== undefined) {
             jobs.push({ job, recover: true });
-            if (audience.kind === "family") familyOpened = true;
           }
         } else {
           const opening = await openConsolidation(
@@ -466,7 +453,6 @@ export async function startDueConsolidation(
           );
           if (opening.status === "opened") {
             jobs.push({ job: opening.job, recover: false });
-            if (audience.kind === "family") familyOpened = true;
           }
         }
       }

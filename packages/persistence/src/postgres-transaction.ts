@@ -62,6 +62,47 @@ const ORDER_STEPS_READ = 512;
 
 const inFlight = new WeakSet<PostgreSqlClient>();
 
+// Only the short-lived client handed to the projection can join its snapshot.
+// Visitor authorization takes membership locks, so READ ONLY is insufficient.
+const projections = new WeakMap<PostgreSqlClient, RuntimeAuthorizationContext>();
+
+function checkProjection(client: PostgreSqlClient, authority?: RuntimeAuthorizationContext) {
+  const projection = projections.get(client);
+  if (!projection) return false;
+  if (
+    !authority ||
+    JSON.stringify(authorizationStatement(authority)) !==
+      JSON.stringify(authorizationStatement(projection))
+  )
+    throw new Error("Visitor snapshot authority changed");
+  return true;
+}
+
+export function withVisitorSnapshot<T>(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  read: (scoped: PostgreSqlClient) => Promise<T>,
+) {
+  return withClientTransaction(
+    client,
+    { authorization, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ" },
+    async () => {
+      const scoped: PostgreSqlClient = {
+        query(sql, values) {
+          if (!projections.has(scoped)) throw new Error("Closed visitor snapshot");
+          return client.query(sql, values);
+        },
+      };
+      projections.set(scoped, authorization);
+      try {
+        return await read(scoped);
+      } finally {
+        projections.delete(scoped);
+      }
+    },
+  );
+}
+
 interface CommandGroup {
   readonly authorization: RuntimeAuthorizationContext;
   readonly committed: Array<() => Promise<void>>;
@@ -134,6 +175,15 @@ export async function withClientTransaction<T>(
   operation: () => Promise<T>,
 ): Promise<T> {
   if (inFlight.has(client)) throw new ConcurrentClientTransactionError();
+  if (checkProjection(client, options.authorization)) {
+    if (options.settings) throw new Error("Visitor snapshot settings changed");
+    inFlight.add(client);
+    try {
+      return await operation();
+    } finally {
+      inFlight.delete(client);
+    }
+  }
   const group = commandGroups.get(client);
   const setup = [];
   const entries = Object.entries(options.settings ?? {});
@@ -228,6 +278,7 @@ export function authorizedRead(
   values: readonly unknown[],
   wrap?: (protectedRead: string) => string,
 ) {
+  checkProjection(client, authorization);
   const setup = authorizationStatement(authorization);
   const settings = setup.text.replace(
     /\$(\d+)/gu,

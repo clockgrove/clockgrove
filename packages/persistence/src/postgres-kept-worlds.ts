@@ -615,51 +615,55 @@ export async function expireIdleWorlds(client: PostgreSqlClient, limit: number):
   return (rows[0] as { gone: number }).gone;
 }
 
-/**
- * Deletes from the bucket up to `limit` objects that expired worlds stored and no artifact names any
- * more, and returns how many. Unlike an artifact's other bucket calls, each deletion runs inside its
- * own transaction, which holds the object's key against a new reference to the same bytes.
- */
+/** Each worker holds just its own key until the bucket confirms deletion.
+ * A common cutoff keeps failed attempts out of later pages of this pass. */
 export async function deleteExpiredObjects(
   client: PostgreSqlClient,
+  connect: <T>(operation: (connection: PostgreSqlClient) => Promise<T>) => Promise<T>,
   eraser: R2ObjectEraser | undefined,
   limit: number,
   reportFailures?: (failed: number) => void,
 ): Promise<number> {
   const { rows } = await client.query("SELECT statement_timestamp()::text AS cutoff");
   const { cutoff } = rows[0] as { cutoff: string };
+  let remaining = limit;
   let deleted = 0;
   let failed = 0;
-  for (let taken = 0; taken < limit; taken += 1) {
-    const outcome = await withClientTransaction(client, {}, async () => {
-      const page = await client.query(
-        "SELECT storage_key, tenant_id, removal_id FROM clockgrove.take_expired_object($1)",
-        [cutoff],
-      );
-      const [row] = page.rows as {
-        storage_key: string | null;
-        tenant_id: string;
-        removal_id: string;
-      }[];
-      if (!row) return "empty";
-      if (row.storage_key === null) return "shared";
-      if (!eraser) return "failed";
-      try {
-        await eraser.delete(row.storage_key);
-      } catch {
-        return "failed";
-      }
-      await client.query("SELECT clockgrove.expired_object_deleted($1, $2)", [
-        row.tenant_id,
-        row.removal_id,
-      ]);
-      return "deleted";
-    });
-    if (outcome === "empty") break;
-    if (outcome === "deleted") deleted += 1;
-    if (outcome === "failed") failed += 1;
+  async function drain(connection: PostgreSqlClient) {
+    while (remaining > 0) {
+      remaining--;
+      const outcome = await withClientTransaction(connection, {}, async () => {
+        const taken = await connection.query("SELECT * FROM clockgrove.take_expired_object($1)", [
+          cutoff,
+        ]);
+        const row = taken.rows[0] as
+          | { tenant_id: string; removal_id: string; storage_key: string | null }
+          | undefined;
+        if (!row) return "empty";
+        if (row.storage_key === null) return "shared";
+        if (!eraser) return "failed";
+        try {
+          await eraser.delete(row.storage_key);
+        } catch {
+          return "failed";
+        }
+        await connection.query("SELECT clockgrove.expired_object_deleted($1,$2)", [
+          row.tenant_id,
+          row.removal_id,
+        ]);
+        return "deleted";
+      });
+      if (outcome === "empty") break;
+      if (outcome === "deleted") deleted++;
+      if (outcome === "failed") failed++;
+    }
   }
+  // Four independent claims per page leave connections for other scheduled work.
+  const workers = [drain(client)];
+  for (let i = 1; i < Math.min(limit, 4); i++) workers.push(connect(drain));
+  const results = await Promise.allSettled(workers);
   if (failed) reportFailures?.(failed);
+  for (const result of results) if (result.status === "rejected") throw result.reason;
   return deleted;
 }
 

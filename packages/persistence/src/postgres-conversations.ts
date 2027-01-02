@@ -5,7 +5,6 @@ import {
   assembleContext,
   BranchRefusedError,
   type CanonicalNode,
-  type ClaimedTurnInput,
   CONTEXT_DECISION_RULES,
   CONTEXT_HISTORY_WINDOW,
   CONTEXT_TOKEN_BUDGET,
@@ -29,6 +28,7 @@ import {
   PAIRED_FIXTURE_INPUT,
   PAIRED_FIXTURE_MODEL,
   personalityCommunicationStyle,
+  type ReceiveClaimedTurn,
   type RuntimeAuthorizationContext,
   recordedInputs,
   renderPrompt,
@@ -982,18 +982,36 @@ export class PostgreSqlConversationStore implements ConversationStore {
     activation: TurnFiber,
     holder: string,
     capabilityRevision: number,
-    onModelInput?: (input: ClaimedTurnInput) => void,
+    onModelInput?: ReceiveClaimedTurn,
   ): Promise<TurnFiber | undefined> {
     if (TERMINAL_TURN_PHASES.includes(activation.phase)) return undefined;
     // A redelivered activation may predate a checkpoint or even the completed turn.
-    const fiber = await this.fiberOf(
+    const { scope, sessionId, messageId } = activation;
+    const { rows } = await authorizedRead(
+      this.client,
       participant,
-      activation.scope,
-      activation.sessionId,
-      activation.messageId,
+      `SELECT ${FIBER_COLUMNS},
+          (SELECT row_to_json(snapshot) FROM (
+             SELECT ${SESSION_COLUMNS},
+                    clockgrove.actor_muted(tenant_id, world_id, timeline_id, actor_id, session_id) AS muted
+               FROM clockgrove.conversation_sessions
+              WHERE tenant_id=caller.tenant AND ${SESSION_SCOPE} AND state <> 'deleted'
+           ) snapshot) AS session_snapshot
+         FROM clockgrove.conversation_turn_fibers
+        WHERE tenant_id=caller.tenant AND tenant_id=$1 AND session_id=$4 AND message_id=$5
+          AND phase NOT IN (${TERMINAL_SQL})`,
+      [scope.tenantId, scope.worldId, scope.timelineId, sessionId, messageId],
     );
-    if (fiber === undefined || TERMINAL_TURN_PHASES.includes(fiber.phase)) return undefined;
-    const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
+    const current = rows[0] as Row | undefined;
+    if (current === undefined) return undefined;
+    const fiber = fiberOf(current, scope);
+    const row = current.session_snapshot as Row | null;
+    if (!row) throw new ConversationRefusedError("conversation_not_found");
+    const stored = {
+      row,
+      partitionId: decodeOpaqueId(row.partition_id, "PartitionId"),
+      spaceId: decodeOpaqueId(row.space_id, "SpaceId"),
+    };
     if (stored.row.voice_mode === "canonical")
       throw new ConversationRefusedError("canonical_talk_use_why");
     // A turn that already committed only finalizes: it needs no new attempt.
@@ -1001,12 +1019,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     if (needsRun && stored.row.state === "locked")
       throw new ConversationRefusedError("conversation_not_active");
     // Checked again under the fiber's lock below; this one stores no prompt for a muted turn.
-    if (
-      await this.transaction(participant, () =>
-        actorMuted(this.client, fiber.scope, fiber.actorId, fiber.sessionId),
-      )
-    )
-      throw new ConversationRefusedError("conversation_muted");
+    if (row.muted === true) throw new ConversationRefusedError("conversation_muted");
     // A photo or recording deleted, or an act taken back, while the context was read may be in it: it is read again.
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const claimed = await this.claimPrepared(
@@ -1031,7 +1044,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     needsRun: boolean,
     holder: string,
     capabilityRevision: number,
-    onModelInput?: (input: ClaimedTurnInput) => void,
+    onModelInput?: ReceiveClaimedTurn,
   ): Promise<TurnFiber | undefined | "outdated"> {
     let start: Awaited<ReturnType<PostgreSqlConversationStore["prepareRun"]>> | undefined;
     try {
@@ -1133,7 +1146,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
                   input_revision = CASE WHEN phase = 'accepted' THEN $8 ELSE input_revision END,
                   phase = CASE phase WHEN 'accepted' THEN 'model_running' ELSE phase END
             WHERE ${FIBER_KEY}
-            RETURNING ${FIBER_COLUMNS}, research_artifact_id`,
+            RETURNING ${FIBER_COLUMNS}, research_artifact_id, referral_checked, referral`,
           [
             ...fiberKey(fiber),
             holder,
@@ -1149,6 +1162,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
         const spoken = await this.lastHeard(stored, held, start.input);
         return {
           held,
+          checkpoint: { referral: this.referralOf(row) },
+          initialModelAttempt:
+            !start.run.deferModelAttempt &&
+            !held.messageId.startsWith("activation:") &&
+            row.research_artifact_id === null &&
+            held.attempt === 1,
           prepared: {
             spoken,
             research: row.research_artifact_id,
@@ -1163,6 +1182,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
           await this.modelInput(participant, stored, result.held, result.prepared).catch(
             (error: unknown) => ({ error }),
           ),
+          result.initialModelAttempt,
+          result.checkpoint,
         );
       return result.held;
     } catch (error) {
@@ -1766,6 +1787,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
     const row = rows[0] as Row | undefined;
     if (row === undefined) throw new ConversationRefusedError("turn_not_found");
+    return this.referralOf(row);
+  }
+
+  private referralOf(row: Row): ConversationReferral | null | undefined {
     if (row.referral_checked !== true) return undefined;
     if (row.referral == null) return null;
     const { type, protocol, text, resource } = row.referral as ConversationReferral;
@@ -1908,33 +1933,82 @@ export class PostgreSqlConversationStore implements ConversationStore {
           this.auditPairedProvider,
         ],
       );
-      const row = result.rows[0] as Row;
-      return {
-        decision: row.decision === "admitted" ? "admitted" : "refused",
-        cause: nullable(row.cause) as UsageAdmissionGrant["cause"],
-        ...(Array.isArray(row.budget_snapshots) && row.budget_snapshots.length
-          ? { budgetSnapshots: row.budget_snapshots }
-          : {}),
-        ...(row.preview_model === true ? { previewModel: true as const } : {}),
-        hook:
-          row.hook_id === null || row.hook_id === undefined
-            ? null
-            : { hookId: String(row.hook_id), url: String(row.hook_url) },
-        admission: {
-          category,
-          source,
-          resource: nullable(row.resource),
-          worldId: String(row.world_id),
-          timelineId: String(row.timeline_id),
-          spaceId: String(row.space_id),
-          principalId: String(row.principal_id),
-          personaId: nullable(row.persona_id),
-          actorId: String(row.actor_id),
-          sessionId: fiber.sessionId,
-          runId: nullable(row.run_id),
-        },
-      };
+      return this.usageGrant(result.rows[0] as Row, fiber, category, source);
     });
+  }
+
+  private usageGrant(
+    row: Row,
+    fiber: TurnFiber,
+    category: "model_call" | "tool_call",
+    source: TurnUsageAdmissionSource,
+  ): UsageAdmissionGrant {
+    return {
+      decision: row.decision === "admitted" ? "admitted" : "refused",
+      cause: nullable(row.cause) as UsageAdmissionGrant["cause"],
+      ...(Array.isArray(row.budget_snapshots) && row.budget_snapshots.length
+        ? { budgetSnapshots: row.budget_snapshots }
+        : {}),
+      ...(row.preview_model === true ? { previewModel: true as const } : {}),
+      hook:
+        row.hook_id === null || row.hook_id === undefined
+          ? null
+          : { hookId: String(row.hook_id), url: String(row.hook_url) },
+      admission: {
+        category,
+        source,
+        resource: nullable(row.resource),
+        worldId: String(row.world_id),
+        timelineId: String(row.timeline_id),
+        spaceId: String(row.space_id),
+        principalId: String(row.principal_id),
+        personaId: nullable(row.persona_id),
+        actorId: String(row.actor_id),
+        sessionId: fiber.sessionId,
+        runId: nullable(row.run_id),
+      },
+    };
+  }
+
+  async readyModelStep(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    limits: TurnModelStepLimits,
+    previewProviderWithheld: boolean,
+  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | UsageAdmissionGrant> {
+    if (!Object.values(limits).every((value) => Number.isSafeInteger(value) && value > 0))
+      throw new Error("Invalid model step limits");
+    const { rows } = await authorizedRead(
+      this.client,
+      participant,
+      `SELECT * FROM clockgrove.talk_ready(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [
+        fiber.scope.worldId,
+        fiber.scope.timelineId,
+        fiber.sessionId,
+        fiber.messageId,
+        fiber.leaseEpoch,
+        fiber.runId,
+        limits.maxModelSteps,
+        limits.maxCostMicrousd,
+        limits.reserveMicrousd,
+        previewProviderWithheld,
+        this.auditPairedProvider,
+      ],
+    );
+    const row = rows[0] as Row;
+    switch (row.reservation) {
+      case "inactive":
+        throw new ConversationRefusedError("conversation_not_active");
+      case "fenced":
+      case "model_steps_exhausted":
+      case "cost_budget_exhausted":
+        return row.reservation;
+      case "reserved":
+        return this.usageGrant(row.admission as Row, fiber, "model_call", "run_step");
+      default:
+        throw new Error("Unknown model reservation");
+    }
   }
 
   async reserveModelStep(

@@ -158,6 +158,7 @@ it("follows private play once across undo, resumed delivery and a full town", as
     async () => {},
     async () => {},
     analyticsEngineMetrics({ writeDataPoint: (point) => points.push(point) }),
+    async () => true,
   );
   const birth = (key: string) =>
     port.start(

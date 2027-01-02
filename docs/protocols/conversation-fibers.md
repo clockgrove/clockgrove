@@ -50,6 +50,8 @@ checkpoint.
 | `committing` | In one transaction: the message, the reply, the conversation turn, any document change set, the run's commit step, and the move to `finalizing` |
 | `finalizing` | Releases the turn |
 
+For the first ordinary model attempt the owner passes the prepared cost ceiling to `talk_ready`. Under the caller’s settings this statement locks the physical partitions, session and fiber in order, checks life, run and lease, reserves the step and asks for usage admission only on a successful reservation. The owner uses that grant once, including its hook. A fallback needs its own admission. Recovery, activations and steps with tool evidence retain separate attempt and reservation checkpoints.
+
 The activation gate and spending admission precede answer dispatch. Once the owner starts the
 answer request, it runs wake triage and, for human messages, moderation alongside it. A refused
 model step still records shadow evidence. The owner waits for both shadows before advancing the
@@ -72,6 +74,11 @@ A unique index allows one open turn per session. A different message sent meanwh
 `409 conversation_busy`.
 
 ## Leases, attempts and recovery
+
+The owner reads the current fiber, session and mute together before preparing the prompt.
+The claim checks the mute again under lock and returns the recorded crisis referral with the
+new lease. An undecided turn still reserves its judgement before dispatch. A later step
+reads the decision again because the first step may have recorded it.
 
 The owner receives the prepared input and prompt once, after the claim commits. The claim reads
 the journaled prefix of the last sourced reply under the media and session locks and records the

@@ -2,7 +2,7 @@ import type { Narrator } from "@clockgrove/contracts";
 import { isCharacter } from "@clockgrove/domain";
 import { nameReading } from "@clockgrove/kernel";
 import { narratorOf } from "../../visitors.js";
-import type { Look, LookFamily } from "../family.js";
+import type { Look, LookFamily, LookFields } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -34,7 +34,10 @@ export const speechLookFamily: LookFamily<"speech"> = {
   ],
 };
 
-async function speakers({ view, state }: Look) {
+export async function speakers({
+  view,
+  state,
+}: Look): Promise<Partial<Pick<LookFields, "residents">>> {
   const residents = view.entities.flatMap(({ id, name, ...item }) => {
     const actor = state.entities.find((entity) => String(entity.objectId) === id);
     if (!isCharacter(actor)) return [];

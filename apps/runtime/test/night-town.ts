@@ -9,9 +9,10 @@ import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import { expect, type OnTestFinishedHandler } from "vitest";
 import { installRuntimeClock, offsetClock } from "../src/clock.js";
-import { sweepNewsSignals } from "../src/news-signals.js";
+import { type NewsSweep, sweepNewsSignals } from "../src/news-signals.js";
 import { worldDatabase } from "./admin-sql.js";
 import { guestWorlds } from "./guest-shared-world.js";
+import { withClient } from "./world-fixture.js";
 
 const ORIGIN = "https://teller.example";
 export const URL_ = `${ORIGIN}/news`;
@@ -87,7 +88,7 @@ export async function nightTown(
         .then((body) => answer(new Request(url, { method, headers: [...headers], body })));
     },
   });
-  const { runtime, authority, keyring } = fixture!;
+  const { runtime, environment, keyring } = fixture!;
   const sql = await worldDatabase(runtime);
   const join = async () => (await call("play_join")).value as { token: string; personaId: string };
   const [ada, bo] = [await join(), await join()];
@@ -128,9 +129,17 @@ export async function nightTown(
     );
   let receive = async () => 200;
   const sweep = async (after: number, keys = keyring) => {
-    const options = {
-      reader: new PostgreSqlWorldOwnerReader(runtime),
-      world: new PostgreSqlWorldAuthorizationReader(authority),
+    const options: NewsSweep = {
+      withMember: (operation) =>
+        withClient(environment, (client) =>
+          operation(client, { reader: new PostgreSqlWorldOwnerReader(client) }),
+        ),
+      world: {
+        resolveWorld: (...args) =>
+          withClient(environment, (client) =>
+            new PostgreSqlWorldAuthorizationReader(client).resolveWorld(...args),
+          ),
+      },
       codeVersion: "test",
       keys: await WebCryptoKeyring.fromJson(keys),
       clientOrigins: new Set([ORIGIN]),

@@ -10,30 +10,47 @@ import {
 const FINISHED_A_PASS = 20;
 
 export interface MediaGonePorts {
-  attached(gone: GoneMedia): Promise<boolean>;
+  attached(world: GoneMedia, items: readonly string[]): Promise<ReadonlySet<string>>;
   sql<T>(operation: (client: PostgreSqlClient) => Promise<T>): Promise<T>;
   /** Forgets the item's words, characters' memories of it and what quoted it. */
-  forget(gone: GoneMedia): Promise<void>;
+  forget(world: GoneMedia, items: readonly string[]): Promise<void>;
   /** Has the thing's place take it out. */
   withdraw(gone: GoneMedia, place: GoneMediaPlace): Promise<void>;
-}
-
-/** Really deletes one queued item; false while something of it is left, for a later pass. */
-async function finish(ports: MediaGonePorts, gone: GoneMedia): Promise<boolean> {
-  if (gone.held) {
-    if (!(await ports.attached(gone))) return false;
-    await ports.forget(gone);
-  }
-  for (const place of await ports.sql((client) => goneMediaPlaces(client, gone)))
-    await ports.withdraw(gone, place).catch(() => undefined);
-  return ports.sql((client) => goneMediaDone(client, gone));
 }
 
 /** Finishes the queued items due, or only `item`, by its id or its thing's; what fails stays queued. */
 export async function finishDue(ports: MediaGonePorts, item?: string) {
   const due = await ports.sql((client) => goneMediaDue(client, FINISHED_A_PASS, item));
-  let deleted = 0;
-  for (const gone of due) if (await finish(ports, gone).catch(() => false)) deleted += 1;
+  const held = Map.groupBy(
+    due.filter((gone) => gone.held),
+    (gone) => JSON.stringify([gone.tenantId, gone.worldId]),
+  );
+  const forgotten = new Set<GoneMedia>();
+  await Promise.all(
+    [...held.values()].map(async (group) => {
+      const world = group[0]!;
+      try {
+        const attached = await ports.attached(
+          world,
+          group.map((gone) => gone.item),
+        );
+        const ready = group.filter((gone) => attached.has(gone.item));
+        if (ready.length)
+          await ports.forget(
+            world,
+            ready.map((gone) => gone.item),
+          );
+        for (const gone of ready) forgotten.add(gone);
+      } catch {
+        // Retry this world's held items under its own principal next pass.
+      }
+    }),
+  );
+  const ready = due.filter((gone) => !gone.held || forgotten.has(gone));
+  if (!ready.length) return { deleted: 0, left: due.length };
+  const places = await ports.sql((client) => goneMediaPlaces(client, ready));
+  await Promise.allSettled(places.map((place) => ports.withdraw(ready[place.index]!, place)));
+  const deleted = await ports.sql((client) => goneMediaDone(client, ready));
   return { deleted, left: due.length - deleted };
 }
 

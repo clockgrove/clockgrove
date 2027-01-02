@@ -39,12 +39,13 @@ export async function goneMediaDue(
 }
 
 /**
- * Forgets a queued item as its bringer's deletion does, as the world's system principal and under the
+ * Forgets each queued item as its bringer's deletion does, as the world's system principal and under the
  * lock a bring of it shares. Answers with the storage keys of erased artifacts still in the bucket.
  */
 export function forgetGoneMedia(
   client: PostgreSqlClient,
-  { tenantId, worldId, item }: GoneMedia,
+  { tenantId, worldId }: Pick<GoneMedia, "tenantId" | "worldId">,
+  items: readonly string[],
 ): Promise<readonly string[]> {
   const authorization: RuntimeAuthorizationContext = {
     tenantId: decodeOpaqueId(tenantId, "TenantId"),
@@ -52,38 +53,51 @@ export function forgetGoneMedia(
     privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
   };
   return withClientTransaction(client, { authorization }, async () => {
-    const key = [tenantId, worldId, item];
-    await client.query(`SELECT pg_advisory_xact_lock(${MEDIA_ITEM_LOCK})`, key);
+    const key = [tenantId, worldId, items];
+    await client.query(
+      `SELECT pg_advisory_xact_lock(${MEDIA_ITEM_LOCK.replace("$3", "item")})
+         FROM unnest($3::text[]) AS item ORDER BY item`,
+      key,
+    );
     const { rows } = await client.query(
-      "SELECT storage_key AS key FROM clockgrove.forget_gone_media($1,$2,$3)",
+      `SELECT storage_key AS key FROM unnest($3::text[]) AS item
+         CROSS JOIN LATERAL clockgrove.forget_gone_media($1,$2,item)`,
       key,
     );
     return (rows as { key: string }[]).map((row) => row.key);
   });
 }
 
-/** Where the thing a queued item became still stands. */
+/** Where each queued item's thing still stands, in page order. */
 export async function goneMediaPlaces(
   client: PostgreSqlClient,
-  { tenantId, worldId, item }: GoneMedia,
-): Promise<readonly GoneMediaPlace[]> {
+  page: readonly GoneMedia[],
+): Promise<readonly (GoneMediaPlace & { index: number })[]> {
   const { rows } = await withClientTransaction(client, {}, () =>
     client.query(
-      `SELECT thing, timeline_id AS "timelineId", space_id AS "spaceId"
-         FROM clockgrove.gone_media_places($1,$2,$3)`,
-      [tenantId, worldId, item],
+      `SELECT position::integer - 1 AS index, thing, timeline_id AS "timelineId", space_id AS "spaceId"
+         FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS queued(entry, position)
+         CROSS JOIN LATERAL clockgrove.gone_media_places(
+           entry->>'tenantId',entry->>'worldId',entry->>'item')
+        ORDER BY position`,
+      [JSON.stringify(page)],
     ),
   );
-  return rows as unknown as GoneMediaPlace[];
+  const places = rows as unknown as (GoneMediaPlace & { index: number })[];
+  return places;
 }
 
-/** Takes an item off the queue; false while its words are kept or it still stands somewhere. */
+/** Count items removed from the queue after their words and things have gone. */
 export async function goneMediaDone(
   client: PostgreSqlClient,
-  { tenantId, worldId, item }: GoneMedia,
-): Promise<boolean> {
+  page: readonly GoneMedia[],
+): Promise<number> {
   const { rows } = await withClientTransaction(client, {}, () =>
-    client.query("SELECT clockgrove.gone_media_done($1,$2,$3) AS done", [tenantId, worldId, item]),
+    client.query(
+      `SELECT count(*)::integer AS done FROM jsonb_array_elements($1::jsonb) AS entry
+        WHERE clockgrove.gone_media_done(entry->>'tenantId',entry->>'worldId',entry->>'item')`,
+      [JSON.stringify(page)],
+    ),
   );
-  return (rows[0] as { done: boolean }).done;
+  return (rows[0] as { done: number }).done;
 }
