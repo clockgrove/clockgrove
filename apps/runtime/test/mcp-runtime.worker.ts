@@ -59,3 +59,10 @@ export default {
     return worker.fetch(request, env);
   },
 };
+
+import { countRuntimeEntries } from "../src/cloudflare-entry.js";
+import { requireDatabaseWork } from "../src/database-work.js";
+import * as testEntries from "./mcp-runtime.worker.js";
+
+requireDatabaseWork();
+countRuntimeEntries(testEntries);

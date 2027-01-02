@@ -6,6 +6,7 @@
  * never persisted and never world truth.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { now as clockNow } from "./clock.js";
 import type { RuntimeScope } from "./types.js";
 
@@ -233,7 +234,8 @@ export class OwnerMailbox {
         deadlineAt: key === undefined ? now + bounds.requestDeadlineMs : null,
         startedAt: null,
       },
-      operation,
+      // The preceding entry may pump this slot from its own completion callback.
+      operation: AsyncLocalStorage.bind(operation),
       answer: Promise.withResolvers(),
       retryAfterSeconds: bounds.retryAfterSeconds,
       releasable: releasable && key === undefined,
