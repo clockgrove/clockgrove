@@ -301,7 +301,7 @@ export interface ConversationStore {
     holder: string,
     capabilityRevision: number,
     /** Owner-local handoff after commit, only when this claim enters the model. */
-    onModelInput?: (input: ClaimedTurnInput, initialModelAttempt?: boolean) => void,
+    onModelInput?: ReceiveClaimedTurn,
   ): Promise<TurnFiber | undefined>;
   /** The actor a session addresses: the owner its turns route to. */
   actorOf(
@@ -525,6 +525,18 @@ export interface TurnInput {
   /** What the character last said about the world in this session, with its sources; none at first. */
   readonly said: readonly ReplySource[];
 }
+
+/** Owner-local state returned by the lease update, separate from model-visible input. */
+export interface ClaimedTurnCheckpoint {
+  /** Undefined while undecided, null for a decision against referral. */
+  readonly referral: ConversationReferral | null | undefined;
+}
+
+export type ReceiveClaimedTurn = (
+  input: ClaimedTurnInput,
+  initialModelAttempt?: boolean,
+  checkpoint?: ClaimedTurnCheckpoint,
+) => void;
 
 /** A failed post-commit read travels with the claim so the owner can close its run. */
 export type ClaimedTurnInput = TurnInput | { readonly error: unknown };
