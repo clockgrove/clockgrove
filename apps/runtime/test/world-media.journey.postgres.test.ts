@@ -5,6 +5,7 @@
 import { expect, it } from "vitest";
 import { localFactory } from "../../../infra/media-factory.js";
 import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
+import { turnDecoder } from "../../../packages/client/src/turn-media.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 
@@ -86,7 +87,8 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         },
       });
       const paid = await post(route, { scope, ...paint }, token);
-      expect(((await paid.json()) as Body).content).toEqual(content());
+      const decoded = turnDecoder({ turnMedia: "painting" })(await paid.json());
+      expect(decoded.content).toEqual(content());
       expect(await charge()).toBe("44000");
       expect(jobs).toEqual(["draw", "paint"]);
       const bodyFacts = content()[2]._meta.facts;

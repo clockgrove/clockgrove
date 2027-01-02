@@ -97,7 +97,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
         ...art.cave[0],
         living: true,
         light: "ambient",
-        inventory: [],
+        inventory: [] as { id: string; name: string; description: string }[],
         look: {
           ok: true,
           name: place,
@@ -197,7 +197,17 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       );
       const charged = await bill();
       expect(Number(charged)).toBeGreaterThan(0);
-      expect((await ask("two"))[3]).toEqual(result[3]);
+      const shared = await ask("two", undefined, {
+        ...answer,
+        inventory: [{ id: "key", name: "Brass key", description: "Private inscription" }],
+      });
+      expect(shared[3]).toEqual(result[3]);
+      expect(result.at(-1)).toMatchObject({ _meta: { facts: { carried: [] } } });
+      expect(shared.at(-1)).toMatchObject({
+        text: expect.stringContaining("You carry: Brass key."),
+        _meta: { facts: { carried: ["Brass key"] } },
+      });
+      expect(JSON.stringify(shared.at(-1))).not.toContain("Private inscription");
       expect(await bill()).toEqual(charged);
       expect(paints).toBe(start + 1);
       if (first) {
