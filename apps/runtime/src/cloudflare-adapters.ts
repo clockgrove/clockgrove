@@ -429,6 +429,8 @@ import {
  * most that much longer and the question costs one short read in ten minutes.
  */
 const REST_CHECK_MS = 10 * 60_000;
+/** Decision: a pass takes a few database trips, so longer than this is a fault and the talk goes on. */
+const REMEMBERED_BY_MS = 1000;
 
 /** How long after an act starts its recovery alarm goes off, unless the act settles first. */
 const RECOVERY_ALARM_MS = 1_000;
@@ -3851,14 +3853,20 @@ export class SpaceDO extends OwnerAdapter {
             ) {
               await this.claimAlarmGeneration(input.scope, undefined, true);
             }
+            const remembered = this.rememberedBefore(input);
             const hints = turnHints.getStore()?.pending;
-            if (!hints || input.previewStep || !isVisitorCommand(input.command.type))
-              return playStep("place queue", () => this.waiting.take(input, context));
+            if (!hints || input.previewStep || !isVisitorCommand(input.command.type)) {
+              const result = await playStep("place queue", () => this.waiting.take(input, context));
+              await remembered;
+              return result;
+            }
             await this.loadPlayPlace(input.scope, context);
             const rules: PlayHints = [];
             this.hintsByAct.set(input, { hints, rules });
             try {
-              return await playStep("place queue", () => this.waiting.take(input, context));
+              const result = await playStep("place queue", () => this.waiting.take(input, context));
+              await remembered;
+              return result;
             } finally {
               hints.push(...rules);
               this.hintsByAct.delete(input);
@@ -3873,6 +3881,19 @@ export class SpaceDO extends OwnerAdapter {
         gate.rules.resolve();
       }
     }
+  }
+  /**
+   * A resident asked about what just happened must already remember it. While the question is saved,
+   * the passes scheduled before it finish. Its own pass and all later ones are not waited for.
+   */
+  private async rememberedBefore({ command }: WorldCommandInput): Promise<void> {
+    if (command.type !== "visitor.say" || message(command.payload)?.actorId === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, REMEMBERED_BY_MS);
+    });
+    await Promise.race([this.#perceptions, late]);
+    clearTimeout(timer);
   }
   /**
    * Local clock advance (issue 679): the alarm's due work to the target as one command entry. Each

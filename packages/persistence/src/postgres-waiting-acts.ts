@@ -8,6 +8,7 @@ import { type CommandId, decodeOpaqueId, type PrincipalId } from "@clockgrove/co
 import { decodeStoredOutcome } from "./postgres-journal.js";
 import { PostgreSqlPlayerJournalKeys } from "./postgres-player-journal-keys.js";
 import {
+  authorizedRead,
   installAuthorization,
   type PostgreSqlClient,
   withClientTransaction,
@@ -56,6 +57,10 @@ export interface WaitedAct {
 const KEPT_SETTLED = 100;
 /** Decision: what a look shows of the acts that were done. A refusal is always shown while kept. */
 const SHOWN_DONE = 20;
+
+const INSERT_WAITING = `INSERT INTO clockgrove.waiting_acts
+         (tenant_id, world_id, timeline_id, space_id, command_id, principal_id, persona_id, act,
+          takes, request_hash, request)`;
 
 const refusalOf = (value: unknown): WaitingActRefusal => {
   const refusal = record(value, "waiting act refusal");
@@ -116,76 +121,87 @@ export class PostgreSqlWaitingActs {
     return (await this.enqueue(act, bytes)) !== undefined;
   }
 
-  /** The owner keeps only metadata in memory for a sealed request. */
+  /** An ordinary world keeps the act in one statement, which writes nothing in a sealed one. */
   async enqueue(act: WaitingAct, bytes: Uint8Array): Promise<WaitingAct | undefined> {
     const { tenantId, worldId, timelineId, spaceId } = this.scope;
+    const kept = await authorizedRead(
+      this.client,
+      this.authorization,
+      `SELECT caller.tenant, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text, $9::bigint, $10::text, $11::jsonb
+         FROM clockgrove.worlds AS world
+        WHERE caller.tenant = $1 AND world.tenant_id = caller.tenant AND world.world_id = $2
+          AND NOT world.encrypted_player_journal
+          AND NOT EXISTS (SELECT 1 FROM clockgrove.command_receipts
+                           WHERE tenant_id = caller.tenant AND command_id = $5
+                             AND (status <> 'pending' OR command_bytes <> $12::bytea))`,
+      [tenantId, worldId, timelineId, spaceId, ...this.waitingRow(act, act.request), bytes],
+      (read) => `${INSERT_WAITING} ${read}
+       ON CONFLICT (tenant_id, command_id) DO NOTHING RETURNING command_id`,
+    );
+    if (kept.rows.length) return act;
+    // Already known, or a sealed world. A world never changes the format of its journal.
+    const world = await this.query(
+      `SELECT encrypted_player_journal AS sealed FROM clockgrove.worlds
+        WHERE tenant_id = $1 AND world_id = $2 AND $3::text IS NOT NULL AND $4::text IS NOT NULL`,
+    );
+    const { sealed } = record(world[0], "waiting world");
+    if (typeof sealed !== "boolean") throw new TypeError("Missing journal policy");
+    return sealed ? this.enqueueSealed(act, bytes) : undefined;
+  }
+
+  /** The owner keeps only metadata in memory for a sealed request. */
+  private async enqueueSealed(act: WaitingAct, bytes: Uint8Array): Promise<WaitingAct | undefined> {
+    const { tenantId, worldId, timelineId, spaceId } = this.scope;
     return withClientTransaction(this.client, { authorization: this.authorization }, async () => {
-      const world = await this.client.query(
-        `SELECT encrypted_player_journal FROM clockgrove.worlds WHERE tenant_id=$1 AND world_id=$2`,
-        [tenantId, worldId],
+      const { keys, player } = await this.asPlayer(act);
+      // Serialize with prepareCommand, then inspect the receipt in a fresh snapshot.
+      await this.client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('player-command/' || $1 || '/' || $2, 0))",
+        [tenantId, act.commandId],
       );
-      const sealed = record(world.rows[0], "waiting world").encrypted_player_journal;
-      if (typeof sealed !== "boolean") throw new TypeError("Missing journal policy");
-      let request = act.request;
-      if (sealed) {
-        const { keys, player } = await this.asPlayer(act);
-        // Serialize with prepareCommand, then inspect the receipt in a fresh snapshot.
-        await this.client.query(
-          "SELECT pg_advisory_xact_lock(hashtextextended('player-command/' || $1 || '/' || $2, 0))",
-          [tenantId, act.commandId],
-        );
-        const previous = await this.client.query(
-          `SELECT command_sealed, command_bytes, request_hash, status, target_address->>'worldId' AS world_id
-             FROM clockgrove.command_receipts WHERE tenant_id=$1 AND command_id=$2`,
-          [tenantId, act.commandId],
-        );
-        if (previous.rows.length) {
-          const row = record(previous.rows[0], "waiting receipt");
-          if (
-            row.status !== "pending" ||
-            row.world_id !== worldId ||
-            !row.command_sealed ||
-            !(row.command_bytes instanceof Uint8Array)
-          )
-            return undefined;
-          await keys.authenticatedCommand(
-            player,
-            act.commandId,
-            row.command_bytes,
-            row.request_hash,
-            bytes,
-          );
-        }
-        request = await keys.sealWaiting(player, this.binding(act), act.request);
-        await installAuthorization(this.client, this.authorization);
-      }
-      const { rows } = await this.client.query(
-        `INSERT INTO clockgrove.waiting_acts
-         (tenant_id, world_id, timeline_id, space_id, command_id, principal_id, persona_id, act,
-          takes, request_hash, request)
-         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb
-          WHERE $13::boolean OR NOT EXISTS (SELECT FROM clockgrove.command_receipts
-                 WHERE tenant_id=$1 AND command_id=$5 AND (status <> 'pending' OR command_bytes <> $12::bytea))
-         ON CONFLICT (tenant_id, command_id) DO NOTHING RETURNING command_id`,
-        [
-          tenantId,
-          worldId,
-          timelineId,
-          spaceId,
+      const previous = await this.client.query(
+        `SELECT command_sealed, command_bytes, request_hash, status, target_address->>'worldId' AS world_id
+           FROM clockgrove.command_receipts WHERE tenant_id=$1 AND command_id=$2`,
+        [tenantId, act.commandId],
+      );
+      if (previous.rows.length) {
+        const row = record(previous.rows[0], "waiting receipt");
+        if (
+          row.status !== "pending" ||
+          row.world_id !== worldId ||
+          !row.command_sealed ||
+          !(row.command_bytes instanceof Uint8Array)
+        )
+          return undefined;
+        await keys.authenticatedCommand(
+          player,
           act.commandId,
-          act.principalId,
-          act.personaId,
-          act.act,
-          act.takes.toString(),
-          act.requestHash,
-          JSON.stringify(request),
-          sealed ? null : bytes,
-          sealed,
-        ],
+          row.command_bytes,
+          row.request_hash,
+          bytes,
+        );
+      }
+      const request = await keys.sealWaiting(player, this.binding(act), act.request);
+      await installAuthorization(this.client, this.authorization);
+      const { rows } = await this.client.query(
+        `${INSERT_WAITING} VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
+         ON CONFLICT (tenant_id, command_id) DO NOTHING RETURNING command_id`,
+        [tenantId, worldId, timelineId, spaceId, ...this.waitingRow(act, request)],
       );
-      if (!rows.length) return undefined;
-      return sealed ? { ...act, request: null } : act;
+      return rows.length ? { ...act, request: null } : undefined;
     });
+  }
+
+  private waitingRow(act: WaitingAct, request: unknown) {
+    return [
+      act.commandId,
+      act.principalId,
+      act.personaId,
+      act.act,
+      act.takes.toString(),
+      act.requestHash,
+      JSON.stringify(request),
+    ] as const;
   }
 
   /** Recheck the queue and membership at the turn, including after owner recovery. */
