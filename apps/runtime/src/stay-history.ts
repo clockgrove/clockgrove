@@ -168,6 +168,8 @@ export async function stayHistory(
   const source = new PostgreSqlJournalRangeSource(client, authorization);
   // Retain just one catch-up page. Small visits and glances share its spare
   // capacity. A long stretch advances only when the scene fold asks for it.
+  // A completed range must not displace later ranges on every subsequent page.
+  const pending = new Set(bounds);
   let loaded: typeof bounds = [];
   let page: Awaited<ReturnType<typeof source.visitorPages>> | undefined;
   return (partitionId: string, after: bigint) => {
@@ -187,15 +189,16 @@ export async function stayHistory(
           const current = bounds.find(
             (r) => r.partitionId === partitionId && r.from <= from && r.to >= to,
           );
+          if (current) pending.delete(current);
           const first =
             current && current.to - current.from < limit ? current : { partitionId, from, to };
           loaded = [first];
           let left = limit - (first.to - first.from + 1n);
-          for (const range of bounds) {
+          for (const range of pending) {
             if (!left) break;
-            if (range === current) continue;
             const count = range.to - range.from + 1n;
             if (count <= left) {
+              pending.delete(range);
               loaded.push(range);
               left -= count;
             }
