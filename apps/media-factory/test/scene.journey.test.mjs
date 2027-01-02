@@ -71,6 +71,19 @@ test("only the scene reaches the painter, reader and board", async () => {
     expect(job.references[0].bytes).toEqual(new Uint8Array(layout));
   }
   expect(compare(facts, decodeForm(facts))).toBe("match");
+  // The reader often leaves sample out where no art matches. A wrong match still fails.
+  const sampled = (from, to) => ({
+    ...BOARD_FACTS,
+    pieces: BOARD_FACTS.pieces.map((p) => (p.sample === from ? { ...p, sample: to } : p)),
+  });
+  expect(compare(BOARD_FACTS, decodeForm(sampled(0, undefined)))).toBe("match");
+  for (const [from, to] of [
+    [0, 1],
+    [2, 1],
+    [2, 0],
+    [2, undefined],
+  ])
+    expect(compare(BOARD_FACTS, decodeForm(sampled(from, to)))).toBe("mismatch");
   for (const kind of ["carried", "gauge"]) {
     const extra = { ...facts, pieces: [...facts.pieces, { kind, words: "Lantern" }] };
     expect(compare(facts, decodeForm(extra))).toBe("mismatch");

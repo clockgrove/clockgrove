@@ -52,7 +52,8 @@ const canonical = (piece: Observed): Observed => ({
   kind: piece.kind,
   words: tidy(piece.words),
   ...(piece.lit !== undefined && { lit: piece.lit }),
-  ...(piece.sample === undefined ? {} : { sample: piece.sample }),
+  // No sample and sample 0 both say that no art matches.
+  ...(piece.sample ? { sample: piece.sample } : {}),
   ...(piece.states && { states: piece.states.map(tidy).sort() }),
   ...(piece.number === undefined ? {} : { number: piece.number }),
   ...(piece.holder === undefined ? {} : { holder: tidy(piece.holder) }),
@@ -335,9 +336,10 @@ export async function factBoard(): Promise<{ bytes: Uint8Array; mediaType: strin
   const rows = [
     `light: ${facts.light}`,
     ...facts.pieces.map((piece) => {
-      const state = piece.states ? " " + JSON.stringify(piece.states) : "";
-      const number = piece.number === undefined ? "" : ` ${piece.number}`;
-      const holder = piece.holder === undefined ? "" : ` (in or on ${piece.holder})`;
+      // Named, so a count or a holder beside a name never reads as part of it.
+      const state = piece.states ? `, states: ${JSON.stringify(piece.states)}` : "";
+      const number = piece.number === undefined ? "" : `, number: ${piece.number}`;
+      const holder = piece.holder === undefined ? "" : `, holder: ${piece.holder}`;
       return `${piece.kind}: ${piece.words}${number}${state}${holder}`;
     }),
   ];
