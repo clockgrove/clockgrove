@@ -2094,6 +2094,22 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     if (this.#memory) forgetCapture(this.#memory.scope, this.#captures);
     this.forget();
     if ((error as { code?: unknown } | null)?.code === "CG040") this.staleBatches += 1;
+    if ((error as { code?: unknown } | null)?.code === "CG043") {
+      // Only a rejected receipt can trip the arrival guard. With one refusal we know
+      // who should wait without another trip. Resolve ambiguous refusals alone.
+      const refused = acts.filter((act) => act.append.outcome === "rejected");
+      const stale = new PlaceBatchStaleError();
+      for (const act of acts) {
+        if (act.append.outcome !== "rejected") act.reject(stale);
+        else
+          act.reject(
+            refused.length === 1 ? error : new PlaceBatchStaleError(undefined, undefined, true),
+          );
+      }
+      // These acts saw the rolled-back batch but never reached the guard.
+      for (const act of this.#queue.splice(0)) act.reject(stale);
+      return;
+    }
     const failure = placeFailure(error, first);
     for (const act of [...acts, ...this.#queue.splice(0)]) act.reject(failure);
   }
