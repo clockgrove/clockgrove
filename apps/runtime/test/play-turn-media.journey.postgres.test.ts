@@ -93,8 +93,8 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
         expect(await tool("play_look", { token, clip, presents })).toEqual({});
         return turn();
       };
+      clock.useRealDeadline();
       const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });
-      expect(started.toSorted()).toEqual(["draw", "sound"]);
       expect(plain.look.heard).toEqual([
         { sound: "A low hum", text: "A low hum from the north.", exit: "north", distanceM: 2 },
       ]);
@@ -115,8 +115,9 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
         expect(inline[1]?.type === "audio" ? [...late, ...inline] : [...inline, ...late]).toEqual(
           pair,
         );
-        await tool("play_look", { token, turnMedia: "both", presents: "both" });
       }
+      expect(started.toSorted()).toEqual(["draw", "sound"]);
+      if (seen.clip) await tool("play_look", { token, turnMedia: "both", presents: "both" });
       expect(turn()).toEqual(pair);
       const route = "/v1/runtime/visitors/turn";
       const scope = { version: 1, ...live.scope };
@@ -269,7 +270,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(next[0].text).toContain("Bo (visitor),");
 
       stall = true;
-      clock.expireWhen(soundStarted.promise);
+      clock.expireWhen(soundStarted.promise, "first");
       const delayed = await tool("play_look", { token, turnMedia: "both", presents: "both" });
       expect(stalledSignal?.aborted).toBe(false);
       expect(delayed.look.place).toEqual(plain.look.place);

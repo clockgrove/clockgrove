@@ -47,21 +47,22 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         available: ["pictures", "painting", "strip"],
         content: [],
       });
+      clock.useRealDeadline();
       const draw = await post(route, { scope, ...request }, token);
       expect(draw.status).toBe(200);
       const body = (await draw.json()) as Body;
       expect(body.answer.guestId).toBe(personaId);
-      body.content = await wholeTurn(
+      const drawing = await wholeTurn(
         { clip: body.clip, content: body.content },
         async (clip) =>
           (
             await post(route, { scope, turnMedia: "radio", clip, presents: "pictures" }, token)
           ).json() as Promise<Answer>,
       );
-      expect(body.content[0].text).toContain("Lighthouse hall");
-      png(body.content[1]);
+      expect(drawing[0]!.text).toContain("Lighthouse hall");
+      png(drawing[1]!);
       await tool("play_look", { token, ...request });
-      expect(content()).toEqual(body.content);
+      expect(content()).toEqual(drawing);
       const paint = { ...request, turnMedia: "painting" };
       const charge = () =>
         sql("SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'");

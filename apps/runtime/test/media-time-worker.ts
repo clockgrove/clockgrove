@@ -5,24 +5,27 @@ import { mediaTime } from "../src/media-time.js";
 declare const INLINE_PARTS: boolean;
 declare const CONTROLLED: boolean;
 
-// Miniflare's outbound binding resolves this locally at a barrier in the fixture.
+// Miniflare resolves this locally at a barrier in the fixture.
+const deadline = async () =>
+  CONTROLLED ? (await fetch("https://clock.invalid/")).text() : "complete";
+
 mediaTime.after = (_, expire) => {
   let active = true;
-  if (CONTROLLED)
-    void fetch("https://clock.invalid/single").then((response) => {
-      if (active && response.status === 200) expire();
-    });
+  void deadline().then((when) => {
+    if (active && when === "none") expire();
+  });
   return () => {
     active = false;
   };
 };
 
 if (INLINE_PARTS) {
-  mediaTime.waitForParts = async (tasks, _, limit) => {
+  const real = mediaTime.waitForParts;
+  mediaTime.waitForParts = async (tasks, ms, limit) => {
+    const when = await deadline();
+    if (when === "real") return real(tasks, ms, limit);
     const done = Promise.all(tasks).finally(() => clearTimeout(limit));
-    if (!CONTROLLED) return void (await done);
-    const response = await fetch("https://clock.invalid/parts");
-    if (response.status === 200) await Promise.race(tasks);
-    else if (response.status === 204) await done;
+    if (when === "first") await Promise.race(tasks);
+    else if (when === "complete") await done;
   };
 }

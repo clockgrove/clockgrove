@@ -19,19 +19,23 @@ export function inlineParts(firstOnly = false) {
   onTestFinished(() => wait.mockRestore());
 }
 
-/** One advance for a deliberately blocked turn. All other requests run to completion. */
+/** Miniflare intercepts these clock reads inside the fixture. Only the next
+ * foreground wait consumes the selected event. */
 export function mediaClock() {
-  let advance: Promise<number> | undefined;
+  let next: Promise<string> | undefined;
   return {
-    expireWhen(event: Promise<void>, parts: "first" | "none" = "first") {
-      advance = event.then(() => (parts === "none" ? 202 : 200));
+    useRealDeadline() {
+      next = Promise.resolve("real");
     },
-    async outbound(): Promise<Response> {
-      const event = advance;
-      advance = undefined;
-      if (!event) return new Response(null, { status: 204 });
-
-      return new Response(null, { status: await event });
+    expireWhen(event: Promise<void>, parts: "first" | "none" = "none") {
+      next = event.then(() => parts);
+    },
+    async outbound(request: Request): Promise<Response> {
+      if (new URL(request.url).hostname !== "clock.invalid")
+        throw new Error("Unexpected outbound request");
+      const event = next;
+      next = undefined;
+      return new Response(event ? await event : "complete");
     },
   };
 }
