@@ -5,6 +5,17 @@ import { FILE_WORDS, key, kind, text, ticket } from "./schema.js";
 
 definePlayTool({
   name: "play_start",
+  discover(_features, description, properties, guestEntry) {
+    const advice =
+      guestEntry === "private"
+        ? "Call this first for a new game. "
+        : guestEntry === "shared"
+          ? "Private starts are closed to guests here. Call play_join first. "
+          : guestEntry === "both"
+            ? "Call play_join first unless the player wants a private world. "
+            : "";
+    return { description: advice + description, properties };
+  },
   destructive: true,
   commands: ["visitor.join"],
   description:

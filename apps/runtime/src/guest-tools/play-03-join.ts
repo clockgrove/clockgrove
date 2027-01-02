@@ -12,11 +12,28 @@ import { FILE_WORDS, type Fields, message, text, ticket } from "./schema.js";
 import { join } from "./shared-join.js";
 import { sharedScope } from "./shared-play.js";
 
+const sharedIntroduction =
+  "To keep a guest’s person in this shared world, sign in and call use_pass with their pass before joining as someone new. Join a world: by worldName from play_worlds, by an invitation someone passed on, by the worldId of one anyone may enter or the player is in already, or, with neither, the world at this address, which its other visitors share. ";
+
 definePlayTool({
+  discover(_features, description, properties, guestEntry) {
+    if (guestEntry === "private") {
+      const invitation =
+        "Use only with an invitation or to return to the player's own world by worldName from play_worlds, worldId or token. For a new game call play_start first. ";
+      return { description: description.replace(sharedIntroduction, invitation), properties };
+    }
+    return {
+      description: guestEntry
+        ? "Call this first to enter the shared world. " + description
+        : description,
+      properties,
+    };
+  },
   name: "play_join",
   commands: ["visitor.join"],
   description:
-    "To keep a guest’s person in this shared world, sign in and call use_pass with their pass before joining as someone new. Join a world: by worldName from play_worlds, by an invitation someone passed on, by the worldId of one anyone may enter or the player is in already, or, with neither, the world at this address, which its other visitors share. Introduce the world by its title. Mention a private world's three-word worldName only when the player wants to save it or find it again. Returns token (pass it to every later call), howTo, the first look, and `perceived`, quoted `speech` and ordered `items` with their eventIds. With a token from before, the player comes back as the same visitor and gets what they perceived since their last call, with `away.lines` on what happened to their own things, plots and people since they last did anything. An invitation only to watch answers as `watch`: the player may look and wait there, and do nothing else. `outcome` is there only when their return waits for an act they gave before. A refusal after they were admitted carries their token: pass it back to try again as the same visitor. allowSkip says whether, where time moves with play, the others may skip ahead without this player: ask the player before passing it (`skipQuestion` is the question). Left out, it gives no new permission." +
+    sharedIntroduction +
+    "Introduce the world by its title. Mention a private world's three-word worldName only when the player wants to save it or find it again. Returns token (pass it to every later call), howTo, the first look, and `perceived`, quoted `speech` and ordered `items` with their eventIds. With a token from before, the player comes back as the same visitor and gets what they perceived since their last call, with `away.lines` on what happened to their own things, plots and people since they last did anything. An invitation only to watch answers as `watch`: the player may look and wait there, and do nothing else. `outcome` is there only when their return waits for an act they gave before. A refusal after they were admitted carries their token: pass it back to try again as the same visitor. allowSkip says whether, where time moves with play, the others may skip ahead without this player: ask the player before passing it (`skipQuestion` is the question). Left out, it gives no new permission." +
     FILE_WORDS,
   properties: {
     name: playerName,
