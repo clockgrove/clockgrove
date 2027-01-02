@@ -121,6 +121,7 @@ import {
   parseSpace,
 } from "./collections.js";
 import { checkGameNeeds } from "./game-needs.js";
+import { lintEntityNames } from "./lint.js";
 import { checkLivingRoles, type RoleActor } from "./living-roles.js";
 import {
   array,
@@ -1425,6 +1426,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   let graphExtractionPolicySeen = false;
   let visitorPolicySeen = false;
   let generatorSeen = false;
+  let generatorNameFinding: ReturnType<typeof lintEntityNames>;
   let visitorPolicy: VisitorPolicy | undefined;
   let visitorPolicyLoc = "";
   let visitorPolicyPath = "";
@@ -1730,6 +1732,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       if (generatorSeen) fail("DUPLICATE_POLICY", policy.loc, "at most one world generator");
       generatorSeen = true;
       const generator = parseWorldGenerator(decoded, policy.loc);
+      generatorNameFinding = lintEntityNames(generator.items, `${policy.entry.path}#items`);
       const kinds = new Set(archetypes.map(({ entry }) => entry.id));
       generator.items.forEach((part, i) => {
         if (!kinds.has(part.archetype))
@@ -2810,7 +2813,11 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     const own = { [visitorPolicyPath]: bytesOf.get(visitorPolicyPath)! };
     publishedPolicyHash = await ports.sha256(withholdMedia(own).resources[visitorPolicyPath]!);
   }
+  const nameFinding =
+    (visitorPolicy && lintEntityNames(visitorPolicy.entities, `${visitorPolicyPath}#entities`)) ??
+    generatorNameFinding;
   const pack: ValidatedWorldPack = {
+    ...(nameFinding && { nameFinding }),
     schemaVersion: 2,
     id,
     version,

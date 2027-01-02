@@ -96,12 +96,12 @@ starts with an empty purse, so the barrel can only be won by working for it.
         "description": "He pays a coin for cut oak.",
         "manner": {}
       },
-      {"id": "craft.till", "name": "till", "description": "The cooper's money box."},
-      {"id": "craft.barrels", "name": "barrels", "description": "One coin each."},
-      {"id": "craft.store", "name": "oak store", "description": "Where cut oak goes."},
-      {"id": "craft.oak", "name": "oak log", "description": "Ready to cut."},
-      {"id": "craft.purse", "name": "purse", "description": "Yours, and empty."},
-      {"id": "craft.hamper", "name": "hamper", "description": "Room for a barrel."}
+      {"id": "craft.till", "name": "till", "article": "the", "description": "The cooper's money box."},
+      {"id": "craft.barrels", "name": "barrels", "article": "the", "description": "One coin each."},
+      {"id": "craft.store", "name": "oak store", "article": "the", "description": "Where cut oak goes."},
+      {"id": "craft.oak", "name": "oak log", "article": "the", "description": "Ready to cut."},
+      {"id": "craft.purse", "name": "purse", "article": "the", "description": "Yours, and empty."},
+      {"id": "craft.hamper", "name": "hamper", "article": "the", "description": "Room for a barrel."}
     ],
     "mobility": {
       "archetypes": [

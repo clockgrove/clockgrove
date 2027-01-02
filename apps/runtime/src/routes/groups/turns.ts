@@ -23,7 +23,13 @@ import type { TurnChoices } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
 import type { RuntimeScope } from "../../types.js";
 import { assertWorldCommandContext, type PostgreSqlCommandOwner } from "../../world-commands.js";
-import { availableMedia, shippedPainting, type WorldMedia, worldTurn } from "../../world-media.js";
+import {
+  availableMedia,
+  shippedPainting,
+  type WorldMedia,
+  warmMedia,
+  worldTurn,
+} from "../../world-media.js";
 import { type RouteGroup } from "../group.js";
 import { playOperation } from "../play.js";
 
@@ -118,7 +124,11 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               const saved =
                 (change ? undefined : guestTurns.get(request)?.choices) ??
                 (await server.bindings.turnChoices(scope, context, choices));
-              if (change) return { answer: saved, ok: true };
+              if (change) {
+                if (choices.pictures || choices.sound)
+                  warmMedia(server.bindings.worldMedia, context, async () => saved);
+                return { answer: saved, ok: true };
+              }
               textOnly = !saved.pictures && !saved.sound;
               if (textOnly && (!server.bindings.worldMedia || !guestTurns.has(request)))
                 return { answer: { content: [] }, ok: true };

@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { bandText, buildView, decodeAnswer, type TurnAnswer } from "@clockgrove/client";
 import {
   type ClientPresents,
@@ -48,7 +49,31 @@ export interface PaidJob {
   input: string;
 }
 
+// Route both free forms to the warmed slot. Frame identity still includes the entire view.
+function playerSlot(holder: string) {
+  return createHash("sha256").update(holder).digest("hex");
+}
+
+export function warmMedia(
+  factory: WorldMedia | undefined,
+  context: { principalId: string; personaId?: string },
+  choices: () => Promise<Partial<import("./turn-radio.js").TurnChoices> | undefined>,
+) {
+  if (!factory?.warm) return;
+  const warm = factory.warm;
+  void factory.retain(async () => {
+    try {
+      const saved = await choices();
+      if (saved?.pictures === true || saved?.sound === true)
+        await warm(playerSlot(JSON.stringify([context.principalId, context.personaId])));
+    } catch {
+      // A later render can start the slot itself.
+    }
+  });
+}
+
 export interface WorldMedia {
+  warm?(key: string): Promise<void>;
   assets?: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
   dispatch?(job: PaidJob): Promise<{ result: Outcome }>;
   /**
@@ -618,7 +643,9 @@ async function render(
           method: "POST",
           body,
           ...(free && { signal }),
-          ...(view && { headers: { "x-view": view } }),
+          ...(view && {
+            headers: { "x-view": view, ...(factory.warm && { "x-slot": playerSlot(holder) }) },
+          }),
         }),
     );
     return mediaBill(response, audio, form === "sound", form === "painting");
