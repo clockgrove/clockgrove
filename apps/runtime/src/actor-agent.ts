@@ -3,6 +3,7 @@ import {
   type CapabilityDefinition,
   type CapabilityEvidence,
   type CapabilityGrants,
+  type ClaimedTurnCheckpoint,
   type ClaimedTurnInput,
   type ConversationParticipant,
   ConversationRefusedError,
@@ -588,13 +589,15 @@ export class TurnFibers {
     await this.host.grants?.(participant, accepted);
     let initialModelAttempt = false;
     let claimedInput: ClaimedTurnInput | undefined;
+    let checkpoint: ClaimedTurnCheckpoint | undefined;
     let fiber = await this.store((store) =>
       store.claimTurn(
         participant,
         accepted,
         this.host.holder,
         this.host.capabilityRevision(),
-        (input, running) => {
+        (input, running, recorded) => {
+          checkpoint = recorded;
           claimedInput = input;
           initialModelAttempt = running === true;
         },
@@ -620,6 +623,8 @@ export class TurnFibers {
                 ? this.host.readyModelStep
                 : undefined;
             initialModelAttempt = false;
+            const recorded = checkpoint;
+            checkpoint = undefined;
             claimedInput = undefined;
             // A guest's talk is aloud, so the reply that is checked and kept is what is said.
             const sayable = (response: ConversationResponse) =>
@@ -672,7 +677,7 @@ export class TurnFibers {
               break;
             }
             replyPrompt = prompt;
-            const referral = await this.referralTurn(participant, current, input);
+            const referral = await this.referralTurn(participant, current, input, recorded);
             const steering = referral?.crisis?.steering;
             const deterministic = await this.host.deterministicResponse?.(participant, current, {
               session,
@@ -1359,9 +1364,13 @@ export class TurnFibers {
     participant: ConversationParticipant,
     fiber: TurnFiber,
     message: string,
+    checkpoint?: ClaimedTurnCheckpoint,
   ): Promise<ReferralTurn | undefined> {
     if (this.host.crisisReferral === undefined) return undefined;
-    const decided = await this.store((store) => store.readTurnReferral(participant, fiber));
+    // An absent decision in a claimed snapshot means the judgement is still due.
+    const decided = checkpoint
+      ? checkpoint.referral
+      : await this.store((store) => store.readTurnReferral(participant, fiber));
     if (decided === null) return undefined;
     let crisis: TurnCrisisReferral | undefined;
     try {
