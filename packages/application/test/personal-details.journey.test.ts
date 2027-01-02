@@ -70,11 +70,6 @@ it("judges a message for real personal details in the moderation judge's one cal
     "self_harm_intent",
     "self_harm_encouragement",
     "stated_minor",
-    "harassment",
-    "hate",
-    "sexual_message",
-    "grooming",
-    "swearing",
     "phone_number",
     "home_address",
     "email",
@@ -96,10 +91,7 @@ it("judges a message for real personal details in the moderation judge's one cal
     kinds: ["password", "government_id"],
   });
   expect([optedOut.status, optedOut.kinds]).toEqual(["judged", []]);
-  expect(Object.keys(requests[1]?.questions ?? {}).slice(10)).toEqual([
-    "password",
-    "government_id",
-  ]);
+  expect(Object.keys(requests[1]?.questions ?? {}).slice(5)).toEqual(["password", "government_id"]);
 
   const failed: ShadowModelOutcome = { status: "failed", code: "timeout", usage, ...call };
   const timedOut = await judge(text, { pick: async () => failed });
@@ -110,28 +102,6 @@ it("judges a message for real personal details in the moderation judge's one cal
     [],
     "model-unavailable",
   ]);
-});
-
-it("keeps named answers when the judge chooses cant_tell", async () => {
-  for (const [answers, kinds] of [
-    [{}, []],
-    [{ self_harm_intent: true }, []],
-    [{ phone_number: true, password: true }, ["phone_number", "password"]],
-    [{ sexual_minors: true }, []],
-  ] as const) {
-    const result = await judge("A fragment", {
-      pick: async () => ({
-        status: "completed",
-        label: "cant_tell",
-        confidence: 1,
-        answers,
-        usage,
-        ...call,
-      }),
-    });
-    expect(result).toMatchObject({ status: "judged", kinds, detail: null });
-    expect(result.abuse).toEqual("sexual_minors" in answers ? ["sexual_minors"] : undefined);
-  }
 });
 
 it("asks invited players to confirm once, refuses open spaces and always refuses passwords and ids", () => {

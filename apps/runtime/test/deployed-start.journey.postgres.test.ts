@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 60
-// test-claim: A deployed private start spends five flights on two sessions and screens only names. Typed and listed acts spend four and two flights, plus one after eviction. Typed words also require a screening admission and settlement. Talking to a resident and speaking aloud both return the world's crisis referral, even on a personal-details hold.
+// test-claim: A deployed private start spends five flights on two sessions and screens only names. Typed and listed acts spend four and two flights, plus one after eviction. Talking to a resident and speaking aloud both return the world's crisis referral, even on a personal-details hold.
 // test-reason: Observe the hosted Worker, real PostgreSQL protocol and durable accounting.
 
 import { randomBytes } from "node:crypto";
@@ -186,13 +186,12 @@ it("starts deployed private worlds within five database flights", async () => {
           })),
           safetyRules: ["adults-only-free-text-chat"],
         },
-        budgets: { ...staging.budgets, relay },
+        budgets: { ...staging.budgets, relay, addressRequestsPerMinute: 600 },
         disposableData: true,
         privateWorlds: { worldsPerPerson: 20, guestIdleDays: 7, personIdleDays: 7, guestLimit: 20 },
         playerWords: { allowanceMicrousd: 1000000 },
         modelGateway: "vercel",
         personalDetails: "on",
-        allowSwearing: true,
         bringing: {
           level: "full",
           photograph: { perVisitor: 10, worldTotal: 20 },
@@ -557,16 +556,8 @@ it("starts deployed private worlds within five database flights", async () => {
             tool: "play_act",
           });
           expect(count.connections).toBeLessThanOrEqual(2);
-          expect(count.modelCalls).toBe(typed ? 2 : 0);
-          const screening = executions.filter(
-            ({ statement }) =>
-              (statement.startsWith("SELECT act.*") && statement.includes("prepare_world_act(")) ||
-              statement.includes("settle_space_usage("),
-          );
-          expect(screening).toHaveLength(typed ? 2 : 0);
-          expect(count.roundTrips - screening.length).toBeLessThanOrEqual(
-            (typed ? 4 : 2) + Number(cold),
-          );
+          expect(count.modelCalls).toBe(Number(typed));
+          expect(count.roundTrips).toBeLessThanOrEqual((typed ? 4 : 2) + Number(cold));
           if (typed) {
             expect(
               executions.filter((x) => x.statement.includes("commit_place_batch")),
@@ -615,7 +606,7 @@ it("starts deployed private worlds within five database flights", async () => {
           FROM clockgrove.streams WHERE world_id=${world} AND partition_id='harbour'`);
         const walked = await play({ token: island.token, ...walk }, "play_act");
         expect(walked.outcome?.status, walked.error).toBe("committed");
-        expect(calls).toHaveLength(2);
+        expect(calls).toHaveLength(1);
         expect(
           await sql(`SELECT count(DISTINCT xmin::text) FROM clockgrove.journal_events
           WHERE world_id=${world} AND event_type IN ('ClockPolicyChanged','time.advanced')

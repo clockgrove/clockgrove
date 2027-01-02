@@ -70,7 +70,6 @@ it("publishes the same variables and asks for the same secrets for a world witho
     SAFETY_RULES: "[]",
     DURABLE_OBJECT_LOCATION_HINT: "wnam",
     PERSONAL_DETAILS: "opt-out",
-    ALLOW_SWEARING: "false",
     MODERATION_SHADOW_CONFIG: "",
     CRISIS_REFERRAL_CONFIG: "",
     BRING_MEDIA: "",
