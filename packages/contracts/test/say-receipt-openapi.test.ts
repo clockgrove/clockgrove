@@ -25,6 +25,7 @@ it("publishes the Say receipt's optional audience in the OpenAPI schema, key for
   // A receipt with an audience, as `/v1/runtime/say` answers, through its own decoder.
   const receipt = decodeSayReceipt({
     type: "public_say",
+    referral: { text: "Help", resource: "Resource" },
     speech: {
       type: "public_speech",
       messageId: "say-1",
@@ -55,6 +56,8 @@ it("publishes the Say receipt's optional audience in the OpenAPI schema, key for
   expect(schema.additionalProperties).toBe(false);
   expect(keys(schema.properties)).toEqual(keys(receipt));
   expect(schema.required).not.toContain("audience");
+  expect(schema.required).not.toContain("referral");
+  expect(keys(schema.properties?.referral?.properties)).toEqual(keys(receipt.referral));
   expect(audienceSchema?.additionalProperties).toBe(false);
   expect(keys(audienceSchema?.properties)).toEqual(keys(receipt.audience));
   expect([...(audienceSchema?.required ?? [])].sort()).toEqual(keys(receipt.audience));

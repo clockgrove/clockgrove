@@ -520,104 +520,113 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       throw new SharedRefusal({ ok: false, status: 503, error: "retry-unavailable" });
     let status = 0;
     let body: unknown;
-    const speech: AttemptDetails = {};
-    // An attempt answered by neither a receipt nor a personal-details hold may still commit
-    // (`owner_mailbox_timeout`), so a later hold is no answer for this command. A retry token
-    // carries this from the call that issued it.
-    let uncertain = mayHaveCommitted;
-    const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
-    for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
-      if (status >= 500 && !personalDetailsHold(message(body)?.error)) uncertain = true;
-      try {
-        ({ status, body } = await call(
-          "runtime",
-          "/v1/runtime/commands",
-          token,
-          bytes,
-          ticket,
-          undefined,
-          undefined,
-          undefined,
-          attempt === 0 ? beforePick : undefined,
-          speech,
-        ));
-      } catch (error) {
-        if (error instanceof SharedRefusal) throw error;
-        status = 503;
-        body = { error: "runtime_unreachable" };
+    let referral: unknown;
+    const outcome = await send();
+    return referral ? enrichOutcome(outcome, { referral }) : outcome;
+
+    async function send(): Promise<Fields> {
+      const speech: AttemptDetails = {};
+      // An attempt answered by neither a receipt nor a personal-details hold may still commit
+      // (`owner_mailbox_timeout`), so a later hold is no answer for this command. A retry token
+      // carries this from the call that issued it.
+      let uncertain = mayHaveCommitted;
+      const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
+      for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
+        if (status >= 500 && !personalDetailsHold(message(body)?.error)) uncertain = true;
+        try {
+          ({ status, body } = await call(
+            "runtime",
+            "/v1/runtime/commands",
+            token,
+            bytes,
+            ticket,
+            undefined,
+            undefined,
+            undefined,
+            attempt === 0 ? beforePick : undefined,
+            speech,
+          ));
+          referral ??= message(body)?.referral;
+        } catch (error) {
+          if (error instanceof SharedRefusal) throw error;
+          status = 503;
+          body = { error: "runtime_unreachable" };
+        }
+        // Too much is happening in the place for new acts: nothing ran, and it says when to ask again.
+        if (status < 500 || message(body)?.error === "place_overloaded") break;
+        // The world is living through the time since anyone was last there, or the time this act took.
+        if (message(body)?.error === "world_catching_up") {
+          if (!(await continueCatchUp(deadline))) break;
+          attempt = -1;
+        }
       }
-      // Too much is happening in the place for new acts: nothing ran, and it says when to ask again.
-      if (status < 500 || message(body)?.error === "place_overloaded") break;
-      // The world is living through the time since anyone was last there, or the time this act took.
-      if (message(body)?.error === "world_catching_up") {
-        if (!(await continueCatchUp(deadline))) break;
-        attempt = -1;
-      }
-    }
-    // A retry token is readable, so text holding a sensitive-looking detail is never put in one.
-    const unkept = {
-      status: "pending",
-      reason:
-        "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
-    };
-    const continuation = (outcome: Fields) =>
-      speech.nextAct ? enrichOutcome(outcome, { nextAct: speech.nextAct }) : outcome;
-    const retry = async (code: unknown) =>
-      continuation({
+      // A retry token is readable, so text holding a sensitive-looking detail is never put in one.
+      const unkept = {
         status: "pending",
-        code,
         reason:
-          "The world has not answered whether this happened. Pass this retry back to ask again; repeating the action could do it twice.",
-        // Every retry follows an attempt that may have committed; the token says so.
-        retry: await new SignJWT({ bytes, listener, uncertain: true })
-          .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
-          .setSubject(retrySubject(token, guest.member?.subject))
-          .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
-          .sign(encoder.encode(guest.retrySecret!)),
-      });
-    if (uncertain && personalDetailsHold(message(body)?.error)) {
-      // The check could not run: the original command, unchanged, may be asked about again. Its
-      // token goes back only to its own sender.
-      if (message(body)?.error === "personal-details-unavailable" && !holdsSensitiveText(bytes))
-        return retry("personal-details-unavailable");
-      return { ...unkept, code: "action-unknown" };
-    }
-    const result = canonical(body);
-    const value = message(result?.value);
-    if (value?.status === "preview")
-      return continuation({ status: "preview", stakes: value.stakes });
-    if (value?.status === "committed")
-      return continuation(
-        committedOutcome(
-          speech.text === undefined ? value : { ...value, spoken: speech.text },
-          list(result?.events),
-          result?.commandId,
-        ),
-      );
-    if (value?.status === "waiting") return continuation(waitingOutcome(result?.commandId, value));
-    const declined = commandRefusal(body);
-    if (declined)
-      return continuation(
-        withReceipt(
-          declined.confirm && value?.ruling ? { ...declined, ruling: value.ruling } : declined,
-          value ?? {},
-          result?.commandId,
-        ),
-      );
-    if (message(body)?.error === "place_overloaded" && !uncertain) {
-      const seconds = message(body)?.retryAfterSeconds;
-      return {
-        status: "refused",
-        code: "place_overloaded",
-        retryAfterSeconds: seconds,
-        reason: `So much is happening here that nothing new can be done just now. Nothing happened; try again in ${seconds} seconds.`,
+          "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
       };
+      const continuation = (outcome: Fields) =>
+        speech.nextAct ? enrichOutcome(outcome, { nextAct: speech.nextAct }) : outcome;
+      const retry = async (code: unknown) =>
+        continuation({
+          status: "pending",
+          code,
+          reason:
+            "The world has not answered whether this happened. Pass this retry back to ask again; repeating the action could do it twice.",
+          // Every retry follows an attempt that may have committed; the token says so.
+          retry: await new SignJWT({ bytes, listener, uncertain: true })
+            .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
+            .setSubject(retrySubject(token, guest.member?.subject))
+            .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
+            .sign(encoder.encode(guest.retrySecret!)),
+        });
+      if (uncertain && personalDetailsHold(message(body)?.error)) {
+        // The check could not run: the original command, unchanged, may be asked about again. Its
+        // token goes back only to its own sender.
+        if (message(body)?.error === "personal-details-unavailable" && !holdsSensitiveText(bytes))
+          return retry("personal-details-unavailable");
+        return { ...unkept, code: "action-unknown" };
+      }
+      const result = canonical(body);
+      const value = message(result?.value);
+      if (value?.status === "preview")
+        return continuation({ status: "preview", stakes: value.stakes });
+      referral ??= result?.referral;
+      if (value?.status === "committed")
+        return continuation(
+          committedOutcome(
+            speech.text === undefined ? value : { ...value, spoken: speech.text },
+            list(result?.events),
+            result?.commandId,
+          ),
+        );
+      if (value?.status === "waiting")
+        return continuation(waitingOutcome(result?.commandId, value));
+      const declined = commandRefusal(body);
+      if (declined)
+        return continuation(
+          withReceipt(
+            declined.confirm && value?.ruling ? { ...declined, ruling: value.ruling } : declined,
+            value ?? {},
+            result?.commandId,
+          ),
+        );
+      if (message(body)?.error === "place_overloaded" && !uncertain) {
+        const seconds = message(body)?.retryAfterSeconds;
+        return {
+          status: "refused",
+          code: "place_overloaded",
+          retryAfterSeconds: seconds,
+          reason: `So much is happening here that nothing new can be done just now. Nothing happened; try again in ${seconds} seconds.`,
+        };
+      }
+      if (status >= 500 && !personalDetailsHold(message(body)?.error) && holdsSensitiveText(bytes))
+        return { ...unkept, code: message(body)?.error ?? `http-${status}` };
+      if (status >= 500 && !personalDetailsHold(message(body)?.error))
+        return retry(message(body)?.error ?? `http-${status}`);
+      return continuation(refused(status, body));
     }
-    if (status >= 500 && !personalDetailsHold(message(body)?.error) && holdsSensitiveText(bytes))
-      return { ...unkept, code: message(body)?.error ?? `http-${status}` };
-    if (status >= 500 && !personalDetailsHold(message(body)?.error))
-      return retry(message(body)?.error ?? `http-${status}`);
-    return continuation(refused(status, body));
   }
 
   /** An answer that did nothing, as a refused outcome: the world's code and its plain reason. */
@@ -781,17 +790,23 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   async function ask(path: string, token: string, body: Fields, ticket?: string) {
     let status = 0;
     let answer: unknown;
+    let referral: unknown;
     let uncertain = false;
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
       if (status >= 500 && !personalDetailsHold(message(answer)?.error)) uncertain = true;
       ({ status, body: answer } = await call("runtime", path, token, body, ticket));
+      referral ??= message(answer)?.referral;
       if (status < 500) break;
     }
     return {
       status,
-      body: answer,
+      body: referral ? { ...message(answer), referral } : answer,
       unanswered: uncertain || (status >= 500 && !personalDetailsHold(message(answer)?.error)),
-      refusal: () => commandRefusal(answer) ?? refused(status, answer),
+      refusal: () =>
+        enrichOutcome(
+          commandRefusal(answer) ?? refused(status, answer),
+          referral ? { referral } : {},
+        ),
     };
   }
 

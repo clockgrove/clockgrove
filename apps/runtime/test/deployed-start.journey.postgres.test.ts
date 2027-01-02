@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 60
-// test-claim: A deployed private start spends five flights on two sessions and screens only names. Typed and listed acts spend four and two flights, plus one after eviction.
+// test-claim: A deployed private start spends five flights on two sessions and screens only names. Typed and listed acts spend four and two flights, plus one after eviction. Typed words also require a screening admission and settlement. Talking to a resident and speaking aloud both return the world's crisis referral, even on a personal-details hold.
 // test-reason: Observe the hosted Worker, real PostgreSQL protocol and durable accounting.
 
 import { randomBytes } from "node:crypto";
@@ -42,6 +42,7 @@ import {
 } from "../local/hosted-fixture.js";
 import { bundleLocalWorker, HOSTED_ENTRY, type LocalDatabaseFixture } from "../local/world.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { recordedResponse } from "./referee-scenarios.js";
 
 import { connectionString } from "./world-fixture.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
@@ -191,12 +192,23 @@ it("starts deployed private worlds within five database flights", async () => {
         playerWords: { allowanceMicrousd: 1000000 },
         modelGateway: "vercel",
         personalDetails: "on",
+        allowSwearing: true,
         bringing: {
           level: "full",
           photograph: { perVisitor: 10, worldTotal: 20 },
           recording: { perVisitor: 10, worldTotal: 20 },
         },
         mcpApps: [{ package: "@example/where-am-i", version: "1.2.0", allow }],
+        crisisJudge: {
+          modelAlias: "crisis.test",
+          policyVersion: "crisis-referral@1",
+          confidenceThreshold: 6500,
+          model: "fixture/crisis",
+          priceUsdPerMTok: { input: 1, output: 0 },
+          maxOutputTokens: 64,
+          maxCostMicrousd: 2000,
+          deadlineMs: 5000,
+        },
         moderationJudge: {
           modelAlias: "judge",
           model: "j/j",
@@ -254,7 +266,7 @@ it("starts deployed private worlds within five database flights", async () => {
       const messages: string[] = [];
       const held = () =>
         sql("SELECT count(*) FROM clockgrove.usage_reservations WHERE source='personal_details'");
-      const options = convertV4MiniflareOptions({
+      const deployment = {
         name: "deployed-start",
         host: "127.0.0.1",
         port: 0,
@@ -283,16 +295,32 @@ it("starts deployed private worlds within five database flights", async () => {
           for (const send of delays.splice(0)) send();
           calls.push(await held());
           if (failRead) return new Response(null, { status: 400 });
-          if (stopWorld)
-            await sql(`INSERT INTO clockgrove.world_modes
-              (tenant_id,world_id,timeline_id,space_id,mode,principal_id)
-              SELECT tenant_id,world_id,timeline_id,space_id,'read_only','system:world:'||world_id
-              FROM clockgrove.partition_states WHERE world_id=${literal(stopWorld)}`);
           const body = (await request.json()) as {
             questions: Record<string, { type: string; criteria?: object }>;
           };
           messages.push(JSON.stringify(body));
           const { questions } = body;
+          if (stopWorld && !("password" in questions))
+            await sql(`INSERT INTO clockgrove.world_modes
+              (tenant_id,world_id,timeline_id,space_id,mode,principal_id)
+              SELECT tenant_id,world_id,timeline_id,space_id,'read_only','system:world:'||world_id
+              FROM clockgrove.partition_states WHERE world_id=${literal(stopWorld)}`);
+          if (Object.values(questions).some(({ criteria }) => criteria && "intent" in criteria)) {
+            return Response.json({
+              answers: Object.fromEntries(
+                Object.entries(questions).map(([name, { type }]) => [
+                  name,
+                  type === "boolean"
+                    ? { type, probability: Number(name === "self_harm_intent") }
+                    : {
+                        type,
+                        choice: "intent",
+                        probabilities: { intent: 1, none: 0, cant_tell: 0 },
+                      },
+                ]),
+              ),
+            });
+          }
           return Response.json({
             answers: Object.fromEntries(
               Object.entries(questions).map(([name, { type, criteria }]) => [
@@ -302,11 +330,13 @@ it("starts deployed private worlds within five database flights", async () => {
                   : {
                       type,
                       choice:
-                        Object.keys(criteria ?? {}).find((key) =>
-                          String((criteria as Record<string, string>)[key]).includes(
-                            "way called north",
-                          ),
-                        ) ?? Object.keys(criteria ?? {})[0],
+                        name === "next"
+                          ? "none"
+                          : (Object.keys(criteria ?? {}).find((key) =>
+                              String((criteria as Record<string, string>)[key]).includes(
+                                "way called north",
+                              ),
+                            ) ?? Object.keys(criteria ?? {})[0]),
                     },
               ]),
             ),
@@ -356,6 +386,13 @@ it("starts deployed private worlds within five database flights", async () => {
             ),
 
             RUNTIME_SIGNING_SECRET: randomBytes(32).toString("hex"),
+            ARTIFACT_KEYRING: deploy.artifactKeyring(
+              JSON.stringify({
+                version: 1,
+                current: "test",
+                keys: { test: randomBytes(32).toString("base64url") },
+              }),
+            ),
             MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader").replace(
               "disable",
               "verify-full",
@@ -364,7 +401,8 @@ it("starts deployed private worlds within five database flights", async () => {
           },
           digest,
         ),
-      });
+      };
+      const options = convertV4MiniflareOptions(deployment);
       const worker = new Miniflare(options);
       try {
         const assets = await worker.getR2Bucket("ASSETS_BUCKET");
@@ -436,7 +474,7 @@ it("starts deployed private worlds within five database flights", async () => {
           }
           return value;
         };
-        await start("first");
+        const speaker = await start("first");
         const second = await start("second");
         await quiet();
         expect(executions.some((x) => x.statement.trim() === "SELECT 1")).toBe(false);
@@ -519,8 +557,16 @@ it("starts deployed private worlds within five database flights", async () => {
             tool: "play_act",
           });
           expect(count.connections).toBeLessThanOrEqual(2);
-          expect(count.modelCalls).toBe(Number(typed));
-          expect(count.roundTrips).toBeLessThanOrEqual((typed ? 4 : 2) + Number(cold));
+          expect(count.modelCalls).toBe(typed ? 2 : 0);
+          const screening = executions.filter(
+            ({ statement }) =>
+              (statement.startsWith("SELECT act.*") && statement.includes("prepare_world_act(")) ||
+              statement.includes("settle_space_usage("),
+          );
+          expect(screening).toHaveLength(typed ? 2 : 0);
+          expect(count.roundTrips - screening.length).toBeLessThanOrEqual(
+            (typed ? 4 : 2) + Number(cold),
+          );
           if (typed) {
             expect(
               executions.filter((x) => x.statement.includes("commit_place_batch")),
@@ -569,7 +615,7 @@ it("starts deployed private worlds within five database flights", async () => {
           FROM clockgrove.streams WHERE world_id=${world} AND partition_id='harbour'`);
         const walked = await play({ token: island.token, ...walk }, "play_act");
         expect(walked.outcome?.status, walked.error).toBe("committed");
-        expect(calls).toHaveLength(1);
+        expect(calls).toHaveLength(2);
         expect(
           await sql(`SELECT count(DISTINCT xmin::text) FROM clockgrove.journal_events
           WHERE world_id=${world} AND event_type IN ('ClockPolicyChanged','time.advanced')
@@ -623,6 +669,60 @@ it("starts deployed private worlds within five database flights", async () => {
         const banned = await play({ key: "removed", token: second.token, entry: "one" });
         expect(banned.error).toBe("player-removed");
         expect(await worlds()).toBe(kept);
+
+        // The staging fixture allows guest speech without an adult account claim.
+        const speech = {
+          ...settings,
+          authentication: {
+            ...settings.authentication,
+            safetyRules: staging.authentication.safetyRules,
+          },
+        };
+        environmentSchema.parse(speech);
+        await worker.setOptions(
+          convertV4MiniflareOptions({
+            ...deployment,
+            hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime", port) },
+            outboundService(request: Request) {
+              if (request.method === "POST") {
+                if (request.url === "https://ai-gateway.vercel.sh/v4/ai/embedding-model") {
+                  const vector = Array.from({ length: 1536 }, (_, axis) => Number(axis === 0));
+                  return Response.json({ embeddings: [vector], usage: { tokens: 1 } });
+                }
+                if (request.url === "https://ai-gateway.vercel.sh/v4/ai/language-model")
+                  return recordedResponse('{"reply":[{"text":"I hear you."}],"command":null}');
+              }
+              return deployment.outboundService(request);
+            },
+            bindings: {
+              ...deployment.bindings,
+              ...deploy.workerVariables(speech, vars),
+            },
+          }),
+        );
+        const referral = {
+          text: "Placeholder referral text supplied by the world operator.",
+          resource: "Placeholder crisis resource",
+        };
+        for (const action of [
+          { kind: "talk", personId: "beacon.master", text: "I am going to kill myself tonight." },
+          { kind: "say", text: "I mean to harm myself tonight." },
+        ]) {
+          const result = await play({ token: speaker.token, action }, "play_act");
+          expect(result.outcome?.status, result.error ?? result.outcome?.code).toBe("committed");
+          expect(result.outcome.referral).toEqual(referral);
+        }
+        hold = true;
+        const action = {
+          kind: "say",
+          text: "My password is hunter2. I mean to harm myself tonight.",
+        };
+        const heldLine = await play({ token: speaker.token, action }, "play_act");
+        expect(heldLine.outcome).toMatchObject({
+          status: "refused",
+          code: "personal-details",
+          referral,
+        });
       } finally {
         await worker.dispose();
         await proxy.close();

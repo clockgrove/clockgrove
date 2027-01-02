@@ -90,12 +90,14 @@ export function assetgroveMaker(config) {
       called(call.operation ?? call.kind);
       const requestId = "recording";
       if (scenario === "lost") throw new Error("lost response");
-      if (call.kind === "vision")
+      if (call.kind === "vision") {
+        if (scenario === "prompts") console.error("PROMPT " + JSON.stringify(call.prompt));
         return {
           requestId,
           costUsd: 0.002,
           text: readings ? (readings.shift() ?? "null") : art.readings[queue.shift()],
         };
+      }
       if (call.kind === "transcribe") {
         const script = JSON.parse(call.prompt.split("<script>")[1].split("</script>")[0]);
         const comparison = Object.hasOwn(comparisons, script)

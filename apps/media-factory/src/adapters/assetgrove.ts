@@ -44,6 +44,7 @@ export interface AssetgroveMakerConfig {
   /** Shared only by the submissions of a single factory command. */
   readonly bill?: GatewayBill;
   readonly painter?: AssetgroveRoute;
+  readonly livingPainting?: boolean;
   readonly sound: AssetgroveRoute;
   readonly reader?: Omit<AssetgroveRoute, "model"> & { readonly model?: string };
   /** The most one spoken line may cost. Without it, and `check`, the factory speaks nothing. */
@@ -57,14 +58,27 @@ export interface AssetgroveMakerConfig {
   readonly now?: () => Date;
 }
 
-/** The pixels in their own format: a provider's metadata can hold the prompt. */
-async function withoutMetadata(bytes: Uint8Array): Promise<Uint8Array> {
+/** Encode once before marking. A provider's metadata can hold the prompt. */
+async function withoutMetadata(bytes: Uint8Array, mediaType: string, livingPainting = false) {
   const { default: sharp } = await import("sharp");
-  return sharp(bytes)
-    .autoOrient()
-    .jpeg({ quality: 95, force: false })
-    .webp({ quality: 95, force: false })
-    .toBuffer();
+  const image = sharp(bytes).autoOrient();
+  if (livingPainting) {
+    // Full chroma keeps coloured lettering sharp. Quality 92 fits the cave prints under 400 KB.
+    return {
+      mediaType: "image/jpeg",
+      bytes: await image
+        .flatten({ background: "white" })
+        .jpeg({ quality: 92, chromaSubsampling: "4:4:4" })
+        .toBuffer(),
+    };
+  }
+  return {
+    mediaType,
+    bytes: await image
+      .jpeg({ quality: 95, force: false })
+      .webp({ quality: 95, force: false })
+      .toBuffer(),
+  };
 }
 
 export class MakerSetupError extends Error {}
@@ -188,7 +202,7 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
       // A sound loses its metadata when the mixer encodes it anew.
       if (request.kind !== "image") return { ok: true, value: { bytes, mediaType }, costMicrousd };
       try {
-        const media = { bytes: await withoutMetadata(bytes), mediaType };
+        const media = await withoutMetadata(bytes, mediaType, config.livingPainting);
         // The library exports no way to mark a file, but marks whatever its provider returns.
         const marked = await make(
           { kind: "image", prompt: "mark", route: route(chosen.model, chosen.maxCostMicrousd) },

@@ -18,6 +18,7 @@ import {
   AuthorizationRefusedError,
   type CatchUpWorkflowEnvelope,
   ConversationRefusedError,
+  crisisReferralPolicy,
   DispatchHintNotifier,
   decodeCatchUpWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
@@ -26,6 +27,7 @@ import {
   ingestionSystemAuthorization,
   isVisitorCommand,
   JournalRouteNotFoundError,
+  judgeCrisisReferral,
   type LifecycleWorkflowEnvelope,
   type McpReadEvidence,
   McpReadFailure,
@@ -1118,6 +1120,72 @@ export async function expireKeptWorlds(env: RuntimeEnvironment) {
   );
 
   return result;
+}
+
+/** Include policy and player reads in the same deadline as the provider. */
+function speechReferral(
+  env: RuntimeEnvironment,
+): NonNullable<RuntimeOwnerBindings["speechReferral"]> {
+  const policy = crisisReferralPolicy(env.CRISIS_REFERRAL_CONFIG);
+  return async (scope, context, commandId, message, prepared) => {
+    const { principalId, personaId } = context;
+    if (!policy || !personaId || !worldModelGateway(env).key) return;
+    const account = runtimeConnection(env);
+    const speaker = { principalId, personaId };
+    const decider = privateDecision(
+      personalDetailsDecider(
+        env,
+        policy,
+        scope,
+        speaker,
+        account,
+        undefined,
+        (write) => afterAnswer(write),
+        "speech-crisis-referral",
+      ),
+      account,
+      scope,
+      speaker,
+      prepared?.players,
+    );
+    if (!decider) return;
+    let referral: { text: string; resource: string } | undefined;
+    let finished = false;
+    const result = await judgeCrisisReferral({
+      policy,
+      message,
+      sessionId: "visitor",
+      messageId: commandId,
+      decider: {
+        pick: (request) =>
+          outsidePlaySession(async () => {
+            const world =
+              prepared?.world() ??
+              (await withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+                owner.personalDetailsWorld(worldAuthorization(context), scope),
+              ));
+            if (!world.crisis || world.branch || finished)
+              throw new Error("speech judge unavailable");
+            const { text, resource } = world.crisis;
+            referral = { text, resource };
+            return decider.pick(request);
+          }),
+      },
+    });
+    finished = true;
+    waitUntil(
+      Promise.resolve().then(() =>
+        analyticsEngineMetrics(env.METRICS).record({
+          name: "crisis_referrals",
+          tenantId: scope.tenantId,
+          worldId: scope.worldId,
+          label: result.outcome,
+          value: 1,
+        }),
+      ),
+    );
+    return result.outcome === "referred" ? referral : undefined;
+  };
 }
 
 /** A shared world's door: the space and admission are the calling member's. */
@@ -4651,6 +4719,7 @@ function runtimeWorker(
       ),
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       personalDetails: sharedPersonalDetailsPort(env),
+      speechReferral: speechReferral(env),
       safetyRules: rules,
       // A read under the Settings authorization: the installed pack is the world's, whatever the
       // timeline, so a branch read routes and materializes nothing.
@@ -5490,20 +5559,31 @@ function runtimeWorker(
             );
           return consume && (!again || "entering" in again) ? consume(read) : read();
         },
-        prepare: (input, principalId, screening, authorize) =>
-          input.freshWords &&
-          words &&
-          !screening?.sensitive &&
-          !screening?.judgeCall &&
-          // A signed-in account can be playing as the guest it claimed.
-          (words.installation.principalId === principalId ||
-            playDestination(input.scope, principalId)?.player === words.installation.principalId) &&
-          words.installation.worldId === input.scope.worldId &&
-          words.installation.tenantId === input.scope.tenantId
-            ? Promise.resolve({ tenantMember: true, ready: true, ...words })
-            : withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-                owner.prepare(input, principalId, screening, playerJournalAccess(env, authorize)),
-              ),
+        prepare: (input, principalId, screening, authorize) => {
+          const fresh =
+            input.freshWords &&
+            words &&
+            !screening?.sensitive &&
+            // A signed-in account can be playing as the guest it claimed.
+            (words.installation.principalId === principalId ||
+              playDestination(input.scope, principalId)?.player ===
+                words.installation.principalId) &&
+            words.installation.worldId === input.scope.worldId &&
+            words.installation.tenantId === input.scope.tenantId
+              ? words
+              : undefined;
+          if (fresh && !screening?.judgeCall)
+            return Promise.resolve({ tenantMember: true, ready: true, ...fresh });
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.prepare(
+              input,
+              principalId,
+              screening,
+              fresh,
+              playerJournalAccess(env, authorize),
+            ),
+          );
+        },
         deny: (input, principalId, denial) =>
           withCommandOwner(
             env.HYPERDRIVE?.connectionString ?? "",
