@@ -79,6 +79,16 @@ it("addresses Ada aloud, reports, extracts a shout and shows gestures", async (c
     spaceId: "beacon.hall",
     witnesses: [keeper],
   });
+
+  for (const text of [
+    "shrug my shoulders",
+    "wave my lantern at Ada",
+    "nods her head",
+    "waves and smiles at Ada",
+  ]) {
+    const { value } = await call("emote", { token, text });
+    expect(value.outcome).toMatchObject({ status: "committed", text });
+  }
 });
 
 it("lets the character answer alone and when addressed beside Ada", async (context) => {

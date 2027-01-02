@@ -90,7 +90,10 @@ const say: GuestTalk["say"] = async (
 function gesture(text: string) {
   const verb = /^(wave|nod|smile|laugh|shrug|bow|point|grin|wink|frown)s?\b/iu.exec(text);
   if (!verb) return text;
-  return `You ${verb[1]!.toLowerCase()}${text.slice(verb[0].length)}${/[.!?]$/u.test(text) ? "" : "."}`;
+  const rest = text.slice(verb[0].length);
+  // Longer phrases may need changes to pronouns or additional verbs.
+  if (!/^(?: then| (?:at|to) \p{Lu}[\p{L}\p{M}'’-]*)?[.!?]?$/u.test(rest)) return text;
+  return `You ${verb[1]!.toLowerCase()}${rest}${/[.!?]$/u.test(text) ? "" : "."}`;
 }
 
 export const speechGuestFamily: GuestFamily<"speech"> = {
