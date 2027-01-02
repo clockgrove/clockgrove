@@ -53,16 +53,16 @@ test("the documented reader can qualify and check a painting", async () => {
 });
 
 test("the settings reader refuses one below the least painting reservation and names it", async () => {
-  expect(await reserve(25_744)).toBe(false);
-  expect(await reserve(25_745)).toBe(true);
+  expect(await reserve(25_824)).toBe(false);
+  expect(await reserve(25_825)).toBe(true);
   const routes = (maxMicrousd) => ({ ...making, reader: { maxMicrousd } });
   const paid = (cap) => ({ ...example.paid, making: routes(cap) });
-  expect(() => readMaking(JSON.stringify(routes(25_744)))).toThrow(/reader.*maxMicrousd.*25745/);
-  expect(readMaking(JSON.stringify(routes(25_745))).reader.maxCostMicrousd).toBe(25_745);
-  await expect(localFactory(JSON.stringify({ paid: paid(25_744) }), "offline")).rejects.toThrow(
-    /reader.*maxMicrousd.*25745/,
+  expect(() => readMaking(JSON.stringify(routes(25_824)))).toThrow(/reader.*maxMicrousd.*25825/);
+  expect(readMaking(JSON.stringify(routes(25_825))).reader.maxCostMicrousd).toBe(25_825);
+  await expect(localFactory(JSON.stringify({ paid: paid(25_824) }), "offline")).rejects.toThrow(
+    /reader.*maxMicrousd.*25825/,
   );
-  expect(deployedFactory.parse({ ...example, paid: paid(25_745) }).paid).toEqual(paid(25_745));
+  expect(deployedFactory.parse({ ...example, paid: paid(25_825) }).paid).toEqual(paid(25_825));
 });
 
 test("the job limit covers qualification, painting and a check", () => {

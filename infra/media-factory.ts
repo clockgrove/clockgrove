@@ -6,7 +6,7 @@ const amount = z.number().int().positive();
 const model = z.string().trim().min(1);
 const route = z.strictObject({ model, maxMicrousd: amount });
 // Mirror MIN_READER_MICROUSD in the factory.
-const minReaderMicrousd = 25_745;
+const minReaderMicrousd = 25_825;
 const readerMessage = `reader.maxMicrousd must be at least ${minReaderMicrousd} for each painting read`;
 export function readerBudget(reader: { model?: string | undefined; maxMicrousd: number }) {
   const model = reader.model?.trim() ?? "google/gemini-3-flash";
