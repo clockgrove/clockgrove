@@ -450,7 +450,9 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
 }
 
 // Match listRecent, including the limit before compatibility filtering. Cognition
-// is never part of a public guest's reconstruction.
+// is never part of a public guest's reconstruction. For a public bucket
+// checkpoint, let the same query select birth for batched replay instead.
+// Missing or invalid artifact rows still go through publicSnapshotBytes.
 export const listedSnapshotSql = `LEFT JOIN LATERAL (
   SELECT to_jsonb(recent) AS ref, bytes.*
   FROM (
@@ -467,7 +469,8 @@ export const listedSnapshotSql = `LEFT JOIN LATERAL (
   ) bytes ON true
   WHERE recent.compatibility @> c.compatible
   ORDER BY recent.covered_partition_sequence::bigint DESC LIMIT 1
-) checkpoint ON true`;
+) checkpoint ON (checkpoint.in_bucket AND NOT checkpoint.tombstoned
+  AND checkpoint.privacy_class='public_scene' AND checkpoint.encryption='none') IS NOT TRUE`;
 
 export async function listedSnapshot(row: Row, pack: string) {
   const ref = decodeRef(row.ref as Row);

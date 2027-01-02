@@ -700,7 +700,8 @@ async function verifyBytes(ref: ArtifactRef, inline: Uint8Array) {
 }
 
 /** Public snapshot artifacts selected in the same scoped scan as their references. */
-export const snapshotArtifactSql = `SELECT ${REF_COLUMNS}, inline_content, ${TOMBSTONED}
+export const snapshotArtifactSql = `SELECT ${REF_COLUMNS}, inline_content, ${TOMBSTONED},
+    storage_key IS NOT NULL AS in_bucket
   FROM clockgrove.artifact_references artifact`;
 
 export async function publicSnapshotBytes(row: Row) {
