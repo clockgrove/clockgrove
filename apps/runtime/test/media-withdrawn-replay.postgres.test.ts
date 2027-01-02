@@ -186,7 +186,9 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
         {
           store: () => make,
           retain: (start) => start(),
-          settings: { paid: { allowanceMicrousd: 100, limitMicrousd: 10, making: { painter: {} } } },
+          settings: {
+            paid: { allowanceMicrousd: 100, limitMicrousd: 10, making: { painter: {} } },
+          },
           service: {
             fetch: async (_, init) => {
               input = String(init?.body);
