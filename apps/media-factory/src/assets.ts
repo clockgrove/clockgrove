@@ -2,6 +2,8 @@ import { parseLook } from "./picture/look.js";
 import { parseSet } from "./radio/set-files.js";
 import { ConfigError } from "./settings.js";
 
+export { ConfigError };
+
 export function inlineReader(files: unknown) {
   return async (name: string) => {
     const value = (files as Record<string, unknown> | undefined)?.[name];
@@ -21,6 +23,16 @@ export async function validateAssets({
   files?: unknown;
 }) {
   const read = inlineReader(files);
-  if (look !== undefined) await parseLook(look, read);
+  if (look !== undefined) {
+    const parsed = await parseLook(look, read);
+    if (parsed.sounds.size) {
+      const [{ createSounds }, { localMixer }, { clipMixer }] = await Promise.all([
+        import("./picture/sounds.js"),
+        import("./adapters/assetgrove.js"),
+        import("./adapters/clip-mixer.js"),
+      ]);
+      await createSounds(parsed, clipMixer(localMixer()));
+    }
+  }
   if (set !== undefined) await parseSet(set, read);
 }

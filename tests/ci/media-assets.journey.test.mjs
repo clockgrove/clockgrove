@@ -1,6 +1,8 @@
 // test-tier: 0
 // test-seconds: 2
 // test-claim: Offline deployment and local startup reject unreadable factory inputs and retain the published asset digest.
+import { AssertionError } from "node:assert";
+import { createRequire } from "node:module";
 import { expect, it } from "vitest";
 import { file, files, ink } from "../../apps/media-factory/test/fixture.mjs";
 import { localFactory } from "../../infra/media-factory.ts";
@@ -22,7 +24,30 @@ const missing = [
   ],
   [{ set: { bell: "bell.wav" } }, 'set.json entry[0]: cannot read sound file "bell.wav"'],
 ];
+const { WaveFile } = createRequire(
+  new URL("../../apps/media-factory/package.json", import.meta.url),
+)("wavefile");
+function recording(seconds) {
+  const wav = new WaveFile();
+  wav.fromScratch(1, 24000, "16", new Int16Array(seconds * 24000));
+  return wav.toBase64();
+}
+function night(data, effects = {}) {
+  const sounds = {
+    "light.dark": "night.wav",
+    "light.daylight": "night.wav",
+    "light.illuminated": "night.wav",
+    ...effects,
+  };
+  return { look: { ...ink, sounds }, files: { ...files, "night.wav": data } };
+}
 const unusable = [
+  [night("YWJj"), 'look.json sounds.light.dark: cannot read sound file "night.wav"'],
+  [night(recording(4)), 'look.json sounds.light.dark: must play for 10 seconds "night.wav"'],
+  [
+    night(recording(10), { new: "night.wav" }),
+    'look.json sounds.new: must play for at most 2 seconds "night.wav"',
+  ],
   [
     { look: { ...ink, font }, files: { ...files, [font]: "YWJj" } },
     'look.json font "fonts/Regular.ttf": cannot read a single outline font',
@@ -37,14 +62,19 @@ async function plan(settings) {
   return factoryDeployment({ mediaFactory: { maxInstances: 1, ...settings } }, {}, {});
 }
 
+it("keeps asset refusals visible through the deployment assertion filter", async () => {
+  for (const [settings] of [...missing, ...unusable])
+    await expect(plan(settings)).rejects.toBeInstanceOf(AssertionError);
+});
+
 it("refuses missing references before returning a deployment", async () => {
   for (const [settings, message] of missing)
-    await expect(plan(settings)).rejects.toThrow(new Error(message));
+    await expect(plan(settings)).rejects.toMatchObject({ message });
 });
 
 it("refuses unusable bytes with the factory reason", async () => {
   for (const [settings, message] of unusable)
-    await expect(plan(settings)).rejects.toThrow(new Error(message));
+    await expect(plan(settings)).rejects.toMatchObject({ message });
 });
 
 it("gives the same reasons at local world startup", async () => {

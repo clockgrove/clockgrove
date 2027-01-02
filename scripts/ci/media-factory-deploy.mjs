@@ -82,8 +82,14 @@ export async function factoryDeployment(config, declarations, env) {
   }
   if (look || set) {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
-    const { validateAssets } = await import("../../apps/media-factory/src/assets.ts");
-    await validateAssets(factory);
+    const { ConfigError, validateAssets } = await import("../../apps/media-factory/src/assets.ts");
+    try {
+      await validateAssets(factory);
+    } catch (error) {
+      // Deployment exposes only assertions. Keep unexpected failures private.
+      if (error instanceof ConfigError) assert.fail(error.message);
+      throw error;
+    }
   }
   const assets = look || set || files ? JSON.stringify({ look, set, files }) : undefined;
   const digest = assets && createHash("sha256").update(assets).digest("hex");
