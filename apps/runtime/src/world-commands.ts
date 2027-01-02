@@ -45,6 +45,7 @@ import {
   type JournalRevisionConflictKind,
   JournalRouteNotFoundError,
   type ListedInvitations,
+  type LockedPartitionState,
   NO_METRICS,
   NO_PRIVACY_CEILING,
   namesNothing,
@@ -108,6 +109,7 @@ import {
   type SceneCueKind,
   type SpaceId,
   type SpaceUsageAdmissionSource,
+  type VoiceMode,
   type WorldModeState,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
@@ -122,6 +124,7 @@ import {
   PORTAL_COMMAND_TYPES,
   type RuleDefinition,
   SPATIAL_MAX_TIME,
+  type VisitorIdentity,
   WORLD_COMMAND_DEFINITIONS,
   type WorldState,
 } from "@clockgrove/domain";
@@ -269,7 +272,39 @@ import { NEWS_BY_TIME, NEWS_BY_TIME_IN_ROUNDS, roundsWait } from "./world-news-k
 
 export type { VisitorLook } from "./visitor-looks/family.js";
 
+export interface AddressedLine {
+  readonly actorId: string;
+  readonly voiceMode: VoiceMode;
+}
+
+export class AddressRefused extends Error {
+  constructor(
+    readonly code: "selection_unavailable" | "conversation_not_active" | "talk_unavailable",
+  ) {
+    super(code);
+  }
+}
+
+function addressLine(
+  locked: LockedPartitionState,
+  caller: VisitorIdentity,
+  actorId: string,
+): AddressedLine {
+  const visitors = locked.live?.visitors ?? visitorsOf(locked.document.state);
+  const { anchor } = visitorStanding(visitors, caller);
+  const actor = locked.live
+    ? locked.live.thing(actorId)
+    : locked.document.state.entities.find((item) => item.objectId === actorId);
+  if (!anchor || !actor || actor.spaceId !== anchor)
+    throw new AddressRefused("selection_unavailable");
+  if (actor.lifecycle?.status === "dead") throw new AddressRefused("conversation_not_active");
+  if (!actor.conversationMode) throw new AddressRefused("talk_unavailable");
+  return { actorId, voiceMode: actor.conversationMode };
+}
+
 export interface WorldCommandInput {
+  /** Only the guest talk route requests a listener alongside its private result. */
+  readonly guestSpeech?: true;
   /** Only the worker can submit a resident answer. Its first command carries the rest. */
   readonly answerLines?: readonly AnswerLine[];
   readonly freshWords?: true;
@@ -279,6 +314,7 @@ export interface WorldCommandInput {
   readonly resumeWords?: import("@clockgrove/persistence").PendingWords;
   readonly ask?: import("@clockgrove/persistence").PendingAsk & {
     readonly settledMode?: WorldModeState;
+    readonly voice?: VoiceMode;
   };
   /** Only the worker supplies this act’s fresh installation. */
   readonly installation?: ActInstallation;
@@ -3438,8 +3474,8 @@ export class PostgreSqlCommandOwner {
             words,
             (await readContent()).installed,
             input.introductions,
-            (ask, settledMode) => {
-              choice = settledMode ? { ...ask, settledMode } : ask;
+            (ask, settledMode, voice) => {
+              choice = { ...ask, ...(settledMode && { settledMode }), ...(voice && { voice }) };
             },
             input.resumeWords,
             input.wordHistory,
@@ -3450,6 +3486,42 @@ export class PostgreSqlCommandOwner {
       (isVisitorCommand(command.type) && !input.previewStep
         ? refusalHistory(this.client, this.reader, input.scope, context, this.historyArtifacts)
         : undefined);
+    const journal: WorldCommandJournal =
+      input.probe ??
+      asking ??
+      (place
+        ? place.journal.forAct(placeAct, run?.policyVersion)
+        : new PostgreSqlWorldCommandJournal(
+            this.client,
+            this.notifier,
+            {},
+            undefined,
+            fence,
+            run?.policyVersion,
+            ownerGeneration,
+            this.metrics,
+            input.removePlayer,
+            input.ask,
+            playerKeys,
+          ));
+    let addressed: AddressedLine | undefined;
+    if (input.guestSpeech && command.type === "visitor.say") {
+      const { principalId, personaId, worldMembershipId } = context;
+      const { actorId } = command.payload as { actorId: string };
+      if (!personaId || !worldMembershipId) throw new AddressRefused("selection_unavailable");
+      // This journal belongs to this act. A retry steps against the new head, while a
+      // stored receipt skips the step and keeps its original witnesses.
+      const execute = journal.executeWorldCommand.bind(journal);
+      journal.executeWorldCommand = (request, step, ...rest) =>
+        execute(
+          request,
+          (locked) => {
+            addressed = addressLine(locked, { principalId, personaId, worldMembershipId }, actorId);
+            return step(locked);
+          },
+          ...rest,
+        );
+    }
     const result = await executeWorldCommand(
       {
         authorization,
@@ -3502,24 +3574,7 @@ export class PostgreSqlCommandOwner {
       },
       {
         ...(history && { visitorHistory: history.capture }),
-        journal:
-          input.probe ??
-          asking ??
-          (place
-            ? place.journal.forAct(placeAct, run?.policyVersion)
-            : new PostgreSqlWorldCommandJournal(
-                this.client,
-                this.notifier,
-                {},
-                undefined,
-                fence,
-                run?.policyVersion,
-                ownerGeneration,
-                this.metrics,
-                input.removePlayer,
-                input.ask,
-                playerKeys,
-              )),
+        journal,
         ...(accountEvidence && { accountEvidence }),
         ...this.behaviorPorts(authorization, input.scope, place?.journal, readContent),
         ...(command.type === "visitor.referee" &&
@@ -3572,6 +3627,8 @@ export class PostgreSqlCommandOwner {
       },
       { capturedWeather: input.capturedWeather === true },
     );
+    if (addressed && result.value.status === "committed")
+      return Object.assign(result, { addressed });
     if (choice) return Object.assign(result, { ask: choice });
     if (
       history &&
@@ -5686,6 +5743,7 @@ export class WorldCatchingUpError extends Error {
 }
 
 export type WorldCommandRpcFailure =
+  | Readonly<{ code: "address_refused"; reason: AddressRefused["code"] }>
   | Readonly<{ code: "speech_needs_check"; player: boolean }>
   | Readonly<{ code: "branch_refused"; reason: BranchRefusalCode }>
   | Readonly<{ code: "world_mode_refused"; state: WorldModeState }>
@@ -5885,6 +5943,8 @@ export async function worldCommandRpc<T>(
     if (error instanceof OwnerMovedError) throw error;
     if (error instanceof WorldModeRefusedError)
       return { ok: false, failure: { code: "world_mode_refused", state: error.state } };
+    if (error instanceof AddressRefused)
+      return { ok: false, failure: { code: "address_refused", reason: error.code } };
     if (error instanceof SpeechNeedsCheck)
       return { ok: false, failure: { code: "speech_needs_check", player: error.player } };
     if (error instanceof JournalRevisionConflictError)
@@ -5967,6 +6027,8 @@ export function unwrapWorldCommandRpc<T>(reply: WorldCommandRpcReply<T>): T {
     switch (failure.code) {
       case "branch_refused":
         throw new BranchRefusedError(failure.reason);
+      case "address_refused":
+        throw new AddressRefused(failure.reason);
       case "speech_needs_check":
         throw new SpeechNeedsCheck(failure.player);
       case "world_command_conflict":

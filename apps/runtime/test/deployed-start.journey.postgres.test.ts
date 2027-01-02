@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 60
-// test-claim: A deployed private start spends five flights on two sessions and screens only names. Typed and listed acts spend four and two flights, plus one after eviction. Talking to a resident and speaking aloud both return the world's crisis referral, even on a personal-details hold.
+// test-claim: A deployed private start spends five flights on two sessions and screens only names. Typed and listed acts spend four and two flights, plus one after eviction. Typed talk reaches the speech save in at most six flights (#3629). Talking to a resident and speaking aloud both return the world's crisis referral, even on a personal-details hold.
 // test-reason: Observe the hosted Worker, real PostgreSQL protocol and durable accounting.
 
 import { randomBytes } from "node:crypto";
@@ -78,11 +78,20 @@ it("starts deployed private worlds within five database flights", async () => {
       const executions: RoundTrip[] = [];
       let flights = 0;
       const connections = new Set<number>();
+      let targetTalk = false;
+      const talkFlights: string[] = [];
+      const pending = new Map<number, string>();
+      const overlap: (() => void)[] = [];
+      const accounting: (() => void)[] = [];
+      let saved = false;
+      let opening = false;
+      let speechSettings = false;
       let judging = false;
       const delays: Array<() => void> = [];
       const proxy = await distantDatabase(port, {
         // Lower end of the 46–75 ms staging round trip in database-distance.ts.
         delayMs: 23,
+        distant: () => !speechSettings,
         // A name decision must start even if the first place has not replied.
         beforeSend(connection, send) {
           const last = executions.at(-1);
@@ -94,9 +103,31 @@ it("starts deployed private worlds within five database flights", async () => {
             delays.push(send);
           else send();
         },
+        // Prove the actor read and judge settlement cost no sequential trip.
+        // Neither may have to finish for the next foreground write to start.
+        beforeReply(send, connection) {
+          const sql = pending.get(connection);
+          if (targetTalk && !saved && sql?.includes("clockgrove.talk_load(")) overlap.push(send);
+          else if (targetTalk && !opening && sql?.includes("clockgrove.settle_space_usage("))
+            accounting.push(send);
+          else send();
+        },
         sent: wire(
           [],
-          () => flights++,
+          () => {
+            flights++;
+            if (!targetTalk || opening) return;
+            const last = executions.at(-1)!;
+            pending.set(last.connection, last.statement);
+            if (last.statement.includes("clockgrove.commit_place_batch(")) {
+              saved = true;
+              for (const send of overlap.splice(0)) send();
+            }
+            if (last.statement.includes("clockgrove.talk_begin(")) {
+              opening = true;
+              for (const send of accounting.splice(0)) send();
+            } else talkFlights.push(last.statement);
+          },
           executions,
           (id) => connections.add(id),
         ),
@@ -336,7 +367,7 @@ it("starts deployed private worlds within five database flights", async () => {
                           ? "none"
                           : (Object.keys(criteria ?? {}).find((key) =>
                               String((criteria as Record<string, string>)[key]).includes(
-                                "way called north",
+                                targetTalk ? "who answers" : "way called north",
                               ),
                             ) ?? Object.keys(criteria ?? {})[0]),
                     },
@@ -673,10 +704,10 @@ it("starts deployed private worlds within five database flights", async () => {
           },
         };
         environmentSchema.parse(speech);
+        speechSettings = true;
         await worker.setOptions(
           convertV4MiniflareOptions({
             ...deployment,
-            hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime", port) },
             outboundService(request: Request) {
               if (request.method === "POST") {
                 if (request.url === "https://ai-gateway.vercel.sh/v4/ai/embedding-model") {
@@ -694,6 +725,35 @@ it("starts deployed private worlds within five database flights", async () => {
             },
           }),
         );
+        await quiet();
+        flights = executions.length = 0;
+        const heldBeforeTalk = await held();
+        targetTalk = true;
+        const typed = await play(
+          { token: speaker.token, words: "Good morning, Keeper." },
+          "play_act",
+        );
+        targetTalk = false;
+        expect(typed.outcome).toMatchObject({
+          status: "committed",
+          ruling: { act: { kind: "talk", to: "beacon.master" } },
+          reply: { speaker: { id: "beacon.master" } },
+        });
+        expect({ saved, opening }).toEqual({ saved: true, opening: true });
+        expect(talkFlights.filter((sql) => sql.includes("clockgrove.talk_load("))).toHaveLength(1);
+        const beforeOpen = talkFlights.filter(
+          (sql) =>
+            !sql.includes("clockgrove.talk_load(") &&
+            !sql.includes("clockgrove.settle_space_usage("),
+        );
+        expect(beforeOpen.length).toBeLessThanOrEqual(6);
+        expect(await held()).toBe(heldBeforeTalk);
+        expect(
+          JSON.parse(
+            await sql(`SELECT payload->'witnesses' FROM clockgrove.events
+          WHERE event_type='VisitorSpeech' AND payload->>'text'='Good morning, Keeper.'`),
+          ),
+        ).toEqual(["beacon.master"]);
         const referral = {
           text: "Placeholder referral text supplied by the world operator.",
           resource: "Placeholder crisis resource",
