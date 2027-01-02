@@ -448,7 +448,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     await withClientTransaction(this.client, { authorization: request.authorization }, async () => {
       const saved = await this.client.query(
         `UPDATE clockgrove.command_receipts SET utility_answer=$4::jsonb
-          WHERE tenant_id=$1 AND command_id=$2 AND command_bytes=$3 AND status='pending'
+          WHERE tenant_id=$1 AND command_id=$2 AND NOT command_sealed AND command_bytes=$3 AND status='pending'
             AND utility_dispatch->>'principalId'=clockgrove.runtime_principal_id()
             AND utility_answer IS NULL RETURNING command_id`,
         [
@@ -486,16 +486,30 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
   ) {
     const kind = "gameCharacters" in answer ? "character" : "referee";
     await withClientTransaction(this.client, { authorization: request.authorization }, async () => {
+      const { authorization, command, commandBytes } = request;
+      // Check the original envelope before locking the receipt for update. Keep
+      // the membership lock through commit, just as begin_command does on retry.
+      const sealed =
+        this.playerKeys && isVisitorCommand(command.type)
+          ? await new PostgreSqlPlayerJournalKeys(this.client, this.playerKeys).prepareCommand(
+              { ...authorization, worldId: command.target.worldId },
+              command.commandId,
+              commandBytes,
+              false,
+              "answer",
+            )
+          : undefined;
       const saved = await this.client.query(
         `UPDATE clockgrove.command_receipts SET ${kind}_answer=$4::jsonb
-          WHERE tenant_id=$1 AND command_id=$2 AND command_bytes=$3 AND status='pending'
+          WHERE tenant_id=$1 AND command_id=$2 AND command_sealed=$5 AND command_bytes=$3 AND status='pending'
             AND ${kind}_dispatch->>'principalId'=clockgrove.runtime_principal_id()
             AND ${kind}_answer IS NULL RETURNING command_id`,
         [
-          request.authorization.tenantId,
-          request.command.commandId,
-          request.commandBytes,
+          authorization.tenantId,
+          command.commandId,
+          sealed ? Buffer.from(sealed, "hex") : commandBytes,
           JSON.stringify(answer),
+          sealed !== undefined,
         ],
       );
       if (!saved.rows.length) throw new Error(`Missing ${kind} dispatch`);
