@@ -2,6 +2,8 @@
 
 A player uses `play_report` with their token, another player’s `personId` from a look and a fresh `requestId`. They can include a short `note` and an `eventId` from their own perceived items. The player gets `received: true` only after the report is saved and the deployment has a reader. Retries use the same request id. Reports and automatic flags share the visitor review queue. Neither a model nor a count of reports restricts anyone.
 
+A player can cite a moment directly from a live view or feed, even before looking or acting. Muting a speaker still lets the player report words heard before the mute. A bystander who saw a whisper can report the gesture. Reviewers see the gesture description without the private words.
+
 ## Review without a sign-in
 
 If you deploy the world, you can review every game in its serving database, including private games with `trustedIssuers: []`. Use the same controlled `clockgrove_migrator` connection as deployment (`MIGRATION_DATABASE_URL`). Open a private psql session on the active database. Keep credentials and query results out of shell history, tickets and deployment logs.

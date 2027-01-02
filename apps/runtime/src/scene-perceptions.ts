@@ -926,6 +926,8 @@ export async function readScenePerceptions(
     };
     readonly guestEvidence?: {
       readonly countRepeats?: boolean;
+      /** Only a report can cite speech heard before a later mute. */
+      readonly heardBeforeMute?: (journalId: string) => Promise<boolean>;
       /** The player look has already loaded the policies for this cut. */
       readonly claimed?: import("./guest-perceptions.js").ClaimedLook;
       readonly lookResources?: InstalledWorldResources;
@@ -2934,7 +2936,12 @@ export async function readScenePerceptions(
         );
         continue;
       }
-      if (event.principalId && (await mutedAuthors()).has(event.principalId)) continue;
+      if (
+        event.principalId &&
+        (await mutedAuthors()).has(event.principalId) &&
+        !(await request.guestEvidence?.heardBeforeMute?.(event.eventId))
+      )
+        continue;
       const modality = kind === "emote" ? "sight" : "sound";
       if (dark && modality === "sight") continue;
       if (
