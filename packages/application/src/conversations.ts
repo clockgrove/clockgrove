@@ -24,6 +24,7 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 
+import type { ActivationConfiguration } from "./activations.js";
 import type { DocumentProposal } from "./cognition.js";
 import type { ShadowDecider } from "./decision-shadow.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
@@ -309,7 +310,7 @@ export interface ConversationStore {
     onModelInput?: ReceiveClaimedTurn,
     /** Rebuild only the still-owned attempt after prompt invalidation. */
     rebuild?: boolean,
-    priceGuestStep?: PriceGuestStep,
+    guest?: GuestTurnPreparation,
   ): Promise<TurnFiber | undefined>;
   /** The actor a session addresses: the owner its turns route to. */
   actorOf(
@@ -535,14 +536,42 @@ export interface TurnInput {
   readonly said: readonly ReplySource[];
 }
 
-/** Only when the policy ceiling is known and no earlier decision can replace the model. */
-export type PriceGuestStep = (
-  input: string,
-  prompt: string,
-) => (TurnModelStepLimits & { readonly withheld: boolean }) | undefined;
+export interface GuestModelContext {
+  readonly configurations: readonly ActivationConfiguration[];
+  readonly results: readonly {
+    readonly capability: string;
+    readonly status: string;
+    readonly code: string | null;
+    readonly result: unknown;
+  }[];
+}
+
+/** Only the original owner of a fresh guest lease may prepare its first dispatch. */
+export interface GuestTurnPreparation {
+  referral(message: string): Promise<ConversationReferral | null>;
+  price?(
+    input: TurnInput,
+    context: GuestModelContext,
+  ): Promise<
+    | (TurnModelStepLimits & {
+        readonly withheld: boolean;
+        readonly call?: {
+          readonly callId: string;
+          readonly traceId: string;
+          readonly commandId?: string;
+        };
+      })
+    | undefined
+  >;
+}
 
 /** Owner-local state returned by the lease update, separate from model-visible input. */
 export interface ClaimedTurnCheckpoint {
+  readonly boundStep?: {
+    readonly step: number;
+    readonly partition_id: string;
+    readonly input_privacy_class: "conversation" | "private_cognition";
+  };
   readonly spending?: Exclude<TurnModelStepReservation, "reserved"> | UsageAdmissionGrant;
   readonly promptEpoch: string;
   /** Undefined while undecided, null for a decision against referral. */

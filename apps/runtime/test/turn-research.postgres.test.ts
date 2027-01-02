@@ -2,7 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 2.1
 // test-claim: Checkpoints encrypted research, fences old owners and reserves all model retries
-//   against bounded cost, including a guest whose first key lost to another session
+//   against bounded cost, including an admitted guest call and referral after the first key lost to another session
 import {
   ArtifactAccessDeniedError,
   type ConversationParticipant,
@@ -13,6 +13,7 @@ import {
   PostgreSqlArtifactStore,
   PostgreSqlConversationStore,
   PostgreSqlRunReader,
+  PostgreSqlRunRecorder,
   WebCryptoKeyring,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -505,10 +506,46 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
           },
           "guest-owner",
         );
-        return store.claimTurn(participant, accepted.fiber!, "guest-owner", 1);
+        return store.claimTurn(
+          participant,
+          accepted.fiber!,
+          "guest-owner",
+          1,
+          (_, running, checkpoint) => {
+            expect(running).toBe(true);
+            expect(checkpoint?.boundStep).toMatchObject({ step: 2 });
+            expect(checkpoint?.spending).toMatchObject({ decision: "admitted" });
+          },
+          false,
+          {
+            referral: async () => ({
+              type: "crisis_referral",
+              protocol: "fixture",
+              text: "Please reach out.",
+              resource: "988",
+            }),
+            price: async ({ input }, context) => {
+              expect(input).toBe("Hello");
+              expect(context).toEqual({ configurations: [], results: [] });
+              return {
+                ...limits,
+                withheld: false,
+                call: {
+                  callId: "measured-" + messageId,
+                  traceId: "1234567890abcdef1234567890abcdef",
+                },
+              };
+            },
+          },
+        );
       };
       metrics.points.length = 0;
       const guest = await guestClaim("first");
+      expect(
+        await sql(`SELECT concat_ws('/',c.call_id,f.research_reserved_microusd,f.referral->>'protocol')
+        FROM clockgrove.model_calls c JOIN clockgrove.conversation_turn_fibers f USING (tenant_id,session_id,run_id)
+        WHERE f.session_id='guest-session' AND f.referral_checked AND f.referral_dispatched`),
+      ).toBe("measured-first/50000/fixture");
       const sizes = await sql(`SELECT string_agg(byte_length::text, ',' ORDER BY byte_length)
         FROM clockgrove.artifact_references WHERE artifact_id LIKE 'guest-session:%'`);
       const samples = metrics.points.filter((point) => point.name === "artifact_bytes");
@@ -528,7 +565,20 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
         ),
       ).toBe(true);
       expect((await store.turnInput(participant, guest!)).input).toBe("Hello");
+      const dispatch = (epoch: number) =>
+        new PostgreSqlRunRecorder(client).checkTalkDispatch(
+          participant,
+          scope,
+          guest!.sessionId,
+          guest!.actorId,
+          guest!.runId!,
+          epoch,
+          2,
+        );
+      await dispatch(guest!.leaseEpoch);
+      await expect(dispatch(guest!.leaseEpoch - 1)).rejects.toThrow("lost its lease");
       await store.endTurn(participant, guest!, "failed", "model_unavailable");
+      await expect(dispatch(guest!.leaseEpoch)).rejects.toThrow("lost its lease");
 
       await sql(`CREATE POLICY refuse_prompt ON clockgrove.artifact_references AS RESTRICTIVE
         FOR INSERT WITH CHECK (artifact_id NOT LIKE 'guest-session:prompt:%')`);
@@ -544,6 +594,15 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
           value: 1,
         },
       ]);
+      // The first holder judged the line, but the prompt and decision rolled back together.
+      await sql("DROP POLICY refuse_prompt ON clockgrove.artifact_references");
+      const pending = (await store.openTurns(participant, scope, "actor")).find(
+        (turn) => turn.messageId === "denied",
+      )!;
+      expect(pending.phase).toBe("accepted");
+      const recovered = (await store.claimTurn(participant, pending, "replacement", 1))!;
+      expect(await store.reserveTurnReferral(participant, recovered)).toBe(true);
+      expect(await store.reserveTurnReferral(participant, recovered)).toBe(false);
     } finally {
       await client.close();
     }

@@ -254,7 +254,9 @@ it refers and steers the reply, never blocking.
 - A deadline (default 1.5 s, maximum 5 s) bounds the delay; cost is capped before dispatch.
 - [No budget, mode or hook](usage.md#admission-before-spend) stops either call. Both count as `crisis-referral`.
 - The fiber stores the decision once (`referral_checked`, `referral`); one holder reserves
-  the call (`referral_dispatched`). Without trusted context the turn stays open. The message is
+  the call. For a new guest lease, publication records `referral_dispatched` with the decision.
+  Recovery can judge again if that transaction never committed. After claim, a separate
+  reservation records dispatch before calling. Without trusted context the turn stays open. The message is
   delivered, carrying `message.referral` ([conversations](conversations.md#crisis-referral)).
 - A referral turn appends `steering` to the system text. Before storing, the reply faces the
   [actor-reply](#actor-replies) question under the referral bounds; unless `clean` (or without the

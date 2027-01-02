@@ -6580,10 +6580,24 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       perceive: this.perceive,
       regard: (participant, session) =>
         this.talkRegard(participant, spokenSession(session), session.scope, session.actorId),
-      bindCall: async (participant, session, runId, callId, trace) => {
+      bindCall: async (participant, session, runId, callId, trace, bound) => {
         const context = this.#talkContexts.get(participant);
         if (context === undefined) return;
         const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
+        if (bound) {
+          await withActorCapabilityClient(this.environment, (client) =>
+            new PostgreSqlRunRecorder(client).checkTalkDispatch(
+              authorization,
+              session.scope,
+              session.sessionId,
+              session.actorId,
+              runId,
+              bound.leaseEpoch,
+              bound.step,
+            ),
+          );
+          return bound;
+        }
         return withActorCapabilityClient(this.environment, (client) =>
           withClientTransaction(client, { authorization }, async () => {
             const recorder = new PostgreSqlRunRecorder(client);
@@ -6689,11 +6703,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
           await withActivations(this.environment, (store) => store.configurations(address)),
         );
       },
-      selfResults: async (participant, session) => {
+      selfResults: async (participant, session, recent) => {
         const context = this.#talkContexts.get(participant);
         if (context === undefined) return [];
         const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
-        const results = await readSelfResults(this.environment, authorization, session.sessionId);
+        const results =
+          recent ?? (await readSelfResults(this.environment, authorization, session.sessionId));
         if (
           !results.some(
             (entry) => entry.capability === "guide.read" && entry.status === "succeeded",
@@ -7242,12 +7257,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       prepare: this.preparer(),
       research: this.research(),
       priceGuestStep: (input, prompt) => {
-        // Referral and authored replies must decide whether a model is needed before spending.
-        if (
-          this.environment.CRISIS_REFERRAL_CONFIG ||
-          this.scriptedAnswer(prompt) !== undefined ||
-          stancesInPrompt(prompt) !== undefined
-        )
+        // Authored replies must decide whether a model is needed before spending.
+        if (this.scriptedAnswer(prompt) !== undefined || stancesInPrompt(prompt) !== undefined)
           return undefined;
         const { question, asksVote, asksPrice } = guestQuestions(input, true);
         if (question || asksVote || asksPrice) return undefined;

@@ -17,6 +17,8 @@ DECLARE
   spending jsonb := publication->'spending';
   reservation text;
   admission jsonb;
+  binding jsonb := spending->'call';
+  bound_step jsonb;
 BEGIN
   IF clockgrove.prompt_outdated(t,w,seen,NULL) THEN RETURN '"outdated"'; END IF;
   PERFORM fenced FROM clockgrove.conversation_sessions c
@@ -97,6 +99,9 @@ BEGIN
   UPDATE clockgrove.conversation_turn_fibers x SET
     lease_epoch=x.lease_epoch+1,attempt=x.attempt+1,run_id=run,capability_revision=capability,
     answer_grounding=(publication->>'grounding')::jsonb,input_revision=s.message_count,
+    referral_dispatched=publication ? 'referral',
+    referral_checked=publication ? 'referral',
+    referral=nullif(publication->'referral','null'::jsonb),
     said_message_id=publication->>'said',phase='model_running'
     WHERE (x.tenant_id,x.session_id,x.message_id)=(t,sess,msg) RETURNING * INTO STRICT f;
   IF spending IS NULL THEN RETURN to_jsonb(f); END IF;
@@ -107,8 +112,14 @@ BEGIN
     SELECT to_jsonb(grant_row) INTO STRICT admission
       FROM clockgrove.admit_usage(t,sess,msg,'model_call',NULL,'run_step',
         (spending->>'withheld')::boolean,(spending->>'audit')::boolean) grant_row;
+    -- A webhook can still refuse. Only bind here when database admission is final.
+    IF binding IS NOT NULL AND admission->>'decision'='admitted' AND admission->>'hook_id' IS NULL THEN
+      INSERT INTO clockgrove.model_calls(tenant_id,world_id,session_id,run_id,actor_id,call_id,trace_id,command_id)
+        VALUES(t,w,sess,run,s.actor_id,binding->>'callId',binding->>'traceId',binding->>'commandId');
+      bound_step := jsonb_build_object('step',2,'partition_id',s.partition_id,'input_privacy_class',privacy);
+    END IF;
   END IF;
-  RETURN to_jsonb(f) || jsonb_build_object('reservation',reservation,'admission',admission);
+  RETURN to_jsonb(f) || jsonb_build_object('reservation',reservation,'admission',admission,'bound_step',bound_step);
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.talk_ready(text,text,text,text,text,bigint,text,bigint,bigint,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.talk_ready(text,text,text,text,text,bigint,text,bigint,bigint,jsonb) TO clockgrove_runtime;
