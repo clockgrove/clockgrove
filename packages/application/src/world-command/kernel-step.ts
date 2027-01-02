@@ -987,7 +987,8 @@ export function runKernel(
       : {
           perceptions: commandPerceptions(
             perception,
-            result.place ?? locked.document.state,
+            // As for fuel above: the kernel's place can omit the bodies the elapsed vitals name.
+            elapsed ? basis.state() : (result.place ?? basis.state()),
             after,
             journalEvents,
             command.commandId,

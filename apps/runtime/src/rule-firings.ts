@@ -107,6 +107,15 @@ function effectiveRules(
   ];
 }
 
+function changedMaterials({ type, payload }: { readonly type: string; readonly payload: unknown }) {
+  if (type !== "elements.changed") return false;
+  const { kernelEvent } = payload as { kernelEvent: Parameters<typeof decodeCanonicalNode>[0] };
+  const event = plainValue(decodeCanonicalNode(kernelEvent)) as {
+    payload: { changes: readonly unknown[] };
+  };
+  return event.payload.changes.length > 0;
+}
+
 /** A preview can only stop a stretch. The committed pass owns evidence and dispatch.
  * With no cooldowns, depth or suppression even a suppressed trigger ends the stretch. */
 export function quietPlayedRules(
@@ -128,6 +137,8 @@ export function quietPlayedRules(
         .map((r) => decodeResource(r.content, r.path) as DeclaredRule),
       authoredAtCut(authored ?? []),
     );
+    // Something burned, dried or spilled: whoever is there answers it before time goes on.
+    if (drafts.some(changedMaterials)) return false;
     if (!rules.length) return true;
     const events = drafts
       .map((draft, index) => ({
