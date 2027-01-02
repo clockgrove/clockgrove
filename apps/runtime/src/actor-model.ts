@@ -151,6 +151,8 @@ export interface ActorScene {
 
 /** Whose perception the digest describes, and what the turn's message names (issue 354). */
 export interface PerceptionFocus {
+  /** A scene choice needs a running attempt. Defer preparation if one is needed. */
+  readonly beforeClaim?: boolean;
   readonly visitors?: VisitorPolicy;
   /** Cross-place substitutions, kept out of the perceived scene. */
   readonly redactions?: readonly ModelPlayer[];
@@ -372,7 +374,7 @@ export async function describeReferredScene(
 ): Promise<ActorScene> {
   const base = listScene(scene, state, focus, visit);
   const message = focus.message?.trim() ?? "";
-  if (refer === undefined || message === "" || base.complete) return base.scene;
+  if ((!refer && !focus.beforeClaim) || message === "" || base.complete) return base.scene;
   const lower = message.toLowerCase();
   if (
     base.perceived.some(
@@ -387,6 +389,8 @@ export async function describeReferredScene(
     objectId: String(entity.objectId),
     label: entity.presentation.label,
   }));
+  if (focus.beforeClaim) throw new Error("scene reference needs a running attempt");
+  if (!refer) return base.scene;
   let reference: SceneReference;
   try {
     const { mask } = modelPlayers(focus.redactions ?? state.visitors ?? []);
@@ -984,6 +988,11 @@ export interface SelfCapabilityResult {
 
 /** A model step built and measured before it is sent, so the turn can reserve its worst case. */
 export interface PreparedModelStep {
+  readonly call?: {
+    readonly callId: string;
+    readonly traceId: string;
+    readonly commandId?: string;
+  };
   /** The primary route's worst case for this request's measured input and a full reply. */
   readonly reserveMicrousd: number;
   /**
@@ -991,10 +1000,17 @@ export interface PreparedModelStep {
    * fallback route's own worst case (at least 1) before that route is tried; when it declines, the
    * step ends `cost_budget_exhausted` (issue 349). Without it, every fallback route is tried.
    */
-  send(reserveFallback?: (microusd: number) => Promise<boolean>): Promise<ConversationResponse>;
+  send(
+    reserveFallback?: (microusd: number) => Promise<boolean>,
+    claimed?: Parameters<ConversationResponder>[4],
+    boundStep?: TalkStep,
+  ): Promise<ConversationResponse>;
 }
 export type PreparedResponder = (
-  ...args: Parameters<ConversationResponder>
+  ...args: [
+    ...Parameters<ConversationResponder>,
+    guest?: { grants: CapabilityGrants; withheld: boolean },
+  ]
 ) => Promise<PreparedModelStep>;
 
 /** One bounded model step; the durable turn fiber owns research continuation and accounting. */
@@ -1011,12 +1027,25 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     actorConfigurationThroughGateway(configuration, deps.modelGateway ?? "vercel"),
   );
   const jsonSchema = z.toJSONSchema(OUTPUT) as Readonly<Record<string, unknown>>;
-  return async (session, caretakerMessages, input, prompt, turn, steering, said = []) => {
+  return async (
+    session,
+    caretakerMessages,
+    input,
+    prompt,
+    preparedTurn,
+    steering,
+    said = [],
+    guest,
+  ) => {
     const participant = session.participants[0];
-    const grants = participant === undefined ? undefined : await deps.grants(participant, session);
+    const grants =
+      participant === undefined
+        ? undefined
+        : (guest?.grants ?? (await deps.grants(participant, session)));
     if (participant === undefined || grants === undefined)
       throw new Error("capability context unavailable");
     const scene = await deps.perceive(session.scope, participant, {
+      ...(guest && { beforeClaim: true }),
       actorId: session.actorId,
       message: input,
       sessionId: String(session.sessionId),
@@ -1091,7 +1120,9 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
       jsonSchema,
     );
     const previewCapturedReads =
-      (!pilot && (await deps.previewCapturedReads?.(participant, session))) ?? false;
+      guest?.withheld ??
+      (!pilot && (await deps.previewCapturedReads?.(participant, session))) ??
+      false;
     const catalog = pilot
       ? "[]"
       : fittedCatalog(
@@ -1143,14 +1174,22 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
         cacheWriteBound(request, jsonSchema),
       ),
     );
+    const trace = modelTrace();
     return {
       reserveMicrousd,
-      send: async (reserveFallback) => {
-        const trace = modelTrace();
+      ...(deps.bindCall && {
+        call: {
+          callId: request.callId,
+          traceId: trace.traceId,
+          ...(trace.commandId && { commandId: trace.commandId }),
+        },
+      }),
+      send: async (reserveFallback, turn = preparedTurn, boundStep) => {
         const step =
-          turn === undefined
+          boundStep ??
+          (turn === undefined
             ? undefined
-            : await deps.bindCall?.(participant, session, turn.runId, request.callId, trace);
+            : await deps.bindCall?.(participant, session, turn.runId, request.callId, trace));
         const response = await sendActorStep(
           deps,
           scene,

@@ -19,6 +19,7 @@ import {
   decodeCanonicalNode,
   documentDecisions,
   estimateTokens,
+  type GuestTurnPreparation,
   type LoadedTalk,
   type MemoryCandidate,
   memoryDecisions,
@@ -28,7 +29,6 @@ import {
   type OwnerTalkRequest,
   PAIRED_FIXTURE_INPUT,
   PAIRED_FIXTURE_MODEL,
-  type PriceGuestStep,
   personalityCommunicationStyle,
   type ReceiveClaimedTurn,
   type RuntimeAuthorizationContext,
@@ -1075,7 +1075,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     capabilityRevision: number,
     onModelInput?: ReceiveClaimedTurn,
     rebuild = false,
-    priceGuestStep?: PriceGuestStep,
+    dispatch?: GuestTurnPreparation,
   ): Promise<TurnFiber | undefined> {
     if (TERMINAL_TURN_PHASES.includes(activation.phase)) return undefined;
     // A redelivered activation may predate a checkpoint or even the completed turn.
@@ -1114,6 +1114,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
     // A lost owner may have stopped after invalidation, even before asking for a rebuild.
     // Hearing and selection count as steps but neither has reserved the reply.
     const refresh = fiber.phase === "model_running" && current?.before_reply === true;
+    // A local rebuild changes the prompt, never the human line or its judgement.
+    const referral = begun?.context && dispatch ? await dispatch.referral(begun.input) : undefined;
     // A photo or recording deleted, or an act taken back, while the context was read may be in it: it is read again.
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const claimed = await this.claimPrepared(
@@ -1127,7 +1129,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
         rebuild,
         refresh,
         attempt === 0 ? begun : undefined,
-        priceGuestStep,
+        dispatch,
+        referral,
       );
       if (claimed !== "outdated") return claimed;
     }
@@ -1172,7 +1175,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
     rebuild: boolean,
     refresh: boolean,
     begun?: BegunTurn,
-    priceGuestStep?: PriceGuestStep,
+    dispatch?: GuestTurnPreparation,
+    referral?: ConversationReferral | null,
   ): Promise<TurnFiber | undefined | "outdated"> {
     let start: Awaited<ReturnType<PostgreSqlConversationStore["prepareRun"]>> | undefined;
     try {
@@ -1194,14 +1198,26 @@ export class PostgreSqlConversationStore implements ConversationStore {
       throw error;
     }
     try {
+      let guestInput: TurnInput | undefined;
       const publish = async (prepared: NonNullable<typeof start>, guest: GuestContext) => {
         const spoken = onModelInput
           ? await this.lastHeard(stored, fiber, prepared.input, guest)
           : undefined;
-        const limits =
-          onModelInput && !prepared.run.deferModelAttempt && !asksHowKnown(prepared.input)
-            ? priceGuestStep?.(prepared.input, prepared.prompt)
-            : undefined;
+        if (
+          onModelInput &&
+          dispatch?.price &&
+          !prepared.run.deferModelAttempt &&
+          !asksHowKnown(prepared.input)
+        ) {
+          guestInput = await this.modelInput(participant, stored, fiber, {
+            spoken,
+            research: null,
+            input: prepared.input,
+            prompt: prepared.prompt,
+            openHistory: guest.openHistory,
+          });
+        }
+        const limits = guestInput && (await dispatch?.price?.(guestInput));
         if (limits) this.validateStepLimits(limits);
         const { rows } = await authorizedRead(
           this.client,
@@ -1217,6 +1233,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             prepared.promptEpoch,
             capabilityRevision,
             JSON.stringify({
+              referral,
               spending: limits && { ...limits, audit: this.auditPairedProvider },
               sealed: prepared.sealed,
               run: prepared.run,
@@ -1324,6 +1341,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
               SET lease_epoch = lease_epoch + 1, attempt = attempt + 1, lease_holder = $4,
                   run_id = coalesce($5, run_id), capability_revision = $6,
                   answer_grounding = CASE WHEN reply_artifact_id IS NULL THEN $7::jsonb ELSE answer_grounding END,
+                  referral_checked = referral_checked OR $9,
+                  referral = CASE WHEN $9 THEN $10::jsonb ELSE referral END,
                   input_revision = CASE WHEN phase = 'accepted' THEN $8 ELSE input_revision END,
                   phase = CASE phase WHEN 'accepted' THEN 'model_running' ELSE phase END
             WHERE ${FIBER_KEY}
@@ -1335,6 +1354,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
               capabilityRevision,
               start?.grounding ?? null,
               start?.manifest.inputRevision ?? null,
+              referral !== undefined,
+              referral ? JSON.stringify(referral) : null,
             ],
           );
           const row = claimed.rows[0] as Row;
@@ -1351,19 +1372,27 @@ export class PostgreSqlConversationStore implements ConversationStore {
       const held = fiberOf(row, { ...fiber.scope, spaceId: stored.spaceId });
       if (start && onModelInput && held.phase === "model_running")
         onModelInput(
-          await this.modelInput(participant, stored, held, {
-            spoken,
-            research: row.research_artifact_id,
-            input: start.input,
-            prompt: start.prompt,
-            openHistory: begun?.context?.openHistory,
-          }).catch((error: unknown) => ({ error })),
+          guestInput ??
+            (await this.modelInput(participant, stored, held, {
+              spoken,
+              research: row.research_artifact_id,
+              input: start.input,
+              prompt: start.prompt,
+              openHistory: begun?.context?.openHistory,
+            }).catch((error: unknown) => ({ error }))),
           !start.run.deferModelAttempt &&
             !held.messageId.startsWith("activation:") &&
             row.research_artifact_id === null &&
             (held.attempt === 1 || refresh),
           {
             referral: this.referralOf(row),
+            ...(row.bound_step
+              ? {
+                  boundStep: row.bound_step as NonNullable<
+                    import("@clockgrove/application").ClaimedTurnCheckpoint["boundStep"]
+                  >,
+                }
+              : {}),
             promptEpoch: start.promptEpoch,
             ...(row.reservation !== undefined && { spending: this.stepSpending(row, held) }),
           },

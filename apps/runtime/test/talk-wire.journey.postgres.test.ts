@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, load the route, recovery list and policies in one statement alongside the guest save, accept the initial key, sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and the recorded referral decision, publish the sealed prompt and run with first-step reservation and admission in one statement, and reserve wake evidence after model admission.
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, load the route, recovery list and policies in one statement alongside the guest save, accept the initial key, sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and publish the referral decision under the original guest reservation, publish the sealed prompt and run with first-step reservation and admission in one statement, and reserve wake evidence after model admission.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -145,7 +145,8 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
           await adminSql(
             source.environment,
             `SELECT count(*) FROM clockgrove.conversation_turn_fibers
-               WHERE phase='completed' AND research_model_steps=1`,
+               WHERE phase='completed' AND research_model_steps=1
+                 AND referral_dispatched AND referral_checked AND referral IS NULL`,
           ),
         ).toBe(key === "first" ? "1" : "2");
         const reserve = position("talk_ready");

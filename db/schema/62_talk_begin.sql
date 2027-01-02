@@ -183,7 +183,8 @@ BEGIN
     RETURNING * INTO fiber;
   IF NOT FOUND THEN RAISE EXCEPTION 'muted' USING ERRCODE='CGM01'; END IF;
   IF holder IS NOT NULL THEN
-    UPDATE clockgrove.conversation_turn_fibers f SET lease_epoch=1,lease_holder=holder
+    UPDATE clockgrove.conversation_turn_fibers f SET lease_epoch=1,lease_holder=holder,
+      referral_dispatched=(guest IS NOT NULL AND fixture IS NULL)
       WHERE (f.tenant_id,f.session_id,f.message_id)=(t,sess,msg)
       RETURNING * INTO STRICT fiber;
   END IF;

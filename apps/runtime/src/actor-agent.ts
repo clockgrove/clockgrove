@@ -595,18 +595,19 @@ export class TurnFibers {
     if (await this.awaitingApproval(participant, accepted)) return { refused: "conversation_busy" };
     let initialModelAttempt = false;
     let claimedInput: ClaimedTurnInput | undefined;
+    let measured: PreparedModelStep | undefined;
+    let judged: ReferralTurn | undefined;
     let checkpoint: ClaimedTurnCheckpoint | undefined;
     let fiber: TurnFiber | undefined;
     try {
       // Refresh admission before claiming so the attempt records its canonical revision.
-      await this.host.grants?.(participant, accepted);
+      const grants = await this.host.grants?.(participant, accepted);
       const policy = this.host.research?.policy;
       const price = this.host.priceGuestStep;
       const canPrice =
         policy &&
         price &&
         this.host.readyModelStep &&
-        !this.host.prepare &&
         spokenTurn(accepted) &&
         !accepted.previewFixtureRunKey &&
         accepted.outcomeCode !== "provider_blocked";
@@ -622,17 +623,44 @@ export class TurnFibers {
             initialModelAttempt = running === true;
           },
           rebuild,
-          canPrice
-            ? (input, prompt) => {
-                const offer = price(input, prompt);
-                return (
-                  offer && {
-                    ...offer,
-                    maxModelSteps: policy.maxModelSteps,
-                    maxCostMicrousd: policy.maxCostMicrousd,
-                    reserveMicrousd: policy.modelStepReserveMicrousd,
-                  }
-                );
+          spokenTurn(accepted)
+            ? {
+                referral: async (message) => {
+                  const crisis = await this.host.crisisReferral?.(participant, accepted, message);
+                  if (crisis && (await this.judgeReferral(crisis)) === "referred")
+                    judged = { item: crisis.referral, crisis };
+                  return judged?.item ?? null;
+                },
+                ...(canPrice && {
+                  price: async ({ session, caretakerMessages, input, prompt, said }: TurnInput) => {
+                    const offer = price(input, prompt);
+                    if (!offer) return;
+                    if (this.host.prepare) {
+                      if (!grants) return;
+                      measured = await this.host
+                        .prepare(
+                          session,
+                          caretakerMessages,
+                          input,
+                          prompt,
+                          undefined,
+                          judged?.crisis?.steering,
+                          said,
+                          { grants, withheld: offer.withheld },
+                        )
+                        .catch(() => undefined);
+                      // Scene selection, for example, requires a published run.
+                      if (!measured) return;
+                    }
+                    return {
+                      ...offer,
+                      maxModelSteps: policy.maxModelSteps,
+                      maxCostMicrousd: policy.maxCostMicrousd,
+                      reserveMicrousd: measured?.reserveMicrousd ?? policy.modelStepReserveMicrousd,
+                      ...(measured?.call && { call: measured.call }),
+                    };
+                  },
+                }),
               }
             : undefined,
         ),
@@ -725,7 +753,9 @@ export class TurnFibers {
               break;
             }
             replyPrompt = prompt;
-            const referral = await this.referralTurn(participant, current, input, recorded);
+            const referral =
+              judged ?? (await this.referralTurn(participant, current, input, recorded));
+            judged = undefined;
             const steering = referral?.crisis?.steering;
             const deterministic = await this.host.deterministicResponse?.(participant, current, {
               session,
@@ -887,9 +917,11 @@ export class TurnFibers {
             if (response === undefined && this.host.research !== undefined) {
               const policy = this.host.research.policy;
               // A step that cannot be built falls back to `respond`, which fails the same way.
-              prepared = await this.host
-                .prepare?.(session, caretakerMessages, input, prompt, turn, steering, said)
-                .catch(() => undefined);
+              prepared =
+                (recorded?.spending ? measured : undefined) ??
+                (await this.host
+                  .prepare?.(session, caretakerMessages, input, prompt, turn, steering, said)
+                  .catch(() => undefined));
               const reserveMicrousd = prepared?.reserveMicrousd ?? policy.modelStepReserveMicrousd;
               const limits = {
                 maxModelSteps: policy.maxModelSteps,
@@ -995,7 +1027,7 @@ export class TurnFibers {
                           steering,
                           said,
                         )
-                      : prepared.send(reserveFallback);
+                      : prepared.send(reserveFallback, turn, recorded?.boundStep);
                   // Dispatch first. Join both before advancing the fiber that owns the evidence.
                   shadows = shadow();
                   response = await answer;
@@ -1447,17 +1479,23 @@ export class TurnFibers {
     const policy = crisis;
     let outcome: CrisisReferralOutcome = "unjudged";
     if (await this.store((store) => store.reserveTurnReferral(participant, fiber))) {
-      try {
-        outcome = await policy.judge();
-      } catch {
-        outcome = "unjudged";
-      }
-      policy.count(outcome);
+      outcome = await this.judgeReferral(policy);
     }
     const recorded = await this.store((store) =>
       store.recordTurnReferral(participant, fiber, outcome === "referred" ? policy.referral : null),
     );
     return recorded ? { item: recorded, crisis: policy } : undefined;
+  }
+
+  private async judgeReferral(policy: TurnCrisisReferral) {
+    let outcome: CrisisReferralOutcome;
+    try {
+      outcome = await policy.judge();
+    } catch {
+      outcome = "unjudged";
+    }
+    policy.count(outcome);
+    return outcome;
   }
 
   /**

@@ -7221,12 +7221,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       prepare: this.preparer(),
       research: this.research(),
       priceGuestStep: (input, prompt) => {
-        // Referral and authored replies must decide whether a model is needed before spending.
-        if (
-          this.environment.CRISIS_REFERRAL_CONFIG ||
-          this.scriptedAnswer(prompt) !== undefined ||
-          stancesInPrompt(prompt) !== undefined
-        )
+        // Authored replies must decide whether a model is needed before spending.
+        if (this.scriptedAnswer(prompt) !== undefined || stancesInPrompt(prompt) !== undefined)
           return undefined;
         const { question, asksVote, asksPrice } = guestQuestions(input, true);
         if (question || asksVote || asksPrice) return undefined;
