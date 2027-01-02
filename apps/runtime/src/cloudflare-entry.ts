@@ -143,6 +143,8 @@ import {
   visitorWitnessed,
   WebCryptoKeyring,
   WORLD_COMMAND_TIMEOUTS,
+  type WordContext,
+  type WordHistory,
   withClientTransaction,
   withHistorySnapshot,
   withTrace,
@@ -4368,7 +4370,32 @@ function runtimeWorker(
   const afterTurn = visit?.afterTurn;
   const pendingLooks = visit?.looks.pendingLooks;
   let comparisonPending = false;
-  let words: import("@clockgrove/persistence").WordContext | undefined;
+  let words: WordContext | undefined;
+  let choice: { commandId: string; previous: NonNullable<WordHistory["previous"]> } | undefined;
+  const submit = async (input: WorldCommandInput, context: TrustedContext, placed?: boolean) => {
+    const result = await submitOwnedWorldCommand(env, input, context, {
+      ...(placed && { placed }),
+      placeFor,
+    });
+    const { value } = result;
+    if (words && value.status === "committed") {
+      // A menu choice is provisional. Only its own successful command advances
+      // the place's history, even when a new tool context reuses this turn.
+      if (value.chosen) {
+        choice = {
+          commandId: `${result.commandId}:act`,
+          previous: { act: value.chosen.act, words: input.held?.words ?? null },
+        };
+      } else {
+        words =
+          choice?.commandId === result.commandId
+            ? { ...words, revision: value.revision, wordHistory: { previous: choice.previous } }
+            : undefined;
+        choice = undefined;
+      }
+    }
+    return result;
+  };
   const connection = env.HYPERDRIVE?.connectionString ?? "";
   const rules = safetyRules(env.SAFETY_RULES);
   const bringCap = bringingCap(env.BRING_MEDIA);
@@ -5450,16 +5477,8 @@ function runtimeWorker(
             ),
           );
         },
-        submitUnheard: (input, context, placed) =>
-          submitOwnedWorldCommand(env, input, context, {
-            ...(placed && { placed }),
-            placeFor,
-          }),
-        submit: (input, context, placed) =>
-          submitOwnedWorldCommand(env, input, context, {
-            ...(placed && { placed }),
-            placeFor,
-          }),
+        submitUnheard: submit,
+        submit,
         plainLine: (scope, context, actorId) => {
           const door = playDestination(scope, context.principalId);
           const prepared = door?.preparation;

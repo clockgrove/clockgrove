@@ -256,7 +256,7 @@ export async function playWords(
     const passed = await withPassage(context, token, answered);
     arriving = passed !== answered;
     if (typeof passed.token === "string") token = passed.token;
-    // Only the first pick may use the history prefetched at admission.
+    // The next command needs the partition revision after this act.
     visitorContexts.delete(context.shared.observe);
     start = end;
   }

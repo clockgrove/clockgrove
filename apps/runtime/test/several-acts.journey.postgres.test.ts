@@ -1,8 +1,9 @@
 // test-tier: 1
-// test-seconds: 20
-// test-claim: A sentence picks from successive menus, stops at a refusal or eight acts, resumes warnings once and keeps speech whole.
-// test-reason: Exercises the guest MCP tool, Worker and PostgreSQL command receipts.
+// test-seconds: 32
+// test-claim: A sentence picks from successive menus, stops at a refusal or eight acts, resumes warnings once keeps speech whole and resolves references against the preceding act.
+// test-reason: Exercises guest and signed-in MCP tools, Worker and PostgreSQL command receipts.
 import { expect, it } from "vitest";
+import { member } from "./account-tools.js";
 import { adminSql } from "./admin-sql.js";
 import { guestWorlds, moveNorth, pair } from "./guest-shared-world.js";
 
@@ -200,4 +201,50 @@ it("plays each act once from the menu left by the last", async ({ onTestFinished
   expect((await call("play_look", { token: crossed.value.token })).value.look.place.id).toBe(
     "beacon.tower",
   );
+});
+
+it("resolves it against the preceding pickup for a keyed guest and member", async ({
+  onTestFinished,
+}) => {
+  const start = await guestWorlds(onTestFinished);
+  const words = "take the lantern and light it";
+  const take = pickup;
+  const axe = { kind: "pickup", objectId: "beacon.axe-01" };
+  const light = { kind: "light", target: objectId };
+  for (const player of ["guest", "member"]) {
+    const { world, call } = await start(player, true, undefined, {
+      time: "play",
+      policy: ({ entities }) => ({
+        carrying: true,
+        entities: entities.map((item) =>
+          item.id === objectId
+            ? { ...item, name: "Lantern", light: { flame: true, heat: true } }
+            : item,
+        ),
+      }),
+      refereeScript: {
+        "take the axe": { kind: "act", act: axe },
+        [words]: { kind: "act", act: take, next: "5" },
+        "light it": { kind: "act", act: light, previous: { act: take, words } },
+      },
+    });
+    const tool =
+      player === "member"
+        ? await member(world.origin, world.player.credential)
+        : async (name: string, args = {}) => (await call(name, args)).value;
+    const { token } = await tool("play_join");
+    expect(
+      (await tool("play_act", { token, words: "take the axe", key: "axe" })).outcome,
+    ).toMatchObject({
+      status: "committed",
+      ruling: { act: axe },
+    });
+    const result = await tool("play_act", { token, words, key: "lantern" });
+    expect
+      .soft(result.results, player)
+      .toMatchObject([
+        { outcome: { status: "committed", ruling: { act: take } } },
+        { outcome: { status: "committed", performed: light, ruling: { act: light } } },
+      ]);
+  }
 });
