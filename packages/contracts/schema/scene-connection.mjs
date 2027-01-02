@@ -99,6 +99,7 @@ export const connectionSchemas = {
       detailLevel: z.literal("full"),
       actorId: opaqueId.optional(),
       targetId: opaqueId.optional(),
+      hearingCause: z.strictObject({ act: text, commandId: opaqueId }).optional(),
       waterLevels: z
         .array(z.strictObject({ level: nonNegativeInteger, description: text }))
         .optional(),
