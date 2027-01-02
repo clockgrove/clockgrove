@@ -39,7 +39,7 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
           });
           for (const { change, text } of reply.value.items ?? []) {
             if (text === low || text === out) notices.push(text);
-            if (change) changes.push({ kind: change.kind, text: text.split(" Why? ")[0] });
+            if (change) changes.push({ kind: change.kind, text });
           }
           return reply.value.look;
         };

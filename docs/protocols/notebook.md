@@ -29,6 +29,7 @@ Reading takes no time and leaves nothing on the record. In a world with notebook
 | Field | Meaning |
 | --- | --- |
 | `kind` | `perceived`, or `told` for what somebody said to them or near them |
+| `hearingCause` | For a sound change the player caused, their `act` and `commandId` |
 | `heard` | Perceived only. `true` for a listen or a sound perception |
 | `text` | The entry in plain words: `Told by Bettany Crake: “The well is sweet. A visitor told me.”` |
 | `eventId`, `at` | An opaque citation for the event or declined act, and the world's own time, in milliseconds |

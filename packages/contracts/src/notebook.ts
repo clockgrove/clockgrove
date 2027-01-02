@@ -48,7 +48,11 @@ interface Noted {
 
 /** A told thing is only what someone said: nothing here says whether it is true. */
 export type NotebookEntry =
-  | (Noted & { readonly kind: "perceived"; readonly heard?: true })
+  | (Noted & {
+      readonly kind: "perceived";
+      readonly heard?: true;
+      readonly hearingCause?: { readonly act: string; readonly commandId: string };
+    })
   | (Noted & {
       readonly kind: "told";
       readonly by: NotebookTeller;
@@ -110,7 +114,7 @@ function entry(value: unknown, path: string): NotebookEntry {
   exactKeys(
     input,
     ["kind", "eventId", "at", "text", "about", ...(told ? ["by"] : [])],
-    ["private", ...(told ? ["said", "sources"] : ["heard"])],
+    ["private", ...(told ? ["said", "sources"] : ["heard", "hearingCause"])],
     path,
   );
   if (input.private !== undefined && input.private !== true)
@@ -125,8 +129,22 @@ function entry(value: unknown, path: string): NotebookEntry {
   if (!told) {
     if (input.heard !== undefined && input.heard !== true)
       throw new ContractDecodeError(`${path}.heard`, "expected true");
+    const hearingCause = optional(
+      input,
+      "hearingCause",
+      (value, at) => {
+        const cause = record(value, at);
+        exactKeys(cause, ["act", "commandId"], [], at);
+        return freeze({
+          act: string(cause.act, `${at}.act`),
+          commandId: string(cause.commandId, `${at}.commandId`),
+        });
+      },
+      path,
+    );
     return freeze({
       kind: "perceived",
+      ...(hearingCause && { hearingCause }),
       ...noted,
       ...(input.heard === true && { heard: true as const }),
     });
