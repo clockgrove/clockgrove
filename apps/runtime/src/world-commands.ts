@@ -298,7 +298,7 @@ export interface WorldCommandInput {
    */
   readonly visitorSpaceId?: SpaceId;
   /** Roll back before anyone hears unchecked words. Only set by the worker. */
-  readonly unheardOnly?: "watched" | "players";
+  readonly unheardOnly?: "watched" | "players" | "watched-or-resident" | "players-or-resident";
   readonly audienceRevision?: bigint;
   /** The invitations such an act rewrites, refused in the same way once they have changed. */
   readonly visitorInvited?: ListedInvitations;

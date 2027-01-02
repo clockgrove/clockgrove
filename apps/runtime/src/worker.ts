@@ -220,7 +220,6 @@ import {
   personalDetailsCall,
   personalDetailsDoor,
   personalDetailsJudged,
-  personalDetailsSeen,
 } from "./personal-details.js";
 import { countPlay } from "./play-metrics.js";
 import type { Openable } from "./player-media.js";
@@ -1469,49 +1468,17 @@ export class RuntimeWorker {
       }
       // A stored command was judged when it was first sent; its replay answers without a new call.
       const heard = decoded.heard;
-      let residentOnly = false;
-      if (
-        heard &&
-        bindings.submitUnheard &&
-        !decoded.publicIds &&
-        ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type) &&
-        personalDetailsJudged(personalDetails, input.scope, heard)
-      ) {
-        try {
-          const result = await bindings.submitUnheard(
-            {
-              ...input,
-              unheardOnly: judgement?.watchedEntry === false ? "players" : "watched",
-              ...(judgement?.revision !== undefined && { audienceRevision: judgement.revision }),
-            },
-            context,
-            prepared.placed,
-          );
-          const seen = {
-            texts: heard,
-            scope: input.scope,
-            context,
-            ...(judgement && { prepared: judgement }),
-          };
-          // Take the prepared grant before unused-grant cleanup.
-          afterwards.unshift(() => personalDetailsSeen({ port: personalDetails, ...seen }));
-          return answer(result, undefined, context.personaId, context);
-        } catch (error) {
-          if (!(error instanceof SpeechNeedsCheck)) throw error;
-          residentOnly = !error.player;
-        }
-      }
       if (heard !== undefined) {
         resume = personalDetails?.defer?.();
         const [decision, load] = await Promise.allSettled([
-          this.personalDetails(
-            heard,
-            input.scope,
+          personalDetailsDoor({
+            port: personalDetails,
+            texts: heard,
+            scope: input.scope,
             context,
-            note,
-            request,
-            judgement && { prepared: judgement },
-          ),
+            ticket: request.headers.get(PERSONAL_DETAILS_HEADER),
+            ...(judgement && { prepared: judgement }),
+          }),
           command.type === VISITOR_JOIN && judgement && !options.preview
             ? bindings.loadJoin?.(input, context)
             : undefined,
@@ -1520,13 +1487,50 @@ export class RuntimeWorker {
         const held = decision.value;
         if (held === undefined && load.status === "rejected") throw load.reason;
         if (held !== undefined) {
-          if (held.status === 503 && residentOnly) note.dropped = true;
-          return await refuseBeforeSubmit(held);
+          // Only the locked scene can allow a held line through as private. A dispute
+          // never submits anything, even if all listeners have since walked away.
+          const abuse = "disputed" in held ? held : undefined;
+          if (
+            bindings.submitUnheard &&
+            !decoded.publicIds &&
+            !abuse?.disputed &&
+            !abuse?.body.kinds.includes("sexual_minors") &&
+            ["visitor.say", "visitor.whisper", "visitor.emote"].includes(input.command.type)
+          ) {
+            const watched = judgement?.watchedEntry !== false;
+            try {
+              const result = await bindings.submitUnheard(
+                {
+                  ...input,
+                  unheardOnly: abuse?.allowResident
+                    ? watched
+                      ? "watched-or-resident"
+                      : "players-or-resident"
+                    : watched
+                      ? "watched"
+                      : "players",
+                  ...(judgement?.revision !== undefined && {
+                    audienceRevision: judgement.revision,
+                  }),
+                },
+                context,
+                prepared.placed,
+              );
+              return answer(result, undefined, context.personaId, context);
+            } catch (error) {
+              if (!(error instanceof SpeechNeedsCheck)) throw error;
+              if (held.status === 503 && !error.player) note.dropped = true;
+            }
+          }
+          note.outcome = held.status === 503 ? "unavailable" : "refused";
+          return await refuseBeforeSubmit(jsonResponse(held.body, held.status));
         }
       }
       if (decoded.seen !== undefined) {
-        const seen = { texts: decoded.seen, scope: input.scope, context };
-        afterwards.push(() => personalDetailsSeen({ port: personalDetails, ...seen }));
+        const held = await this.personalDetails(decoded.seen, input.scope, context, note, request, {
+          audience: "solo",
+        });
+        if (held) return await refuseBeforeSubmit(held);
       }
       const held = decoded.writing ?? decoded.attempt;
       const key = decoded.attempt && questionKey(input.scope, context);
@@ -2150,7 +2154,7 @@ export class RuntimeWorker {
     context: TrustedContext,
     note: RequestNote,
     request: Request,
-    options?: { prepared?: PreparedJudgement; audience?: "open" },
+    options?: { prepared?: PreparedJudgement; audience?: "open" | "private" | "solo" },
   ): Promise<Response | undefined> {
     const answer = await personalDetailsDoor({
       port: this.bindings.personalDetails,

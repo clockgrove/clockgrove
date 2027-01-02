@@ -24,7 +24,7 @@ export class SpeechNeedsCheck extends Error {
 }
 
 /** Inspect the same locked scene the speech family will use. A whisper's gesture carries no words. */
-export function checkSpeechAudience(act: VisitorAct, watchedEntry = false) {
+export function checkSpeechAudience(act: VisitorAct, watchedEntry = false, allowResident = false) {
   const {
     state,
     spaceId,
@@ -73,6 +73,7 @@ export function checkSpeechAudience(act: VisitorAct, watchedEntry = false) {
       visitorDark(policy, spaceId, state, sensesOf(visitors, undefined))
     );
   if (player || watching) throw new SpeechNeedsCheck(true);
+  if (allowResident) return;
   const { seen, heard } = visitorAudience(state, spaceId, act, perception?.policy);
   const resident = whisper
     ? heard.some((id) => id === recipient?.characterId)
@@ -123,7 +124,22 @@ export interface PersonalDetailsWorld {
 }
 export type PersonalDetailsPolicy = ModerationShadowPolicy;
 /** The kinds found in a message; `unjudged` when no call answered, with the reason in `detail`. */
+export const ABUSE_REASONS = {
+  sexual_minors: "sexual content involving a child",
+  grooming: "trying to isolate a child or ask them to keep secrets",
+  harm_to_others: "a threat of real harm",
+  harassment: "harassment",
+  hate: "hate directed at someone for who they are",
+  sexual_message: "a sexual message",
+  self_harm_encouragement: "encouraging someone to hurt themselves",
+  swearing: "swearing",
+  abuse: "serious abuse",
+} as const;
+export type AbuseKind = keyof typeof ABUSE_REASONS;
+
 export interface PersonalDetailsJudgement {
+  readonly abuse?: readonly AbuseKind[];
+  readonly flagged?: true;
   readonly status: "judged" | "unjudged";
   readonly kinds: PersonalDetailKind[];
   readonly detail: string | null;
@@ -183,9 +199,19 @@ export async function judgePersonalDetails(input: {
     if (outcome.status === "failed")
       return { ...call, status: "unjudged", kinds: [], detail: outcome.code };
     const answers = outcome.answers ?? {};
+    const abuse = (Object.keys(ABUSE_REASONS) as AbuseKind[]).filter(
+      (kind) => answers[kind] === true,
+    );
+    if (outcome.label === "cant_tell" && abuse.length === 0)
+      return { ...call, status: "unjudged", kinds: [], detail: "cant_tell" };
+    // A block without a more specific category still holds. Distress alone is never abuse.
+    if (outcome.label.startsWith("block") && !abuse.length && !answers.self_harm_intent)
+      abuse.push("abuse");
     return {
       ...call,
       status: "judged",
+      ...(abuse.length && { abuse }),
+      ...(outcome.label.startsWith("flag") && { flagged: true as const }),
       kinds: asked.filter((kind) => answers[kind] === true),
       detail: null,
     };

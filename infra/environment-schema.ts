@@ -231,6 +231,7 @@ const manifestShape = z.strictObject({
       .optional(),
     // "opt-out" lets the confirmable personal-detail kinds through (PERSONAL_DETAILS); absent is "on".
     personalDetails: z.enum(["on", "opt-out"]).optional(),
+    allowSwearing: z.boolean().default(false),
     // The ceiling on what the world's pack lets visitors bring (visitorPolicy.bringing); it only lowers, published as BRING_MEDIA.
     bringing: z
       .strictObject({

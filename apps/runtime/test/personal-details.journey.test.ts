@@ -3,7 +3,7 @@
 // test-seconds: 1.2
 // test-claim: Heard text waits for the personal-details judge, asks once among invited players, is
 //   refused in an open space or for a password or id, and a correction ticket from its own sender
-//   lets it through. Held keys can be reused, private words do not wait and directions screen secrets.
+//   lets it through. Held keys can be reused, private words are checked and directions screen secrets.
 
 import {
   AuthorizationRefusedError,
@@ -300,7 +300,7 @@ describe("personal details at the runtime's doors", () => {
     // Opt-out lets a phone number through.
     expect((await optedOut.say(PHONE)).status).toBe(200);
 
-    // Talk waits too; a new chat's title, which only its sender sees, does not.
+    // Talk waits too; a private title still allows personal details.
     expect(
       (
         await invited.send("/v1/runtime/talk", {
@@ -486,12 +486,38 @@ describe("personal details at the runtime's doors", () => {
     ]);
   });
 
-  it("keeps the judging of a sender-only title alive past the response", async () => {
+  it("allows only swearing by world choice and protects children even in private", async () => {
+    let answers: Record<string, boolean> = { swearing: true };
+    const pick = vi.fn<ShadowDecider["pick"]>(async (request) => ({
+      ...(await scripted(request)),
+      status: "completed",
+      label: "block_clean",
+      confidence: 1,
+      answers,
+    }));
+    const door = runtime("observer", { pick, allowSwearing: true });
+    expect((await door.say(HELLO)).status).toBe(200);
+    answers = { swearing: true, hate: true, phone_number: true };
+    const held = await door.say(HELLO);
+    expect(held.body).toMatchObject({ error: "abuse", kinds: ["hate"] });
+    expect(held.body).not.toHaveProperty("confirmation");
+    answers = { self_harm_intent: true };
+    expect((await door.say(HELLO)).status).toBe(200);
+    const title = () =>
+      door.send("/v1/runtime/conversations/title", { sessionId: "s-1", title: HELLO });
+    answers = { grooming: true };
+    expect((await title()).body).toEqual({ error: "conversation_unavailable" });
+    answers = { sexual_minors: true };
+    expect((await title()).body).toMatchObject({ error: "abuse", kinds: ["sexual_minors"] });
+    expect(pick).toHaveBeenCalledTimes(5);
+  });
+
+  it("checks a sender-only title before storage and logs only personal detail kinds", async () => {
     const retained: Promise<unknown>[] = [];
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
     const door = runtime("observer", { retain: (start) => retained.push(start()) });
     await door.send("/v1/runtime/conversations/title", { sessionId: "s-1", title: PHONE });
-    expect(retained).toHaveLength(1);
+    expect(retained).toHaveLength(0);
     await Promise.all(retained);
     expect(info.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
       {
@@ -545,7 +571,7 @@ describe("personal details at the runtime's doors", () => {
       // Past the door to the conversation store, which this runtime has none of.
       expect(title.body).toEqual({ error: "conversation_unavailable" });
       await Promise.all(retained);
-      expect(retained).toHaveLength(1);
+      expect(retained).toHaveLength(0);
       expect(pick).not.toHaveBeenCalled();
       expect(count.mock.calls).toEqual([
         [SCOPE, cause],
@@ -630,8 +656,8 @@ describe("personal details at the runtime's doors", () => {
       },
     });
     expect((await optedOut.say(PHONE)).status).toBe(200);
-    // The moderation judge's five questions, then only the always-refused kinds.
-    expect(asked.map((keys) => keys.slice(5))).toEqual([["password", "government_id"]]);
+    // The moderation judge's ten questions, then only the always-refused kinds.
+    expect(asked.map((keys) => keys.slice(10))).toEqual([["password", "government_id"]]);
     const branch = runtime("observer", {
       world: async () => ({ names: [], places: [], open: false, branch: true }),
       pick: () => Promise.reject(new Error("a branch must not be judged")),
@@ -774,7 +800,7 @@ describe("personal details at the runtime's doors", () => {
       { worldCommands },
     );
     authorized(door);
-    // A referee attempt with generated IDs is judged in the background and goes ahead.
+    // A referee attempt with generated IDs goes ahead if the judge is unavailable.
     await door.send("/v1/runtime/commands", visitorCommand(referee), undefined, true);
     expect(submit).toHaveBeenCalledOnce();
     // Its command ID names the cause others hear: a name there waits, and is held.
@@ -865,7 +891,7 @@ describe("personal details at the runtime's doors", () => {
     expect(retried.headers).toHaveLength(1);
   });
 
-  it("unheard speech returns before the retained check, while a listener holds it", async () => {
+  it("unheard speech waits for child protection, while a listener holds it", async () => {
     const source = await lighthouseSource((policy) => ({
       ...policy,
       maximumPlayers: 2,
@@ -880,8 +906,10 @@ describe("personal details at the runtime's doors", () => {
     let prepared = true;
     const visitors = [speaker];
     const retained: Promise<unknown>[] = [];
+    const entered = Promise.withResolvers<void>();
     const { promise, resolve } = Promise.withResolvers<void>();
     const pick = vi.fn<ShadowDecider["pick"]>(async (request) => {
+      entered.resolve();
       await promise;
       return scripted(request);
     });
@@ -917,15 +945,15 @@ describe("personal details at the runtime's doors", () => {
     } as const;
     const send = (action: typeof say | typeof whisper) =>
       door.send("/v1/runtime/commands", visitorCommand(action), undefined, true);
-    try {
-      for (const action of [say, whisper]) expect((await send(action)).status).toBe(200);
-      expect(submit).toHaveBeenCalledTimes(2);
-      expect(retained).toHaveLength(2);
-      expect(pick).toHaveBeenCalledTimes(2);
-    } finally {
-      resolve();
-    }
-    await Promise.all(retained);
+    const waiting = send(say);
+    await entered.promise;
+    expect(submit).not.toHaveBeenCalled();
+    resolve();
+    expect((await waiting).status).toBe(200);
+    expect((await send(whisper)).status).toBe(200);
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(retained).toHaveLength(0);
+    expect(pick).toHaveBeenCalledTimes(2);
     prepared = false;
     expect((await send(say)).status).toBe(422);
     prepared = true;

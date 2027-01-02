@@ -241,6 +241,19 @@ it("refuses a deployed world with models off for personal details unless it stat
   expect(environmentSchema.parse(local).environment).toBe("local");
 });
 
+it("allows swearing only when the world enables it, even with kept variables", async () => {
+  const base = await fixture();
+  const omitted = fixtureSchema.parse(base);
+  expect(omitted.allowSwearing).toBe(false);
+  const kept = { ALLOW_SWEARING: "true" };
+  expect(workerVariables(omitted, kept, true).ALLOW_SWEARING).toBe("false");
+  const disabled = fixtureSchema.parse({ ...base, allowSwearing: false });
+  expect(workerVariables(disabled, kept, true).ALLOW_SWEARING).toBe("false");
+  const enabled = fixtureSchema.parse({ ...base, allowSwearing: true });
+  expect(workerVariables(enabled, {}).ALLOW_SWEARING).toBe("true");
+  expect(fixtureSchema.safeParse({ ...base, allowSwearing: "true" }).success).toBe(false);
+});
+
 it("publishes the personal-details setting always and clears a removed judge", async () => {
   const base = fixtureSchema.parse(await fixture());
   const kept = { PERSONAL_DETAILS: "opt-out", MODERATION_SHADOW_CONFIG: "{}" };

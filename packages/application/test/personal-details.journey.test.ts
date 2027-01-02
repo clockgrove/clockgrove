@@ -70,6 +70,11 @@ it("judges a message for real personal details in the moderation judge's one cal
     "self_harm_intent",
     "self_harm_encouragement",
     "stated_minor",
+    "harassment",
+    "hate",
+    "sexual_message",
+    "grooming",
+    "swearing",
     "phone_number",
     "home_address",
     "email",
@@ -91,7 +96,10 @@ it("judges a message for real personal details in the moderation judge's one cal
     kinds: ["password", "government_id"],
   });
   expect([optedOut.status, optedOut.kinds]).toEqual(["judged", []]);
-  expect(Object.keys(requests[1]?.questions ?? {}).slice(5)).toEqual(["password", "government_id"]);
+  expect(Object.keys(requests[1]?.questions ?? {}).slice(10)).toEqual([
+    "password",
+    "government_id",
+  ]);
 
   const failed: ShadowModelOutcome = { status: "failed", code: "timeout", usage, ...call };
   const timedOut = await judge(text, { pick: async () => failed });
