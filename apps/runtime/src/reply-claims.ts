@@ -25,6 +25,11 @@ import { PPLX_DECIDER_MODEL, PPLX_DECIDER_PRICE_CEILING } from "@clockgrove/mode
  * with no answer nothing the model phrased is sent.
  */
 
+export interface PerceivedPlace {
+  readonly spaceId: string;
+  readonly text: string;
+}
+
 /** One thing the actor perceives this turn, as its scene lists it. */
 export interface PerceivedThing {
   readonly objectId: string;
@@ -46,6 +51,7 @@ export interface SayableInputs {
     | {
         readonly revision: string;
         readonly digest: string;
+        readonly place?: PerceivedPlace;
         readonly things: readonly PerceivedThing[];
       }
     | undefined;
@@ -80,6 +86,7 @@ export function sayableRecords(inputs: SayableInputs): readonly SayableRecord[] 
   const revision = Number(scene?.revision ?? 0);
   // What it hears is not in sight, which is all that a scene's source says.
   const lines = (scene?.digest.split("\n") ?? []).filter((line) => !line.startsWith("You heard "));
+  if (scene?.place) lines.unshift(scene.place.text);
   const seen = (key: string, id: string, text: string): SayableRecord => ({
     key,
     text,
@@ -100,7 +107,7 @@ export function sayableRecords(inputs: SayableInputs): readonly SayableRecord[] 
     ...(scene === undefined
       ? []
       : [
-          seen("scene", spaceId, lines.join("\n")),
+          seen("scene", scene.place?.spaceId ?? spaceId, lines.join("\n")),
           ...scene.things.map(({ objectId, label }) => {
             // The thing's own line, with what the actor perceives it holding.
             const start = `- ${objectId}: `;
