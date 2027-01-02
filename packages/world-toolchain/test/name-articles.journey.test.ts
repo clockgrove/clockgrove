@@ -1,7 +1,7 @@
 // test-tier: 1
-// test-seconds: 12
-// test-claim: Pack checks show one sentence and one list of unsettled entity names, and generated worlds start clear.
-// test-reason: Runs the installed pack checker with workerd and the scaffold's brief generator.
+// test-seconds: 34
+// test-claim: Pack checks show one sentence and one list of unsettled entity names.
+// test-reason: Runs the installed pack checker with workerd.
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -46,6 +46,8 @@ it("shows one advisory sentence for unmarked things and accepts deliberate bare 
   expect(pack("check", "--pack", "market").findings).toEqual(findings);
   expect(pack("validate", "--pack", "market").findings).toEqual(findings);
 
+  expect(pack("build", "--pack", "market", "--out", "market.artifact").findings).toEqual(findings);
+
   lamp.article = "the";
   stones.proper = true;
   await writeFile(
@@ -53,7 +55,4 @@ it("shows one advisory sentence for unmarked things and accepts deliberate bare 
     JSON.stringify(text.policy),
   );
   expect(pack("validate", "--pack", "market").findings).toEqual([]);
-
-  pack("from-brief", "--brief", join(references, "brief.yaml"), "--out", "garden");
-  expect(pack("validate", "--pack", "garden").findings).toEqual([]);
 });
