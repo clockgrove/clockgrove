@@ -53,6 +53,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  commonsVisitorMap,
   heldBy,
   sensesOf,
   visitorItem,
@@ -535,7 +536,10 @@ function placeFacts(state: WorldState, focus: PerceptionFocus): ActorScene["plac
       `Time of day: ${phase}${morning ? " (morning)" : ""}, ${minutes / 60n}:${String(minutes % 60n).padStart(2, "0")} into the day.`,
     );
   }
-  const { visitors } = focus;
+  // Anchor the occupant without borrowing any visitor's ownership or invitations.
+  const visitors =
+    focus.visitors &&
+    commonsVisitorMap(focus.visitors, state.commons, "", state.simulationTime, actor.spaceId);
   const room = visitors && visitorSpace(visitors, actor.spaceId);
   if (visitors && room && room.denyEntry === undefined) {
     const { dark, visible } = visitorRoomSight(
