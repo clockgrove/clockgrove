@@ -129,15 +129,14 @@ export async function scopedActorCapabilities(
  * What a resident may do for a shared guest: only the world commands its pack declares. A member's
  * schedules, subscriptions, documents, research and remote tools are not a passing guest's to spend.
  */
-export async function guestActorCapabilities(
-  client: PostgreSqlClient,
-  address: ActivationAddress,
+export function guestActorCapabilities(
+  revoked: readonly string[],
+  actorId: string,
   runtimeGrants: readonly string[],
   actorCommands: ActorCommandPolicy | undefined,
 ) {
-  const grants = CAPABILITY_REGISTRY.grantsFor(runtimeGrants, actorCommands, address.actorId);
+  const grants = CAPABILITY_REGISTRY.grantsFor(runtimeGrants, actorCommands, actorId);
   const withheld = grants.available().filter((name) => name !== "world.command");
-  const revoked = await new PostgreSqlActivations(client).revokedCapabilities(address);
   return [...withheld, ...revoked].reduce((held, name) => held.revoke(name), grants);
 }
 

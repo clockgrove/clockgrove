@@ -108,6 +108,7 @@ import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
 import { guideOperationBinding } from "./postgres-guide-sharing.js";
 import { principalTurnSanction } from "./postgres-moderation-sanctions.js";
 import {
+  MAX_SESSION_RUNS,
   NO_CALL_USAGE,
   PostgreSqlRunRecorder,
   policyEvaluationId,
@@ -121,6 +122,7 @@ import {
 } from "./postgres-transaction.js";
 import { conversationTakenBack, holdConversationInPlay, holdLine } from "./postgres-undo.js";
 import { worldOfferOf } from "./postgres-usage-admission.js";
+import { talkHistory } from "./talk-history.js";
 
 type Row = Record<string, unknown>;
 
@@ -220,7 +222,23 @@ const TURN_COLUMNS = `session_id, turn, input_sequence, output_sequence, model, 
 /** Same scope filter for every session read; RLS admits only sessions the caller participates in. */
 const SESSION_SCOPE = "tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND session_id = $4";
 
+interface GuestContext {
+  readonly revoked: readonly string[];
+  readonly recall: { readonly available: boolean; readonly selection: null };
+  readonly quiet: readonly CanonicalNode[];
+  readonly runs: number;
+  readonly fields: Row;
+  readonly declarations: Row[];
+  readonly stances: [string, CanonicalNode][];
+  readonly messages: Row[];
+  readonly documents: Row[];
+  readonly guides: Row[];
+  readonly spoken: Row | null;
+  readonly openHistory: ((row: Row) => Promise<Uint8Array>) | undefined;
+}
+
 interface BegunTurn {
+  readonly context?: GuestContext;
   readonly participant: ConversationParticipant;
   readonly holder: string;
   readonly session: Row;
@@ -232,6 +250,12 @@ interface BegunTurn {
 // same activation can consume this handoff. Recovery always reads PostgreSQL.
 const threadSnapshots = new WeakMap<LoadedTalk, Row>();
 const begunTurns = new WeakMap<TurnFiber, BegunTurn>();
+
+/** Only before the first claim. A proposal and its execution always refresh grants. */
+export function guestClaimRevocations(participant: ConversationParticipant, fiber: TurnFiber) {
+  const begun = begunTurns.get(fiber);
+  return begun?.participant === participant ? begun.context?.revoked : undefined;
+}
 
 interface StoredSession {
   readonly row: Row;
@@ -925,6 +949,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
           ? JSON.stringify({
               space: request.scope.spaceId,
               actor: request.guestThread.actorId,
+              disclosureType: DISCLOSURE_POLICY_TYPE,
+              historyWindow: this.historyWindow,
+              linePrefix: ALOUD_LINE,
+              replySuffix: REPLY_MESSAGE_ID_SUFFIX,
+              sourcesSuffix: SOURCES_SUFFIX,
               voice: request.guestThread.voiceMode,
               channel: DEFAULT_CHANNEL,
               thread: request.guestThread.threadId,
@@ -971,6 +1000,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
         },
         input: request.text,
         snapshot: started,
+        ...(started.context
+          ? { context: { ...(started.context as GuestContext), openHistory: talkHistory.get(row) } }
+          : {}),
       });
     return { fiber };
   }
@@ -1197,7 +1229,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         const row = claimed.rows[0] as Row;
         const held = fiberOf(row, { ...fiber.scope, spaceId: stored.spaceId });
         if (!onModelInput || !start || held.phase !== "model_running") return { held };
-        const spoken = await this.lastHeard(stored, held, start.input);
+        const spoken = await this.lastHeard(stored, held, start.input, begun?.context);
         return {
           held,
           checkpoint: { referral: this.referralOf(row), promptEpoch: start.promptEpoch },
@@ -1293,12 +1325,15 @@ export class PostgreSqlConversationStore implements ConversationStore {
     stored: StoredSession,
     fiber: TurnFiber,
     input: string,
+    context?: GuestContext,
   ): Promise<Row | undefined> {
     const asksSource = !fiber.messageId.startsWith("activation:") && asksHowKnown(input);
     // Nothing said from a memory since forgotten is said again, as no prompt quotes it. Of a reply
     // aloud, only the claims in the lines journaled so far were heard (`docs/protocols/guest-talk.md`).
-    const last = await this.client.query(
-      `SELECT content_artifact_id, message_id, aloud.heard FROM clockgrove.conversation_messages
+    const last = context
+      ? { rows: context.spoken ? [context.spoken] : [] }
+      : await this.client.query(
+          `SELECT content_artifact_id, message_id, aloud.heard FROM clockgrove.conversation_messages
           LEFT JOIN LATERAL (
             SELECT CASE WHEN turn.spoken_sentences = 0 THEN 0 ELSE coalesce(turn.spoken_claims[(
                 SELECT count(*) FROM clockgrove.command_receipts AS line
@@ -1312,14 +1347,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
             AND message_id NOT IN (SELECT clockgrove.media_forgotten_replies($1, $2))
             AND aloud.heard IS DISTINCT FROM 0
           ORDER BY sequence DESC LIMIT 1`,
-      [fiber.scope.tenantId, fiber.sessionId],
-    );
+          [fiber.scope.tenantId, fiber.sessionId],
+        );
     let spoken = last.rows[0] as Row | undefined;
     // One whose policy keeps the session from it takes nothing said before into a prompt. Asked how
     // it knows, it answers from the record, and nothing is recalled.
     if (spoken !== undefined && !asksSource && stored.row.voice_mode === "cognitive") {
       const { tenantId, worldId } = fiber.scope;
-      const policy = await this.disclosure(tenantId, worldId, String(stored.row.actor_id));
+      const policy = await this.disclosure(tenantId, worldId, String(stored.row.actor_id), context);
       if (policy?.retrievalScopes?.includes("session") === false) spoken = undefined;
     }
     // The turn may repeat it, so what is taken back from that reply is taken back from this turn.
@@ -2704,6 +2739,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     count: number,
     personality: ReturnType<PostgreSqlConversationStore["personalityOf"]>,
     refresh: boolean,
+    guest?: GuestContext,
   ): Promise<{ context: AssembledContext; selectionSucceeded: boolean }> {
     const { tenantId } = request.scope;
     const { runId } = request;
@@ -2727,28 +2763,27 @@ export class PostgreSqlConversationStore implements ConversationStore {
       return { context: replay.context, selectionSucceeded: false };
     }
     const prepared = await this.transaction(participant, async () => {
-      const messages = await this.historyRows(
-        tenantId,
-        request.sessionId,
-        count,
-        this.historyWindow,
-      );
+      const messages =
+        guest?.messages ??
+        (await this.historyRows(tenantId, request.sessionId, count, this.historyWindow));
       // The chat keeps what the actor said from a memory of something since deleted; no prompt
       // quotes it again.
-      const { rows: unsaid } = await this.client.query(
-        "SELECT clockgrove.media_forgotten_replies($1,$2) AS id",
-        [tenantId, request.sessionId],
-      );
+      const { rows: unsaid } = guest
+        ? { rows: [] }
+        : await this.client.query("SELECT clockgrove.media_forgotten_replies($1,$2) AS id", [
+            tenantId,
+            request.sessionId,
+          ]);
       const forgotten = new Set((unsaid as { id: string }[]).map(({ id }) => id));
       const actorId = String(stored.row.actor_id);
       const declared =
         stored.row.voice_mode === "cognitive"
-          ? await this.disclosure(tenantId, request.scope.worldId, actorId)
+          ? await this.disclosure(tenantId, request.scope.worldId, actorId, guest)
           : undefined;
       const disclosure = withStances(
         declared,
         actorId,
-        (await this.residentAnswers(request.scope, actorId, text)).hearing.guarded,
+        (await this.residentAnswers(request.scope, actorId, text, guest)).hearing.guarded,
       );
       const inputs: ContextInputs = scopedInputs(
         {
@@ -2758,7 +2793,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
           inputRevision: count,
           tokenBudget: this.contextTokenBudget,
           historyWindow: this.historyWindow,
-          documents: await this.documents.candidates(tenantId, request.sessionId),
+          documents: guest
+            ? await this.documents.projectCandidates(guest.documents, guest.guides)
+            : await this.documents.candidates(tenantId, request.sessionId),
           messages: messages
             .filter((row) => !forgotten.has(String(row.message_id)))
             .map((row) => ({
@@ -2782,7 +2819,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
         disclosure,
         undefined,
         participant.principalId,
-        { request, participant, select: this.selectMemory },
+        {
+          request,
+          participant,
+          select: this.selectMemory,
+          ...(guest ? { recall: guest.recall, quiet: guest.quiet } : {}),
+        },
       );
       const known =
         retrieval === "unavailable"
@@ -2820,7 +2862,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const { inputs, messages, texts, memories, known, selectionSucceeded } = prepared;
     const context = await assembleContext(
       inputs,
-      (source) => this.source(participant, stored, messages, texts, source, async () => text),
+      (source) =>
+        this.source(participant, stored, messages, texts, source, async () => text, guest),
       async (memory) => memoryText(memories, memory),
       known,
     );
@@ -2828,7 +2871,18 @@ export class PostgreSqlConversationStore implements ConversationStore {
   }
 
   /** The immutable declaration for this actor, under the turn participant's transaction. */
-  private async disclosure(tenantId: string, worldId: string, actorId: string) {
+  private async disclosure(
+    tenantId: string,
+    worldId: string,
+    actorId: string,
+    guest?: GuestContext,
+  ) {
+    if (guest) {
+      const policy = guest.declarations.find((row) => row.disclosure)?.disclosure;
+      return policy
+        ? decodeDisclosurePolicy(policy).actors.find((actor) => actor.actorId === actorId)
+        : undefined;
+    }
     const found = await this.client.query(
       `SELECT decoded.policy
          FROM clockgrove_birth.pack_installations AS installation
@@ -2855,10 +2909,17 @@ export class PostgreSqlConversationStore implements ConversationStore {
   }
 
   /** What the resident can say from their stances and the gift they remember receiving. */
-  private async residentAnswers(scope: BrowserScope, actorId: string, text: string) {
+  private async residentAnswers(
+    scope: BrowserScope,
+    actorId: string,
+    text: string,
+    guest?: GuestContext,
+  ) {
     const { tenantId, worldId, timelineId } = scope;
-    const found = await this.client.query(
-      `SELECT decoded.policy -> 'policy' -> 'stances' AS policy,
+    const found = guest
+      ? { rows: guest.declarations }
+      : await this.client.query(
+          `SELECT decoded.policy -> 'policy' -> 'stances' AS policy,
               jsonb_path_query_first(decoded.policy, '$.entities[*] ? (@.id == $actor).manner',
                 jsonb_build_object('actor', $3::text)) AS manner
          FROM clockgrove_birth.pack_installations AS installation
@@ -2867,8 +2928,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
         WHERE installation.tenant_id = $1 AND installation.world_id = $2
           AND resource.resource_kind = 'policies' AND (decoded.policy -> 'policy' ? 'stances'
             OR decoded.policy ->> 'type' = 'clockgrove.visitor-policy')`,
-      [tenantId, worldId, actorId],
-    );
+          [tenantId, worldId, actorId],
+        );
     const declarations = found.rows as Row[];
     const policy = declarations.find((row) => row.policy)?.policy;
     const manner = declarations.find((row) => row.manner)?.manner as
@@ -2881,15 +2942,17 @@ export class PostgreSqlConversationStore implements ConversationStore {
     if (!policy && !promise)
       return { hearing: stancesOnMessage(undefined, [], actorId, text), line: answer };
     // Only this resident's own fulfilled promise informs their answer.
-    const { rows } = await this.client.query(
-      `SELECT field
+    const { rows } = guest
+      ? { rows: guest.stances.map((field) => ({ field })) }
+      : await this.client.query(
+          `SELECT field
          FROM clockgrove.partition_states AS state
          CROSS JOIN LATERAL jsonb_path_query(state.document,
            'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "stances" || @[0] == "keptPromises")'
          ) AS stored(field)
         WHERE state.tenant_id = $1 AND state.world_id = $2 AND state.timeline_id = $3`,
-      [tenantId, worldId, timelineId],
-    );
+          [tenantId, worldId, timelineId],
+        );
     const fields = (rows as { field: [string, CanonicalNode] }[]).map((row) => row.field);
     const states = fields.flatMap(([key, node]) => (key === "stances" ? [node] : []));
     const kept =
@@ -3106,11 +3169,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
     documents: ReadonlyMap<string, string>,
     source: ContextSource,
     input: () => Promise<string>,
+    guest?: GuestContext,
   ): Promise<string> {
     if (source.source === "input") return input();
     if (source.source === "message") {
       const row = messages.find((message) => Number(message.sequence) === source.sequence);
       if (row === undefined) throw new Error("context message unreadable");
+      if (guest?.openHistory && row.artifact)
+        return decoder.decode(await guest.openHistory(row.artifact as Row));
       return this.text(participant, stored, String(row.content_artifact_id));
     }
     const text = documents.get(`${source.documentId}@${source.version}`);
@@ -3201,52 +3267,62 @@ export class PostgreSqlConversationStore implements ConversationStore {
     /** How many deletions of media and undos the world had seen before any of this was read. */
     readonly promptEpoch: string;
   }> {
-    // Keep these reads in one existing preparation transaction; never cache across claims.
+    // Only recovery and independent callers need a preparation transaction.
     const input = begun?.input ?? (await this.text(participant, stored, fiber.inputArtifactId));
-    const { revision, fields, promptEpoch, answers } = await this.transaction(
-      participant,
-      async () => {
-        if (await this.runs.full(participant.tenantId, fiber.sessionId))
-          throw new ConversationRefusedError("conversation_full");
-        const fields = await this.actorPublicFields(
-          participant,
-          stored,
-          fiber.scope,
-          fiber.previewFixtureRunKey === undefined
-            ? ["scriptedConversationLines", "personality"]
-            : ["personality"],
-          fiber.previewFixtureRunKey === undefined,
-        );
-        const read =
-          begun?.snapshot ??
-          ((
-            await this.client.query(
-              `SELECT coalesce(s.revision,0) AS revision, clockgrove.prompt_epoch($1,$2)::text AS epoch,
+    const guest = begun?.context;
+    const prepare = async () => {
+      if (
+        guest
+          ? guest.runs >= MAX_SESSION_RUNS
+          : await this.runs.full(participant.tenantId, fiber.sessionId)
+      )
+        throw new ConversationRefusedError("conversation_full");
+      const fields = guest
+        ? new Map(
+            Object.entries(guest.fields).map(([name, node]) => [name, decodeCanonicalNode(node)]),
+          )
+        : await this.actorPublicFields(
+            participant,
+            stored,
+            fiber.scope,
+            fiber.previewFixtureRunKey === undefined
+              ? ["scriptedConversationLines", "personality"]
+              : ["personality"],
+            fiber.previewFixtureRunKey === undefined,
+          );
+      const read =
+        begun?.snapshot ??
+        ((
+          await this.client.query(
+            `SELECT coalesce(s.revision,0) AS revision, clockgrove.prompt_epoch($1,$2)::text AS epoch,
                clockgrove.conversation_taken_back($1,$3,$5) AS taken_back
         FROM clockgrove.timeline_partitions p LEFT JOIN clockgrove.partition_states s
           USING (tenant_id,world_id,timeline_id,partition_id)
         WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.partition_id=$4`,
-              [
-                fiber.scope.tenantId,
-                fiber.scope.worldId,
-                fiber.scope.timelineId,
-                stored.partitionId,
-                fiber.sessionId,
-              ],
-            )
-          ).rows[0] as Row | undefined);
-        if (read?.taken_back) throw new ConversationRefusedError("conversation_not_active");
-        if (read?.revision === undefined)
-          throw new Error("conversation context revision unavailable");
-        // Only a person's own words raise a subject; the fixture's and an activation's are nobody's.
-        // Anyone may name their message `activation:`, so the stored activation decides.
-        const spoken = fiber.previewFixtureRunKey === undefined && !(await this.wokenBy(fiber));
-        const answers = spoken
-          ? await this.residentAnswers(fiber.scope, String(stored.row.actor_id), input)
-          : undefined;
-        return { revision: read.revision, fields, promptEpoch: String(read.epoch), answers };
-      },
-    );
+            [
+              fiber.scope.tenantId,
+              fiber.scope.worldId,
+              fiber.scope.timelineId,
+              stored.partitionId,
+              fiber.sessionId,
+            ],
+          )
+        ).rows[0] as Row | undefined);
+      if (read?.taken_back) throw new ConversationRefusedError("conversation_not_active");
+      if (read?.revision === undefined)
+        throw new Error("conversation context revision unavailable");
+      // Only a person's own words raise a subject; the fixture's and an activation's are nobody's.
+      // Anyone may name their message `activation:`, so the stored activation decides.
+      const spoken = fiber.previewFixtureRunKey === undefined && !(await this.wokenBy(fiber));
+      const answers = spoken
+        ? await this.residentAnswers(fiber.scope, String(stored.row.actor_id), input, guest)
+        : undefined;
+      return { revision: read.revision, fields, promptEpoch: String(read.epoch), answers };
+    };
+    const { revision, fields, promptEpoch, answers } =
+      guest && !fiber.messageId.startsWith("activation:")
+        ? await prepare()
+        : await this.transaction(participant, prepare);
     const count = Number(stored.row.message_count);
     const caretakerMessages = (count + 2) / 2;
     const runId = `run-${crypto.randomUUID()}`;
@@ -3281,7 +3357,16 @@ export class PostgreSqlConversationStore implements ConversationStore {
               async () => input,
             ),
           }
-        : await this.assemble(participant, stored, fiber, input, count, personality, refresh);
+        : await this.assemble(
+            participant,
+            stored,
+            fiber,
+            input,
+            count,
+            personality,
+            refresh,
+            guest,
+          );
     const authoredAnswer = Array.isArray(scriptedLines)
       ? scriptedLines.includes(input)
         ? input

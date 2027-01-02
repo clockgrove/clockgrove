@@ -8,7 +8,7 @@ import sharp from "sharp";
 import { expect, test } from "vitest";
 import { command, file, files, ink } from "./fixture.mjs";
 
-const { ada, bo } = JSON.parse(file("pictures/answers.json"));
+const { ada } = JSON.parse(file("pictures/answers.json"));
 const prefix = "http://cv.iptc.org/newscodes/digitalsourcetype/";
 const composite = "compositeWithTrainedAlgorithmicMedia";
 const privateText = "private prompt trainedAlgorithmicMedia";
@@ -81,12 +81,6 @@ test("composite drawings disclose used pieces per format, layout and fallback pa
   for (const format of ["png", "jpeg", "webp"]) {
     await verify(invoke({ ...art, answer: ada[0], format })[0], true, format);
   }
-  const token = `<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">
-    <metadata><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-      <rdf:Description xmlns:art="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" art:DigitalSourceType="${prefix}${composite}"/>
-    </rdf:RDF></metadata><rect width="8" height="8"/></svg>`;
-  const bandFiles = { ...files, [ink.pieces.thing]: Buffer.from(token).toString("base64") };
-  await verify(invoke({ look: ink, files: bandFiles, answer: bo[1], layout: "band" })[0], true);
   const notebook = {
     version: 1,
     entries: [

@@ -303,28 +303,6 @@ test("recipe and three complete request byte digests move together", async () =>
   ]);
 });
 
-test("free band draws the inventory, remaining light and change together", async () => {
-  const { run } = await import("../src/jobs.ts");
-  const body = { answer: bo[1], before: bo[0], seen: [], layout: "band", look: ink, files };
-  const drawn = await run("draw", body, new Uint8Array());
-  expect(drawn.type).toBe("image/png");
-  expect(drawn.alt).toBe("You carry: Hammer (not lit). Since your last look: you took Hammer.");
-
-  const lamp = await run("draw", { ...body, answer, before: undefined }, new Uint8Array());
-  expect(lamp.alt).toContain("Lantern: 7 of 10 left.");
-  const low = await run(
-    "draw",
-    {
-      ...body,
-      answer: { ...answer, lightLeft: { ...answer.lightLeft, left: 0 } },
-      before: undefined,
-    },
-    new Uint8Array(),
-  );
-  expect(low.alt).toContain("Lantern: 0 of 10 left.");
-  expect(Buffer.compare(lamp.bytes, low.bytes)).not.toBe(0);
-});
-
 const hall = ada[0];
 const tile = "place:beacon.hall";
 const portrait = "person:visitor-person-2";

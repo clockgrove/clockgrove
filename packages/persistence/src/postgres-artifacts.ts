@@ -36,6 +36,7 @@ import {
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { lowercaseHex, type R2BucketLike, type R2ObjectEraser, sha256Hex } from "./r2-bucket.js";
+import { talkHistory } from "./talk-history.js";
 
 type Row = Readonly<Record<string, unknown>>;
 // The owner holds at most its current thread snapshot. A rotation rejects the sealed batch.
@@ -242,6 +243,28 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
             this.denied(authorization, first, "artifact_write"),
           ));
     talkKeys.set(loaded, key);
+    const { tenantId, worldId } = first;
+    talkHistory.set(loaded, async (row) => {
+      const ref = decodeRef(row);
+      if (
+        ref.tenantId !== tenantId ||
+        ref.worldId !== worldId ||
+        ref.privacyClass !== "conversation" ||
+        ref.dataKeyVersion !== key.version ||
+        ref.encryption !== "aes-256-gcm-v1" ||
+        typeof row.content !== "string"
+      )
+        throw new ArtifactKeyUnavailableError(ref.artifactId);
+      const inline = Uint8Array.from(atob(row.content), (char) => char.charCodeAt(0));
+      await verifyBytes(ref, inline);
+      return keyed(ref.artifactId, () =>
+        openArtifact(
+          key.key,
+          artifactAad({ ...ref, privacyClass: "conversation", dataKeyVersion: key.version }),
+          inline,
+        ),
+      );
+    });
     return Promise.all(
       inputs.map(async (input) => {
         if (
