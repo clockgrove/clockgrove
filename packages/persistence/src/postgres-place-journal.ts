@@ -26,6 +26,7 @@ import type {
   WorldPartitionScope,
 } from "@clockgrove/application";
 import {
+  CLOCK_POLICY_CHANGED,
   commandFamily,
   consolidationCadenceOf,
   decodeStateRows,
@@ -239,6 +240,7 @@ type PlaceClockState = Pick<
 >;
 
 interface PassFacts {
+  readonly perceivedThrough?: string;
   readonly changes: boolean;
   readonly skip?: boolean;
   readonly skippedThrough?: string;
@@ -253,6 +255,9 @@ interface PassFacts {
 }
 
 interface PlaceTransition {
+  readonly perceptionsCovered: boolean;
+  readonly played: boolean;
+  readonly perceptionSteps?: readonly JournalExecuteResult[];
   readonly facts: PassFacts;
   readonly before: LockedPartitionState;
   readonly events: JournalExecuteResult["events"];
@@ -516,6 +521,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   /** The last capture committed by a batch or by what ran alone, which the next is written against. */
   readonly #captures: CaptureMemory = new Map();
   #memory: PlaceMemory | undefined;
+  #quietHead: WrittenPlace | undefined;
+  /** The last save itself fenced and advanced the rule cursor through its entire batch. */
+  savedQuietClock(scope: Parameters<PostgreSqlPlaceJournal["clockFacts"]>[0]) {
+    if (this.idle && this.#quietHead && this.#quietHead === this.#memory?.written)
+      return this.clockFacts(scope);
+    return undefined;
+  }
   /** The memory each glance was taken of: a write that fails throws that memory away. */
   readonly #glanced = new WeakMap<PlaceGlance, PlaceMemory>();
   /** Reads remembered while no memory is loaded: the memory loaded next keeps them. */
@@ -1294,7 +1306,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
    * Reads into `memory` the visitor facts and learned cognition an act needs and it lacks, in one
    * snapshot. `false` when learned cognition does not decode: the lone run reports that.
    */
-  #lookUp(
+  async #lookUp(
     memory: PlaceMemory,
     act: PlaceActOptions,
     request: JournalExecuteRequest,
@@ -1302,8 +1314,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     learners: readonly string[],
     checkCaller = false,
   ): Promise<boolean> {
-    if (learners.length === 0 && memory.visitors.holds(asked, checkCaller))
-      return Promise.resolve(true);
+    const held = memory.visitors.holds(asked, checkCaller);
+    if (learners.length === 0 && held) return true;
     const { authorization } = request;
     const route = {
       tenantId: authorization.tenantId,
@@ -1312,6 +1324,17 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       partitionId: request.route!.partitionId,
       spaceId: request.route!.spaceId,
     };
+    if (held && memory.clockPolicy.time === "play") {
+      const learned = await this.#connect(act, (client) =>
+        readHeldLearnedCognition(client, route, learners, {
+          ...authorization,
+          privacyCeiling: ownerPrivacyCeiling(authorization),
+        }),
+      );
+      if (learned === "malformed-row") return false;
+      for (const [actorId, held] of learned) memory.learned.set(actorId, held);
+      return true;
+    }
     return this.#connect(act, (client) =>
       withClientTransaction(
         client,
@@ -1800,7 +1823,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             route.spaceId,
             route.streamId,
             ...(claim ? [JSON.stringify({ ...claim, observed: String(claim.observed) })] : []),
-            ownerCeiling(authorization),
+            JSON.stringify(ownerPrivacyCeiling(authorization)),
             ...(packs ? [[...packs.keys()]] : []),
           ],
           claim ? (sql) => coldClaim(claim, sql) : undefined,
@@ -2268,6 +2291,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               quietThrough: prefix.after.headSequence.toString(),
               authored: memory.authoredRules,
             }),
+            ...quietPerceptionPrefix(live),
             idleAdvance: live.some((act) => act.idleAdvance),
             hasRules: memory.locked.packContentHash
               ? heldContent(memory.locked.packContentHash)?.resources.some(
@@ -2322,6 +2346,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     }
     // Acts queued meanwhile stepped on top of this batch: the next write starts just after it.
     memory.written = live.at(-1)!.after;
+    this.#quietHead = live.every((act) => act.quiet) ? memory.written : undefined;
     this.#settle();
     for (const { request, fences } of live) {
       if (!fences.caller) continue;
@@ -2350,9 +2375,25 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         this.#measure(act, took, act === live[0] ? lockWaitMs : undefined),
       );
     await this.options.testHooks?.afterCommit?.(live.map((act) => act.request.command.commandId));
+    const answers = live.map((act, index) => answerOf(act, results[index]!));
+    const group = live[0]?.act.group;
+    const stretch =
+      group?.quiet &&
+      live.every(
+        (act) => act.act.group === group && act.transition && act.notifier === live[0]!.notifier,
+      );
+    const remaining = stretch
+      ? answers.filter((_, i) => !live[i]!.transition!.perceptionsCovered)
+      : undefined;
     for (const [index, act] of live.entries()) {
-      const result = answerOf(act, results[index]!);
-      if (act.transition) transitions.set(result, act.transition);
+      const result = answers[index]!;
+      if (act.transition)
+        transitions.set(
+          result,
+          remaining
+            ? { ...act.transition, perceptionSteps: index === 0 ? remaining : [] }
+            : act.transition,
+        );
       const { notifier } = act;
       if (notifier)
         await withTrace(act.trace, () =>
@@ -2769,13 +2810,15 @@ interface ScheduleWrite {
   readonly put?: EncodedScheduleItem & Readonly<{ by: CommandId; doneBy?: CommandId }>;
 }
 
-function ownerCeiling(authorization: RuntimeAuthorizationContext) {
+function ownerPrivacyCeiling(
+  authorization: RuntimeAuthorizationContext,
+): RuntimeAuthorizationContext["privacyCeiling"] {
   // The world owner's ceiling `asWorldOwner` installs: the caller's, with private cognition.
   const own = authorization.privacyCeiling;
   const categories = own.allowedCategories.includes("private_cognition")
     ? own.allowedCategories
-    : [...own.allowedCategories, "private_cognition"];
-  return JSON.stringify({ version: own.version, allowedCategories: categories });
+    : [...own.allowedCategories, "private_cognition" as const];
+  return { version: own.version, allowedCategories: categories };
 }
 
 /** Whose rows an act writes: what `installAuthorization` installs for a lone command. */
@@ -2784,7 +2827,7 @@ function callerJson({ authorization }: JournalExecuteRequest): string {
   return JSON.stringify({
     principalId: authorization.principalId,
     privacyCeiling: JSON.stringify(own),
-    ownerCeiling: ownerCeiling(authorization),
+    ownerCeiling: JSON.stringify(ownerPrivacyCeiling(authorization)),
     callerKind: authorization.callerKind ?? "",
     authenticationMethod: authorization.authentication?.method ?? "",
   });
@@ -3084,6 +3127,8 @@ function storedAnswers(
     if (passes && act.notifier) {
       const facts = passes as PassFacts;
       act.transition = {
+        played: act.after.clockPolicy.time === "play",
+        perceptionsCovered: !!facts.perceivedThrough && partition <= BigInt(facts.perceivedThrough),
         facts:
           facts.skippedThrough && partition <= BigInt(facts.skippedThrough)
             ? { ...facts, skip: true }
@@ -3109,6 +3154,41 @@ function storedAnswers(
           : events.filter((event) => !isVisitorEvidence(event)),
     };
   });
+}
+
+/** Only a complete live fold can attest that no actor noticed a step. The database
+ * also checks for work not in the fold (guide readings and relationship decay). */
+function quietPerceptionPrefix(live: readonly QueuedAct[]) {
+  let perceivedThrough: string | undefined;
+  let decayBefore: number | undefined;
+  for (const { append, after, request } of live) {
+    const declared = append.perceptions;
+    if (append.outcome !== "committed" || !append.events.length) break;
+    if (after.clockPolicy.time !== "play") break;
+    // A bare clock vote has no physical sources. The next minute needn't replay it.
+    if (
+      request.command.type === "visitor.wait" &&
+      append.events.length === 1 &&
+      append.events[0]?.type === CLOCK_POLICY_CHANGED &&
+      !declared
+    ) {
+      perceivedThrough = after.headSequence.toString();
+      continue;
+    }
+    if (
+      declared?.perceptions?.length !== 0 ||
+      !declared.end ||
+      declared.hearingRange ||
+      declared.end.ownerDeaths?.size
+    )
+      break;
+    if (declared.relationships?.relationships) {
+      const cutoff = declared.end.simulationTime - declared.relationships.decayIntervalMs;
+      if (cutoff >= 0) decayBefore = Math.max(decayBefore ?? cutoff, cutoff);
+    }
+    perceivedThrough = after.headSequence.toString();
+  }
+  return { perceivedThrough, decayBefore };
 }
 
 function answerOf(act: QueuedAct, stored: JournalExecuteResult): JournalExecuteResult {

@@ -157,6 +157,7 @@ export async function startWorld(
     behavior?: object;
     ignoreFoodAndWater?: true;
     tellDeeds?: boolean;
+    perceive?: boolean;
     dog?: boolean;
     bell?: boolean;
     soundOnly?: true;
@@ -191,7 +192,7 @@ export async function startWorld(
       ? await (await import("./characters-fixture.js")).charactersSource()
       : extra.bell
         ? await buildBellWorldSource()
-        : await visitor(extra.tellDeeds);
+        : await visitor(extra.tellDeeds || extra.perceive);
     if (extra.dog) {
       const senses = await visitor(true);
       const path = "policies/perception.json";

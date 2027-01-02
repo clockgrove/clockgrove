@@ -21,6 +21,7 @@ DECLARE
   cutoff bigint;
   changes boolean;
   authored jsonb;
+  perceived bigint;
 BEGIN
   IF clockgrove.has_runtime_context(t) IS NOT TRUE OR actor IS NULL THEN
     IF place ? 'quietThrough' THEN
@@ -70,6 +71,29 @@ BEGIN
       RAISE EXCEPTION 'rule cursor changed before played advance' USING ERRCODE='CG040';
     END IF;
   END IF;
+  -- Only an exact cursor match can cover the silent prefix. Never wait on
+  -- an in-flight perception writer or let a failed hint refuse a physical act.
+  IF place ? 'perceivedThrough' THEN
+    BEGIN
+      PERFORM set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene","private_cognition"]}',true),
+              set_config('app.world_step',w,true), set_config('app.world_step_timeline',tl,true);
+      UPDATE clockgrove.perception_cursors c
+         SET covered_sequence=(place->>'perceivedThrough')::bigint, updated_at=statement_timestamp()
+       WHERE c.tenant_id=t AND c.world_id=w AND c.timeline_id=tl AND c.partition_id=part
+         AND c.covered_sequence=(place->>'headSequence')::bigint
+         AND EXISTS (SELECT FROM clockgrove.perception_cursors at
+          WHERE tenant_id=t AND world_id=w AND timeline_id=tl AND partition_id=part
+            AND covered_sequence=(place->>'headSequence')::bigint
+          FOR UPDATE SKIP LOCKED)
+         AND NOT EXISTS (SELECT FROM clockgrove.field_guide_readings(t,w,tl,part,(place->>'perceivedThrough')::bigint))
+         AND NOT EXISTS (SELECT FROM clockgrove.due_relationships(t,w,tl,(place->>'decayBefore')::bigint))
+       RETURNING covered_sequence INTO perceived;
+      PERFORM set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene"]}',true),
+              set_config('app.world_step','',true), set_config('app.world_step_timeline','',true);
+    EXCEPTION WHEN OTHERS THEN
+      perceived := NULL;
+    END;
+  END IF;
   IF place->>'hasRules' = 'false' AND NOT changes AND authored IS NULL
     AND NOT EXISTS (SELECT FROM clockgrove.rule_firings WHERE tenant_id=t AND timeline_id=tl
       AND partition_id=part AND disposition='pending') THEN
@@ -81,11 +105,11 @@ BEGIN
         covered_sequence=excluded.covered_sequence, updated_at=statement_timestamp()
         WHERE clockgrove.rule_pass_cursors.covered_sequence < excluded.covered_sequence;
     RETURN written || jsonb_build_object('passes',jsonb_build_object(
-      'principal',actor,'hints',clockgrove.place_has_hints(t,w,tl),'skip',true));
+      'perceivedThrough',perceived::text,'principal',actor,'hints',clockgrove.place_has_hints(t,w,tl),'skip',true));
   END IF;
   RETURN written || jsonb_build_object('passes', jsonb_build_object(
     'changes',changes,'skippedThrough',place->>'quietThrough',
-    'principal',actor,'hints',clockgrove.place_has_hints(t,w,tl),
+    'perceivedThrough',perceived::text,'principal',actor,'hints',clockgrove.place_has_hints(t,w,tl),
     'line',(SELECT line::text FROM clockgrove.undo_lines WHERE tenant_id=t AND timeline_id=tl),
     'cursor',(SELECT jsonb_build_object('covered',covered_sequence::text,'carry',carry)
       FROM clockgrove.rule_pass_cursors WHERE tenant_id=t AND timeline_id=tl AND partition_id=part),

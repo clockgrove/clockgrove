@@ -90,6 +90,7 @@ export class OwnerActivation implements RuntimeMetrics {
       }),
       ...(client.queryWithParts && {
         queryWithParts: (parts, text, values) => {
+          if (!open) this.transactions++;
           this.statements += parts.length + 1;
           return this.run(() => client.queryWithParts!(parts, text, values));
         },

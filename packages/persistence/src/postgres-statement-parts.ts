@@ -87,7 +87,10 @@ export function statementInParts(
   statement: string,
   values: readonly unknown[],
 ): Promise<{ readonly rows: readonly unknown[] }> {
-  return needsParts(values)
-    ? withClientTransaction(client, {}, () => queryInParts(client, statement, values))
-    : client.query(statement, values);
+  if (!needsParts(values)) return client.query(statement, values);
+  // A single Sync already makes the settings and their consumer one implicit
+  // transaction. Only drivers that send parts separately need BEGIN and COMMIT.
+  return client.queryWithParts
+    ? queryInParts(client, statement, values)
+    : withClientTransaction(client, {}, () => queryInParts(client, statement, values));
 }

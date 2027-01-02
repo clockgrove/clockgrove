@@ -2921,7 +2921,10 @@ export class SpaceDO extends OwnerAdapter {
             worldReactionNotifier(this.environment, waitUntil).notify(result),
             ...(timelineKind === "branch"
               ? [this.schedulePerceptionPass(result, true)]
-              : [this.schedulePerceptionPass(result), this.scheduleConsolidationPass(result)]),
+              : [
+                  this.schedulePlacePerceptions(result, transition),
+                  this.scheduleConsolidationPass(result),
+                ]),
           ]);
         };
         if (play) {
@@ -2981,6 +2984,8 @@ export class SpaceDO extends OwnerAdapter {
 
   private async drainConsolidation(): Promise<void> {
     try {
+      // Coalesce cadence discovery while a played advance is still publishing steps.
+      if (this.played) await this.played.catch(() => undefined);
       for (let hint = this.#nextConsolidation; hint !== undefined; hint = this.#nextConsolidation) {
         this.#nextConsolidation = undefined;
         await hint.perceptions;
@@ -3062,6 +3067,51 @@ export class SpaceDO extends OwnerAdapter {
     };
   }
 
+  private async schedulePlacePerceptions(
+    result: JournalExecuteResult,
+    transition: ReturnType<typeof PostgreSqlPlaceJournal.transition>,
+  ) {
+    if (!transition) return this.schedulePerceptionPass(result);
+    const steps = transition.perceptionSteps ?? (transition.perceptionsCovered ? [] : [result]);
+    for (let i = 0; i < steps.length; ) {
+      const first = steps[i++]!;
+      const declared = first.perceptions;
+      if (
+        !transition.played ||
+        !declared?.end ||
+        !declared.perceptions ||
+        declared.hearingRange ||
+        !first.events.length ||
+        first.outcome === "rejected"
+      ) {
+        void this.schedulePerceptionPass(first);
+        continue;
+      }
+      // Keep every nonempty fold at its command boundary. A following silent
+      // minute can share a nonempty command's write only before possible decay.
+      // For an empty range the store checks for due edges through the last step.
+      const start = i - 1;
+      while (i < steps.length) {
+        const next = steps[i]!;
+        const p = next.perceptions;
+        if (
+          next.outcome === "rejected" ||
+          !p?.end ||
+          p.hearingRange ||
+          p.perceptions?.length !== 0 ||
+          p.end.ownerDeaths?.size ||
+          (declared.perceptions.length > 0 &&
+            p.relationships?.relationships &&
+            p.end.simulationTime >= p.relationships.decayIntervalMs) ||
+          next.events[0]?.partitionSequence !== steps[i - 1]!.events.at(-1)!.partitionSequence + 1n
+        )
+          break;
+        i++;
+      }
+      void this.schedulePerceptionPass(first, false, steps.slice(start, i));
+    }
+  }
+
   #perceptions: Promise<void> = Promise.resolve();
   /**
    * Passes run one after another per owner, scheduled with `waitUntil` and never awaited by the
@@ -3073,6 +3123,7 @@ export class SpaceDO extends OwnerAdapter {
   private async schedulePerceptionPass(
     result: JournalExecuteResult,
     branch = false,
+    live?: readonly JournalExecuteResult[],
   ): Promise<void> {
     if (result.perceptions === undefined || result.outcome === "rejected") return;
     const first = result.perceptions.hearingRange ?? result.events[0];
@@ -3080,10 +3131,23 @@ export class SpaceDO extends OwnerAdapter {
     const pass = this.timedPass("perception", first, first.commandId, async () => {
       let recorded = false;
       try {
+        let index = 0;
+        const tail = live?.at(-1);
+        const through = tail?.events.at(-1)?.partitionSequence;
+        const policy = tail?.perceptions?.relationships;
+        const decayBefore =
+          policy?.relationships && tail?.perceptions?.end
+            ? tail.perceptions.end.simulationTime - policy.decayIntervalMs
+            : undefined;
         for (;;) {
           await this.perceptionPass();
-          const done = await recordPerceptionPass(this.environment, result);
-          recorded ||= done.recorded;
+          const done = await recordPerceptionPass(
+            this.environment,
+            live?.[index] ?? result,
+            through,
+            live && index + 1 < live.length ? decayBefore : undefined,
+          );
+          recorded ||= done.recorded && done.subscribers !== false;
           if (!branch && done.learned) this.place?.journal.learnedChanged(done.learned);
           const checks = done.beliefChecks;
           if (!branch && checks?.length) {
@@ -3123,6 +3187,16 @@ export class SpaceDO extends OwnerAdapter {
                 ),
               ),
             );
+          }
+          // A guide reading can force a single-command pass. Resume at the
+          // first uncovered command, including after recovery read past it.
+          if (live && done.covered !== undefined) {
+            while (
+              index < live.length &&
+              live[index]!.events.at(-1)!.partitionSequence <= done.covered
+            )
+              index++;
+            if (index === live.length) break;
           }
           if (!done.continue) break;
         }

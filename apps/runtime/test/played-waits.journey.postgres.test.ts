@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 35
-// test-claim: Typed waits save each minute of an hour and a day within the play call trip budgets and wake at nightfall.
+// test-claim: Typed waits save each minute of an hour and a day within the play call trip budgets and wake at nightfall. Observers remember each source once even after an interrupted pass.
 // test-reason: The trip count and replay require the guest Worker and the PostgreSQL journal.
 import {
   JOURNAL_EVENT_REGISTRY,
@@ -25,6 +25,71 @@ import { hammer as lamp } from "./living-play.js";
 import { startWait } from "./played-wait-world.js";
 import { truthOf } from "./world-fixture.js";
 
+// Compare the keeper's ordered stream with the original per-command observations.
+// A dangling citation, a changed cause or a different observer must also fail.
+async function remembered(sql: ReturnType<typeof truthOf>, worldId: string, day = false) {
+  const where = "where world_id='" + worldId + "'";
+  // Perception is post-commit. Allow the existing 30 s hint deadline.
+  await expect
+    .poll(
+      () =>
+        sql(`select covered_sequence=(select max(partition_sequence) from clockgrove.events ${where})
+    from clockgrove.perception_cursors ${where}`),
+      { timeout: 30000 },
+    )
+    .toBe("t");
+  const rows = JSON.parse(
+    await sql(`with memories as (
+    select *,lag(event_id) over (partition by actor_id order by actor_sequence) prior
+      from clockgrove.cognitive_events ${where} and simulation_time>100000)
+    select json_agg(json_build_array(m.event_type,m.simulation_time,
+      case when m.actor_id='beacon.master' and m.command_id=e.command_id
+        and m.simulation_time=e.simulation_time and m.payload->>'sourceEventType'=e.event_type
+        and (m.event_type='PerceptionRecorded' or m.payload->'perceptionIds'->>0=m.prior)
+      then e.partition_sequence
+      when m.event_type='BeliefRevised' and m.payload->>'episodeId'=m.prior then 0 end)
+      order by m.actor_sequence)
+    from memories m left join clockgrove.events e on e.tenant_id=m.tenant_id
+      and e.event_id=m.payload->>'sourceEventId'`),
+  );
+  const consumed = (time: number, position: number) => [
+    ["PerceptionRecorded", time, position],
+    ["EpisodeRecorded", time, position],
+    ["BeliefRevised", time, 0],
+  ];
+  expect(rows).toEqual([
+    ["PerceptionRecorded", 100206, 11],
+    ["PerceptionRecorded", 100206, 14],
+    ...consumed(100206, 15),
+    ...(day ? [...consumed(86400000, 4370), ...consumed(86400000, 4374)] : []),
+  ]);
+}
+
+it("recovers an interrupted minute once with its original causes", async (ctx) => {
+  const { call, fixture } = await startWait(ctx);
+  const { token, world } = (await call("play_start", { entry: "one" })).value;
+  const sql = truthOf(fixture! as never);
+  // The sequence survives rollback of the earlier perceptions and the cursor.
+  await sql(`create sequence interruption;
+    create function interrupt_memory() returns trigger language plpgsql security definer as $$
+    begin
+      if nextval('public.interruption')=1 then raise exception 'interrupted perception'; end if;
+      return new;
+    end $$;
+    create trigger interrupt_memory before insert on clockgrove.cognitive_events for each row
+    when (new.event_type='EpisodeRecorded' and new.simulation_time=100206)
+    execute function interrupt_memory();`);
+  for (const minutes of [3, 2]) {
+    const { value } = await call("play_act", { token, action: { kind: "sleep", minutes } });
+    expect(value.outcome.status).toBe("committed");
+    expect(value.perceived).toEqual(
+      minutes === 3 ? ["Keeper moves about.", "Keeper stops.", "Keeper uses some of Cistern."] : [],
+    );
+  }
+  await remembered(sql, world.worldId);
+  expect(await sql("select last_value from interruption")).toBe("2");
+});
+
 it("saves each minute within the wait trip budgets", { timeout: 90000 }, async (ctx) => {
   const { call, fixture, world, trips } = await startWait(ctx);
   const { token, world: scope } = (await call("play_start", { entry: "one" })).value;
@@ -36,7 +101,16 @@ it("saves each minute within the wait trip budgets", { timeout: 90000 }, async (
 
     expect(value.outcome).toMatchObject({ status: "committed" });
     expect.soft(trips).toHaveLength(1);
-    expect.soft(trips[0]).toBeLessThanOrEqual(minutes === 60 ? 20 : 60);
+    const reading = trips[0]!;
+    expect.soft(reading.connections).toBeGreaterThan(0);
+    expect.soft(reading.connections).toBeLessThanOrEqual(reading.roundTrips);
+    expect.soft(reading.roundTrips).toBeLessThanOrEqual(minutes === 60 ? 20 : 60);
+    const drink = "Keeper uses some of Cistern.";
+    expect(value.perceived).toEqual(
+      minutes === 60 ? ["Keeper moves about.", "Keeper stops.", drink] : [drink, drink],
+    );
+    expect(value.speech).toEqual([]);
+    await remembered(sql, scope.worldId, minutes === 1440);
   }
   // The tide and its reaction must land before the process takes another minute.
   expect(

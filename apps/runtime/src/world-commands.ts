@@ -4076,13 +4076,15 @@ export class PostgreSqlCommandOwner {
     try {
       // Three hours of minute deadlines per write fits a quiet day in eight saves (#3744).
       while (answers.length < 180) {
+        // Include the trailing partial minute in the same write and perception range.
+        const settle = facts.nextDueAt === null || facts.nextDueAt > first.policy.simulationAnchor;
         const step = await this.dueWorkInPlace(
           place,
           scope,
           facts,
-          nextThrough(facts),
+          settle ? first.policy.simulationAnchor : nextThrough(facts),
           group,
-          false,
+          settle,
         );
         answers.push(step.answer);
         const next = place.journal.clockFacts(scope);
@@ -4093,9 +4095,12 @@ export class PostgreSqlCommandOwner {
           next.incarnation !== first.incarnation ||
           next.revision <= facts.revision ||
           next.policy.version !== first.policy.version ||
-          next.nextDueAt === null ||
-          next.nextDueAt > first.policy.simulationAnchor ||
-          !place.journal.quietDeadline(next)
+          settle ||
+          next.continuation ||
+          clockAdvanceComplete(next, first.policy.simulationAnchor) ||
+          (next.nextDueAt !== null &&
+            next.nextDueAt <= first.policy.simulationAnchor &&
+            !place.journal.quietDeadline(next))
         )
           break;
         if (answers.length % OVERDUE_DEADLINE_LIMIT === 0)
@@ -4133,13 +4138,27 @@ export class PostgreSqlCommandOwner {
     const authority = await place?.journal.remember("clock-authorization", () =>
       this.clockAuthorization(scope),
     );
-    const owner = await this.reader.clockOwner(
-      scope,
-      ownerGeneration,
-      authority ? { ...rules, authority } : rules,
-      undefined,
-      true,
-    );
+    const saved = place?.journal.savedQuietClock(scope);
+    const owner: ClockOwnerState | undefined =
+      saved &&
+      authority &&
+      saved.nextDueAt !== null &&
+      saved.nextDueAt <= saved.policy.simulationAnchor &&
+      place?.journal.quietDeadline(saved)
+        ? {
+            ...saved,
+            authorization: authority,
+            spaceId: scope.spaceId,
+            partitionId: decodeOpaqueId(saved.partitionId, "PartitionId"),
+            streamId: decodeOpaqueId(saved.streamId, "StreamId"),
+          }
+        : await this.reader.clockOwner(
+            scope,
+            ownerGeneration,
+            authority ? { ...rules, authority } : rules,
+            undefined,
+            true,
+          );
     if (!owner) throw new AuthorizationRefusedError("ready clock scope required");
     const { policy, simulationTime, unsettledRuleHead } = owner;
     if (policy.time !== "play" || !policy.running) return { owner, lived: true };
@@ -4170,6 +4189,12 @@ export class PostgreSqlCommandOwner {
         place.journal.quietDeadline(facts)
       ) {
         await this.playedStretch(place, scope, facts, owner, onStep, waiting, started);
+        const end = place.journal.savedQuietClock(scope);
+        if (end && clockAdvanceComplete(end, end.policy.simulationAnchor))
+          return {
+            owner: { ...owner, ...end, partitionId: owner.partitionId, streamId: owner.streamId },
+            lived: true,
+          };
       } else {
         const step = held
           ? await (await this.dueWorkInPlace(place, scope, facts, through, undefined, !due)).answer

@@ -2,18 +2,17 @@ import type { TestContext } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
 import { hammer as lamp } from "./living-play.js";
 export async function startWait(ctx: TestContext) {
-  const trips: number[] = [];
+  const trips: { roundTrips: number; connections: number }[] = [];
   const start = await guestWorlds(ctx.onTestFinished);
   const { call, fixture, world } = await start("wait", true, undefined, {
     time: "play",
     modelsOff: true,
-    tellDeeds: true,
+    perceive: true,
     onRuntimeLog(line) {
       if (line.includes('"play_call"')) {
         const call = JSON.parse(line);
         if (call.tool === "play_act")
-          console.log("wait metrics", call.roundTrips, call.connections, call.totalMs);
-        if (call.tool === "play_act") trips.push(call.roundTrips);
+          trips.push({ roundTrips: call.roundTrips, connections: call.connections });
       }
     },
     decisionAndTideIntervalMs: 86400000n,
