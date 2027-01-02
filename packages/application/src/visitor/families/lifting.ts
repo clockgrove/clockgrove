@@ -33,7 +33,7 @@ import {
 } from "../hold-for.js";
 import { type HoldAction, holdingFor, holdOffers, readHold, replayHold } from "../holding-for.js";
 import { guardedPickup, installedMap } from "../mobility.js";
-import { movable, namedApart, offer, offersFrom } from "../offers.js";
+import { already, movable, namedApart, offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import {
   helpAtWay,
@@ -117,10 +117,23 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const others = othersIn(scene);
     const lifts = openLifts(state);
     const mine = lifts.find(({ bearers }) => bearers.some((one) => sameHolder(one, lifter.person)));
+    const residents = residentHoldOffers(scene);
+    const heldForMe = state.entities.some((e) => e.heldFor === act.personaId);
+    const canLetGo = ways.some((one) => one.act.kind === "let-go");
     return [
       ...ways,
       ...holdOffers(scene),
-      ...residentHoldOffers(scene),
+      ...residents,
+      ...(scene.words && residents.length && !heldForMe && !mine && !canLetGo
+        ? [
+            already(
+              { kind: "let-go" },
+              "take back what residents are holding for you",
+              VISITOR_COMMONS,
+              "Nobody is holding that for you.",
+            ),
+          ]
+        : []),
       ...things.flatMap(({ id, name, objectId, held, entity }) =>
         held || !movable(policy, entity) || peopleToLift(map, objectId) < 2
           ? []
@@ -166,8 +179,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
             return offer(action, says, VISITOR_COMMONS, { action });
           });
         }),
-      ...((mine || state.entities.some((e) => e.heldFor === act.personaId)) &&
-      !ways.some((one) => one.act.kind === "let-go")
+      ...((mine || heldForMe) && !canLetGo
         ? [
             offer(
               { kind: "let-go" },

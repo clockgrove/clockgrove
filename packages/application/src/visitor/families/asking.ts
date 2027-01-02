@@ -50,6 +50,7 @@ import {
 } from "../mobility.js";
 import { exitDestinations } from "../names.js";
 import {
+  already,
   carriedFinds,
   movable,
   namedApart,
@@ -216,7 +217,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
       joined({ asked: { characterId: decodeOpaqueId(payload.characterId, "ObjectId"), act } })
     );
   },
-  offers: offersFrom(({ act, policy, things, people, exits }) => {
+  offers: offersFrom(({ act, policy, things, people, exits, words }) => {
     if (!act.installed.spaceDefinitions) return [];
     const exposed = carriedFinds(act);
     const gifted = policy.mobility?.acceptsGifts ?? [];
@@ -271,7 +272,24 @@ export const askingFamily: VisitorFamily<"asking"> = {
         ...loose.flatMap(({ id, objectId, item, name }) => {
           if (!usableProperty(act.state, item, "light")) return [];
           const kind = act.senses.burning.includes(objectId) ? "extinguish" : "light";
-          return ask({ kind, objectId }, { thingId: id }, { objectId: id }, `${kind} ${name}`);
+          const choices = ask(
+            { kind, objectId },
+            { thingId: id },
+            { objectId: id },
+            `${kind} ${name}`,
+          );
+          if (words && choices.length) {
+            const repeat = kind === "light" ? "extinguish" : "light";
+            choices.push(
+              already(
+                { kind: "ask", characterId: character.id, act: repeat, thingId: id },
+                `ask ${character.name} to ${repeat} ${name}`,
+                VISITOR_ASK,
+                repeat === "light" ? "It is already burning." : "It is not lit.",
+              ),
+            );
+          }
+          return choices;
         }),
         ...exits.flatMap(({ name: exit }) =>
           ask({ kind: "go", exit }, { exit }, { exit }, `go ${exit}`),
@@ -280,9 +298,24 @@ export const askingFamily: VisitorFamily<"asking"> = {
           ({ id: knowHow, name }) =>
             ask({ kind: "teach", knowHow }, { knowHow }, { knowHow }, `teach you ${name}`),
         ),
-        ...lying.flatMap(({ id, name, objectId }) =>
-          ask({ kind: "take", objectId }, { thingId: id }, { objectId: id }, `take ${name}`),
-        ),
+        ...lying.flatMap(({ id, name, objectId }) => {
+          const choices = ask(
+            { kind: "take", objectId },
+            { thingId: id },
+            { objectId: id },
+            `take ${name}`,
+          );
+          if (words && choices.length)
+            choices.push(
+              already(
+                { kind: "ask", characterId: character.id, act: "drop", thingId: id },
+                `ask ${character.name} to put down ${name}`,
+                VISITOR_ASK,
+                `${character.name} is not carrying that.`,
+              ),
+            );
+          return choices;
+        }),
         ...[...hands, ...loose].flatMap((tool, at) =>
           (usableProperty(act.state, tool.item, "toolUses") ?? []).flatMap((use) =>
             loose.flatMap((target) => {
@@ -309,6 +342,18 @@ export const askingFamily: VisitorFamily<"asking"> = {
               { objectId: id },
               `put down ${name}`,
             ),
+            ...(words && heeds.includes("drop")
+              ? [
+                  already(
+                    { kind: "ask", characterId: character.id, act: "take", thingId: id },
+                    `ask ${character.name} to take ${name}`,
+                    VISITOR_ASK,
+                    exposed.has(objectId)
+                      ? `${character.name} is already carrying that.`
+                      : "That is out of reach.",
+                  ),
+                ]
+              : []),
             ...receivers.flatMap((to) =>
               ask(
                 { kind: "give", objectId, recipient: to.recipient },

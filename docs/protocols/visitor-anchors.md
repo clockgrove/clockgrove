@@ -570,7 +570,11 @@ eight acts. It reports the first stop and remaining words. Only the model identi
 intent. Speech, questions and instructions to someone stay whole.
 
 Under lock, each [family of act](../../packages/kernel/docs/visitor-families.md) lists the
-acts open to the player where they stand. To resolve references, the model also sees the
+acts open to the player where they stand. For a reversible act the words menu also
+lets the reader choose the direction that is already true. This choice explains the
+state with a `no-effect` refusal, spends no time and dispatches no command. It uses
+the same visible names as the act. Blind attempts disclose no hidden state.
+To resolve references, the model also sees the
 player's last act and available words from their own journal in this visit, excluding
 taken-back events and resident replies. Speech includes the addressee when known. If any match will do, the model picks one. If the player means a
 particular act but leaves the choice unclear, the model asks which and nominates

@@ -16,7 +16,7 @@ import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { offer, offersFrom } from "../offers.js";
+import { already, offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 declare module "../family.js" {
@@ -98,21 +98,44 @@ export const owningFamily: VisitorFamily<"owning"> = {
             ]
           : [];
       const say = (kind: "own-allow" | "own-disallow", says: (to: string) => string) =>
-        others.flatMap(({ id: to, name: whom, who }) =>
-          decide(act, { kind, objectId, to: who }).ok
-            ? [
-                offer({ kind, objectId: id, to }, says(whom), VISITOR_COMMONS, {
-                  action: { kind, objectId: id, to },
-                }),
-              ]
-            : [],
-        );
+        others.flatMap(({ id: to, name: whom, who }) => {
+          const decision = decide(act, { kind, objectId, to: who });
+          const action = { kind, objectId: id, to };
+          if (decision.ok) return [offer(action, says(whom), VISITOR_COMMONS, { action })];
+          return words && (decision.code === "already-allowed" || decision.code === "not-allowed")
+            ? [already(action, says(whom), VISITOR_COMMONS, decision.reason)]
+            : [];
+        });
+      const claim =
+        claims || words ? open("own-claim", `claim ${name}, which is nobody's, as your own`) : [];
+      const release = open("own-release", `give up ${name}, so it is nobody's`);
       return [
-        ...(claims || words
-          ? open("own-claim", `claim ${name}, which is nobody's, as your own`)
+        ...claim,
+        ...(words && release.length
+          ? [
+              already(
+                { kind: "own-claim", objectId: id },
+                `claim ownership of ${name}`,
+                VISITOR_COMMONS,
+                "It is already yours.",
+              ),
+            ]
+          : []),
+        ...(words && claim.length
+          ? [
+              {
+                ...already(
+                  { kind: "own-release", objectId: id },
+                  `give up ownership of ${name}`,
+                  VISITOR_COMMONS,
+                  "You do not own that.",
+                ),
+                ...(!claims && { unseen: true as const }),
+              },
+            ]
           : []),
         ...open("own-keep", `tend your claim on ${name}, so it goes on`),
-        ...open("own-release", `give up ${name}, so it is nobody's`),
+        ...release,
         ...say("own-allow", (to) => `let ${to} do as they like with ${name}, which is yours`),
         ...say("own-disallow", (to) => `no longer let ${to} do as they like with ${name}`),
       ];

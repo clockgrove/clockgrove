@@ -30,7 +30,7 @@ import { forcedEntry, perceiveDeeds } from "../deeds.js";
 import type { VisitorFamily } from "../family.js";
 import { actThing, type Work, witnessedWork, work } from "../handling.js";
 import { handsMap, moveThing } from "../mobility.js";
-import { offer, offersFrom, type VisitorOffer } from "../offers.js";
+import { already, offer, offersFrom, type VisitorOffer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
@@ -109,7 +109,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     for (const brace of world.fastenings?.braces ?? []) named.add(brace.objectId);
     return { named, spaces };
   },
-  offers: offersFrom(({ act, policy, spaceId, state, things, exits }) => {
+  offers: offersFrom(({ act, policy, spaceId, state, things, exits, words }) => {
     const offers: VisitorOffer[] = [];
     const add = (act: FasteningAct, says: string) => {
       const { kind, ...payload } = act;
@@ -158,6 +158,19 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       )) {
         if (action.kind === "force" && tired) continue;
         add(action, tool ? `pry ${name} with ${tool.name}` : action.kind + " " + name);
+        // By touch both attempts are already listed, without disclosing the hold.
+        if (words && sensing === "sight" && action.kind !== "force") {
+          const open = action.kind === "fasten";
+          const kind = open ? "unfasten" : "fasten";
+          offers.push(
+            already(
+              { kind, target },
+              `${open ? "open or unlock" : "close or lock"} ${name}`,
+              "visitor." + kind,
+              open ? "It is already open." : "It is already fastened.",
+            ),
+          );
+        }
       }
     };
     for (const { name } of exits) {

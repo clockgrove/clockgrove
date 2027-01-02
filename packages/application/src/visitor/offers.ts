@@ -149,6 +149,16 @@ export function offer(
   return { act, says, type, payload: { schemaVersion: 1, ...payload }, ...(asks && { asks }) };
 }
 
+/** Explain the other direction only to the reader. No command payload or suggestion. */
+export function already(
+  act: VisitorOffer["act"],
+  says: string,
+  type: string,
+  reason: string,
+): VisitorOffer {
+  return { ...offer(act, says, type, {}), hint: reason, refusal: { code: "no-effect", reason } };
+}
+
 /** A thing as this visitor can name it apart from every other, or `undefined` where they cannot. */
 export function namedApart(
   policy: VisitorMap,
