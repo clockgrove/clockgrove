@@ -11,7 +11,7 @@ import type { MakeReference, MakeRequest, ReadRequest } from "../ports.js";
 import { sceneLayout } from "./draw.js";
 import type { Look } from "./look.js";
 import { type Expected, type Observed, thumbnail, withSamples } from "./samples.js";
-import { type Light, lightCategory } from "./view.js";
+import { lightCategory } from "./view.js";
 
 type PieceKind = paintingFit.PieceKind;
 export type PaintPiece = paintingFit.PaintPiece;
@@ -28,13 +28,13 @@ export const {
   READ_TOKENS,
 } = paintingFit;
 const KINDS: readonly PieceKind[] = ["place", "way", "thing", "person"];
-const LIGHTS: readonly Light[] = ["daylight", "illuminated", "dark"];
+const LIGHTS = ["daylight", "illuminated", "dark"] as const;
 
 /** What the reader saw. `cantTell`: a piece field was answered "can't tell", which fails it. */
 export type Form =
   | "unexpected"
   | {
-      readonly light: Light | typeof CANT_TELL;
+      readonly light: (typeof LIGHTS)[number] | typeof CANT_TELL;
       readonly pieces: readonly Observed[];
       readonly cantTell: keyof Observed | "pieces" | undefined;
     };
