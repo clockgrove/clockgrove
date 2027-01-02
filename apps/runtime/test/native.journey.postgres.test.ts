@@ -18,6 +18,8 @@ import { digest } from "../../../scripts/ci/evidence.mjs";
 import { psql, psqlQuery } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local recovery helper has no declarations.
 import { completeAuthoritySnapshot as canonicalSnapshot } from "../../../scripts/database/restore.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { runtimeLogs } from "../../../scripts/database/test-context.mjs";
 import { createTestIssuer } from "../local/test-issuer.js";
 import { authenticationRequest } from "./auth-fixture.js";
 
@@ -83,6 +85,7 @@ describe("native Durable Object PostgreSQL recovery journey", () => {
                   compatibilityFlags: ["nodejs_compat"],
                   resourcePersistencePath: persistence,
                   cf: false,
+                  ...runtimeLogs(),
                   durableObjects: {
                     WORLD_DO: { className: "WorldDO", useSQLite: true },
                     SPACE_DO: { className: "SpaceDO", useSQLite: true },

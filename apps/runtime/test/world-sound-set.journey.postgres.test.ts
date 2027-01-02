@@ -7,6 +7,8 @@ import { expect, it, onTestFinished } from "vitest";
 import { deployedFactory, localFactory } from "../../../infra/media-factory.js";
 // @ts-expect-error -- the deploy runs directly in Node.
 import { factoryDeployment } from "../../../scripts/ci/media-factory-deploy.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { runtimeLogs } from "../../../scripts/database/test-context.mjs";
 // @ts-expect-error -- repository-local command fixture.
 import { ambience } from "../../media-factory/test/fixture.mjs";
 import { RADIO, tone } from "../../media-factory/test/radio-fixtures.js";
@@ -97,6 +99,7 @@ it("loads deployed recordings by the digest of look, set and files", async () =>
       script: "export default {}",
       r2Buckets: ["ASSETS_BUCKET"],
       cf: false,
+      ...runtimeLogs(),
     }),
   );
   onTestFinished(() => world.dispose());

@@ -1079,6 +1079,50 @@ jobs:
           include-hidden-files: true
           retention-days: 90
 
+  database-trips:
+    needs: [tier1, long-run, runtime, qualification-commands, wave1-long-runs, wave3-load-curves, wave7-local, wave8-local]
+    if: >-
+      ${{ !cancelled() && github.event.schedule == '17 10 * * *' && github.ref == 'refs/heads/main' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'skipped') }}
+    runs-on: ubuntu-26.04
+    # Only metadata and timings, like tier1-report.
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-timings-*-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/current
+      - name: Compare with the last passing database check on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          previous=$(gh api 'repos/{owner}/{repo}/actions/artifacts?name=passing-database-trips&per_page=100' \
+            --jq '[.artifacts[] | select(.workflow_run.head_branch == "main")] | max_by(.created_at) | .workflow_run.id // empty')
+          baseline=()
+          if [[ -n "$previous" ]]; then
+            gh api "repos/{owner}/{repo}/actions/runs/$previous" | jq -e '.event == "schedule" and .path == ".github/workflows/qualification.yml"'
+            gh run download "$previous" -n passing-database-trips -D "$RUNNER_TEMP/reference"
+            baseline=("$RUNNER_TEMP/reference/trips.json")
+          fi
+          node scripts/ci/nightly-trips.mjs "$RUNNER_TEMP/current" "$RUNNER_TEMP/trips.json" "${baseline[@]}"
+      - name: Publish only a passing reference
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: passing-database-trips
+          path: ${{ runner.temp }}/trips.json
+          if-no-files-found: error
+
   trace-tier1:
     needs: tier1
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.tier1.result == 'failure' }}
@@ -1139,7 +1183,7 @@ jobs:
   # Other nightly failures retain the existing merge-blocking alert. A red tier 1 has its own, and
   # fails `runtime` and `qualification` with it, so those two count only while tier 1 is not red.
   report:
-    needs: [tier1, node24, qualification, long-run, wave1-long-runs, fixture-soak, wave3-load-curves, visitor-crowd, wave7-local, wave8-local, game-target-replay, browser-host, media-factory-image]
+    needs: [database-trips, tier1, node24, qualification, long-run, wave1-long-runs, fixture-soak, wave3-load-curves, visitor-crowd, wave7-local, wave8-local, game-target-replay, browser-host, media-factory-image]
     if: >-
       ${{ !cancelled() && github.event.schedule == '17 10 * * *' &&
       (needs.tier1.result != 'failure' && failure() || contains(format('{0} {1} {2} {3} {4} {5} {6} {7} {8} {9} {10}',

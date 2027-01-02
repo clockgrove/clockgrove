@@ -18,7 +18,7 @@ Every change answers six questions, whoever writes it.
 3. **Identity and attribution.** Who is each new action attributed to? Is that identity stable and meaningful?
    - Reason: work credited to whichever principal was at hand makes audit and authorization lie.
    - Good: "the world's system principal, fixed at birth", not "the first member found".
-4. **Hot-path cost.** What does the change add to every request or command: queries, transactions, round trips?
+4. **Hot-path cost.** What does the change add to every request or command: queries, transactions, round trips? Compare the [longest database runs](testing.md#database-trips) for the affected calls.
    - Reason: a per-request cost multiplies by all traffic and is invisible in single-run tests.
    - Good: "one indexed read inside the existing command transaction; no new round trip."
 5. **Test independence.** Could the same bug pass the test because the expected side uses the code under test?

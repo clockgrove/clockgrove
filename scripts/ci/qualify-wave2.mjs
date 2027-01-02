@@ -10,6 +10,7 @@ import { access, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { applyMigrations, withDisposableDatabase } from "../database/lib.mjs";
+import { databaseCommand } from "../database/measure.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { digest, root } from "./evidence.mjs";
 import {
@@ -38,7 +39,7 @@ for (let index = 0; index < argv.length; index += 2) {
 let schema;
 await withDisposableDatabase(async ({ tools, environment }) => {
   await applyMigrations(tools, environment);
-  const dumped = await ownedSubprocess(
+  const dumped = await databaseCommand(
     tools.pg_dump,
     ["--schema-only", "--restrict-key=clockgrove"],
     { env: environment, maxBuffer: 64 * 1024 * 1024 },

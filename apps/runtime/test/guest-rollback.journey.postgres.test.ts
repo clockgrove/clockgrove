@@ -19,6 +19,8 @@ import * as deploy from "../../../scripts/ci/deploy.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, databaseCreateOptions, psql, psqlQuery, withDisposableDatabase, worldDatabaseSettings } from "../../../scripts/database/lib.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { runtimeLogs } from "../../../scripts/database/test-context.mjs";
 import { hostedGuestDefinition, literal, provisionHostedWorld } from "../local/hosted-fixture.js";
 import { bundleLocalWorker, HOSTED_ENTRY, type LocalDatabaseFixture } from "../local/world.js";
 import { guestScope, poster } from "./guest-shared-world.js";
@@ -65,6 +67,7 @@ it.each(["rollback", "failed disposable deploy"])(
             compatibilityFlags: ["nodejs_compat"],
             resourcePersistencePath: join(root, "storage"),
             cf: false,
+            ...runtimeLogs(),
             durableObjects: {
               GUEST_DO: { className: "GuestDO", useSQLite: true },
               WORLD_DO: { className: "WorldDO", useSQLite: true },

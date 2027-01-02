@@ -12,7 +12,6 @@ import { setTimeout } from "node:timers/promises";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished } from "vitest";
-
 import { visitorRequest } from "../../../packages/client/src/index.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import {
@@ -30,6 +29,8 @@ import { requestLimits } from "../../../scripts/ci/deployment-authority.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { runtimeLogs } from "../../../scripts/database/test-context.mjs";
 import staging from "../../../worlds/fixture/deploy/environments/staging.json" with {
   type: "json",
 };
@@ -310,7 +311,7 @@ it("starts deployed private worlds within five database flights", async () => {
         compatibilityDate: settings.compatibilityDate,
         compatibilityFlags: ["nodejs_compat"],
         cf: false,
-        handleStructuredLogs: ({ message }: { message: string }) => logs.push(message),
+        ...runtimeLogs(({ message }: { message: string }) => logs.push(message)),
         outboundService: async (request: Request) => {
           if (
             request.method === "GET" &&

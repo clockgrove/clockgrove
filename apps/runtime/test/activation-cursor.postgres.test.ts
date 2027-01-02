@@ -3,7 +3,6 @@
 // test-seconds: 2.9
 // test-claim: Reads each committed event once when partitions commit out of position order: the
 //   lower position's transaction began first
-import { spawnSync } from "node:child_process";
 import { type ActivationAddress, encodeCanonicalNode } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import {
@@ -26,6 +25,8 @@ import {
   worldDatabaseSettings,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { databaseCommand } from "../../../scripts/database/measure.mjs";
 import { connect, holdCluster, truthOf } from "./world-fixture.js";
 
 needsOwnDatabaseServer("it creates and restores databases by name");
@@ -230,20 +231,20 @@ it("refuses a restore whose transaction IDs are ahead of the cluster, and a reba
   };
   const sql = truthOf(cluster.fixture);
   const tool = (name: string, args: string[], database: string, input?: string) =>
-    spawnSync(name, args, {
+    databaseCommand(name, args, {
       env: { ...environment, PGDATABASE: database },
       input,
-      encoding: "utf8",
+
       maxBuffer: 1 << 28,
     });
-  const dump = () => tool(tools.pg_dump, ["--format=plain"], "clockgrove").stdout;
+  const dump = async () => (await tool(tools.pg_dump, ["--format=plain"], "clockgrove")).stdout;
   /** Restores `text` into a new `database` as psql does; returns psql's errors. */
   const restore = async (database: string, text: string) => {
     const admin = truthOf(cluster.fixture, "postgres");
     await admin(`CREATE DATABASE ${database} ${databaseCreateOptions}`);
     await admin(worldDatabaseSettings(database));
     const psql = ["--no-psqlrc", "--set=ON_ERROR_STOP=1", "--output=/dev/null", "--file=-"];
-    return tool(tools.psql, psql, database, text).stderr;
+    return (await tool(tools.psql, psql, database, text)).stderr;
   };
   const [source, target] = [connect(environment), connect(environment, "clockgrove_rebased")];
   try {
@@ -260,7 +261,7 @@ it("refuses a restore whose transaction IDs are ahead of the cluster, and a reba
     );
 
     // A cluster whose counter is behind the dump's IDs refuses the rows, before anything reads them.
-    const original = dump();
+    const original = await dump();
     for (const [table, column, constraint] of [
       [
         "actor_activation_policies",
@@ -283,7 +284,7 @@ it("refuses a restore whose transaction IDs are ahead of the cluster, and a reba
       await sql(`SELECT string_agg(actor_id || '=' || event_cursor_transaction, ',' ORDER BY actor_id)
         FROM clockgrove.actor_activation_policies`),
     ).toBe("keeper=1,warden=0");
-    expect(await restore("clockgrove_rebased", dump())).toBe("");
+    expect(await restore("clockgrove_rebased", await dump())).toBe("");
 
     // After the restore, each cursor reads its unread events and every new one, each once.
     const after = new PostgreSqlActivations(target);

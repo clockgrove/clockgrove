@@ -57,6 +57,18 @@ pnpm test:timings before/timings.json after/timings.json
 
 Output ranks per-file increases and lists changed toolchain versions. Partial runs can omit files.
 
+### Database trips
+
+The test log lists the ten longest serial runs, worst first. Multiply trips by 40 ms for the displayed seconds of network waiting. The relay injects no delay. Find every figure under `files[].work` in `timings.json`, with standalone setup under `setup`. A Worker line counts its own [database work](runtime.md), and a player line includes awaited owners. Never add them. Each local `psql` or `pg_dump` process counts separately, including the completion exchange for COPY FROM.
+
+Compare the maximum per file, full test name, kind and work name. Native children contribute work to the parent artifact without counting their elapsed time twice. The timing command compares two supplied reports. Scheduled main runs every timed share twice in parallel. Before comparison, `database-trips` requires both sets of artifacts for this attempt and prints each pair as steady or varying. Rerun **all jobs** together. A partial rerun cannot replace the reference.
+
+The first complete night seeds `passing-database-trips`. Compare the lower of tonight's two maxima to the high end of the last passing range. A single observation stands alone. One extra trip fails if both runs show it. Overlapping ranges retain their combined endpoints so a low draw cannot reset a known high. A lower disjoint range replaces the old one. Removed work passes. New player calls must clear the previous global player maximum to fail. A failure leaves the reference unchanged.
+
+Parallel flights can finish in different orders. The range comparison accounts for variation observed across samples. Even at the same total flight count, serializing some queries can lengthen the chain while others still overlap. A confirmed increase in depth still fails.
+
+Run `node scripts/ci/prove-trips.mjs` for the comparison cases or add `--repeat` for five PostgreSQL journeys. In two local runs 69 figures matched, including six trips for the batched schema installation, eight for the upgrade and 916, 278 and 459 for the populated copy's schema dump, snapshot and restore. In deployed-start, player `play_act` measured 238 then 236 and Worker `ActorAgentDO.playTalk` 163 then 161. These observations set no budgets.
+
 ### Tier 1's time
 
 Quality deals affected packages by measured wall time, falling back to file estimates for unmeasured packages. The 26 ten-minute shares take all tier 1 files longest first, assigning each to the lightest share. Zero estimates get the median positive time. Review drift in timing artifacts and replay a complete run with `node scripts/ci/tier1-balance.mjs share-*/timings.json` or one unsharded artifact.

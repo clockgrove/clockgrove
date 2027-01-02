@@ -56,7 +56,6 @@ export default defineConfig({
     projects: [
       {
         ...shared,
-        plugins: testTimingPlugins(),
         test: {
           ...shared.test,
           testTimeout: 30_000,
@@ -71,7 +70,6 @@ export default defineConfig({
       },
       {
         ...shared,
-        plugins: testTimingPlugins(),
         test: {
           ...shared.test,
           testTimeout: 30_000,

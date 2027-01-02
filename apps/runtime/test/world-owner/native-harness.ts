@@ -438,11 +438,7 @@ export async function runNativeWorldOwnerProcess(
           const { output, entry } = await bundle;
           // The child must not write the parent's Qualification evidence, nor its test timings: the
           // parent's file duration already holds the child's, which the artifact would add again.
-          const {
-            CLOCKGROVE_WAVE2_EVIDENCE: _evidence,
-            CLOCKGROVE_TEST_TIMINGS_DIR: _timings,
-            ...inherited
-          } = process.env;
+          const { CLOCKGROVE_WAVE2_EVIDENCE: _evidence, ...inherited } = process.env;
           const bridge = { connections, reuseSessions: !Object.hasOwn(FRESH_SESSIONS, testFile) };
           await fixture.withLoopbackTransport(async (port) => {
             const native: NativeFixture = {
@@ -503,7 +499,11 @@ export async function runNativeWorldOwnerProcess(
                 // assertion) is in the message below when it exits non-zero.
                 echo: inheritOutput === true,
                 tee: inheritOutput === "bounded",
-                env: { ...inherited, [fixtureVariable]: JSON.stringify(native) },
+                env: {
+                  ...inherited,
+                  CLOCKGROVE_TEST_WORK_ONLY: "1",
+                  [fixtureVariable]: JSON.stringify(native),
+                },
               },
             );
             if (!inheritOutput) process.stdout.write(result.stdout + result.stderr);
