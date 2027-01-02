@@ -49,7 +49,7 @@ import {
   type WakeRow,
 } from "./postgres-consolidation-wakes.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
-import { withClientTransaction } from "./postgres-transaction.js";
+import { authorizedRead, withClientTransaction } from "./postgres-transaction.js";
 import { readLine } from "./postgres-undo.js";
 import { ensureWorldGraph } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
@@ -181,6 +181,29 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     private readonly client: PostgreSqlClient,
     private readonly wakeCapabilities?: WakeCapabilityReader,
   ) {}
+
+  /** Without shared model jobs, no job can open or recover without an existing
+   * job, a present actor's episode, or at least one wake choice. */
+  async hasCadenceSource(
+    scope: Omit<ConsolidationScope, "actorId">,
+    present: readonly string[],
+    through: number,
+  ) {
+    const result = await authorizedRead(
+      this.client,
+      systemAuthorization(scope.tenantId, scope.worldId),
+      `SELECT 1 WHERE EXISTS (SELECT FROM clockgrove.consolidation_jobs
+        WHERE tenant_id=caller.tenant AND world_id=$1 AND timeline_id=$2)
+      OR EXISTS (SELECT FROM unnest($3::text[]) a(actor_id)
+        WHERE caller.tenant IS NOT NULL AND (
+          EXISTS (SELECT FROM clockgrove.cognitive_events e
+           WHERE e.tenant_id=caller.tenant AND e.world_id=$1 AND e.timeline_id=$2
+             AND e.actor_id=a.actor_id AND e.event_type='EpisodeRecorded' AND e.simulation_time<=$4)
+          OR EXISTS (SELECT FROM clockgrove.consolidation_wake_window($1,$2,a.actor_id,$4,1))))`,
+      [scope.worldId, scope.timelineId, present, through],
+    );
+    return result.rows.length > 0;
+  }
 
   /** Opens a bounded page of invalid heads; existing jobs own retry, reservation and recovery. */
   async rebuildSummaries(

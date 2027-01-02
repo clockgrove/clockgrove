@@ -393,13 +393,19 @@ export async function startDueConsolidation(
   const { scope } = commit;
 
   const start = await connect(async (client) => {
+    const store = consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT, connect);
+    if (
+      !worldModelGateway(env).key &&
+      !(await store.hasCadenceSource(scope, commit.present, simulationTime))
+    )
+      return [];
     const installed = await consolidationPolicies(client, scope);
     if (installed === undefined) return [];
     const { policy } = installed;
     const actorIds = commit.present.filter((id) => consolidationOn(policy, id));
 
     signal.throwIfAborted();
-    const store = consolidationStoreFor(client, env.PROVIDER_ENVIRONMENT, connect);
+
     const rebuilding = policy.consolidation
       ? await store.rebuildSummaries(
           scope,

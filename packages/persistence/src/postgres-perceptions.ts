@@ -6,9 +6,16 @@ import {
   episodeRefusal,
   formEpisode,
   JOURNAL_EVENT_REGISTRY,
+  type JournalExecuteResult,
+  livePerceptionDrafts,
   type PerceivedCognition,
+  type PerceptionStorePort,
   type RecordedMaintenance,
+  silentDecayDrafts,
   verifyCognitiveEvents,
+  type WorldCognitionPolicies,
+  type WorldCommandPerceptions,
+  type WorldPartitionScope,
 } from "@clockgrove/application";
 import type {
   BeliefRelation,
@@ -17,7 +24,7 @@ import type {
   EpisodeRecordedPayload,
   RelationshipRevisedPayload,
 } from "@clockgrove/contracts";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, RELATIONSHIP_TYPES } from "@clockgrove/contracts";
 
 import { COGNITIVE_OVERLAY_CTE, namedCognitiveEventsCte } from "./postgres-cognitive-overlay.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
@@ -58,6 +65,18 @@ export interface EpisodeProposalResult {
   readonly episodeId: string;
 }
 
+export function decayCandidates(declared: WorldCommandPerceptions) {
+  const policy = declared.relationships;
+  if (!policy?.relationships || !declared.end) return;
+  const cutoff = declared.end.simulationTime - policy.decayIntervalMs;
+  if (cutoff < 0) return;
+  return {
+    cutoff,
+    actors: declared.policy.actors.filter((actor) => !policy.optOutActors.includes(actor)),
+    types: RELATIONSHIP_TYPES.filter((type) => policy.types[type].decay > 0),
+  };
+}
+
 /**
  * The perception write path over `clockgrove.cognitive_events` and `clockgrove.perception_cursors`
  * (migration 0091). The caller is the world's system principal; the database admits each row only for
@@ -65,6 +84,124 @@ export interface EpisodeProposalResult {
  */
 export class PostgreSqlPerceptionStore {
   constructor(private readonly client: PostgreSqlClient) {}
+
+  /** The place owner already folded a live range. Claim its exact cursor and write the
+   * resulting cognition in the same transaction. Gaps and guide readings need replay. */
+  async recordLive(
+    authorization: RuntimeAuthorizationContext,
+    scope: WorldPartitionScope,
+    from: bigint,
+    to: bigint,
+    declared: WorldCommandPerceptions,
+    cognition: WorldCognitionPolicies,
+    live?: readonly JournalExecuteResult[],
+  ) {
+    const end = declared.end;
+    if (!end || to <= from || !declared.perceptions)
+      throw new Error("incomplete live perception range");
+    const decay = live && live.length > 1 ? decayCandidates(live.at(-1)!.perceptions!) : undefined;
+    return withClientTransaction(
+      this.client,
+      {
+        authorization: {
+          ...authorization,
+          privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
+        },
+      },
+      async () => {
+        const moved = await this.client.query(
+          `WITH owner AS MATERIALIZED (
+           SELECT set_config('app.world_step',$2,true),set_config('app.world_step_timeline',$3,true),
+             clockgrove.commands_in_play($1,$3,$7::text[]) AS current_line)
+         UPDATE clockgrove.perception_cursors c SET covered_sequence=$6,updated_at=DEFAULT FROM owner
+          WHERE owner.current_line AND c.tenant_id=$1 AND c.world_id=$2 AND c.timeline_id=$3 AND c.partition_id=$4
+            AND c.covered_sequence=$5
+            AND NOT EXISTS (SELECT FROM clockgrove.field_guide_readings($1,$2,$3,$4,$6))
+          RETURNING EXISTS(SELECT FROM clockgrove.activation_perception_subscribers($1,$2,$3)) AS subscribers`,
+          [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.partitionId,
+            from.toString(),
+            to.toString(),
+            live?.map((step) => step.perceptions!.end!.commandId) ?? [end.commandId],
+          ],
+        );
+        const row = moved.rows[0] as { subscribers: boolean } | undefined;
+        if (!row) return;
+        const history: Pick<PerceptionStorePort, "beliefHistory" | "relationshipHistory"> = {
+          beliefHistory: (_, at, beliefs) => this.beliefHistoryInTransaction(at, beliefs),
+          relationshipHistory: (_, at, request) =>
+            this.relationshipHistoryInTransaction(at, request),
+        };
+        const save = async (drafts: readonly RecordedPerceptionRow[]) => {
+          verifyCognitiveEvents(
+            drafts.map((row) => row.draft),
+            JOURNAL_EVENT_REGISTRY,
+          );
+          await this.writeDrafts(authorization, scope, drafts);
+        };
+        let edges: Awaited<ReturnType<PerceptionStorePort["relationshipHistory"]>> = [];
+        let capped = false;
+        const batch = await livePerceptionDrafts(authorization, scope, declared, cognition, {
+          ...history,
+          relationshipHistory: async (auth, at, request) => {
+            if (!decay) return history.relationshipHistory(auth, at, request);
+            edges = await history.relationshipHistory(auth, at, {
+              ...request,
+              decayBefore: decay.cutoff,
+            });
+            // A later edge could displace an earlier one at the per-actor
+            // ceiling. Keep the original read window when it might bind.
+            if (edges.length + request.touched.length < ACTOR_RELATIONSHIP_READ_LIMIT) return edges;
+            capped = true;
+            return history.relationshipHistory(auth, at, request);
+          },
+        });
+        const tail = decay ? live!.slice(1).map((step) => step.perceptions!.end!) : [];
+        const drafts = [...batch.drafts];
+        if (!capped) drafts.push(...silentDecayDrafts(scope, declared, edges, drafts, tail));
+        await save(drafts);
+        if (capped) {
+          // Re-check only at real deadlines, after the previous write has
+          // refreshed the due index. Every iteration consumes at least one end.
+          let after: number | undefined;
+          for (let i = 0; i < tail.length; ) {
+            const due = await this.client.query(
+              "SELECT clockgrove.first_decay($1,$2,$3,$4::jsonb)::text AS oldest",
+              [
+                scope.tenantId,
+                scope.worldId,
+                scope.timelineId,
+                JSON.stringify({ ...decay, after }),
+              ],
+            );
+            const oldest = (due.rows[0] as { oldest: string | null }).oldest;
+            if (oldest === null) break;
+            const time = Number(oldest) + declared.relationships!.decayIntervalMs;
+            while (i < tail.length && tail[i]!.simulationTime < time) i++;
+            if (i === tail.length) break;
+            const step = await livePerceptionDrafts(
+              authorization,
+              scope,
+              { ...declared, perceptions: [], end: tail[i++]! },
+              cognition,
+              history,
+            );
+            // A full read of permanent edges can hide a candidate. Until
+            // another edge comes due the same read would return no change.
+            after = step.drafts.length
+              ? undefined
+              : tail[i - 1]!.simulationTime - declared.relationships!.decayIntervalMs;
+            await save(step.drafts);
+            drafts.push(...step.drafts);
+          }
+        }
+        return { ...batch, drafts, covered: to, subscribers: row.subscribers };
+      },
+    );
+  }
 
   async guideReadings(
     authorization: RuntimeAuthorizationContext,
@@ -229,16 +366,27 @@ export class PostgreSqlPerceptionStore {
     inheritedOnly = false,
   ): Promise<readonly { readonly timelineId: string; readonly payload: BeliefRevisedPayload }[]> {
     if (beliefs.length === 0) return [];
+    return withClientTransaction(this.client, { authorization }, () =>
+      asWorldOwner(this.client, authorization, scope, () =>
+        this.beliefHistoryInTransaction(scope, beliefs, inheritedOnly),
+      ),
+    );
+  }
+  private async beliefHistoryInTransaction(
+    scope: PerceptionCursorScope,
+    beliefs: readonly { readonly actorId: string; readonly beliefId?: string }[],
+    inheritedOnly = false,
+  ): Promise<readonly { readonly timelineId: string; readonly payload: BeliefRevisedPayload }[]> {
+    if (beliefs.length === 0) return [];
     const named = beliefs.filter(({ beliefId }) => beliefId !== undefined);
     const whole = beliefs.filter(({ beliefId }) => beliefId === undefined);
-    return withClientTransaction(this.client, { authorization }, async () =>
-      asWorldOwner(this.client, authorization, scope, async () => {
-        const rows: unknown[] = [];
-        if (whole.length > 0)
-          rows.push(
-            ...(
-              await this.client.query(
-                `WITH ${COGNITIVE_OVERLAY_CTE}
+
+    const rows: unknown[] = [];
+    if (whole.length > 0)
+      rows.push(
+        ...(
+          await this.client.query(
+            `WITH ${COGNITIVE_OVERLAY_CTE}
            SELECT DISTINCT ON (belief_id) timeline_id, payload
              FROM (
                SELECT belief.belief_id, belief.timeline_id, belief.payload, 0 AS priority
@@ -257,19 +405,19 @@ export class PostgreSqlPerceptionStore {
                   AND revision.event_type = 'BeliefRevised' AND revision.schema_version = 2
              ) known
             ORDER BY belief_id, priority, (payload->>'revision')::integer DESC`,
-                [
-                  scope.tenantId,
-                  scope.worldId,
-                  scope.timelineId,
-                  whole.map((belief) => belief.actorId),
-                  inheritedOnly,
-                ],
-              )
-            ).rows,
-          );
-        if (named.length > 0) {
-          const result = await this.client.query(
-            `WITH ${COGNITIVE_OVERLAY_CTE}
+            [
+              scope.tenantId,
+              scope.worldId,
+              scope.timelineId,
+              whole.map((belief) => belief.actorId),
+              inheritedOnly,
+            ],
+          )
+        ).rows,
+      );
+    if (named.length > 0) {
+      const result = await this.client.query(
+        `WITH ${COGNITIVE_OVERLAY_CTE}
            SELECT latest.timeline_id, latest.payload
              FROM unnest($4::text[], $5::text[]) AS belief (actor_id, belief_id)
              CROSS JOIN LATERAL (
@@ -299,23 +447,21 @@ export class PostgreSqlPerceptionStore {
                 LIMIT 1
              ) AS latest
             ORDER BY belief.belief_id`,
-            [
-              scope.tenantId,
-              scope.worldId,
-              scope.timelineId,
-              named.map((belief) => belief.actorId),
-              named.map((belief) => belief.beliefId),
-              inheritedOnly,
-            ],
-          );
-          rows.push(...result.rows);
-        }
-        return (rows as { timeline_id: string; payload: BeliefRevisedPayload }[]).map((row) => ({
-          timelineId: row.timeline_id,
-          payload: row.payload,
-        }));
-      }),
-    );
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          named.map((belief) => belief.actorId),
+          named.map((belief) => belief.beliefId),
+          inheritedOnly,
+        ],
+      );
+      rows.push(...result.rows);
+    }
+    return (rows as { timeline_id: string; payload: BeliefRevisedPayload }[]).map((row) => ({
+      timelineId: row.timeline_id,
+      payload: row.payload,
+    }));
   }
 
   /**
@@ -399,16 +545,36 @@ export class PostgreSqlPerceptionStore {
   ): Promise<
     readonly { readonly timelineId: string; readonly payload: RelationshipRevisedPayload }[]
   > {
+    if (!request.actorIds.length && !request.touched.length && request.decayBefore === undefined)
+      return [];
+    return withClientTransaction(this.client, { authorization }, () =>
+      asWorldOwner(this.client, authorization, scope, () =>
+        this.relationshipHistoryInTransaction(scope, request, inheritedOnly),
+      ),
+    );
+  }
+  private async relationshipHistoryInTransaction(
+    scope: PerceptionCursorScope,
+    request: {
+      readonly actorIds: readonly string[];
+      readonly decayBefore?: number;
+      readonly touched: readonly { readonly actorId: string; readonly relationshipId: string }[];
+      readonly from: number;
+      readonly afterRelationshipId?: string;
+    },
+    inheritedOnly = false,
+  ): Promise<
+    readonly { readonly timelineId: string; readonly payload: RelationshipRevisedPayload }[]
+  > {
     if (
       request.actorIds.length === 0 &&
       request.touched.length === 0 &&
       request.decayBefore === undefined
     )
       return [];
-    return withClientTransaction(this.client, { authorization }, async () =>
-      asWorldOwner(this.client, authorization, scope, async () => {
-        const result = await this.client.query(
-          `WITH RECURSIVE ${COGNITIVE_OVERLAY_CTE}, touched AS (
+
+    const result = await this.client.query(
+      `WITH RECURSIVE ${COGNITIVE_OVERLAY_CTE}, touched AS (
              SELECT DISTINCT actor_id, relationship_id
                FROM unnest($5::text[], $6::text[]) AS named (actor_id, relationship_id)
            ), current AS (
@@ -491,24 +657,22 @@ export class PostgreSqlPerceptionStore {
            )
            SELECT timeline_id, payload FROM revision
             ORDER BY relationship_id, (payload->>'revision')::integer`,
-          [
-            scope.tenantId,
-            scope.worldId,
-            scope.timelineId,
-            [...request.actorIds],
-            request.touched.map((edge) => edge.actorId),
-            request.touched.map((edge) => edge.relationshipId),
-            request.from.toString(),
-            ACTOR_RELATIONSHIP_READ_LIMIT,
-            inheritedOnly,
-            request.afterRelationshipId ?? null,
-            request.decayBefore ?? null,
-          ],
-        );
-        return (result.rows as { timeline_id: string; payload: RelationshipRevisedPayload }[]).map(
-          (row) => ({ timelineId: row.timeline_id, payload: row.payload }),
-        );
-      }),
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        [...request.actorIds],
+        request.touched.map((edge) => edge.actorId),
+        request.touched.map((edge) => edge.relationshipId),
+        request.from.toString(),
+        ACTOR_RELATIONSHIP_READ_LIMIT,
+        inheritedOnly,
+        request.afterRelationshipId ?? null,
+        request.decayBefore ?? null,
+      ],
+    );
+    return (result.rows as { timeline_id: string; payload: RelationshipRevisedPayload }[]).map(
+      (row) => ({ timelineId: row.timeline_id, payload: row.payload }),
     );
   }
 
@@ -601,13 +765,7 @@ export class PostgreSqlPerceptionStore {
       // What was perceived of an act taken back meanwhile is not learned in the world gone back to.
       if ((locked.rows[0] as { in_play: boolean }).in_play !== true) return "moved";
 
-      await this.lockActors(scope, perceptions);
-      for (let start = 0; start < perceptions.length; start += RECORD_BATCH)
-        await this.insertBatch(
-          authorization,
-          scope,
-          perceptions.slice(start, start + RECORD_BATCH),
-        );
+      await this.writeDrafts(authorization, scope, perceptions);
       await this.client.query(
         `UPDATE clockgrove.perception_cursors
               SET covered_sequence = $4::bigint, updated_at = DEFAULT
@@ -640,6 +798,16 @@ export class PostgreSqlPerceptionStore {
           : { status: "linked", episodeId: linked };
       }),
     ) as Promise<EpisodeProposalResult>;
+  }
+
+  private async writeDrafts(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+    perceptions: readonly RecordedPerceptionRow[],
+  ) {
+    await this.lockActors(scope, perceptions);
+    for (let start = 0; start < perceptions.length; start += RECORD_BATCH)
+      await this.insertBatch(authorization, scope, perceptions.slice(start, start + RECORD_BATCH));
   }
 
   private async lockActors(scope: PerceptionCursorScope, rows: readonly RecordedPerceptionRow[]) {
@@ -828,10 +996,11 @@ export class PostgreSqlPerceptionStore {
     }
     if (latest.size > 0)
       await this.projectRelationships(authorization, scope, [...latest.values()]);
-    if (searchable.length) await this.indexForSearch(scope, searchable);
-    if (beliefs.length)
-      await this.client.query(
-        `INSERT INTO clockgrove.actor_beliefs (
+    await Promise.all([
+      searchable.length ? this.indexForSearch(scope, searchable) : undefined,
+      beliefs.length
+        ? this.client.query(
+            `INSERT INTO clockgrove.actor_beliefs (
            tenant_id, world_id, timeline_id, actor_id, belief_id, revision, revision_event_id,
            confidence, status, payload, principal_id)
          SELECT DISTINCT ON (actor_id, payload->>'beliefId')
@@ -846,8 +1015,10 @@ export class PostgreSqlPerceptionStore {
                payload = EXCLUDED.payload, principal_id = EXCLUDED.principal_id,
                updated_at = DEFAULT
          WHERE actor_beliefs.revision < EXCLUDED.revision`,
-        [scope.tenantId, beliefs],
-      );
+            [scope.tenantId, beliefs],
+          )
+        : undefined,
+    ]);
     return linked;
   }
 

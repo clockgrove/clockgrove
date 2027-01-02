@@ -1,16 +1,19 @@
 import type { TestContext } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
 import { hammer as lamp } from "./living-play.js";
-export async function startWait(ctx: TestContext) {
-  const trips: number[] = [];
+export async function startWait(ctx: TestContext, pilotInHallRelationships?: object) {
+  const trips: { roundTrips: number; connections: number }[] = [];
   const start = await guestWorlds(ctx.onTestFinished);
   const { call, fixture, world } = await start("wait", true, undefined, {
     time: "play",
     modelsOff: true,
+    perceive: true,
+    ...(pilotInHallRelationships && { pilotInHallRelationships }),
     onRuntimeLog(line) {
       if (line.includes('"play_call"')) {
         const call = JSON.parse(line);
-        if (call.tool === "play_act") trips.push(call.roundTrips);
+        if (call.tool === "play_act")
+          trips.push({ roundTrips: call.roundTrips, connections: call.connections });
       }
     },
     decisionAndTideIntervalMs: 86400000n,

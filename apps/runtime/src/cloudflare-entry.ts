@@ -6644,7 +6644,11 @@ export function worldReactionNotifier(
 export async function recordPerceptionPass(
   env: RuntimeEnvironment,
   result: JournalExecuteResult,
+  through?: bigint,
+  live?: readonly JournalExecuteResult[],
 ): Promise<{
+  readonly covered?: bigint;
+  readonly subscribers?: boolean;
   readonly continue: boolean;
   readonly recorded: boolean;
   readonly learned?: readonly string[];
@@ -6659,6 +6663,8 @@ export async function recordPerceptionPass(
         result,
         env.BELIEF_CHECK_SHADOW_CONFIG !== undefined,
         env.SALIENCE_SCORING_CONFIG !== undefined,
+        through,
+        live,
       ),
     ),
   );

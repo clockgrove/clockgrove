@@ -89,7 +89,11 @@ export async function recordCommittedPerceptions(
   result: JournalExecuteResult,
   observeBeliefChecks = false,
   observeSalience = false,
+  through?: bigint,
+  live?: readonly JournalExecuteResult[],
 ): Promise<{
+  readonly covered?: bigint;
+  readonly subscribers?: boolean;
   readonly continue: boolean;
   readonly recorded: boolean;
   readonly learned?: readonly string[];
@@ -109,6 +113,33 @@ export async function recordCommittedPerceptions(
     principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
     privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
   } as const;
+  const scope = { tenantId, worldId, timelineId, partitionId };
+  const cognition = {
+    ...(declared.beliefs === undefined ? {} : { beliefs: declared.beliefs }),
+    ...(declared.relationships === undefined ? {} : { relationships: declared.relationships }),
+    observeBeliefChecks,
+    observeSalience,
+  };
+  if (through !== undefined) {
+    const batch = await new PostgreSqlPerceptionStore(client).recordLive(
+      authorization,
+      scope,
+      result.events[0]!.partitionSequence - 1n,
+      through,
+      declared,
+      cognition,
+      live,
+    );
+    if (batch) {
+      const { drafts, subscribers, ...details } = batch;
+      return {
+        continue: false,
+        recorded: drafts.length > 0,
+        subscribers,
+        ...details,
+      };
+    }
+  }
   const pass = await recordWorldPerceptions(
     authorization,
     { tenantId, worldId, timelineId, partitionId },
@@ -120,15 +151,12 @@ export async function recordCommittedPerceptions(
       ...(declared.end === undefined ? {} : { end: declared.end }),
     },
     perceptionReplayPorts(client, artifacts, authorization),
-    {
-      ...(declared.beliefs === undefined ? {} : { beliefs: declared.beliefs }),
-      ...(declared.relationships === undefined ? {} : { relationships: declared.relationships }),
-      observeBeliefChecks,
-      observeSalience,
-    },
+    cognition,
   );
   return {
-    continue: pass.trailing && pass.progressed,
+    covered: pass.recordedThrough,
+    continue:
+      pass.progressed && (through === undefined ? pass.trailing : pass.recordedThrough < through),
     recorded: pass.recorded > 0,
     ...(pass.learned === undefined ? {} : { learned: pass.learned }),
     ...(pass.beliefChecks === undefined ? {} : { beliefChecks: pass.beliefChecks }),

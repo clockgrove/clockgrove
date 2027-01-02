@@ -268,6 +268,66 @@ function mergeGuideReadings(
   return [...guides, ...world].sort((a, b) => sequence(a) - sequence(b));
 }
 
+/** Fold one live command after the store has excluded any pending field guide readings. */
+export async function livePerceptionDrafts(
+  authorization: RuntimeAuthorizationContext,
+  scope: WorldPartitionScope,
+  declared: WorldCommandPerceptions,
+  cognition: WorldCognitionPolicies,
+  history: Pick<PerceptionStorePort, "beliefHistory" | "relationshipHistory">,
+) {
+  if (!declared.perceptions) throw new Error("live perception fold missing");
+  const batch = await withRevisions(
+    authorization,
+    scope,
+    declared.policy,
+    mergeGuideReadings(declared.perceptions, []),
+    cognition,
+    declared.end,
+    history,
+  );
+  return {
+    drafts: batch.drafts,
+    ...learnedOf(batch.drafts),
+    ...(batch.beliefChecks === undefined ? {} : { beliefChecks: batch.beliefChecks }),
+    ...salienceOf(batch, cognition),
+  };
+}
+
+/** Only decay can produce drafts in the silent tail. The kernel computes each
+ * revision once, in edge order. Group by the first command reaching its time
+ * to restore the per-command stream order and authority decisions. */
+export function silentDecayDrafts(
+  scope: WorldPartitionScope,
+  declared: WorldCommandPerceptions,
+  history: readonly RelationshipHistoryRevision[],
+  first: readonly RecordedPerception[],
+  ends: readonly PerceptionBatchEnd[],
+): RecordedPerception[] {
+  const policy = declared.relationships;
+  const last = ends.at(-1);
+  if (!policy?.relationships || !last) return [];
+  const actors = declaredActors(declared.policy);
+  const revisions = relationshipDraftHistory(
+    first.filter((row) => row.draft.type === "RelationshipRevised"),
+    scope.timelineId,
+  );
+  const decay = reviseWorldRelationships([], {
+    scope,
+    policy,
+    history: [...history.filter((row) => actors.has(row.payload.fromActorId)), ...revisions],
+    decayUntil: last.simulationTime,
+    decayCommandId: last.commandId,
+  });
+  const byStep = ends.map((): RecordedPerception[] => []);
+  for (const { draft } of decay) {
+    const time = cognitionTime(draft.simulationTime);
+    const index = ends.findIndex((end) => end.simulationTime >= time);
+    byStep[index]!.push({ draft, commandId: ends[index]!.commandId });
+  }
+  return byStep.flat();
+}
+
 async function withRevisions(
   authorization: RuntimeAuthorizationContext,
   scope: WorldPartitionScope,
@@ -275,7 +335,7 @@ async function withRevisions(
   perceived: readonly PerceivedCognition[],
   cognition: WorldCognitionPolicies,
   end: PerceptionBatchEnd | undefined,
-  store: PerceptionStorePort,
+  store: Pick<PerceptionStorePort, "beliefHistory" | "relationshipHistory">,
 ): Promise<RevisedBatch> {
   const relationships = cognition.relationships;
   const related =
@@ -364,7 +424,7 @@ async function withBeliefRevisions(
   scope: WorldPartitionScope,
   perceived: readonly PerceivedCognition[],
   beliefs: BeliefPolicy | undefined,
-  store: PerceptionStorePort,
+  store: Pick<PerceptionStorePort, "beliefHistory" | "relationshipHistory">,
   observe: boolean,
   trust: Parameters<typeof reviseWorldBeliefs>[2],
 ): Promise<RevisedBatch> {
@@ -448,7 +508,7 @@ async function relationshipRevisions(
   perceived: readonly PerceivedCognition[],
   relationships: RelationshipPolicy,
   end: PerceptionBatchEnd,
-  store: PerceptionStorePort,
+  store: Pick<PerceptionStorePort, "beliefHistory" | "relationshipHistory">,
 ): Promise<{
   readonly drafts: RecordedPerception[];
   readonly history: readonly RelationshipHistoryRevision[];

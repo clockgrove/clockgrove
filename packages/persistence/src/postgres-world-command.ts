@@ -117,10 +117,11 @@ import { PostgreSqlPlayerJournalKeys } from "./postgres-player-journal-keys.js";
 import { assertPreviewRunActive } from "./postgres-preview-runs.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import { queryInParts } from "./postgres-statement-parts.js";
-import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
   afterWorldCommandCommit,
+  authorizedRead,
   installAuthorization,
+  type PostgreSqlClient,
   withClientTransaction,
 } from "./postgres-transaction.js";
 import {
@@ -1883,10 +1884,28 @@ export async function readHeldLearnedCognition(
   client: PostgreSqlClient,
   key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
   actorIds: readonly string[],
+  owner?: RuntimeAuthorizationContext,
 ): Promise<ReadonlyMap<string, HeldLearnedCognition> | "malformed-row"> {
-  const learned = await readLearnedCognition(client, key, actorIds);
+  // When only learned inputs are missing, take their versions in the same
+  // statement snapshot. A wider visitor lookup already owns a repeatable read.
+  const held =
+    owner &&
+    (await authorizedRead(
+      client,
+      owner,
+      `SELECT (SELECT json_agg(value) FROM (${liveLearnedSql()}) value) AS learned,
+            (SELECT json_agg(fence) FROM (${learnedVersionsSql}) fence) AS versions
+       FROM (SELECT set_config('app.world_step',$2,true),set_config('app.world_step_timeline',$3,true)
+               WHERE caller.tenant=$1 OFFSET 0) step`,
+      [key.tenantId, key.worldId, key.timelineId, actorIds, LEARNED_READ_LIMIT],
+    ));
+  const row = held?.rows[0] as { learned: unknown[] | null; versions: unknown[] } | undefined;
+  if (owner && !row) throw new Error("missing learned snapshot");
+  const learned = row
+    ? decodeLearned(row.learned ?? [])
+    : await readLearnedCognition(client, key, actorIds);
   if (learned === "malformed-row") return learned;
-  const versions = await learnedVersions(client, key, actorIds);
+  const versions = row ? { rows: row.versions } : await learnedVersions(client, key, actorIds);
   return new Map(
     versions.rows.map((value) => {
       const row = record(value, "learned version");
@@ -2182,13 +2201,7 @@ export async function readResidentDeeds(
   });
 }
 
-async function learnedVersions(
-  client: PostgreSqlClient,
-  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
-  actorIds: readonly string[],
-) {
-  const versions = await client.query(
-    `SELECT actor.actor_id, (
+const learnedVersionsSql = `SELECT actor.actor_id, (
          SELECT (coalesce(max(learned.actor_sequence), 0) + clockgrove.media_epoch($1, $2))::text
            FROM clockgrove.cognitive_events AS learned
           WHERE learned.tenant_id = $1 AND learned.world_id = $2 AND learned.timeline_id = $3
@@ -2196,9 +2209,19 @@ async function learnedVersions(
             AND learned.event_type = ANY (ARRAY['BeliefRevised'::text, 'ConsolidationRecorded'::text,
               'EpisodeAccessibilityChanged'::text, 'EpisodeRecorded'::text])
        ) AS version
-       FROM unnest($4::text[]) AS actor (actor_id)`,
-    [key.tenantId, key.worldId, key.timelineId, actorIds],
-  );
+       FROM unnest($4::text[]) AS actor (actor_id)`;
+
+async function learnedVersions(
+  client: PostgreSqlClient,
+  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  actorIds: readonly string[],
+) {
+  const versions = await client.query(learnedVersionsSql, [
+    key.tenantId,
+    key.worldId,
+    key.timelineId,
+    actorIds,
+  ]);
   return versions;
 }
 
@@ -2348,7 +2371,14 @@ export async function readLearnedCognition(
           ORDER BY episode.event_id
           LIMIT $5
        ) AS recorded`
-      : `SELECT 'belief' AS kind, held.payload
+      : liveLearnedSql(),
+    [key.tenantId, key.worldId, key.timelineId, actorIds, LEARNED_READ_LIMIT],
+  );
+  return decodeLearned(result.rows);
+}
+
+function liveLearnedSql() {
+  return `SELECT 'belief' AS kind, held.payload
        FROM unnest($4::text[]) AS actor (actor_id)
        CROSS JOIN LATERAL (
          SELECT belief.payload FROM clockgrove.actor_beliefs AS belief
@@ -2396,13 +2426,14 @@ export async function readLearnedCognition(
             ${stillRemembered("episode.event_id")}
           ORDER BY episode.event_id
           LIMIT $5
-       ) AS recorded`,
-    [key.tenantId, key.worldId, key.timelineId, actorIds, LEARNED_READ_LIMIT],
-  );
+       ) AS recorded`;
+}
+
+function decodeLearned(rows: readonly unknown[]): StoredLearnedCognition | "malformed-row" {
   try {
     const beliefs = [];
     const episodes = [];
-    for (const value of result.rows) {
+    for (const value of rows) {
       const row = record(value, "learned cognition");
       if (row.kind === "belief") beliefs.push(decodeBeliefRevised(row.payload));
       else episodes.push(decodeEpisodeRecorded(row.payload));
