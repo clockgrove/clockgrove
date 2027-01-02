@@ -129,6 +129,8 @@ export interface LocalWorldOptions {
    * builds while each world's database starts.
    */
   readonly workerScript?: string | Promise<string>;
+  /** Exercise guest-only deployments without the local test issuer. */
+  readonly noTestIssuer?: true;
   /** In-process fixture for sequential guest traffic in a paused local world. */
   readonly onGuestFixture?: (fixture: {
     expectedCitation(id: string): string;
@@ -526,11 +528,10 @@ export async function runLocalWorld(
     const scenario =
       options.scenario === undefined ? undefined : await readScenario(pack, options.scenario);
     const consumeEffects = scenario?.externalEffects !== "held";
-    // The world trusts a test issuer of its own; each principal's token lasts as long as the world.
     const issuer = await createTestIssuer();
-    const issuers: TrustedIssuerSetting[] = [
-      { ...issuer.setting, claims: { ageVerified: "age_verified" } },
-    ];
+    const issuers: TrustedIssuerSetting[] = options.noTestIssuer
+      ? []
+      : [{ ...issuer.setting, claims: { ageVerified: "age_verified" } }];
     const keys: Record<string, string> = {};
     if (testOwner) {
       issuers.push({ kind: "shared-key", ...testOwner.issuer });
@@ -904,7 +905,7 @@ export async function runLocalWorld(
                 ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
                 MANAGEMENT_DATABASE_URL: managementUrl,
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
-                TRUSTED_ISSUERS: JSON.stringify(issuers),
+                ...(issuers.length && { TRUSTED_ISSUERS: JSON.stringify(issuers) }),
                 ...(testOwner ? { TRUSTED_ISSUER_KEYS: JSON.stringify(keys) } : {}),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
