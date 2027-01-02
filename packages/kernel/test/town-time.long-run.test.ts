@@ -3,15 +3,35 @@
 // test-claim: A quiet hour visits no resident and daily settlement agrees with a single month through 12,800 lives.
 // test-reason: The month at town scale belongs with the nightly long horizons.
 
+import { createHash } from "node:crypto";
 import type { SimTimeMs } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { canonicalSerialize } from "../src/canonical.js";
 import { LiveWorld } from "../src/live-world/world-rows.js";
 import { createScheduleQueue } from "../src/scheduler.js";
 import { decisionSchedule } from "../src/world/schedules.js";
 import { executeWorldKernel, type WorldSemanticEvent } from "../src/world.js";
 import { type LifeWorld, lifeInput } from "./lifecycle.scenario.js";
 import { town } from "./town.scenario.js";
+
+// Count without retaining millions of call arguments. Always run the real arithmetic.
+const calls = vi.hoisted(() => ({ count: 0 }));
+vi.mock(import("../src/world/needs-integration.js"), async (original) => {
+  const { integrateNeedsWith } = await original();
+  return {
+    integrateNeedsWith(...args: Parameters<typeof integrateNeedsWith>) {
+      calls.count++;
+      return integrateNeedsWith(...args);
+    },
+  };
+});
+
+function digest(...values: unknown[]) {
+  const hash = createHash("sha256");
+  for (const value of values) hash.update(canonicalSerialize(value));
+  return hash.digest("hex");
+}
 
 const hour = 3_600_000n;
 const day = 24n * hour;
@@ -57,11 +77,13 @@ it.each([128, 1280, 12800])("settles a quiet month for %i residents", async (siz
   const live = LiveWorld.from(start.state);
   let world: LifeWorld = start;
   const events: WorldSemanticEvent[] = [];
+  calls.count = 0;
   for (let d = 1n; d <= 30n; d++) {
     const step = advance(world, live, d * day);
     events.push(...step.events);
     world = { ...world, schedules: step.schedules, random: step.updatedRandomState };
   }
+  const daily = calls.count;
   // Take the look on the same owner, then undo it before comparing the two versions.
   const trial = live.hold();
   void live.fingerprint;
@@ -81,7 +103,16 @@ it.each([128, 1280, 12800])("settles a quiet month for %i residents", async (siz
   ]).toEqual([1, 1, 1, 0, 0]);
   trial.undo();
   const asleep = LiveWorld.from(start.state);
+  calls.count = 0;
   const once = advance(start, asleep, 30n * day);
+  const single = calls.count;
+  console.log(
+    size,
+    daily,
+    single,
+    digest(events, live.state, live.fingerprint, world.random, world.schedules),
+    digest(once.events, asleep.state, asleep.fingerprint, once.updatedRandomState, once.schedules),
+  );
   expect(live.current.simulationTime).toBe(30n * day);
   expect(live.current.revision).toBe(start.state.revision + BigInt(events.length));
   expect(events.map((e) => [e.type, e.simulationTime])).toEqual(
