@@ -6,7 +6,7 @@ import {
   decisionAliasThroughGateway,
   InMemoryModelBudget,
 } from "@clockgrove/model-gateway";
-import { type MemorySelector, withClientTransaction } from "@clockgrove/persistence";
+import { authorizedRead, type MemorySelector } from "@clockgrove/persistence";
 import type { TurnResearchPolicy } from "./actor-agent.js";
 import { now } from "./clock.js";
 import { engineGateway } from "./engine-telemetry.js";
@@ -50,7 +50,7 @@ export function memorySelector(
   return async (fiber, callId, query, menu, signal, participant, candidates, players = []) => {
     const { scope, actorId, principalId, personaId, sessionId } = fiber;
     const policy = admission.policy();
-    const key = [scope.tenantId, sessionId, fiber.messageId, fiber.leaseEpoch];
+    const key = [sessionId, fiber.messageId, fiber.leaseEpoch];
     // Commit the reservation independently of the retrieval savepoint, before any provider work.
     const authorization = {
       tenantId: participant.tenantId,
@@ -58,22 +58,22 @@ export function memorySelector(
       privacyCeiling: participant.privacyCeiling,
     };
     let reserved = false;
-    await connect((client) =>
-      withClientTransaction(client, { authorization }, async () => {
-        const result = await client.query(
-          "SELECT clockgrove.reserve_memory_selection($1,$2,$3,$4,$5,$6,$7,$8,$9) AS reserved",
-          [
-            ...key,
-            policy?.maxModelSteps ?? null,
-            policy?.maxCostMicrousd ?? null,
-            alias.maxCostMicrousd,
-            policy?.modelStepReserveMicrousd ?? 0,
-            callId,
-          ],
-        );
-        reserved = (result.rows[0] as { reserved: boolean }).reserved;
-      }),
-    );
+    await connect(async (client) => {
+      const reservation = await authorizedRead(
+        client,
+        authorization,
+        "SELECT clockgrove.reserve_memory_selection(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8) AS reserved",
+        [
+          ...key,
+          policy?.maxModelSteps ?? null,
+          policy?.maxCostMicrousd ?? null,
+          alias.maxCostMicrousd,
+          policy?.modelStepReserveMicrousd ?? 0,
+          callId,
+        ],
+      );
+      reserved = (reservation.rows[0] as { reserved: boolean }).reserved;
+    });
     if (!reserved) return undefined;
     let selected: string | null = null;
     let sent = false;
@@ -83,15 +83,15 @@ export function memorySelector(
       if (!(await admission.admit(participant, fiber, alias.alias)).admitted) return undefined;
       signal.throwIfAborted();
       let dispatched = false;
-      await connect((client) =>
-        withClientTransaction(client, { authorization }, async () => {
-          const result = await client.query(
-            "SELECT clockgrove.dispatch_memory_selection($1,$2,$3,$4) AS dispatched",
-            key,
-          );
-          dispatched = (result.rows[0] as { dispatched: boolean }).dispatched;
-        }),
-      );
+      await connect(async (client) => {
+        const dispatch = await authorizedRead(
+          client,
+          authorization,
+          "SELECT clockgrove.dispatch_memory_selection(caller.tenant,$1,$2,$3) AS dispatched",
+          key,
+        );
+        dispatched = (dispatch.rows[0] as { dispatched: boolean }).dispatched;
+      });
       if (!dispatched) return undefined;
       signal.throwIfAborted();
       const gateway = engineGateway("memory-selection", {
@@ -153,14 +153,14 @@ export function memorySelector(
         outputTokens: called ? (record?.outputTokens ?? null) : 0,
         costMicrousd: called ? (record?.costMicrousd ?? null) : 0,
       };
-      await connect((client) =>
-        withClientTransaction(client, { authorization }, async () => {
-          await client.query("SELECT clockgrove.settle_memory_selection($1,$2,$3,$4,$5::jsonb)", [
-            ...key,
-            JSON.stringify(usage),
-          ]);
-        }),
-      );
+      await connect(async (client) => {
+        await authorizedRead(
+          client,
+          authorization,
+          "SELECT clockgrove.settle_memory_selection(caller.tenant,$1,$2,$3,$4::jsonb)",
+          [...key, JSON.stringify(usage)],
+        );
+      });
     }
   };
 }

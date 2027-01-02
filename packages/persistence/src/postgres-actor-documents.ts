@@ -9,7 +9,6 @@ import {
   type MemorySource,
   memoryKey,
   operationRefusal,
-  planQuestion,
   type RetrievalPage,
   type RetrievalPageRequest,
   type RuntimeAuthorizationContext,
@@ -54,7 +53,12 @@ import {
   withholdingRule,
 } from "@clockgrove/contracts";
 import { v5 as uuidV5 } from "uuid";
-import { exactMemoryRows, type GuestRanking, guestRanking } from "./exact-memory.js";
+import {
+  exactMemoryRows,
+  type GuestMaterial,
+  type GuestRanking,
+  guestRanking,
+} from "./exact-memory.js";
 import {
   type RecallRow,
   recalledEpisodeHow,
@@ -704,6 +708,37 @@ export class PostgreSqlActorDocuments {
     );
   }
 
+  get usesEmbeddings() {
+    return !!this.embedQuery;
+  }
+
+  /** Only the accepted turn can spend its recall allowance. Never hold a transaction
+   * while asking the provider, or send a query for a replay or an exact hit. */
+  async guestEmbedding(
+    participant: ConversationParticipant,
+    request: TurnFiber,
+    query: string,
+    players: readonly PlayerMention[],
+    ranking: GuestRanking,
+  ) {
+    const remaining = ranking.deadline - this.now();
+    if (!this.embedQuery || ranking.exact.length || ranking.access !== "readable" || remaining <= 0)
+      return null;
+    try {
+      return await this.embedQuery(
+        query,
+        AbortSignal.timeout(
+          Math.ceil(Math.min(remaining, WORLD_COMMAND_TIMEOUTS.statementTimeoutMs / 3)),
+        ),
+        { tenantId: participant.tenantId, principalId: participant.principalId },
+        [participant, ...players],
+        request.scope,
+      );
+    } catch {
+      return null;
+    }
+  }
+
   rankGuest(
     read: <T>(operation: (client: PostgreSqlClient) => Promise<T>) => Promise<T>,
     participant: ConversationParticipant,
@@ -712,9 +747,7 @@ export class PostgreSqlActorDocuments {
     text: string,
     disclosure?: ActorDisclosure,
   ) {
-    // Plan questions consult belief grounds first. Vector routes need begin's recall allowance.
-    if (this.embedQuery || planQuestion(text) || disclosure?.retrievalScopes?.length === 0)
-      return undefined;
+    if (disclosure?.retrievalScopes?.length === 0) return undefined;
     // The driver bounds connect and query separately. Share one wait budget across both
     // and observe failures even when begin discards this speculative read.
     const timeout = WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
@@ -758,6 +791,9 @@ export class PostgreSqlActorDocuments {
       recall?: MemoryRecallState;
       quiet?: readonly unknown[];
       ranking?: GuestRanking;
+      material?: GuestMaterial;
+      embedding?: Awaited<ReturnType<QueryEmbedding>> | null;
+      players?: readonly PlayerMention[];
     },
   ): Promise<
     | {
@@ -780,17 +816,25 @@ export class PostgreSqlActorDocuments {
     const ranking = turn?.ranking;
     if (ranking) {
       if (ranking.access === "unavailable" || this.now() >= ranking.deadline) return "unavailable";
-      if (!ranking.exact.length && !ranking.lexical.length)
+      if (!turn?.embedding && !ranking.exact.length && !ranking.lexical.length)
         return {
           candidates: [],
           texts: new Map(),
           vectorUnavailable: ranking.access === "readable",
         };
     }
-    const bound = this.statementBound(ranking?.deadline);
-    const previousTimeout = await this.client.query("SHOW statement_timeout");
+    const material = turn?.material;
+    const bound = material
+      ? async () => {
+          if (ranking && this.now() >= ranking.deadline)
+            throw new Error("Memory retrieval deadline");
+        }
+      : this.statementBound(ranking?.deadline);
+    const previousTimeout = material
+      ? undefined
+      : await this.client.query("SHOW statement_timeout");
     let completed = false;
-    await this.client.query("SAVEPOINT actor_memory_retrieval");
+    if (!material) await this.client.query("SAVEPOINT actor_memory_retrieval");
     try {
       await bound();
       const access = turn?.ranking?.access ?? (await this.memoryAccess(tenantId, sessionId));
@@ -821,15 +865,17 @@ export class PostgreSqlActorDocuments {
             )))
           : [];
       let vectorUnavailable =
-        !!turn && !exact.length && (!this.embedQuery || !state?.available || !!selection);
+        !!turn &&
+        !exact.length &&
+        (!this.embedQuery || !state?.available || !!selection || turn?.embedding === null);
       // Reserve a third of the statement deadline for the SQL reads and lexical recovery.
       const modelSignal = () =>
         AbortSignal.any([
           signal,
           AbortSignal.timeout(Math.floor(WORLD_COMMAND_TIMEOUTS.statementTimeoutMs / 3)),
         ]);
-      let embedding: Awaited<ReturnType<QueryEmbedding>> | undefined;
-      if (!exact.length && !vectorUnavailable && this.embedQuery !== undefined) {
+      let embedding = turn?.embedding ?? undefined;
+      if (!embedding && !exact.length && !vectorUnavailable && this.embedQuery !== undefined) {
         try {
           embedding = await this.embedQuery(
             query,
@@ -943,7 +989,9 @@ export class PostgreSqlActorDocuments {
         );
         if (memories.length) {
           await bound();
-          const renderings = await this.memoryRenderings(tenantId, sessionId, memories);
+          const renderings = material
+            ? this.renderRows(material.facts, recallNames(material.policy))
+            : await this.memoryRenderings(tenantId, sessionId, memories);
           for (const item of memories) {
             const texts = renderings.get(memoryKey(item));
             if (texts === undefined) continue;
@@ -1016,7 +1064,7 @@ export class PostgreSqlActorDocuments {
                 modelSignal(),
                 turn.participant,
                 menu,
-                await playerMentions(this.client, turn.request.scope),
+                turn.players ?? (await playerMentions(this.client, turn.request.scope)),
               );
               picked = menu.find((_, index) => answer === `m${index}`);
             } catch {
@@ -1070,11 +1118,13 @@ export class PostgreSqlActorDocuments {
       if (error instanceof Error && error.name === "AbortError") throw error;
       return "unavailable";
     } finally {
-      if (!completed) await this.client.query("ROLLBACK TO SAVEPOINT actor_memory_retrieval");
-      await this.client.query("RELEASE SAVEPOINT actor_memory_retrieval");
-      await this.client.query("SELECT set_config('statement_timeout', $1, true)", [
-        String((previousTimeout.rows[0] as Row).statement_timeout),
-      ]);
+      if (previousTimeout) {
+        if (!completed) await this.client.query("ROLLBACK TO SAVEPOINT actor_memory_retrieval");
+        await this.client.query("RELEASE SAVEPOINT actor_memory_retrieval");
+        await this.client.query("SELECT set_config('statement_timeout', $1, true)", [
+          String((previousTimeout.rows[0] as Row).statement_timeout),
+        ]);
+      }
     }
   }
 
@@ -1295,6 +1345,7 @@ export class PostgreSqlActorDocuments {
     cited: readonly MemoryCandidate[],
     historical = false,
     disclosure?: ActorDisclosure,
+    material?: GuestMaterial,
   ): Promise<ReadonlyMap<string, MemorySource>> {
     const ofKind = (kind: MemoryCandidate["kind"]) =>
       cited.filter((memory) => memory.kind === kind);
@@ -1310,7 +1361,7 @@ export class PostgreSqlActorDocuments {
     const known = new Map<string, Ground | undefined>();
     if (beliefs.length > 0) {
       const read = (wanted: readonly { readonly beliefId: string; readonly revision: number }[]) =>
-        this.beliefGrounds(tenantId, sessionId, wanted, historical, disclosure);
+        this.beliefGrounds(tenantId, sessionId, wanted, historical, disclosure, material);
       const held = await read(
         beliefs.map(({ sourceId, revision }) => ({ beliefId: sourceId, revision })),
       );
@@ -1323,7 +1374,9 @@ export class PostgreSqlActorDocuments {
       const cameFrom = named.size === 0 ? held : await read([...named.values()]);
       const labels =
         named.size || [...held.values()].some(({ belief }) => belief.deed?.source === "trace")
-          ? await this.recallLabels(tenantId, sessionId)
+          ? material
+            ? recallNames(material.policy)
+            : await this.recallLabels(tenantId, sessionId)
           : undefined;
       const nameOf = (id: string) => labels?.get(id) ?? id;
       for (const [key, { belief, cause }] of held) {
@@ -1366,10 +1419,18 @@ export class PostgreSqlActorDocuments {
       }
     }
     if (episodes.length > 0) {
-      const found = await this.client.query(
-        "SELECT * FROM clockgrove.actor_memory_recall($1,$2,$3::text[],$4)",
-        [tenantId, sessionId, episodes.map(({ sourceId }) => sourceId), historical],
-      );
+      const found = material
+        ? {
+            rows: material.facts.flatMap((row) =>
+              row.recall && episodes.some((item) => item.sourceId === row.source_id)
+                ? [row.recall]
+                : [],
+            ),
+          }
+        : await this.client.query(
+            "SELECT * FROM clockgrove.actor_memory_recall($1,$2,$3::text[],$4)",
+            [tenantId, sessionId, episodes.map(({ sourceId }) => sourceId), historical],
+          );
       for (const row of found.rows as RecallRow[]) {
         const how = recalledEpisodeHow(row);
         const ownAnswer =
@@ -1415,12 +1476,14 @@ export class PostgreSqlActorDocuments {
     const transfers = [...known.values()].flatMap((item) =>
       item?.transfer ? [item.transfer.thingId, item.transfer.spaceId] : [],
     );
-    const labels = await this.packNames(
-      tenantId,
-      sessionId,
-      [...new Set([...tellers, ...transfers])],
-      tellers,
-    );
+    const labels = material
+      ? guestNames(material, tellers, transfers)
+      : await this.packNames(
+          tenantId,
+          sessionId,
+          [...new Set([...tellers, ...transfers])],
+          tellers,
+        );
     const names =
       labels && tellers.length
         ? Object.fromEntries(
@@ -1550,22 +1613,31 @@ export class PostgreSqlActorDocuments {
     wanted: readonly { readonly beliefId: string; readonly revision: number }[],
     historical: boolean,
     disclosure: ActorDisclosure | undefined,
+    material?: GuestMaterial,
   ): Promise<
     ReadonlyMap<
       string,
       { readonly belief: BeliefRevisedPayload; readonly cause: BeliefGround | undefined }
     >
   > {
-    const found = await this.client.query(
-      "SELECT * FROM clockgrove.actor_memory_grounds($1,$2,$3::text[],$4::integer[],$5)",
-      [
-        tenantId,
-        sessionId,
-        wanted.map(({ beliefId }) => beliefId),
-        wanted.map(({ revision }) => revision),
-        historical,
-      ],
-    );
+    const found = material
+      ? {
+          rows: material.grounds.filter((row) =>
+            wanted.some(
+              (item) => item.beliefId === row.source_id && item.revision === row.revision,
+            ),
+          ),
+        }
+      : await this.client.query(
+          "SELECT * FROM clockgrove.actor_memory_grounds($1,$2,$3::text[],$4::integer[],$5)",
+          [
+            tenantId,
+            sessionId,
+            wanted.map(({ beliefId }) => beliefId),
+            wanted.map(({ revision }) => revision),
+            historical,
+          ],
+        );
     const rows = found.rows as (Row & {
       grounds: { episode: BeliefGround["episode"]; perception: unknown }[];
     })[];
@@ -1698,6 +1770,15 @@ export class PostgreSqlActorDocuments {
       policy === undefined && rows.some((row) => row.source_kind !== "source")
         ? await this.recallLabels(tenantId, sessionId)
         : recallNames(policy);
+    return this.renderRows(rows, names, indexed);
+  }
+
+  private renderRows(
+    material: Row[],
+    names: ReadonlyMap<string, string>,
+    indexed?: Map<string, string>,
+  ) {
+    const rows = material as (Row & { recall: RecallRow | null })[];
     const result = new Map<string, readonly [string, ...string[]]>();
     for (const row of rows) {
       const key = memoryKey({
@@ -2093,4 +2174,21 @@ export class PostgreSqlContextManifests {
       },
     };
   }
+}
+
+// Match packNames: concealed objects may be named only when they are tellers.
+function guestNames(
+  { policy }: GuestMaterial,
+  tellers: readonly string[],
+  transfers: readonly string[],
+) {
+  const entries = [...(policy?.entities ?? []), ...(policy?.spaces ?? [])].flatMap((entity) => {
+    const id = String(entity.id);
+    return entity.name != null &&
+      (tellers.includes(id) ||
+        (transfers.includes(id) && !("group" in entity || "discoverBy" in entity)))
+      ? [[id, String(entity.name)] as const]
+      : [];
+  });
+  return entries.length ? Object.fromEntries(entries) : undefined;
 }

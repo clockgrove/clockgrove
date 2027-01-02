@@ -396,7 +396,12 @@ import { waitedResult } from "./visitor-looks/families/waiting.js";
 import { refereeModel } from "./visitor-referee.js";
 import type { VisitorLease } from "./visitor-webhooks.js";
 import { WaitingActs } from "./waiting-acts.js";
-import { shadowActorWake, wakeTriageDecider, wakeTriagePolicy } from "./wake-triage.js";
+import {
+  shadowActorWake,
+  wakeDayLength,
+  wakeTriageDecider,
+  wakeTriagePolicy,
+} from "./wake-triage.js";
 import { qualifyAttachment } from "./wave5-attachment.js";
 import * as workflows from "./workflows.js";
 import {
@@ -5551,10 +5556,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     if (stored && stored.id !== scheduled.id) await this.cancelSchedule(stored.id);
   }
 
-  readonly #guestPolicies = new WeakMap<LoadedTalk, { plainLine: string; deeds: boolean }>();
+  readonly #guestPolicies = new WeakMap<
+    LoadedTalk,
+    { plainLine: string; deeds: boolean; dayLengthMs: bigint }
+  >();
   readonly #talkPolicies = new WeakMap<
     TrustedExecutionContext,
-    { plainLine: string; deeds: boolean }
+    { plainLine: string; deeds: boolean; dayLengthMs: bigint }
   >();
 
   private prepareGuest(
@@ -5576,6 +5584,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       this.#crisisReferralWorlds.set(key, Promise.resolve(crisisReferralWorldPolicyOf(policies)));
       this.#guestPolicies.set(loaded, {
         plainLine: plainLineOf(actorId, policies),
+        dayLengthMs: wakeDayLength(policies),
         deeds: Boolean(perceptionPolicyOf(resources)?.deeds),
       });
     }
@@ -7446,6 +7455,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         };
         const wake = async () => {
           try {
+            const context = this.#talkContexts.get(participant);
             const policy = wakeTriagePolicy(this.environment.WAKE_TRIAGE_CONFIG);
             if (policy !== undefined)
               await withWakeTriageClient(this.environment, (client) =>
@@ -7476,6 +7486,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
                         spokenTurn(fiber),
                       )
                     )?.available(),
+                  context && this.#talkPolicies.get(context)?.dayLengthMs,
                 ),
               );
           } catch {

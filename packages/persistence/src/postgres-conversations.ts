@@ -250,6 +250,7 @@ interface GuestContext {
   readonly messages: Row[];
   readonly documents: Row[];
   readonly guides: Row[];
+  readonly players: readonly PlayerMention[] | null;
   readonly spoken: Row | null;
   readonly openHistory: ((row: Row) => Promise<Uint8Array>) | undefined;
 }
@@ -282,8 +283,11 @@ export function takeGuestLoad(thread: LoadedTalk) {
 }
 
 const threadSnapshots = new WeakMap<LoadedTalk, Row>();
-// Only a hint for speculative ranking. Recompute the policy from each begin before use.
-const rankingPolicies = new WeakMap<Row, { disclosure?: ActorDisclosure }>();
+// Recheck ranking policy, document heads and admission each turn. Never retain their text.
+const guestHints = new WeakMap<
+  Row,
+  { disclosure?: ActorDisclosure; admitted: [string, number][] }
+>();
 const begunTurns = new WeakMap<TurnFiber, BegunTurn>();
 
 /** Only before the first claim. A proposal and its execution always refresh grants. */
@@ -977,7 +981,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       ],
       row,
     );
-    const previous = loaded && rankingPolicies.get(loaded);
+    const previous = loaded && guestHints.get(loaded);
     const ranking =
       previous && holder && request.guestThread
         ? this.rankGuest(participant, scope.worldId, sessionId, request.text, previous.disclosure)
@@ -987,7 +991,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
       this.client,
       participant,
       `WITH hearing AS MATERIALIZED (
-         SELECT CASE WHEN $14::text IS NOT NULL THEN set_config('app.heard_guest_event',$14,true) END
+         SELECT CASE WHEN $14::text IS NOT NULL THEN set_config('app.heard_guest_event',$14,true) END,
+                CASE WHEN $13::jsonb IS NOT NULL THEN set_config('clockgrove.document_timeline',$2,true) END
        )
        SELECT clockgrove.talk_begin(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) AS started FROM hearing`,
       [
@@ -1008,6 +1013,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
               space: request.scope.spaceId,
               actor: request.guestThread.actorId,
               disclosureType: DISCLOSURE_POLICY_TYPE,
+              admitted: previous?.admitted ?? [],
+              embeddings: this.documents.usesEmbeddings,
               historyWindow: this.historyWindow,
               selfCapabilities: [...SELF_CAPABILITIES],
               resultLimit: SELF_RESULTS,
@@ -2993,9 +3000,23 @@ export class PostgreSqlConversationStore implements ConversationStore {
         },
         declared,
       );
+      const admitted = documentDecisions(inputs, estimateTokens(text))
+        .filter(({ rule }) => rule === null)
+        .map(({ document }) => document);
+      const projected = new Map<string, string>();
+      if (guest) {
+        for (const row of [...guest.documents, ...guest.guides]) {
+          if (typeof row.content === "string")
+            projected.set(`${row.document_id}@${row.version}`, row.content);
+        }
+      }
+      const missing = admitted.filter((doc) => !projected.has(`${doc.documentId}@${doc.version}`));
       let ranking: GuestRanking | "unavailable" | undefined;
       if (guest) {
-        rankingPolicies.set(guest.loaded, disclosure ? { disclosure } : {});
+        guestHints.set(guest.loaded, {
+          ...(disclosure && { disclosure }),
+          admitted: admitted.map((doc) => [doc.documentId, doc.version]),
+        });
         const cached = guest.ranking;
         ranking =
           cached && JSON.stringify(cached.disclosure) === JSON.stringify(disclosure)
@@ -3011,11 +3032,32 @@ export class PostgreSqlConversationStore implements ConversationStore {
         if (ranking && ranking !== "unavailable" && ranking.epoch !== guest.epoch)
           ranking = undefined;
       }
+      const embedding =
+        guest?.recall.available && guest.players && ranking && ranking !== "unavailable"
+          ? await this.documents.guestEmbedding(participant, request, text, guest.players, ranking)
+          : undefined;
+      // Quiet stances and guesses need additional grounds. Keep those on the scoped reader.
+      const material =
+        ranking &&
+        ranking !== "unavailable" &&
+        !embedding &&
+        guest?.quiet.length === 0 &&
+        !ranking.material?.grounds.some((row) => (row.belief as Row).guess)
+          ? (ranking.material ?? undefined)
+          : undefined;
       const needsRendering =
+        !!embedding ||
         !ranking ||
-        (ranking !== "unavailable" && (ranking.exact.length > 0 || ranking.lexical.length > 0));
+        (!material &&
+          ranking !== "unavailable" &&
+          (ranking.exact.length > 0 || ranking.lexical.length > 0));
       const resolve = async () => {
-        const texts = await this.admittedTexts(tenantId, inputs, estimateTokens(text));
+        const texts = new Map(await this.documents.contents(tenantId, missing, inputs.sessionId));
+        for (const doc of admitted) {
+          const key = `${doc.documentId}@${doc.version}`;
+          const content = projected.get(key);
+          if (content !== undefined) texts.set(key, content);
+        }
         // The overflow menu may read each disclosed memory that fits individually.
         const retrieval =
           ranking === "unavailable"
@@ -3037,6 +3079,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
                   select: this.selectMemory,
                   ...(guest ? { recall: guest.recall, quiet: guest.quiet } : {}),
                   ...(ranking ? { ranking } : {}),
+                  ...(material ? { material } : {}),
+                  ...(embedding !== undefined && { embedding }),
+                  ...(guest?.players && { players: guest.players }),
                 },
               );
         const known =
@@ -3048,6 +3093,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
                 retrieval.candidates.filter((memory) => retrieval.texts.has(memoryKey(memory))),
                 false,
                 disclosure,
+                material,
               );
         return retrieval === "unavailable"
           ? {
@@ -3075,11 +3121,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             };
       };
       // Only admitted document text, memory rendering and grounds still need a transaction.
-      if (
-        guest &&
-        (needsRendering ||
-          documentDecisions(inputs, estimateTokens(text)).some(({ rule }) => rule === null))
-      )
+      if (guest && (needsRendering || missing.length > 0))
         return this.transaction(participant, resolve);
       return resolve();
     };
@@ -3416,6 +3458,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     fiber: TurnFiber,
     input: string,
     stances: Hearing,
+    players?: readonly PlayerMention[] | null,
   ) {
     if (!this.readStances) return stances.heard;
     const reading = stances.reading;
@@ -3425,24 +3468,25 @@ export class PostgreSqlConversationStore implements ConversationStore {
       fiber,
       input,
       reading,
-      await this.transaction(participant, () => playerMentions(this.client, fiber.scope)),
+      players ??
+        (await this.transaction(participant, () => playerMentions(this.client, fiber.scope))),
     );
     if (!plan) return stances.heard;
-    const key = [participant.tenantId, fiber.sessionId, fiber.messageId, fiber.leaseEpoch];
+    const key = [fiber.sessionId, fiber.messageId, fiber.leaseEpoch];
     const policy = plan.policy;
-    const saved = await this.transaction(participant, async () => {
-      const result = await this.client.query(
-        "SELECT clockgrove.reserve_stance_hearing($1,$2,$3,$4,$5,$6,$7,$8) AS hearing",
-        [
-          ...key,
-          policy?.maxModelSteps ?? null,
-          policy?.maxCostMicrousd ?? null,
-          plan.ceiling,
-          policy?.modelStepReserveMicrousd ?? 0,
-        ],
-      );
-      return (result.rows[0] as Row).hearing;
-    });
+    const result = await authorizedRead(
+      this.client,
+      participant,
+      "SELECT clockgrove.reserve_stance_hearing(caller.tenant,$1,$2,$3,$4,$5,$6,$7) AS hearing",
+      [
+        ...key,
+        policy?.maxModelSteps ?? null,
+        policy?.maxCostMicrousd ?? null,
+        plan.ceiling,
+        policy?.modelStepReserveMicrousd ?? 0,
+      ],
+    );
+    const saved = (result.rows[0] as Row).hearing;
     if (saved !== true) {
       const picked = storedHearing(saved);
       return picked ? (picked.subjects.length ? picked : undefined) : stances.heard;
@@ -3462,12 +3506,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
     } catch {
       // A lost response still consumes its reservation. The author's wordings remain available.
     }
-    await this.transaction(participant, async () => {
-      await this.client.query(
-        "SELECT clockgrove.settle_stance_hearing($1,$2,$3,$4,$5::jsonb,$6::jsonb)",
-        [...key, picked ? JSON.stringify(picked) : null, JSON.stringify(usage)],
-      );
-    });
+    await authorizedRead(
+      this.client,
+      participant,
+      "SELECT clockgrove.settle_stance_hearing(caller.tenant,$1,$2,$3,$4::jsonb,$5::jsonb)",
+      [...key, picked ? JSON.stringify(picked) : null, JSON.stringify(usage)],
+    );
     return picked ? (picked.subjects.length ? picked : undefined) : stances.heard;
   }
 
@@ -3556,7 +3600,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const promptArtifactId = `${fiber.sessionId}:prompt:${runId}`;
     const scriptedLines = answers?.line ? [answers.line] : fields.get("scriptedConversationLines");
     const stances = answers?.hearing;
-    const raised = stances && (await this.hearTurn(participant, fiber, input, stances));
+    const raised =
+      stances && (await this.hearTurn(participant, fiber, input, stances, guest?.players));
     const authored =
       raised !== undefined || (Array.isArray(scriptedLines) && scriptedLines.length > 0);
     const model = fiber.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model;
