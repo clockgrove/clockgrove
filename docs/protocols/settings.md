@@ -53,6 +53,18 @@ For paid media, use this example as the value of `mediaFactory`. Review all pric
 }
 ```
 
+For sound and speech without live paintings, omit both `painter` and `reader`. Keep the same key and spending limits and use this value for `mediaFactory.paid.making`.
+
+```json
+{
+  "sound": {"model": "elevenlabs/eleven-text-to-sound-v3", "maxMicrousd": 20000},
+  "speech": {"maxMicrousd": 15000},
+  "check": {"maxMicrousd": 20000}
+}
+```
+
+The world still serves matching paintings shipped with it. When a requested painting or comic strip would need a painter, the world draws the scene for free.
+
 The caps are reservations. A painting usually bills about $0.12. The example painter reserves about 77,000 µUSD plus 13,200 for each piece it shows, up to 15. The default reader needs at least 25,745 µUSD per call. For the first painting, allow two reads, one to qualify the reader and one to check the painting. Here the 300,000 µUSD painter cap and two 30,000 µUSD reads need 360,000 µUSD together.
 
 The factory asks the voice for one line per request. At January 2027 prices, 15,000 µUSD covers 30 seconds at 450 µUSD per second plus 900 text tokens at 1 µUSD each. The job limit covers seventeen readings and checks at their full caps (595,000 µUSD). Up to sixteen readings run together, then up to sixteen checks. A play retries each mismatched or unclear line once and sends nothing unless every line passes.

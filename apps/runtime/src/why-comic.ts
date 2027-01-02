@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { NOTEBOOK_ASPECTS, type NotebookChange, type NotebookPage } from "@clockgrove/contracts";
-import { paintWhy, type WorldMedia } from "./world-media.js";
+import { paints, paintWhy, type WorldMedia } from "./world-media.js";
 
 type Moment = { missed: true } | { caption: string; thing: string };
 
@@ -60,7 +60,9 @@ export async function whyComic(
       ? "The history is incomplete."
       : !factory
         ? "This world has pictures off."
-        : undefined;
+        : !paints(factory.settings)
+          ? "This world has no live painter."
+          : undefined;
   if (reason || !factory) {
     const reasonCode = unseen ? "nothing" : page.partial ? "incomplete" : "off";
     return { ...(why === true && words), reason, reasonCode };

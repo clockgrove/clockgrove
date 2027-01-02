@@ -143,7 +143,7 @@ export async function savePainting(folder, key, metadata, bytes, previous) {
 
 /** Select the same picture inputs as media scenes, without enabling paid jobs from a style file.
  * @param {string} directory
- * @param {{look?: Record<string,unknown>,files?: Record<string,string>,paid?:{making:{painter:{model:string}}}}} [media]
+ * @param {{look?: Record<string,unknown>,files?: Record<string,string>,paid?:{making:{sound:object,painter?:{model:string}}}}} [media]
  */
 export async function sceneInputs(directory, media) {
   const folder = join(directory, "picture/scenes");
@@ -151,7 +151,7 @@ export async function sceneInputs(directory, media) {
   if (!paintings.size) return;
   const art = media ?? factorySettings.parse(await style(undefined, true, directory, ""));
   const picture = pictureSettings(art.look, art.files);
-  const painter = art.paid?.making.painter.model ?? defaultPainter;
+  const painter = art.paid?.making.painter?.model ?? defaultPainter;
   return { folder, paintings, picture, painter };
 }
 

@@ -556,6 +556,7 @@ export async function runLocalWorld(
           scope,
           spaces,
           policy: published.definition.policy,
+          media: { ...rawMedia, ...options.paintings?.settings },
           issuers,
           keys,
           claimGuest: claimGuest((run) => withHyperdrivePostgreSqlClient(playerConnection, run)),

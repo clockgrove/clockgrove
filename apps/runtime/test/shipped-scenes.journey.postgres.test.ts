@@ -76,6 +76,8 @@ async function save(
 
 it("checks local pairs and serves only matching scenes from the selected release", async () => {
   const { factory, inputs } = recordedFactory();
+  const { sound, speech, check } = factory.mediaFactory.paid.making;
+  const paid = { ...factory.mediaFactory.paid, making: { sound, speech, check } };
   const bucket = "lighthouse-scene-assets";
   const objects = new Map<string, Buffer>();
   const plans: Body[] = [];
@@ -136,7 +138,7 @@ it("checks local pairs and serves only matching scenes from the selected release
       {
         uploads: false,
         ...(version === "local" && {
-          factory: { ...factory, mediaFactory: { paid: factory.mediaFactory.paid } },
+          factory: { ...factory, mediaFactory: { paid } },
         }),
         paintings: async (pack) => {
           if (version === "local") {
@@ -180,7 +182,7 @@ it("checks local pairs and serves only matching scenes from the selected release
               pack,
             );
             expect(stale.plan.reports).toContain("Lighthouse hall " + key + " out of date");
-            const local = await files.sceneAssets(await files.sceneInputs(pack));
+            const local = await files.sceneAssets(await files.sceneInputs(pack, { paid }));
             const goldens = join(pack, "playtest-goldens");
             await mkdir(goldens);
             const text = "Count the tiles.";

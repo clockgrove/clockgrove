@@ -1299,7 +1299,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   const extra = {
     ...(played && { ticket }),
     ...((opens || turns || makes) && { presents }),
-    ...(turns && { turnMedia }),
+    ...(turns && { turnMedia: turnMedia() }),
     ...(keyed && { key }),
   };
   const properties = { ...spec.properties, ...extra };
@@ -1728,6 +1728,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           inputSchema: fromJsonSchema({
             ...(object({
               ...listing.properties,
+              ...(turns &&
+                context.sharedFeatures && { turnMedia: turnMedia(context.sharedFeatures) }),
               ...(context.program && spec.programProperties),
             }) as object),
             required: Object.keys(listing.properties).filter((key) => !optional.includes(key)),
