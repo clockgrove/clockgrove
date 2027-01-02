@@ -3,6 +3,7 @@ import type {
   ConversationStore,
   ShadowDecider,
   TurnFiber,
+  UsageAdmissionGrant,
 } from "@clockgrove/application";
 import {
   decodeUsageAdmissionAnswer,
@@ -104,12 +105,13 @@ export async function admitSpend(
   resource?: string,
   source: TurnUsageAdmissionSource = "run_step",
   previewProviderWithheld = false,
+  initialGrant?: UsageAdmissionGrant,
 ): Promise<AdmissionAnswer> {
   const requestGrant = () =>
     stores(async (store) =>
       store.admitUsage?.(participant, fiber, category, resource, source, previewProviderWithheld),
     );
-  const grant = await requestGrant();
+  const grant = initialGrant ?? (await requestGrant());
   if (grant === undefined) {
     return category === "model_call"
       ? { admitted: false, cause: "preview_model_budget_exhausted" }

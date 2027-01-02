@@ -982,7 +982,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     activation: TurnFiber,
     holder: string,
     capabilityRevision: number,
-    onModelInput?: (input: ClaimedTurnInput) => void,
+    onModelInput?: (input: ClaimedTurnInput, initialModelAttempt?: boolean) => void,
   ): Promise<TurnFiber | undefined> {
     if (TERMINAL_TURN_PHASES.includes(activation.phase)) return undefined;
     // A redelivered activation may predate a checkpoint or even the completed turn.
@@ -1031,7 +1031,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     needsRun: boolean,
     holder: string,
     capabilityRevision: number,
-    onModelInput?: (input: ClaimedTurnInput) => void,
+    onModelInput?: (input: ClaimedTurnInput, initialModelAttempt?: boolean) => void,
   ): Promise<TurnFiber | undefined | "outdated"> {
     let start: Awaited<ReturnType<PostgreSqlConversationStore["prepareRun"]>> | undefined;
     try {
@@ -1149,6 +1149,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
         const spoken = await this.lastHeard(stored, held, start.input);
         return {
           held,
+          initialModelAttempt:
+            !start.run.deferModelAttempt &&
+            !held.messageId.startsWith("activation:") &&
+            row.research_artifact_id === null &&
+            held.attempt === 1,
           prepared: {
             spoken,
             research: row.research_artifact_id,
@@ -1163,6 +1168,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           await this.modelInput(participant, stored, result.held, result.prepared).catch(
             (error: unknown) => ({ error }),
           ),
+          result.initialModelAttempt,
         );
       return result.held;
     } catch (error) {
@@ -1908,33 +1914,82 @@ export class PostgreSqlConversationStore implements ConversationStore {
           this.auditPairedProvider,
         ],
       );
-      const row = result.rows[0] as Row;
-      return {
-        decision: row.decision === "admitted" ? "admitted" : "refused",
-        cause: nullable(row.cause) as UsageAdmissionGrant["cause"],
-        ...(Array.isArray(row.budget_snapshots) && row.budget_snapshots.length
-          ? { budgetSnapshots: row.budget_snapshots }
-          : {}),
-        ...(row.preview_model === true ? { previewModel: true as const } : {}),
-        hook:
-          row.hook_id === null || row.hook_id === undefined
-            ? null
-            : { hookId: String(row.hook_id), url: String(row.hook_url) },
-        admission: {
-          category,
-          source,
-          resource: nullable(row.resource),
-          worldId: String(row.world_id),
-          timelineId: String(row.timeline_id),
-          spaceId: String(row.space_id),
-          principalId: String(row.principal_id),
-          personaId: nullable(row.persona_id),
-          actorId: String(row.actor_id),
-          sessionId: fiber.sessionId,
-          runId: nullable(row.run_id),
-        },
-      };
+      return this.usageGrant(result.rows[0] as Row, fiber, category, source);
     });
+  }
+
+  private usageGrant(
+    row: Row,
+    fiber: TurnFiber,
+    category: "model_call" | "tool_call",
+    source: TurnUsageAdmissionSource,
+  ): UsageAdmissionGrant {
+    return {
+      decision: row.decision === "admitted" ? "admitted" : "refused",
+      cause: nullable(row.cause) as UsageAdmissionGrant["cause"],
+      ...(Array.isArray(row.budget_snapshots) && row.budget_snapshots.length
+        ? { budgetSnapshots: row.budget_snapshots }
+        : {}),
+      ...(row.preview_model === true ? { previewModel: true as const } : {}),
+      hook:
+        row.hook_id === null || row.hook_id === undefined
+          ? null
+          : { hookId: String(row.hook_id), url: String(row.hook_url) },
+      admission: {
+        category,
+        source,
+        resource: nullable(row.resource),
+        worldId: String(row.world_id),
+        timelineId: String(row.timeline_id),
+        spaceId: String(row.space_id),
+        principalId: String(row.principal_id),
+        personaId: nullable(row.persona_id),
+        actorId: String(row.actor_id),
+        sessionId: fiber.sessionId,
+        runId: nullable(row.run_id),
+      },
+    };
+  }
+
+  async readyModelStep(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    limits: TurnModelStepLimits,
+    previewProviderWithheld: boolean,
+  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | UsageAdmissionGrant> {
+    if (!Object.values(limits).every((value) => Number.isSafeInteger(value) && value > 0))
+      throw new Error("Invalid model step limits");
+    const { rows } = await authorizedRead(
+      this.client,
+      participant,
+      `SELECT * FROM clockgrove.talk_ready(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [
+        fiber.scope.worldId,
+        fiber.scope.timelineId,
+        fiber.sessionId,
+        fiber.messageId,
+        fiber.leaseEpoch,
+        fiber.runId,
+        limits.maxModelSteps,
+        limits.maxCostMicrousd,
+        limits.reserveMicrousd,
+        previewProviderWithheld,
+        this.auditPairedProvider,
+      ],
+    );
+    const row = rows[0] as Row;
+    switch (row.reservation) {
+      case "inactive":
+        throw new ConversationRefusedError("conversation_not_active");
+      case "fenced":
+      case "model_steps_exhausted":
+      case "cost_budget_exhausted":
+        return row.reservation;
+      case "reserved":
+        return this.usageGrant(row.admission as Row, fiber, "model_call", "run_step");
+      default:
+        throw new Error("Unknown model reservation");
+    }
   }
 
   async reserveModelStep(

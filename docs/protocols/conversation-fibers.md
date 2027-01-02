@@ -50,6 +50,8 @@ checkpoint.
 | `committing` | In one transaction: the message, the reply, the conversation turn, any document change set, the run's commit step, and the move to `finalizing` |
 | `finalizing` | Releases the turn |
 
+For the first ordinary model attempt the owner passes the prepared cost ceiling to `talk_ready`. Under the caller’s settings this statement locks the physical partitions, session and fiber in order, checks life, run and lease, reserves the step and asks for usage admission only on a successful reservation. The owner uses that grant once, including its hook. A fallback needs its own admission. Recovery, activations and steps with tool evidence retain separate attempt and reservation checkpoints.
+
 The activation gate and spending admission precede answer dispatch. Once the owner starts the
 answer request, it runs wake triage and, for human messages, moderation alongside it. A refused
 model step still records shadow evidence. The owner waits for both shadows before advancing the
