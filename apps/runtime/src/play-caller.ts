@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { TimelineClockPolicy, VerifiedToken } from "@clockgrove/application";
 import type { CallerTarget, CheckedCaller, VisitorQuestion } from "@clockgrove/persistence";
+import { retainWork } from "./database-work.js";
 import { observePlay } from "./engine-telemetry.js";
 import { withGuestCitations } from "./guest-citations.js";
 import { playWorld, withPlayMetrics } from "./play-metrics.js";
@@ -205,7 +206,7 @@ export function withPlayCalls<
           // a turn to flush before background sockets compete for the same host.
           // Decision: 25 ms off the answer path (local MCP delivery took 4–9 ms).
           const release = () => setTimeout(gate.resolve, 25);
-          void response.body.pipeTo(pipe.writable).then(release, release);
+          void retainWork(response.body.pipeTo(pipe.writable)).then(release, release);
           delete call.checks?.answered;
           return new Response(pipe.readable, response);
         } finally {

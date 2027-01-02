@@ -1,8 +1,15 @@
 # Looking closely
 
 In every living [world](../../../docs/world-and-play.md#world), shared or started from a pack, a visitor can look closely at one
-thing, the place or another player and learn plain facts ([vocabulary](../../world-pack-sdk/docs/facts.md)).
+thing, a visible way, the place or another player and learn plain facts ([vocabulary](../../world-pack-sdk/docs/facts.md)).
 `examineThing` in `src/visitor/families/examining.ts` is the one rule. Examination takes no time and leaves the thing unchanged.
+
+## Ways
+
+Use the local exit name or `way:<name>` as the target, with `look` or no sense.
+Looking along, down, up or through it tells its name, optional near-side description
+and whether it is shut, too dark to see into or open. It never names the destination.
+In darkness only a lit way is visible. Remembering a route does not make it visible.
 
 ## Places and players
 

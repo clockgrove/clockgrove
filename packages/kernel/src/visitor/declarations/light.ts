@@ -16,6 +16,7 @@ declare module "../map.js" {
     readonly lights?: readonly string[];
   }
   interface VisitorExit {
+    readonly description?: string;
     readonly lit?: boolean;
     readonly showsDestination?: boolean;
     readonly destinationLesson?: string;
