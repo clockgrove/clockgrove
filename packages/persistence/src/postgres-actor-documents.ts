@@ -758,7 +758,7 @@ export class PostgreSqlActorDocuments {
     });
     const ranking = read((client) =>
       guestRanking(client, participant, worldId, sessionId, text, deadline, disclosure),
-    );
+    ).then((rows) => ({ ...rows, completedAt: this.now() }));
     return Promise.race([ranking, expired])
       .catch(() => "unavailable" as const)
       .finally(() => clearTimeout(timer));

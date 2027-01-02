@@ -238,7 +238,7 @@ interface GuestContext {
   readonly epoch: string;
   readonly ranking?: {
     disclosure?: ActorDisclosure;
-    result: Promise<GuestRanking | "unavailable">;
+    result: Promise<(GuestRanking & { completedAt: number }) | "unavailable">;
   };
   readonly revoked: readonly string[];
   readonly recall: { readonly available: boolean; readonly selection: null };
@@ -471,7 +471,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     embedQuery?: import("./postgres-actor-documents.js").QueryEmbedding,
     private readonly auditPairedProvider = false,
     /** The wall clock a turn's retrieval deadline follows: the runtime's, or the platform's. */
-    now: () => number = () => Date.now(),
+    private readonly now: () => number = () => Date.now(),
     /**
      * Whether this store's callers convey a `principal_warned` refusal to the person (issue 270):
      * false for an operator's effect retry, whose turn then never delivers the warning.
@@ -3018,16 +3018,25 @@ export class PostgreSqlConversationStore implements ConversationStore {
           admitted: admitted.map((doc) => [doc.documentId, doc.version]),
         });
         const cached = guest.ranking;
-        ranking =
-          cached && JSON.stringify(cached.disclosure) === JSON.stringify(disclosure)
-            ? await cached.result
-            : await this.rankGuest(
-                participant,
-                request.scope.worldId,
-                request.sessionId,
-                text,
-                disclosure,
-              );
+        if (cached && JSON.stringify(cached.disclosure) === JSON.stringify(disclosure)) {
+          const result = await cached.result;
+          // Charge connection and search time, but pause while finished rows wait for the judges.
+          ranking =
+            result === "unavailable"
+              ? result
+              : {
+                  ...result,
+                  deadline: this.now() + (result.deadline - result.completedAt),
+                };
+        } else {
+          ranking = await this.rankGuest(
+            participant,
+            request.scope.worldId,
+            request.sessionId,
+            text,
+            disclosure,
+          );
+        }
         // A concurrent erasure may have committed between the two statements.
         if (ranking && ranking !== "unavailable" && ranking.epoch !== guest.epoch)
           ranking = undefined;
