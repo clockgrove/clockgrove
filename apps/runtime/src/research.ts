@@ -189,6 +189,12 @@ const ATTEMPT_RECONCILIATION_MS = 60_000;
 // does not lose the lease.
 const ATTEMPT_HEARTBEAT_MS = 15_000;
 
+type ResearchSweep = () => Promise<ResearchSweep | undefined>;
+
+export async function runResearchSweeps(next: ResearchSweep | undefined) {
+  while (next) next = await next();
+}
+
 export function composeResearch(configuration: ResearchConfiguration) {
   if (
     configuration.environment !== "local" &&
@@ -1657,68 +1663,80 @@ export function composeResearch(configuration: ResearchConfiguration) {
         if (c) await wake(client, c);
       }),
   });
-  // The executor holds a read cursor. Each fetch fits one concurrent round even
-  // when every group needs its own repair or participant transaction.
-  async function scan<T>(
+  // #3619: at most eight rounds of four independent grants or repairs.
+  // Count first occurrences in key order so the page is a contiguous prefix,
+  // even if a grant recurs after the cut. Look ahead one row for continuation.
+  type Position = string[] | null;
+  async function page<T>(
     client: PostgreSqlClient,
     query: string,
     values: readonly unknown[],
-    process: (page: T[]) => Promise<void>,
-  ) {
-    await withClientTransaction(client, { begin: "BEGIN READ ONLY" }, async () => {
-      await client.query(`DECLARE research_checks NO SCROLL CURSOR FOR ${query}`, values);
-      // Four leaves room for the cursor and authority reads.
-      const size = 4;
-      for (;;) {
-        const { rows } = await client.query(`FETCH FORWARD ${size} FROM research_checks`);
-        if (rows.length)
-          await process((rows as { checks: T[] }[]).flatMap((group) => group.checks));
-        if (rows.length < size) break;
-      }
-    });
-  }
-  async function concurrently<T>(rows: T[], run: (row: T) => Promise<void>) {
-    const results = await Promise.allSettled(rows.map(run));
-    for (const result of results) if (result.status === "rejected") throw result.reason;
-  }
-  async function resume(sweepClient: PostgreSqlClient, turns: Context[], pending = false) {
-    const byGrant = new Map<string, Context[]>();
-    for (const c of turns) {
-      const key = JSON.stringify(authorization(c));
-      const group = byGrant.get(key);
-      if (group) group.push(c);
-      else byGrant.set(key, [c]);
+    run: (group: T[]) => Promise<void>,
+    failed: (reason: unknown) => void,
+  ): Promise<Position> {
+    const { rows } = await client.query(
+      `${query},
+      occurrences AS (
+        SELECT k, bucket, checks, row_number() OVER (PARTITION BY bucket ORDER BY k) AS occurrence
+        FROM candidates
+      ), ranked AS (
+        SELECT *, count(*) FILTER (WHERE occurrence=1 AND bucket IS NOT NULL) OVER (ORDER BY k) AS groups_seen,
+          row_number() OVER (ORDER BY k) AS ordinal, lead(k) OVER (ORDER BY k) AS following
+        FROM occurrences
+      ), selected AS (
+        SELECT * FROM ranked WHERE groups_seen<=32 AND ordinal<=1000
+      )
+      SELECT jsonb_agg(checks ORDER BY k) FILTER (WHERE bucket IS NOT NULL) AS checks,
+        (SELECT to_jsonb(following) FROM selected ORDER BY k DESC LIMIT 1) AS next
+      FROM selected GROUP BY bucket ORDER BY min(ordinal)`,
+      values,
+    );
+    const groups = rows as { checks: T[] | null; next: Position }[];
+    const work = groups.flatMap(({ checks }) => (checks ? [checks] : []));
+    for (let i = 0; i < work.length; i += 4) {
+      const results = await Promise.allSettled(work.slice(i, i + 4).map(run));
+      for (const result of results) if (result.status === "rejected") failed(result.reason);
     }
-    await concurrently([...byGrant.values()], async (group) => {
-      const run = (client: PostgreSqlClient) =>
-        pending
-          ? publish(client, group[0]!, Math.min(1000, 16 * group.length))
-          : wakeTurns(client, group);
-      if (configuration.withRuntimeClient) {
-        // publish and wakeTurns acquire their own runtime client.
-        await run(sweepClient);
-      } else await configuration.withClient(run);
-    });
+    return groups[0]?.next ?? null;
   }
-  async function sweep() {
-    return configuration.withClient(async (client) => {
-      await scan<Context & BrowserScope>(
+  async function resume(sweepClient: PostgreSqlClient, group: Context[], pending = false) {
+    if (!group.length) return;
+    const run = (client: PostgreSqlClient) =>
+      pending
+        ? publish(client, group[0]!, Math.min(1000, 16 * group.length))
+        : wakeTurns(client, group);
+    if (configuration.withRuntimeClient) {
+      // publish and wakeTurns acquire their own runtime client.
+      await run(sweepClient);
+    } else await configuration.withClient(run);
+  }
+  async function sweepPage(
+    client: PostgreSqlClient,
+    waitingKey: Position,
+    dueKey: Position,
+    failed: (reason: unknown) => void,
+  ) {
+    const waitingNext =
+      waitingKey &&
+      (await page<Context & BrowserScope>(
         client,
         `WITH waiting AS (
-        SELECT f.session_id AS "sessionId",f.message_id AS "messageId",f.actor_id AS "actorId",f.principal_id AS "principalId",f.persona_id AS "personaId",
+        SELECT ARRAY[f.tenant_id,f.session_id,f.message_id] AS k, f.session_id AS "sessionId",f.message_id AS "messageId",f.actor_id AS "actorId",f.principal_id AS "principalId",f.persona_id AS "personaId",
         f.tenant_id AS "tenantId",f.world_id AS "worldId",f.timeline_id AS "timelineId",s.space_id AS "spaceId"
         FROM clockgrove.conversation_turn_fibers f JOIN clockgrove.conversation_sessions s USING(tenant_id,session_id)
-        WHERE f.phase='approval_waiting' ORDER BY f.updated_at LIMIT 1000), participants AS (
-        SELECT w."tenantId",w."worldId",w."timelineId",w."spaceId",w."principalId",w."actorId", c.* FROM waiting w JOIN LATERAL (
+        WHERE f.phase='approval_waiting' AND (f.tenant_id,f.session_id,f.message_id)>=($1,$2,$3)
+        ORDER BY f.tenant_id,f.session_id,f.message_id LIMIT 1001), participants AS (
+        SELECT w.k,w."tenantId",w."worldId",w."timelineId",w."spaceId",w."principalId",w."actorId", c.* FROM waiting w LEFT JOIN LATERAL (
           ${contextQuery}
           WHERE f.tenant_id=w."tenantId" AND f.world_id=w."worldId" AND f.timeline_id=w."timelineId"
           AND s.space_id=w."spaceId" AND f.session_id=w."sessionId" AND f.message_id=w."messageId"
           AND f.actor_id=w."actorId" AND s.actor_id=w."actorId" AND f.principal_id=w."principalId"
           AND f.persona_id=w."personaId" AND s.state='active' AND m.privacy_ceiling->'allowedCategories' ? 'conversation'
-          LIMIT 1) c ON true)
-        SELECT jsonb_agg(p) AS checks FROM participants p
-        GROUP BY "tenantId","principalId","personaId","privacyCeiling"`,
-        [],
+          LIMIT 1) c ON true), candidates AS (
+        SELECT k, to_jsonb(p)-'k' AS checks, CASE WHEN "sessionId" IS NOT NULL
+          THEN jsonb_build_array("tenantId","principalId","personaId","privacyCeiling") END AS bucket
+        FROM participants p)`,
+        waitingKey,
         (waiting) =>
           resume(
             client,
@@ -1727,16 +1745,22 @@ export function composeResearch(configuration: ResearchConfiguration) {
               scope: { tenantId, worldId, timelineId, spaceId },
             })),
           ),
-      );
-      type Check = EffectIntentMetadata & {
-        participant: Omit<Context, "scope" | "principalId" | "actorId"> | null;
-        failed: boolean;
-        recover: boolean;
-        disposition: string;
-      };
-      await scan<Check>(
+        failed,
+      ));
+    type Check = EffectIntentMetadata & {
+      participant: Omit<Context, "scope" | "principalId" | "actorId"> | null;
+      failed: boolean;
+      recover: boolean;
+      disposition: string;
+    };
+    const dueNext =
+      dueKey &&
+      (await page<Check>(
         client,
-        `WITH due AS (SELECT ${metadataColumns},disposition FROM clockgrove.effect_intents i WHERE disposition IN ('pending','started') OR EXISTS (
+        `WITH due AS (SELECT ${metadataColumns},disposition,
+          ARRAY[tenant_id,world_id,timeline_id,effect_id] AS k
+          FROM clockgrove.effect_intents i WHERE (tenant_id,world_id,timeline_id,effect_id)>=($2,$3,$4,$5)
+          AND (disposition IN ('pending','started') OR EXISTS (
           SELECT 1 FROM clockgrove.agent_runs r JOIN clockgrove.conversation_turn_fibers f ON f.tenant_id=r.tenant_id
             AND f.session_id=r.session_id AND f.message_id=r.input_message_id
           JOIN clockgrove.conversation_sessions s ON s.tenant_id=f.tenant_id AND s.session_id=f.session_id AND s.state='active'
@@ -1744,7 +1768,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
             AND m.timeline_id=f.timeline_id AND m.space_id=s.space_id AND m.principal_id=f.principal_id AND m.persona_id=f.persona_id
             AND m.revoked_at IS NULL AND m.committed_at<=statement_timestamp() AND m.privacy_ceiling->'allowedCategories' ? 'conversation'
           WHERE r.tenant_id=i.tenant_id AND r.run_id=i.run_id AND f.phase='tool_waiting'
-        ) ORDER BY created_at LIMIT 1000), participants AS (
+        )) ORDER BY tenant_id,world_id,timeline_id,effect_id LIMIT 1001), participants AS (
         SELECT i.*, to_jsonb(c) AS participant, EXISTS (
           SELECT 1 FROM clockgrove.event_dispatches d WHERE d.tenant_id=i."tenantId" AND d.world_id=i."worldId"
           AND d.timeline_id=i."timelineId" AND channel='external-effects' AND payload=jsonb_build_object('effectId',i."effectId")
@@ -1760,25 +1784,38 @@ export function composeResearch(configuration: ResearchConfiguration) {
           AND f.actor_id=i."actorId" AND s.actor_id=f.actor_id AND f.principal_id=i."principalId"
           AND s.state='active' AND f.phase NOT IN ('completed','failed','cancelled','rejected','abandoned')
           AND m.privacy_ceiling->'allowedCategories' ? 'conversation' LIMIT 1) c ON true)
-        SELECT jsonb_agg(p) AS checks FROM participants p
-        WHERE disposition <> 'started' OR recover
-        GROUP BY "tenantId","principalId",participant->'personaId',participant->'privacyCeiling',
-          CASE WHEN disposition='started' OR (disposition='pending' AND (failed OR participant IS NULL))
-            THEN ARRAY["worldId","timelineId","effectId"] END`,
-        [ATTEMPT_RECONCILIATION_MS],
+        , candidates AS (
+          SELECT k,to_jsonb(p)-'k' AS checks, CASE
+            WHEN disposition='started' AND NOT recover THEN NULL
+            WHEN disposition='started' OR (disposition='pending' AND (failed OR participant IS NULL))
+              THEN jsonb_build_array('repair',k)
+            WHEN participant IS NOT NULL THEN jsonb_build_array("tenantId","principalId",participant->'personaId',participant->'privacyCeiling')
+          END AS bucket FROM participants p)`,
+        [ATTEMPT_RECONCILIATION_MS, ...dueKey],
         async (due) => {
+          const intent = due[0]!;
+          if (
+            intent.disposition === "started" ||
+            (intent.disposition === "pending" && (intent.failed || !intent.participant))
+          ) {
+            await configuration.withClient(async (runtime) => {
+              if (intent.disposition === "pending")
+                await failUnsent(
+                  runtime,
+                  intent,
+                  intent.failed ? "queue_failed" : "context_revoked",
+                );
+              const result = await reconcileStale(runtime, intent, intent.recover);
+              if (result?.disposition !== "started") {
+                const c = await target(runtime, intent);
+                if (c) await wake(runtime, c);
+              }
+            });
+            return;
+          }
           const pending: Context[] = [];
           const ready: Context[] = [];
-          const repairs: Check[] = [];
           for (const row of due) {
-            if (row.disposition === "started") {
-              if (row.recover) repairs.push(row);
-              continue;
-            }
-            if (row.disposition === "pending" && (row.failed || !row.participant)) {
-              repairs.push(row);
-              continue;
-            }
             if (row.participant) {
               const { tenantId, worldId, timelineId, spaceId, actorId, principalId } = row;
               (row.disposition === "pending" ? pending : ready).push({
@@ -1794,26 +1831,33 @@ export function composeResearch(configuration: ResearchConfiguration) {
               });
             }
           }
-          await concurrently(repairs, (intent) =>
-            configuration.withClient(async (runtime) => {
-              if (intent.disposition === "pending")
-                await failUnsent(
-                  runtime,
-                  intent,
-                  intent.failed ? "queue_failed" : "context_revoked",
-                );
-              const result = await reconcileStale(runtime, intent, intent.recover);
-              if (result?.disposition !== "started") {
-                const c = await target(runtime, intent);
-                if (c) ready.push(c);
-              }
-            }),
-          );
           await resume(client, pending, true);
           await resume(client, ready);
         },
+        failed,
+      ));
+    return { waitingNext, dueNext };
+  }
+
+  function sweep() {
+    let waiting: Position = ["", "", ""];
+    let due: Position = ["", "", "", ""];
+    let failure: { reason: unknown } | undefined;
+    const failed = (reason: unknown) => {
+      failure ??= { reason };
+    };
+    // Each continuation releases the executor and skips exhausted queues.
+    const run: ResearchSweep = async () => {
+      const next = await configuration.withClient((client) =>
+        sweepPage(client, waiting, due, failed),
       );
-    });
+      waiting = next.waitingNext;
+      due = next.dueNext;
+      if (waiting || due) return run;
+      if (failure) throw failure.reason;
+      return undefined;
+    };
+    return run();
   }
   async function deadLetter(
     message: QueueEnvelope<unknown>,

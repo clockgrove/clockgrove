@@ -399,6 +399,7 @@ import {
   type ResearchConfiguration,
   type ResearchResumeTarget,
   researchArtifactStore,
+  runResearchSweeps,
   worldApprover,
 } from "./research.js";
 import { PostgreSqlResidentBeliefsInspector } from "./resident-beliefs.js";
@@ -5877,7 +5878,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     processWorldReactionDispatches(env),
     reconcileOpenWorldProvisioning(env),
     reconcileOpenWorldCatchUp(env),
-    composeRuntime(env).research?.sweep(),
+    runResearchSweeps(composeRuntime(env).research?.sweep),
     deliverUsageWebhooks(env),
     reconcileOpenIngestion(env),
     reconcileCognitiveEmbeddings(env),
