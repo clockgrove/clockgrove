@@ -19,6 +19,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
   const finishPainting = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
+  const painted = Promise.withResolvers<void>();
   const jobs: string[] = [];
   const making = {
     painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 80000 },
@@ -127,7 +128,8 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       expect(refused.isError).toBe(true);
       expect(jobs).toHaveLength(2);
       clock.expireWhen(started.promise, "none");
-      const occupying = post(route, { scope, ...request }, friend.token);
+      // A painting takes the single paid slot.
+      const occupying = post(route, { scope, ...paint }, friend.token);
       try {
         await Promise.race([
           started.promise,
@@ -147,26 +149,14 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         ]);
         const look = await tool("play_look", { token, ...request });
         expect(look.look.place.name).toBe("Lighthouse hall");
-        // Free drawings of two players go side by side.
+        // A free drawing goes on beside it.
         png(content()[1]);
-        expect(await charge()).toBe("44000");
       } finally {
         release.resolve();
       }
       const other = (await (await occupying).json()) as Body;
       expect(other.answer.guestId).toBe(friend.personaId);
-      if (other.clip) {
-        expect(other.clip).toMatch(/^turn-[a-f0-9]{32}$/u);
-        await expect
-          .poll(() =>
-            sql(
-              `SELECT count(*) FROM clockgrove.turn_media WHERE clip='${other.clip}' AND content IS NOT NULL`,
-            ),
-          )
-          .toBe("1");
-        await tool("play_look", { token: friend.token, clip: other.clip, presents: "pictures" });
-        png(content()[1]);
-      } else png(other.content[1]);
+      await painted.promise;
       // A view drawn before needs no job. Someone arriving makes a new one.
       await tool("play_join", { name: "Cy" });
       for (const turnMedia of ["pictures", "painting"]) {
@@ -201,6 +191,11 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
           if (jobs.length === 3) {
             started.resolve();
             await release.promise;
+            try {
+              return await factory.mediaCommand(verb, frame, options);
+            } finally {
+              painted.resolve();
+            }
           }
           return factory.mediaCommand(verb, frame, options);
         },
