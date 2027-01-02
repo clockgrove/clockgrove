@@ -1,6 +1,6 @@
 import { gameActs, MAX_ROUND_ORDERS } from "@clockgrove/domain";
 import type { GuestFamily } from "../family.js";
-import { gameGoals } from "../game-goals.js";
+import { gameGoals, introductions } from "../game-goals.js";
 import { message, text } from "../schema.js";
 
 declare module "../family.js" {
@@ -25,6 +25,10 @@ export const gamesGuestFamily: GuestFamily<"games"> = {
     },
   },
   look: {
+    remember(look, seen) {
+      const pack = message(seen.introduction);
+      if (pack) introductions.set(look, pack);
+    },
     fields: {
       over: { order: 80, value: ({ over }) => (typeof over === "string" ? over : undefined) },
     },

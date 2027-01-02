@@ -27,16 +27,10 @@ it("keeps the comparison until the painting arrives", async () => {
   });
   const painter = Promise.withResolvers<void>();
   const command = factory.mediaCommand;
-  let holdBand = false;
-  const release = Promise.withResolvers<void>();
-  const band = Promise.withResolvers<number>();
+  let draws = 0;
   factory.mediaCommand = async (...args) => {
     if (args[0] === "paint") await painter.promise;
-    if (holdBand && args[0] === "draw" && JSON.parse(args[1].toString()).layout === "band") {
-      band.resolve(performance.now());
-      await release.promise;
-      throw new Error("Band unavailable");
-    }
+    if (args[0] === "draw") draws++;
     return command(...args);
   };
   await lighthouseWorld(
@@ -56,16 +50,15 @@ it("keeps the comparison until the painting arrives", async () => {
       await expect
         .poll(() => sql("SELECT count(*) FROM clockgrove.media_shelf WHERE state='making'"))
         .toBe("0");
-      holdBand = true;
+      const beforeCollection = draws;
       const collected = await look("painting");
-      release.resolve();
-      expect(performance.now() - (await band.promise)).toBeLessThanOrEqual(2000);
+      expect(draws).toBe(beforeCollection);
       expect(collected).toContain("Since your last look: you took Lamp.");
-      expect(
-        JSON.parse(collected).filter((block: { type: string }) => block.type === "image"),
-      ).toHaveLength(1);
-      holdBand = false;
+      const blocks = JSON.parse(collected);
+      expect(blocks.filter((block: { type: string }) => block.type === "image")).toHaveLength(1);
+      expect(blocks.at(-1)._meta.facts.changes).toEqual(["you took Lamp"]);
       expect(await look("painting")).toContain("Since your last look: nothing changed.");
+      expect(JSON.parse(answers.at(-1)!).content.at(-1)._meta.facts.changes).toEqual([]);
       await tool("play_join", { name: "Bo" });
       expect(await look("pictures")).toContain("Bo (visitor, new)");
       expect(await look("pictures")).toContain("Bo (visitor),");

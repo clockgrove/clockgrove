@@ -3,7 +3,12 @@
 // exactly the record; otherwise the drawn picture is sent. Every call goes through the factory's making,
 // so it spends from the owner's one budget.
 
-import { AnswerHistory, describeBand, placeSentence, type TurnAnswer } from "@clockgrove/client";
+import {
+  AnswerHistory,
+  describePaintingFacts,
+  placeSentence,
+  type TurnAnswer,
+} from "@clockgrove/client";
 import { type PaintingScene, paintingKey, paintingScene } from "@clockgrove/contracts";
 import { closeUp, picturePieces } from "../../../../infra/media-factory.js";
 import type { MakingJobs, PassHolder } from "../making.js";
@@ -238,7 +243,10 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
             panel.painted
               ? {
                   ...panel,
-                  alt: panel.alt + " " + describeBand(view, answer.lightLeft, answer.changes).alt,
+                  alt:
+                    panel.alt +
+                    " " +
+                    describePaintingFacts(view, answer.lightLeft, answer.changes).alt,
                 }
               : panel,
           );

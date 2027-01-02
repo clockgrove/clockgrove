@@ -1,6 +1,11 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { bandText, buildView, decodeAnswer, type TurnAnswer } from "@clockgrove/client";
+import {
+  buildView,
+  decodeAnswer,
+  describePaintingFacts,
+  type TurnAnswer,
+} from "@clockgrove/client";
 import {
   type ClientPresents,
   DEFAULT_READER,
@@ -109,7 +114,6 @@ const text = (text: string, alt?: string) => ({
   text,
   ...(alt && { _meta: { alt } }),
 });
-const bandDescription = (words: string) => text(`Band description: ${words}`, words);
 /** The players a turn's words name, wherever they are, as a recording spells them. */
 function namedIn(turn: object, players: readonly string[]) {
   const plain = (words: string) => words.normalize("NFC").replace(/\s+/gu, " ");
@@ -141,7 +145,6 @@ type Turn = {
   answer: object;
   before?: object;
   seen?: readonly string[];
-  bandHistory?(): Pick<Turn, "before" | "seen"> | undefined;
   door?: boolean;
   radio?: object;
   sourceEvents?: readonly string[];
@@ -510,7 +513,7 @@ export async function shippedPainting(
   if (!blocks || !gate("painting", await grant()).allowed)
     return [notice("Painting", "unavailable")];
   await factory.store(scope).shipped("painting", entry.spentMicrousd);
-  return [...blocks, bandDescription(bandText(view, undefined, undefined, factory.settings.facts))];
+  return blocks;
 }
 
 async function render(
@@ -819,48 +822,18 @@ export async function paintWhy(
       };
 }
 
-/** An optional band cannot delay or erase a verified painting. */
-async function turnBand(factory: WorldMedia, turn: Turn, started: number) {
-  const { answer } = turn;
-  const { before, seen } = turn.bandHistory?.() ?? turn;
-  const words = bandText(
-    pictureAnswer(answer),
-    before === undefined ? undefined : pictureAnswer(before),
-    seen,
+/** Append only after delivery checks, outside any shared image or factory job. */
+export function paintingFacts(factory: WorldMedia, turn: Pick<Turn, "answer" | "before" | "seen">) {
+  const answer = pictureAnswer(turn.answer);
+  const view = buildView(
+    answer,
+    turn.before ? pictureAnswer(turn.before) : undefined,
+    turn.seen,
     factory.settings.facts,
   );
-  const description = bandDescription(words);
-  const { look, files, digest } = factory.settings;
-  const signal = AbortSignal.timeout(remaining(started));
-  async function draw() {
-    const response = await factory.service.fetch("https://factory/draw", {
-      method: "POST",
-      signal,
-      body: `${JSON.stringify({
-        layout: "band",
-        format: "png",
-        answer,
-        before,
-        seen,
-        look,
-        files,
-        digest,
-      })}\n`,
-    });
-    if (!response.ok) return;
-    const frame = await readCapped(response, 32 * 1024 * 1024);
-    if (!frame) return;
-    const result = unpack(frame, false, false);
-    const image = result.content?.[1];
-    if (!result.why && image?.type === "image" && image.mimeType === "image/png") return image;
-    return undefined;
-  }
-  const image = await Promise.race([
-    draw().catch(() => undefined),
-    new Promise<undefined>((resolve) => signal.addEventListener("abort", () => resolve(undefined))),
-  ]);
-  if (!gate("painting", await turn.grant()).allowed) return;
-  return image ? [description, image] : [description];
+  if (!view) throw new Error("Missing painting view");
+  const metadata = describePaintingFacts(view, answer.lightLeft, answer.changes);
+  return { type: "text" as const, text: metadata.alt, _meta: metadata };
 }
 
 const drawn = (content: Awaited<ReturnType<typeof render>>) =>
@@ -1191,13 +1164,12 @@ async function oneForm(
               ? { ...block, text: `Close-up of part of the place. ${block.text}` }
               : block,
           ),
+          paintingFacts(factory, turn),
         );
       }
     } else if (painted && !controller.signal.aborted) {
-      const band = await turnBand(factory, turn, started);
-      if (!band) return { content: [notice("Painting", "unavailable")] };
       turn.pictured?.();
-      content.push(...result, ...band);
+      content.push(...result, paintingFacts(factory, turn));
     } else {
       if ((form === "pictures" || form === "painting") && drawn(result)) turn.pictured?.();
       content.push(...result);

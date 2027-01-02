@@ -875,6 +875,8 @@ const view = {
   token: maybe(string),
 };
 const joined = {
+  title: maybe(string),
+  worldNamePurpose: maybe(string),
   over: maybe(string),
   gameOver: maybe(string),
   ...view,
@@ -1139,7 +1141,18 @@ export const compositeDisclosure = fields({
 
 export const mediaTextMetadata = (value: unknown, path: string) =>
   "alt" in record(value, path)
-    ? fields({ alt: string })(value, path)
+    ? fields({
+        alt: string,
+        facts: maybe(
+          fields({
+            carried: list(string),
+            lightLeft: maybe(fields({ name: string, left: integer, capacity: integer })),
+            conditions: list(string),
+            changes: list(string),
+            compared: flag,
+          }),
+        ),
+      })(value, path)
     : fields({ reason: string })(value, path);
 
 const contentFields = {
