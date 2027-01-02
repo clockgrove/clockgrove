@@ -1,3 +1,4 @@
+import { inlineReader } from "./assets.js";
 import { budget } from "./budget.js";
 import type { Report } from "./diagnostics.js";
 import { type MakingJobs, makingJobs } from "./making.js";
@@ -320,11 +321,7 @@ export async function run(
     throw new ConfigError("format");
   const free = job === "draw" || (job === "sound" && body.making === undefined);
   const account = budget(free ? 0 : body.limitMicrousd, body.limitCalls, report);
-  const read = async (name: string) => {
-    const value = (body.files as Header | undefined)?.[name];
-    if (typeof value !== "string") throw new ConfigError("files");
-    return Buffer.from(value, "base64");
-  };
+  const read = inlineReader(body.files);
   if (job === "check") {
     const { check } = await import("./check.js");
     const result = await check(body, file, account.paid, account.failure);

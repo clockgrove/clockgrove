@@ -26,20 +26,20 @@ it("plans private slots and settles a painting after the caller disconnects", as
   const files = { "ink.png": "YWJj" };
   const config = { mediaFactory: deployedFactory.parse({ maxInstances: 3, paid, files }) };
   // Making is configured only through mediaFactory. Uploads cannot provision making slots.
-  expect(factoryDeployment({ playerMedia: {} }, { secrets: [] }, {})).toBeUndefined();
+  expect(await factoryDeployment({ playerMedia: {} }, { secrets: [] }, {})).toBeUndefined();
   expect(() => deployedFactory.parse({ maxInstances: 0 })).toThrow();
   const noLook = {
     pictureLookDigest: "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
     thingIds: [],
   };
-  expect(localFactory("{}", undefined)).toEqual(noLook);
-  expect(() => localFactory(JSON.stringify({ paid }), undefined)).toThrow(/VERCEL/);
-  expect(() => factoryDeployment(config, { secrets: [] }, {})).toThrow(/VERCEL/);
+  expect(await localFactory("{}", undefined)).toEqual(noLook);
+  await expect(localFactory(JSON.stringify({ paid }), undefined)).rejects.toThrow(/VERCEL/);
+  await expect(factoryDeployment(config, { secrets: [] }, {})).rejects.toThrow(/VERCEL/);
   expect(declaredSecrets(config).VERCEL_AI_GATEWAY_API_KEY).toBe("runtime/model-gateway");
   expect(declaredSecrets({ mediaFactory: { maxInstances: 1 } })).not.toHaveProperty(
     "VERCEL_AI_GATEWAY_API_KEY",
   );
-  const deployment = factoryDeployment(
+  const deployment = await factoryDeployment(
     config,
     { secrets: [{ name: "VERCEL_AI_GATEWAY_API_KEY", consumer: "runtime/model-gateway" }] },
     { VERCEL_AI_GATEWAY_API_KEY: key },
