@@ -229,10 +229,12 @@ Contract drift: `node scripts/contract-drift.mjs`, part of `pnpm check`, compare
 
 Pass `--media-file style.json` for [a look and its base64 files](../../packages/world-toolchain/docs/distribution.md#pictures-in-the-worlds-style).
 
+Add `--environment staging` to try the pack’s deployment judges, personal-details policy, bringing limits and media locally. See [local play](../../packages/world-toolchain/docs/distribution.md#local-play) for the file location and spending cap.
+
 It serves the runtime's HTTP routes and the scene socket only. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
 
 ```text
-pnpm dev:world [--ephemeral] [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--media-file <file>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
+pnpm dev:world [--ephemeral] [--pack <pack-directory>] [--environment <name>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--media-file <file>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
 ```
 
 | Option | Effect |

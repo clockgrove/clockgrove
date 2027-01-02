@@ -38,6 +38,10 @@ Clockgrove has no deployment of its own. A world (a pack, a `CLOCKGROVE_COMMIT` 
 
 ## Deploying a world
 
+Try the play settings in `deploy/environments/staging.json` before deployment with
+`clockgrove world dev --pack . --environment staging --spend-cap 1`.
+[Local play](../../packages/world-toolchain/docs/distribution.md#local-play) uses the local model key and ignores deployment credentials and infrastructure.
+
 A world repository holds `manifest.json` (`id`, pack version), `CLOCKGROVE_COMMIT` (a qualified `main` commit) and per environment `deploy/environments/<name>.json`, `<name>.secrets.json` and `deploy/wrangler/<name>.json` (`scripts/world/repository.mjs`). Declaring an environment, `production` included, enables it; its GitHub environment's one required reviewer approves each hosted deploy. Clockgrove holds no world's credentials. Its hosted deploy calls the reusable workflow:
 
 ```yaml

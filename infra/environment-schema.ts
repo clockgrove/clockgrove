@@ -6,6 +6,7 @@ import {
   environmentName as worldEnvironmentName,
 } from "../scripts/world/repository.mjs";
 import { deployedFactory } from "./media-factory.ts";
+import { playSettings } from "./local-environment.ts";
 import { mcpAppsSetting } from "./mcp-apps-schema.ts";
 
 // `local` and `ci` are Clockgrove's no-account modes; any other name belongs to a world repository.
@@ -70,28 +71,8 @@ export const resourcePrefix: (world: string | undefined, environment: string) =>
 const derivedSuffixes = ["rate-limit", "waf"];
 const domain = safe.pipe(z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/));
 const queue = z.strictObject({ name, deadLetter: name });
-const bringCount = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional();
-const bringLimits = z.strictObject({ perVisitor: bringCount, worldTotal: bringCount });
 const microusd = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
-const microusdRate = z.number().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const checkModel = safe.refine((value) => value.trim() !== "", { message: "names no model" });
 export const playerMediaSecrets = ["PLAYER_MEDIA_OWNER", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "ANTHROPIC_API_KEY"] as const;
-const playerMedia = z.strictObject({
-  allowanceMicrousd: microusd.optional(),
-  limitMicrousd: microusd,
-  rekognitionRegion: safe.pipe(z.string().regex(/^[a-z]{2}(?:-[a-z]+)+-\d$/)),
-  providers: z.strictObject({
-    allowUnmatchedPhotos: z.boolean().optional(),
-    describe: z.strictObject({
-      model: checkModel,
-      inputMicrousdPerToken: microusdRate,
-      outputMicrousdPerToken: microusdRate,
-    }),
-    transcribe: z.literal("deepgram/nova-3"),
-    billing: z.strictObject({ kind: z.literal("duration"), microusdPerMinute: microusdRate }),
-    judge: z.strictObject({ model: checkModel, input: microusdRate, output: microusdRate }),
-  }),
-});
 const manifestShape = z.strictObject({
     environment: environmentName,
     resources: z.strictObject({
@@ -230,44 +211,10 @@ const manifestShape = z.strictObject({
           `modelGateway ${String(input).slice(0, 64)} is no model gateway: choose ${modelGatewayNames.join(" or ")}`,
       })
       .optional(),
-    // "opt-out" lets the confirmable personal-detail kinds through (PERSONAL_DETAILS); absent is "on".
-    personalDetails: z.enum(["on", "opt-out"]).optional(),
-    // The ceiling on what the world's pack lets visitors bring (visitorPolicy.bringing); it only lowers, published as BRING_MEDIA.
-    bringing: z
-      .strictObject({
-        level: z.enum(["off", "words", "full"]).optional(),
-        photograph: bringLimits.optional(),
-        recording: bringLimits.optional(),
-      })
-      .optional(),
+    ...playSettings(safe),
+    mediaFactory: deployedFactory.optional(),
     // The MCP App packages the world includes (docs/protocols/mcp/apps.md), published as MCP_APPS.
     mcpApps: mcpAppsSetting.optional(),
-    // The judge for the personal-details check, published as MODERATION_SHADOW_CONFIG.
-    moderationJudge: z
-      .strictObject({
-        policyVersion: safe.pipe(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/)).optional(),
-        modelAlias: safe,
-        model: safe,
-        confidenceThreshold: z.number().int().min(0).max(10000).optional(),
-        maxCostMicrousd: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-      })
-      .optional(),
-    // Prices are the operator's verified USD per million tokens.
-    crisisJudge: z
-      .strictObject({
-        modelAlias: safe.trim().min(1),
-        model: safe.trim().min(1),
-        priceUsdPerMTok: z.strictObject({
-          input: z.number().nonnegative(),
-          output: z.number().nonnegative(),
-        }),
-        maxOutputTokens: z.int().min(1).max(1_000_000),
-        policyVersion: safe.trim().min(1).optional(),
-        confidenceThreshold: z.int().min(0).max(10000).optional(),
-        maxCostMicrousd: z.int().positive().optional(),
-        deadlineMs: z.int().min(1).max(5000).optional(),
-      })
-      .optional(),
     // The dedicated GroveIndex origin. Identity comes from the provisioned pack.
     mediaSearch: safe
       .refine(
@@ -275,8 +222,6 @@ const manifestShape = z.strictObject({
         "expected an exact https origin",
       )
       .optional(),
-    mediaFactory: deployedFactory.optional(),
-    playerMedia: playerMedia.optional(),
   });
 const schemaFor = (world: string | undefined) =>
   manifestShape.superRefine((manifest, context) => {

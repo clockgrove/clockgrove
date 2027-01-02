@@ -284,6 +284,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
             outputLimit,
             options.decisionSpend,
             request.spendFor,
+            alias.alias,
           )
         : undefined;
     if (typeof local === "string") {

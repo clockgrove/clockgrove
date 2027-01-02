@@ -7,6 +7,29 @@ import {
   PPLX_DECIDER_PRICE_CEILING,
 } from "@clockgrove/model-gateway";
 
+type Judge = {
+  model: string;
+  modelAlias: string;
+  priceUsdPerMTok?: { input: number; output: number } | undefined;
+};
+
+function enginePrice(model: string) {
+  if (model === "anthropic/claude-opus-5.5") return OPUS_5_5_PRICE;
+  if (model === PPLX_DECIDER_MODEL) return PPLX_DECIDER_PRICE_CEILING;
+  return undefined;
+}
+
+// The local Decider ceiling also covers the v1.2 judge used by existing worlds.
+export function pricedJudge<T extends Judge>(judge: T) {
+  const priceUsdPerMTok =
+    judge.priceUsdPerMTok ??
+    (judge.model === "perplexity/pplx-decider-v1.2"
+      ? PPLX_DECIDER_PRICE_CEILING
+      : enginePrice(judge.model));
+  if (!priceUsdPerMTok) throw new Error("Unknown local judge price for " + judge.model);
+  return { ...judge, priceUsdPerMTok };
+}
+
 const GATEWAY = "https://ai-gateway.vercel.sh";
 
 // Reject even a credential echoed across two stream chunks. Hold only a possible prefix, so
@@ -39,6 +62,7 @@ export function localSpend(
   capMicrousd: number,
   owner: string,
   gatewayOrigin = GATEWAY,
+  judges: readonly Judge[] = [],
 ) {
   if (gatewayOrigin !== GATEWAY && !/^http:\/\/127\.0\.0\.1:\d+$/u.test(gatewayOrigin))
     throw new Error("Only a loopback test gateway is supported");
@@ -100,29 +124,32 @@ export function localSpend(
       }
       if (request.method === "POST" && url.pathname === "/reserve") {
         const forReferee = request.headers.get(SPEND_FOR) === "referee";
-        const { model, input, output } = (await request.json()) as {
+        const { model, input, output, decisionAlias } = (await request.json()) as {
+          decisionAlias?: string;
           model: string;
           input: number;
           output: number;
         };
-        // Only the loopback stand-in has fixture tariffs. Never accept pack prices as limits.
-        const price =
-          gatewayOrigin !== GATEWAY
+        // A judge tariff belongs to its decision alias. Other uses keep their engine prices.
+        const judge =
+          !forReferee &&
+          decisionAlias &&
+          judges.find((j) => j.model === model && j.modelAlias === decisionAlias);
+        const price = judge
+          ? judge.priceUsdPerMTok
+          : gatewayOrigin !== GATEWAY
             ? { input: 0, output: 50 }
-            : model === "anthropic/claude-opus-5.5"
-              ? OPUS_5_5_PRICE
-              : model === PPLX_DECIDER_MODEL
-                ? PPLX_DECIDER_PRICE_CEILING
-                : undefined;
+            : enginePrice(model);
         const ceiling =
           price && input >= 0 && output > 0
             ? Math.ceil(input * price.input + output * price.output)
             : 0;
         // No await between checking and charging. A lost settlement keeps its whole ceiling.
         // A missing tariff or malformed estimate cannot tell us the cap is spent.
-        if (!Number.isSafeInteger(ceiling) || ceiling <= 0)
+        const free = judge && price?.input === 0 && price.output === 0 && input >= 0 && output > 0;
+        if (!Number.isSafeInteger(ceiling) || (ceiling <= 0 && !free))
           return Response.json({ code: "unavailable" }, { status: 400 });
-        if (!reserve(ceiling)) {
+        if (!free && !reserve(ceiling)) {
           if (forReferee) referee.refusedCalls++;
           return Response.json({ code }, { status: 402 });
         }

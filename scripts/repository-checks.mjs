@@ -42,6 +42,7 @@ const graph = [
 const infra = [
   "infra/check-configuration.mjs",
   "infra/environment-schema.ts",
+  "infra/local-environment.ts",
   "infra/mcp-apps-schema.ts",
   "scripts/world/repository.mjs",
   "scripts/check-secrets.mjs",

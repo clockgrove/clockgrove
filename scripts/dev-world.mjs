@@ -20,7 +20,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { runMedia, validateMediaAssets } from "../apps/media-factory/runner.mjs";
-import { localFactory } from "../infra/media-factory.ts";
+import { readLocalEnvironment } from "../infra/local-environment.ts";
+import { factorySettings, localFactory } from "../infra/media-factory.ts";
 import { handRecord } from "../packages/world-toolchain/src/hand-record.mjs";
 import { resolveMediaFactory } from "../packages/world-toolchain/src/media-factory.mjs";
 import { sceneAssets, sceneInputs } from "../packages/world-toolchain/src/shipped-scenes.mjs";
@@ -32,7 +33,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
 const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference|fixture)" : "pnpm dev:world [--pack <pack-directory> | --example reference|fixture]"} [--ephemeral] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
-                     [--grant-player-move-object] [--referee-script <file>] [--media-file <file>] [--record <file>]
+                     [--grant-player-move-object] [--referee-script <file>] [--environment <name>] [--media-file <file>] [--record <file>]
                      [--requests-per-minute <count>] [--address-requests-per-minute <count>]
 
        ${standalone ? "clockgrove world" : "pnpm dev:world"} clear-private (--pack <pack-directory> | --example reference|fixture)
@@ -47,6 +48,7 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
   --port      the loopback port the world listens on (default 8787; 0 picks a free one)
   --hours     how long the server and its credentials last (default 4)
   --spend-cap required with VERCEL_AI_GATEWAY_API_KEY, in dollars (up to six decimal places)
+  --environment read local play settings from deploy/environments/<name>.json in the pack
   --media-file
               read local media settings (look, base64 files, optional paid) from JSON instead of WORLD_MEDIA
   --referee-script
@@ -93,6 +95,7 @@ async function launch() {
     const { values } = parseArgs({
       args: process.argv.slice(clearing ? 3 : 2),
       options: {
+        environment: { type: "string" },
         pack: { type: "string" },
         example: { type: "string" },
         ephemeral: { type: "boolean" },
@@ -165,9 +168,21 @@ async function launch() {
         .record(z.string(), z.union([ruling, z.array(ruling).min(1)]))
         .parse(JSON.parse(json));
     }
+    const {
+      mediaFactory: factory,
+      playerMedia: checks,
+      ...play
+    } = values.environment === undefined
+      ? {}
+      : await readLocalEnvironment(pack, values.environment, factorySettings);
+    const { maxInstances: _instances, ...settings } = factory ?? {};
     const mediaFile = values["media-file"];
     const media =
-      mediaFile === undefined ? process.env.WORLD_MEDIA : await readFile(mediaFile, "utf8");
+      mediaFile === undefined
+        ? factory
+          ? JSON.stringify(settings)
+          : process.env.WORLD_MEDIA
+        : await readFile(mediaFile, "utf8");
     if (mediaFile !== undefined && !media) throw new Error("--media-file is empty");
     if (media && !standalone) await import("../packages/simulator/cli/typescript-hooks.mjs");
     mediaFactory = await localFactory(
@@ -181,7 +196,11 @@ async function launch() {
         : undefined,
     );
     delete process.env.WORLD_MEDIA;
-    if (process.env.PLAYER_MEDIA) playerMedia = { settings: JSON.parse(process.env.PLAYER_MEDIA) };
+    if (checks) {
+      const { rekognitionRegion, ...settings } = checks;
+      playerMedia = { settings, rekognitionRegion };
+    } else if (process.env.PLAYER_MEDIA)
+      playerMedia = { settings: JSON.parse(process.env.PLAYER_MEDIA) };
     const cap = values["spend-cap"];
     if (process.env.VERCEL_AI_GATEWAY_API_KEY?.trim() && cap === undefined)
       throw new Error("VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>");
@@ -252,12 +271,13 @@ async function launch() {
         existsSync("picture/scenes")
           ? process.cwd()
           : pack;
-      const inputs = await sceneInputs(directory, mediaFactory);
+      const inputs = await sceneInputs(directory, mediaFactory, false, !!mediaFactory);
       if (inputs) paintings = await sceneAssets(inputs);
     }
     if (standalone && !executable && (mediaFactory || playerMedia))
       executable = await resolveMediaFactory(path.join(root, "../package.json"));
     options = {
+      ...(values.environment !== undefined && { play }),
       storage: values.ephemeral ? "ephemeral" : "saved",
       // A playtest owns its cluster. Let successive guest operations reuse reset
       // sessions on its socket bridge without sharing a database across runs.
