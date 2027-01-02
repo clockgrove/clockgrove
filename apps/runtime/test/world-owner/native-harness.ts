@@ -1407,8 +1407,13 @@ export async function waitForOwnerSql(
   expected: string,
   backstopMs = 30_000,
 ): Promise<void> {
-  await untilFact(async () => (await sql(query)) === expected, backstopMs);
-  expect(await sql(query)).toBe(expected);
+  // Assert the answer the wait ended on: a held write naps in steps, and asking again can fall between.
+  let seen: string | undefined;
+  await untilFact(async () => {
+    seen = await sql(query);
+    return seen === expected;
+  }, backstopMs);
+  expect(seen).toBe(expected);
 }
 
 /** SQL that holds the runtime's next place write (a revision change) open for `seconds`, once. */
