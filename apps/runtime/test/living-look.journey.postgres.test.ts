@@ -94,7 +94,7 @@ it("suggests talking before examining and shows the carried light's actual readi
     painting = command(...args);
     return painting;
   };
-  const { ada, run, act } = await journey(ctx, {
+  const { ada, run, act, client } = await journey(ctx, {
     ...factory,
     facts: facts("visitor", { senses: ["sight", "touch"] }),
     stacks: { hammer: ["oil", 3, 8] },
@@ -131,8 +131,13 @@ it("suggests talking before examining and shows the carried light's actual readi
   await painting;
   expect(results[0]).toMatchObject({ painted: true });
   expect(results[0]?.alt).not.toContain("It is day.");
-  if (inputs.length === 1) await run("play_look", ask);
-  expect(inputs[1]?.layout).toBe("band");
-  expect(inputs[1]?.answer.lightLeft).toEqual(gauge);
-  expect(results[1]?.alt).toContain("Lantern: 3 of 8 left.");
+  const kept = await client.callTool({ name: "play_look", arguments: ask });
+  expect(inputs).toHaveLength(1);
+  expect(kept.content.at(-1)).toMatchObject({
+    type: "text",
+    text: expect.stringContaining("You carry: Lantern (lit). Lantern: 3 of 8 left."),
+    _meta: {
+      facts: { carried: ["Lantern (lit)"], lightLeft: { name: "Lantern", left: 3, capacity: 8 } },
+    },
+  });
 });

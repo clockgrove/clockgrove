@@ -109,6 +109,11 @@ it("checks local pairs and serves only matching scenes from the selected release
         await expect.poll(counts).toBe(before);
         const first = await ask();
         expect(first.content).toContainEqual(image(version === "new" ? replacement : original));
+        expect(first.content.at(-1)).toMatchObject({
+          type: "text",
+          text: expect.stringContaining("You carry: nothing."),
+          _meta: { facts: { carried: [], changes: [] } },
+        });
         expect((await ask("pictures")).content).toEqual(first.content);
         expect(await counts()).toBe(before);
         expect(
