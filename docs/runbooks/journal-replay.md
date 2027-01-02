@@ -127,7 +127,9 @@ Delivery is at least once. Concurrent sweeps claim disjoint rows. After a crash 
 
 ## Idempotency, conflicts, and failure semantics
 
-A receipt is scoped by tenant and command ID and stores exact command bytes with their SHA-256. A concurrent contender waits on the same receipt. Identical bytes get the stored response; different bytes fail with `CommandIdempotencyInvariantError`. Expected values are checked only after head locking.
+A receipt is scoped by tenant and command ID. It keeps the SHA-256 digest of the canonical command. Ordinary receipts store the exact bytes. Visitor commands in an encrypted world store an authenticated envelope in `command_bytes` and set the immutable `command_sealed` flag. Deploy this schema before supplying the keyring to writers. Earlier versions of `begin_command` ignore the envelope.
+
+Concurrent sealed attempts serialize before generating the envelope. On retry, compare the digest and authenticate the original bytes under the player's world key and command ID. A different request fails with `CommandIdempotencyInvariantError`. A missing or replaced key prevents recovery of both command and response. Never generate a new key for an existing receipt. Expected values are checked only after head locking.
 
 A denial commits a `rejected` receipt with its deny decision. An exact retry of a decided command returns the stored outcome and inserts no decision. `PostgreSqlJournal.storedOutcome` (the optional `JournalOutcomeReader` port) reads it without deciding; the runtime gateway calls it before authorization. Revision conflicts and infrastructure failures roll back receipt, decision, events and dispatches together and stay retryable; no path writes a `failed` receipt.
 

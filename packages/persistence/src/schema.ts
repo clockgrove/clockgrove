@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
   customType,
   index,
   integer,
@@ -139,6 +140,7 @@ export const commandReceipts = clockgrove.table(
     commandId: text("command_id").notNull(),
     requestHash: text("request_hash").notNull(),
     commandBytes: bytea("command_bytes").notNull(),
+    commandSealed: boolean("command_sealed").notNull().default(false),
     targetAddress: jsonb("target_address").notNull(),
     status: text("status").notNull(),
     canonicalEventIds: text("canonical_event_ids").array().notNull().default([]),
