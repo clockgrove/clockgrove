@@ -432,6 +432,7 @@ function sharedConnection(connectionString: string) {
   ) {
     return call.client;
   }
+  return undefined;
 }
 
 async function openClient<T>(
