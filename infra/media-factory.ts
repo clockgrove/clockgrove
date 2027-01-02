@@ -25,10 +25,10 @@ const painterBudget = (painter: { model: string; maxMicrousd: number }) =>
   painter.model !== "openai/gpt-image-2.6-sunburst" || painter.maxMicrousd >= MIN_PAINTER_MICROUSD;
 export const painterRoute = route.extend(painterOptions.shape)
   .refine(painterBudget, { path: ["maxMicrousd"], message: painterMessage })
-  .refine(({model, quality}) => quality === undefined || /^(?:openai\/)?gpt-image-2\.[56]-(?:flare|sunburst)$/.test(model), {
+  .refine(({ model, quality }) => quality === undefined || /^(?:openai\/)?gpt-image-2\.[56]-(?:flare|sunburst)$/.test(model), {
     path: ["quality"], message: "painter.quality requires GPT Image 2.5 or 2.6 (flare or sunburst)",
   })
-  .refine(({model, complexity}) => complexity === undefined || /^(?:openai\/)?gpt-image-2\.6-(?:flare|sunburst)$/.test(model), {
+  .refine(({ model, complexity }) => complexity === undefined || /^(?:openai\/)?gpt-image-2\.6-(?:flare|sunburst)$/.test(model), {
     path: ["complexity"], message: "painter.complexity requires GPT Image 2.6 (flare or sunburst)",
   });
 
@@ -36,9 +36,12 @@ export function painterDiagnostic(error: z.ZodError) {
   for (const issue of error.issues) {
     const field = issue.path.at(-1);
     if (field === "quality" || field === "complexity")
-      return issue.code === "custom" ? issue.message : `painter.${field} must be one of ${painterOptions.shape[field].unwrap().options.join(", ")}`;
+      return issue.code === "custom"
+        ? issue.message
+        : `painter.${field} must be one of ${painterOptions.shape[field].unwrap().options.join(", ")}`;
     if (issue.message === painterMessage) return painterMessage;
   }
+  return undefined;
 }
 export const readerBudgetError = { path: ["maxMicrousd"], message: readerMessage };
 
