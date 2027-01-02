@@ -62,6 +62,7 @@ it("reports busy with a retry time for ambience, radio and collection without co
           content: [
             {
               type: "text",
+              _meta: { reason: "busy" },
               text: label + " unavailable. The world is busy. Try again in 5 seconds.",
             },
           ],

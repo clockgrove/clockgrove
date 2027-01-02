@@ -9,6 +9,7 @@ import * as database from "../../../scripts/database/lib.mjs";
 import type { LocalDatabaseFixture } from "../local/world.js";
 import { adminSql } from "./admin-sql.js";
 import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
+import { visitUpperPlace } from "./guest-wire-crossings.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
@@ -109,6 +110,7 @@ it("bounds away and world list trips", async ({ onTestFinished }) => {
         const moved = await play("play_act", { token, action });
         expect(moved.outcome.status).toBe("committed");
         token = moved.token ?? token;
+        return moved.outcome;
       };
       // Compare from the same warm place after the same local walk. A crossing
       // alone leaves the owner needing a clock check on the next read.
@@ -128,8 +130,7 @@ it("bounds away and world list trips", async ({ onTestFinished }) => {
         return away();
       };
       const here = await report(1);
-      await act({ kind: "go", exit: "north" });
-      await act({ kind: "go", exit: "south" });
+      await visitUpperPlace(guest!.environment, next.world.worldId, act);
       const there = await report(2);
       expect(there).toBeLessThanOrEqual(here);
       expect(two).toBeLessThanOrEqual(one);

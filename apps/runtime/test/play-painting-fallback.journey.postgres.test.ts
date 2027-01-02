@@ -34,9 +34,14 @@ it("returns the drawing in the answer when the painting reader disagrees", async
       }
       expect(results[0]!.spentMicrousd).toBeGreaterThan(0);
       expect(JSON.parse(answers.at(-1)!).content.slice(1)).toEqual([
-        { type: "text", text: "Painting unavailable. The world couldn't verify the result." },
         {
           type: "text",
+          _meta: { reason: "check-failed" },
+          text: "Painting unavailable. The world couldn't verify the result.",
+        },
+        {
+          type: "text",
+          _meta: { alt: expect.stringMatching(/^You are in Lighthouse hall/) },
           text: expect.stringMatching(/^Picture description: You are in Lighthouse hall/),
         },
         {

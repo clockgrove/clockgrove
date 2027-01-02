@@ -115,7 +115,11 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         const words = (await busy.json()) as Body;
         expect(words.answer.guestId).toBe(personaId);
         expect(words.content).toEqual([
-          { type: "text", text: "Painting unavailable. The world is busy." },
+          {
+            type: "text",
+            _meta: { reason: "busy" },
+            text: "Painting unavailable. The world is busy.",
+          },
         ]);
         const look = await tool("play_look", { token, ...request });
         expect(look.look.place.name).toBe("Lighthouse hall");
@@ -134,7 +138,11 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         const failed = await tool("play_look", { token, ...request, turnMedia });
         expect(failed.look.place.name).toBe("Lighthouse hall");
         expect(content()).toEqual([
-          { type: "text", text: expect.stringContaining("unavailable. The job failed.") },
+          {
+            type: "text",
+            _meta: { reason: "unavailable" },
+            text: expect.stringContaining("unavailable. It isn't available just now."),
+          },
         ]);
       }
     },
@@ -183,7 +191,11 @@ it("plays in words with generation off even when file uploads are enabled", asyn
     const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });
     expect(seen.look).toEqual(plain.look);
     expect(JSON.parse(answers.at(-1)!).content.slice(1)).toEqual([
-      { type: "text", text: "Pictures and sound unavailable. Media is off." },
+      {
+        type: "text",
+        _meta: { reason: "off" },
+        text: "Pictures and sound unavailable. Media is off.",
+      },
     ]);
     const http = await post(
       "/v1/runtime/visitors/turn",

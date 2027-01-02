@@ -93,7 +93,11 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       ]);
       expect(seen).toMatchObject({ look: plain.look, may: plain.may });
       expect(turn()).toEqual([
-        { type: "text", text: expect.stringContaining("You are in Lighthouse hall") },
+        {
+          type: "text",
+          _meta: { alt: expect.stringContaining("You are in Lighthouse hall") },
+          text: expect.stringContaining("You are in Lighthouse hall"),
+        },
         IMAGE,
         { type: "text", text: expect.stringContaining("You are in Lighthouse hall") },
         { type: "audio", mimeType: "audio/mpeg", data: expect.any(String) },
@@ -116,7 +120,11 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       const denied = async () => {
         await tool("play_look", { token: friend.token, clip: pending.clip, presents: "sound" });
         expect(turn()).toEqual([
-          { type: "text", text: "Radio play unavailable. It isn't available just now." },
+          {
+            type: "text",
+            _meta: { reason: "unavailable" },
+            text: "Radio play unavailable. It isn't available just now.",
+          },
         ]);
       };
       await denied();
@@ -129,6 +137,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
         transcript,
         {
           type: "text",
+          _meta: { reason: "client_cannot" },
           text: expect.stringContaining("Your app can't show this kind of media"),
         },
       ]);
@@ -173,8 +182,16 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       const went = await tool("play_act", { ...go, turnMedia: "pictures" });
       expect(went.outcome).toMatchObject({ status: "committed" });
       expect(turn()).toEqual([
-        { type: "text", text: expect.stringContaining("You are in Darkness") },
-        { type: "text", text: expect.stringContaining("Your app can't show this kind of media") },
+        {
+          type: "text",
+          _meta: { alt: expect.stringContaining("You are in Darkness") },
+          text: expect.stringContaining("You are in Darkness"),
+        },
+        {
+          type: "text",
+          _meta: { reason: "client_cannot" },
+          text: expect.stringContaining("Your app can't show this kind of media"),
+        },
       ]);
       expect(inputs.at(-1)!.answer).toMatchObject({
         light: "dark",
@@ -219,6 +236,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(turn()).toEqual([
         {
           type: "text",
+          _meta: { reason: "timeout" },
           text: "Sound clip unavailable. The world took too long. Nothing was kept.",
         },
       ]);

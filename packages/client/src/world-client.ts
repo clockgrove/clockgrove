@@ -848,12 +848,18 @@ export class WorldClient {
           decode,
           trace,
         );
-      const { steps, captions, key, reason } = await ask(true, decodeWhyCaptions);
-      if (!draw) return { steps, captions, reason };
+      const { steps, captions, key, reason, reasonCode } = await ask(true, decodeWhyCaptions);
+      if (!draw) return { steps, captions, reason, reasonCode };
       const strip = key
-        ? ask(key, decodeWhyStrip).catch(() => ({ reason: "The strip could not be fetched." }))
-        : Promise.resolve({ reason: reason ?? "The strip is unavailable." });
-      return { steps, captions, reason, strip };
+        ? ask(key, decodeWhyStrip).catch(() => ({
+            reasonCode: "unavailable",
+            reason: "The strip could not be fetched.",
+          }))
+        : Promise.resolve({
+            reasonCode: reasonCode ?? "unavailable",
+            reason: reason ?? "The strip is unavailable.",
+          });
+      return { steps, captions, reason, reasonCode, strip };
     });
   }
 

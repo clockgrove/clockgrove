@@ -442,7 +442,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
 // is never part of a public guest's reconstruction. For a public bucket
 // checkpoint, let the same query select birth for batched replay instead.
 // Missing or invalid artifact rows still go through publicSnapshotBytes.
-export const listedSnapshotSql = `LEFT JOIN LATERAL (
+const checkpointSql = `LEFT JOIN LATERAL (
   SELECT to_jsonb(recent) AS ref, bytes.*
   FROM (
     SELECT ${REF_COLUMNS} FROM clockgrove.snapshots
@@ -458,7 +458,9 @@ export const listedSnapshotSql = `LEFT JOIN LATERAL (
   ) bytes ON true
   WHERE recent.compatibility @> c.compatible
   ORDER BY recent.covered_partition_sequence::bigint DESC LIMIT 1
-) checkpoint ON (checkpoint.in_bucket AND NOT checkpoint.tombstoned
+) checkpoint`;
+export const historySnapshotSql = `${checkpointSql} ON true`;
+export const listedSnapshotSql = `${checkpointSql} ON (checkpoint.in_bucket AND NOT checkpoint.tombstoned
   AND checkpoint.privacy_class='public_scene' AND checkpoint.encryption='none') IS NOT TRUE`;
 
 export async function listedSnapshot(row: Row, pack: string) {

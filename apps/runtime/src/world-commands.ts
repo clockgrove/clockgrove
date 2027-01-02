@@ -189,6 +189,7 @@ import {
   WorldModeRefusedError,
   withAtomicWorldCommands,
   withClientTransaction,
+  withHistorySnapshot,
   worldMode,
   worldModeRefusesActions,
 } from "@clockgrove/persistence";
@@ -1052,6 +1053,43 @@ export class PostgreSqlCommandOwner {
     indexVisitorMap({ ...installed.policy, facts });
     return { ...installed, facts };
   }
+  /** Joining can claim unread news. Read the optional away report before
+   * releasing that cut, and only after the place has passed its readiness check. */
+  async returningLook<T>(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    look: (owner: PostgreSqlCommandOwner) => Promise<T>,
+  ) {
+    const checks = playChecks();
+    if (!checks?.returning) return look(this);
+    const { result, away } = await withHistorySnapshot(
+      this.client,
+      worldAuthorization(context),
+      async (client, optional) => {
+        const owner = new PostgreSqlCommandOwner(
+          client,
+          this.metrics,
+          this.notifier,
+          new PostgreSqlWorldOwnerReader(client, undefined, this.historyArtifacts?.(client)),
+          this.model,
+          this.utility,
+          this.historyArtifacts,
+        );
+        const result = await look(owner);
+        const away =
+          typeof result === "string"
+            ? undefined
+            : await optional(() => owner.visitorAway(scope, context));
+        return { result, away };
+      },
+    );
+    if (typeof result !== "string") {
+      checks.returning = false;
+      checks.returned = { away };
+    }
+    return result;
+  }
+
   private async visitorRead(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
@@ -5742,7 +5780,11 @@ export async function worldCommandRpc<T>(
       return { ok: false, failure: { code: "durable_state_corrupt", reason: error.reason } };
     if (error instanceof BranchRefusedError)
       return { ok: false, failure: { code: "branch_refused", reason: error.code } };
-    if (error instanceof WorldCatchingUpError)
+    // The receipt write found the caller between departure and arrival.
+    if (
+      error instanceof WorldCatchingUpError ||
+      (error as { code?: unknown } | null)?.code === "CG043"
+    )
       return { ok: false, failure: { code: "world_catching_up" } };
     if (error instanceof AuthorizationRefusedError)
       return { ok: false, failure: { code: "authorization_refused" } };

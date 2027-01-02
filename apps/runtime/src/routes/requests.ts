@@ -7,6 +7,7 @@ import {
   InspectorRateLimitedError,
   type RuntimeAuthorizationResult,
   type RuntimeFailureClass,
+  type RuntimeLogFields,
   type RuntimeLogIds,
   type RuntimeLogOutcome,
   type RuntimeResponseCode,
@@ -40,6 +41,7 @@ export interface RequestNote {
   authorization: RuntimeAuthorizationResult;
   outcome?: RuntimeLogOutcome;
   code?: RuntimeResponseCode;
+  rejection?: RuntimeLogFields["code"];
   routingEpoch?: bigint;
   revision?: string;
   failureClass?: RuntimeFailureClass;
