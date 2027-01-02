@@ -74,7 +74,10 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       await expect.poll(charge).toBe("44000");
       await tool("play_look", { token, ...paint });
       expect(content()[0].text).toContain("Made by AI");
-      png(content()[1]);
+      expect(content()[1]).toMatchObject({ type: "image", mimeType: "image/jpeg" });
+      expect(Buffer.from(content()[1].data, "base64").subarray(0, 3).toString("hex")).toBe(
+        "ffd8ff",
+      );
       expect(content().map((part: Body) => part.type)).toEqual(["text", "image", "text", "image"]);
       expect(content()[0].text).toMatch(/^Made by AI\./u);
       expect(content()[0].text).not.toMatch(/carry|last look/u);

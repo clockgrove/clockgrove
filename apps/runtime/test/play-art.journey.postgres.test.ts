@@ -82,7 +82,7 @@ it("paints the visitor's look and only their recent perceptions through the budg
       await madeArt(painting);
       expect(content()[0].text).toMatch(/^Made by AI\./u);
       expect(content()[0].text).toContain("Ways out: east, north.");
-      expect(last.carried).toEqual(image);
+      expect(last.carried).toEqual({ ...image, mimeType: "image/jpeg" });
       expect(Buffer.from(last.carried!.data, "base64").includes("trainedAlgorithmicMedia")).toBe(
         true,
       );
