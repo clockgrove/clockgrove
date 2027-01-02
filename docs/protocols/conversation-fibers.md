@@ -9,6 +9,8 @@ never duplicates a message, run commit or turn. Routes are in
 
 ## The owner
 
+The place resolves a heard guest thread with `talk_open` before calling the actor owner. The conversation route uses the same statement. Under the caller’s row policies it locks the thread, reuses its binding or inserts the participant, session and binding together, and returns the session with disclosure. Preview refusal rolls back creation. Title artifacts still use the separate encrypted text path.
+
 `ActorAgentDO` (`apps/runtime/src/cloudflare-adapters.ts`) extends `Agent` from the Agents SDK
 (`agents`, pinned in `apps/runtime/package.json`). It is addressed by
 `runtimeRouteName("actor-agent", scope, actorId)`: one owner per actor of a world timeline. The
