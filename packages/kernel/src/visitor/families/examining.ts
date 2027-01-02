@@ -222,7 +222,7 @@ function surroundings(
     if (exit) {
       const status = wayShut(policy, current.state, spaceId, exit)
         ? "It is shut."
-        : dark || visitorDark(policy, exit.to, current.state, visitor.senses)
+        : visitorDark(policy, exit.to, current.state, visitor.senses)
           ? "It is too dark to see into it."
           : "It is open.";
       return answer(

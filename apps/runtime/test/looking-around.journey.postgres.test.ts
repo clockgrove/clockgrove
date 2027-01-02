@@ -93,9 +93,30 @@ it("keeps a named thing distinct and gives the same refusal for unseen and absen
 
 it("looks along visible ways without describing the far side or a remembered way in darkness", async () => {
   const { call } = await (await guestWorlds(onTestFinished))("ways", true, undefined, {
-    policy: ({ spaces }) => ({
+    policy: ({ spaces, entities }) => ({
+      entities: entities.map((item) =>
+        item.id === "beacon.hammer"
+          ? { ...item, toolUses: ["open"], name: "old tool" }
+          : item.id === "beacon.glass"
+            ? { ...item, visitorUses: ["open"], targetUses: ["open"], name: "new tool" }
+            : item,
+      ),
       spaces: spaces.map((room) => {
-        if (room.id === "beacon.gallery") return { ...room, dark: true };
+        if (room.id === "beacon.gallery")
+          return {
+            ...room,
+            dark: true,
+            exits: [
+              ...room.exits,
+              { name: "arch", to: "beacon.hall", lit: true },
+              {
+                name: "window",
+                to: "beacon.hall",
+                lit: true,
+                requires: { entityId: "beacon.glass", state: "opened", reason: "Open the window." },
+              },
+            ],
+          };
         if (room.id !== "beacon.hall") return room;
         return {
           ...room,
@@ -108,6 +129,9 @@ it("looks along visible ways without describing the far side or a remembered way
               showsDestination: true,
             },
             { name: "door", to: "beacon.tower" },
+            { name: "old gate", to: "beacon.tower" },
+            { name: "new gate", to: "beacon.tower" },
+            { name: "chasm", to: "beacon.tower", way: { gapMm: 1000 } },
           ],
         };
       }),
@@ -127,6 +151,10 @@ it("looks along visible ways without describing the far side or a remembered way
       "look up north": missing,
       "look through the door": missing,
       "look through south": missing,
+      "look through the gate": missing,
+      "look at the tool": missing,
+      "take a closer look": missing,
+      "look more carefully": missing,
     },
   });
   const { token } = (await call("play_join")).value;
@@ -144,7 +172,27 @@ it("looks along visible ways without describing the far side or a remembered way
       expect(result.text).toBe(`You look closely at ${name}. ${text}`);
     }
   }
-  expect((await act({ action: { kind: "go", exit: "north" } })).status).toBe("committed");
+  for (const words of [
+    "look through the gate",
+    "look at the tool",
+    "take a closer look",
+    "look more carefully",
+  ]) {
+    expect(await act({ words })).toMatchObject({
+      status: "refused",
+      reason:
+        "You could look closely, but your words leave something out. Say it again with the place, person, way or thing they look closely at.",
+    });
+  }
+  expect((await look("chasm")).examined.text).toBe("It is open.");
+  for (const action of [
+    { kind: "carry", act: "pickup", thingId: "beacon.hammer" },
+    { kind: "use", use: "open", toolId: "beacon.hammer", targetId: "beacon.glass" },
+    { kind: "go", exit: "north" },
+  ])
+    expect(await act({ action })).toMatchObject({ status: "committed" });
+  for (const target of ["arch", "window", "way:window"])
+    expect((await look(target)).examined.text).toBe("It is open.");
   for (const target of ["south", "way:south", "invented"]) {
     expect(await look(target)).toMatchObject({
       status: "refused",

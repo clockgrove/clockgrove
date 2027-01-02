@@ -121,6 +121,11 @@ export function meetsExitRequirement(
     : inventory.includes(entityId) && (needed === "held" || burning.includes(entityId));
 }
 
+/** An examination needs the door even when it stands outside the observer's room. */
+export function wayDoor(exit: CarryingMap["spaces"][number]["exits"][number]) {
+  return exit.requires?.state === "opened" ? exit.requires : undefined;
+}
+
 /** Only a physical closure obscures the view. A requirement to carry something does not. */
 export function wayShut(
   policy: CarryingMap,
@@ -128,9 +133,11 @@ export function wayShut(
   spaceId: SpaceId,
   exit: CarryingMap["spaces"][number]["exits"][number],
 ) {
+  const hold = livingDoor(policy, state, spaceId, exit.name);
+  const door = wayDoor(exit);
   return (
-    passageHeld(policy, state, spaceId, exit.name) ||
-    (exit.requires?.state === "opened" && !meetsExitRequirement(state, [], [], exit.requires))
+    (hold !== undefined && holdsFast(hold)) ||
+    (door !== undefined && !meetsExitRequirement(state, [], [], door))
   );
 }
 

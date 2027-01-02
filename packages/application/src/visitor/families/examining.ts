@@ -13,6 +13,7 @@ import {
   visitorActHidden,
   visitorRoomSight,
   visitorSpace,
+  wayDoor,
 } from "@clockgrove/kernel";
 import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
@@ -174,9 +175,14 @@ export const examiningFamily: VisitorFamily<"examining"> = {
       ];
     },
   ),
-  reads({ payload }) {
-    const named = [...textsIn(payload)];
-    return { named, personas: named };
+  reads({ payload }, { policy, anchor }) {
+    const personas = [...textsIn(payload)];
+    const room = anchor && visitorSpace(policy, anchor);
+    const exit =
+      room &&
+      room.exits.find(({ name }) => payload.target === name || payload.target === `way:${name}`);
+    const door = exit && wayDoor(exit);
+    return { named: door ? [...personas, door.entityId] : personas, personas };
   },
   run(act, { examine }) {
     const { policy, installed, current, state, spaceId, personaId, senses, commandId } = act;

@@ -453,19 +453,23 @@ function lookEnquiry(menu: VisitorWordsMenu, action: string, offer?: VisitorOffe
     return menu.acts.find(
       ({ act }) => act.kind === "examine" && act.target === "here" && !act.sense,
     );
-  if (
-    /^(?:examine|inspect|look(?: closely)?(?: at| down| through| up| along)?)[?.!]*$/iu.test(
+  const look = offer ?? menu.acts.find(({ act }) => act.kind === "examine" && !act.target);
+  const targets = look?.asks?.target;
+  if (!look || targets?.kind !== "one") return;
+  const name =
+    /^(?:look(?: closely)?\s+(?:at|down|through|up|along)|inspect|examine)\s+(.+?)[?.!]*$/iu.exec(
       action.trim(),
-    )
-  )
-    return;
-  if (!offer && /^(?:look|inspect|examine)\s+/iu.test(action.trim()))
-    offer = menu.acts.find(({ act }) => act.kind === "examine" && !act.target);
-  if (offer)
-    return {
-      ...offer,
-      refusal: { code: "no-effect", reason: "You cannot look closely at that here." },
-    };
+    )?.[1];
+  if (name) {
+    const choices = targets.of.map(({ value, says }) => ({ id: value, name: says }));
+    if (!visitorMatches(choices, name).length)
+      return {
+        ...look,
+        refusal: { code: "no-effect", reason: "You cannot look closely at that here." },
+      };
+  }
+  if (offer || /^(?:look|inspect|examine)\b/iu.test(action.trim()))
+    return { offer: look, operands: { missing: [targets.says] } };
   return undefined;
 }
 
