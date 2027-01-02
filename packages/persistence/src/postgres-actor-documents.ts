@@ -612,8 +612,12 @@ export class PostgreSqlActorDocuments {
       tenantId,
       sessionId,
     ]);
+    return this.projectCandidates(found.rows as Row[], guides.rows as Row[]);
+  }
+
+  async projectCandidates(documents: Row[], guides: Row[]): Promise<readonly DocumentCandidate[]> {
     const projected = await Promise.all(
-      (guides.rows as Row[]).slice(0, Math.max(0, 256 - found.rows.length)).map(async (row) => ({
+      guides.slice(0, Math.max(0, 256 - documents.length)).map(async (row) => ({
         documentId: String(row.document_id),
         version: Number(row.version),
         path: `shared-guides/${String(row.document_id)}@${Number(row.version)}`,
@@ -629,7 +633,7 @@ export class PostgreSqlActorDocuments {
     );
     return [
       ...projected,
-      ...(found.rows as Row[]).map((row) => ({
+      ...documents.map((row) => ({
         documentId: String(row.document_id),
         path: String(row.path),
         kind: row.kind as DocumentCandidate["kind"],
@@ -722,6 +726,8 @@ export class PostgreSqlActorDocuments {
       request: TurnFiber;
       participant: ConversationParticipant;
       select: MemorySelector | undefined;
+      recall?: MemoryRecallState;
+      quiet?: readonly unknown[];
     },
   ): Promise<
     | {
@@ -758,8 +764,8 @@ export class PostgreSqlActorDocuments {
         );
         return (result.rows[0] as { state: MemoryRecallState }).state;
       };
-      const state = turn ? await recallState(turn.request) : undefined;
-      const quiet = turn ? await this.quietFor(turn.request) : new Set<string>();
+      const state = turn ? (turn.recall ?? (await recallState(turn.request))) : undefined;
+      const quiet = turn ? await this.quietFor(turn.request, turn.quiet) : new Set<string>();
       let selection = state?.selection;
       const exact =
         turn && !selection
@@ -1419,7 +1425,11 @@ export class PostgreSqlActorDocuments {
     return rows[0] as Parameters<QueryEmbedding>[4];
   }
 
-  private async quietFor({ scope, sessionId }: TurnFiber): Promise<ReadonlySet<string>> {
+  private async quietFor(
+    { scope, sessionId }: TurnFiber,
+    nodes?: readonly unknown[],
+  ): Promise<ReadonlySet<string>> {
+    if (nodes) return new Set(nodes.flatMap((node) => decodeCanonicalNode(node) as string[]));
     const { rows } = await this.client.query(
       `SELECT component->1 AS node
          FROM clockgrove.conversation_sessions s
