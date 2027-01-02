@@ -540,13 +540,14 @@ CREATE FUNCTION clockgrove.act_of_turn(turn clockgrove.conversation_turn_fibers)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
   SELECT coalesce((SELECT said.command_id FROM clockgrove.command_receipts said
       JOIN clockgrove.authority_decisions d ON (d.tenant_id, d.authority_decision_id) = (said.tenant_id, said.authority_decision_id)
-      CROSS JOIN LATERAL (SELECT convert_from(said.command_bytes, 'UTF8') AS words) AS sent
+      CROSS JOIN LATERAL (SELECT CASE WHEN NOT said.command_sealed THEN convert_from(said.command_bytes, 'UTF8') END AS words) AS sent
      WHERE turn.message_id LIKE 'guest-talk:%'
        AND (said.tenant_id, said.command_id, said.status) = (turn.tenant_id, turn.message_id || ':said', 'committed')
        AND (d.world_id, d.timeline_id, d.inputs ->> 'principalId', d.attribution ->> 'personaId')
          = (turn.world_id, turn.timeline_id, turn.principal_id, turn.persona_id)
        -- The bytes are canonical JSON, where a quotation mark of anyone's own words is escaped.
-       AND (strpos(sent.words, '["type",["string","visitor.say"]]') > 0
+       AND (said.sealed_undo = 'talk:' || encode(sha256(convert_to(said.command_id || to_jsonb(turn.actor_id)::text, 'UTF8')), 'hex')
+         OR strpos(sent.words, '["type",["string","visitor.say"]]') > 0
             AND strpos(sent.words, '["actorId",["string",' || to_jsonb(turn.actor_id)::text || ']]') > 0
          OR strpos(sent.words, '["type",["string","visitor.sound"]]') > 0
             AND strpos(sent.words, '["characterId",["string",' || to_jsonb(turn.actor_id)::text || ']]') > 0)
@@ -567,6 +568,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE
   line clockgrove.undo_lines;
   said text;
+  category text;
   who text;
   persona text;
   acted text;
@@ -578,17 +580,18 @@ BEGIN
   IF NOT FOUND THEN RETURN NULL; END IF;
   IF TG_TABLE_NAME = 'authority_decisions' THEN
     -- The bytes are canonical JSON, where a quotation mark of anyone's own words is escaped.
-    SELECT convert_from(r.command_bytes, 'UTF8') INTO said FROM clockgrove.command_receipts r
+    SELECT CASE WHEN NOT r.command_sealed THEN convert_from(r.command_bytes, 'UTF8') END, r.sealed_undo
+      INTO said, category FROM clockgrove.command_receipts r
      WHERE (r.tenant_id, r.command_id) = (NEW.tenant_id, NEW.command_id) AND r.status <> 'rejected';
     who := NEW.inputs ->> 'principalId';
     persona := NEW.attribution ->> 'personaId';
     acted := NEW.command_id;
     -- Only the runtime sends a `visitor.answer`: the character's words back to those the Talk began with.
-    IF said ~ '\["type",\["string","visitor\.answer"\]\]' THEN
+    IF category = 'answer' OR said ~ '\["type",\["string","visitor\.answer"\]\]' THEN
       -- `guest-talk:` and a SHA-256 name the Talk.
       begun := CASE WHEN acted ~ '^guest-talk:[0-9a-f]{64}:answer-[0-9]+$' THEN left(acted, 75) || ':said' END;
     END IF;
-    IF NEW.outcome <> 'allow' OR said IS NULL OR NEW.command_id LIKE 'trusted:%'
+    IF NEW.outcome <> 'allow' OR (said IS NULL AND category IS NULL) OR category = 'skip' OR NEW.command_id LIKE 'trusted:%'
       OR said LIKE '%["action",["record",[["kind",["string","undo%' THEN
       RETURN NULL;
     END IF;
@@ -608,10 +611,10 @@ BEGIN
         AND p.persona_id IS NOT DISTINCT FROM persona) THEN
     RETURN NULL;
   END IF;
-  sealed := coalesce(said ~ '\["kind",\["string","game-(orders|choose|withdraw)"\]\]', false);
+  sealed := coalesce(category = 'secret', said ~ '\["kind",\["string","game-(orders|choose|withdraw)"\]\]', false);
   INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, persona_id, command_id, entry, secret, xid, seen)
     VALUES (line.tenant_id, line.world_id, line.timeline_id, who, persona, acted,
-      coalesce(said ~ '\["type",\["string","visitor\.(join|leave)"\]\]', false),
+      coalesce(category = 'entry', said ~ '\["type",\["string","visitor\.(join|leave)"\]\]', false),
       sealed, pg_current_xact_id(), pg_current_snapshot());
   -- A secret submission must never trigger trimming, even before its event exists.
   IF sealed THEN RETURN NULL; END IF;

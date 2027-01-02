@@ -18,9 +18,7 @@ tail -n+2 result > room.png
 
 Choose `png`, `jpeg` or `webp`. Add `before` and `seen` for changes. Substitute `panels` (one to six ordered answers) for `answer` for a strip. Multiple frames follow the header in order, split at each panel's byte `length`. Use `notebook` with an optional `revealed` string for the notebook board.
 
-When a drawing uses a piece marked as AI-generated or an AI composite, its file carries the IPTC digital source type `compositeWithTrainedAlgorithmicMedia` in XMP. Its header (each panel for a strip) includes `madeBy: "ai"` and `digitalSourceType: "compositeWithTrainedAlgorithmicMedia"`. This includes bands, notebook boards and drawn fallbacks. Plain maps and drawings without marked pieces omit both fields.
-
-For the inventory band, use `draw` with `layout: "band"` and an `answer`. Include the previous answer as `before` and the ids already shown as `seen` when known. The free job returns a PNG with the carried things, remaining light and changes since the last look. The header’s `alt` gives the same facts in words.
+When a drawing uses a piece marked as AI-generated or an AI composite, its file carries the IPTC digital source type `compositeWithTrainedAlgorithmicMedia` in XMP. Its header (each panel for a strip) includes `madeBy: "ai"` and `digitalSourceType: "compositeWithTrainedAlgorithmicMedia"`. This includes notebook boards and drawn fallbacks. Plain maps and drawings without marked pieces omit both fields.
 
 For a style or sounds, pass the parsed look.json as `look` and a `files` object mapping each relative asset name to base64. Omit both for the plain map. For example, in a directory containing the style, make an input fragment with
 

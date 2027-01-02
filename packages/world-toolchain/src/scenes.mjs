@@ -13,13 +13,20 @@ import { newcomerTurns } from "../../kernel/src/visitor/living-turn.ts";
 import { replayLooks } from "./golden.mjs";
 import { resolveMediaFactory } from "./media-factory.mjs";
 import { readPaintings, reportPaintings, savePainting } from "./shipped-scenes.mjs";
-import { visitorPack } from "./visitor-pack.ts";
+import { findVisitorPack, visitorPack } from "./visitor-pack.ts";
 
 /** @typedef {import("../../contracts/src/painting.ts").PaintingScene} Scene */
 /** @typedef {{answer:ReturnType<typeof decodeAnswer>,scene:Scene,spaceId?:string}} Candidate */
 
-/** @param {string} pack @param {ReturnType<typeof pictureSettings>} settings @param {string} painter @param {string} [script] @param {string} [launcher] */
-export async function collectScenes(pack, settings, painter, script, launcher, log = console.log) {
+/** @param {string} pack @param {ReturnType<typeof pictureSettings>} settings @param {string} painter @param {string} [script]
+ * @param {{launcher?:string, log?:typeof console.log, allowNoVisitors?:boolean, onReplayFailure?:()=>void}} [options] */
+export async function collectScenes(
+  pack,
+  settings,
+  painter,
+  script,
+  { launcher, log = console.log, allowNoVisitors, onReplayFailure } = {},
+) {
   /** @type {Map<string,Candidate>} */
   const scenes = new Map();
   /** @param {unknown} raw @param {string} [spaceId] */
@@ -34,7 +41,9 @@ export async function collectScenes(pack, settings, painter, script, launcher, l
     if (!scenes.has(key)) scenes.set(key, { scene, answer, ...(spaceId && { spaceId }) });
     return key;
   }
-  const { state, policy } = await visitorPack(pack);
+  const visitor = allowNoVisitors ? await findVisitorPack(pack) : await visitorPack(pack);
+  if (!visitor) return scenes;
+  const { state, policy } = visitor;
   for (const turn of newcomerTurns(state, policy)) {
     if (turn.ok) await add(turn.answer, turn.spaceId);
     else log(turn.spaceId, turn.reason);
@@ -61,7 +70,7 @@ export async function collectScenes(pack, settings, painter, script, launcher, l
     },
     script,
     launcher,
-  );
+  ).catch(onReplayFailure);
   return scenes;
 }
 
