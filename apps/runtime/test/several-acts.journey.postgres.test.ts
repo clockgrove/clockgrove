@@ -177,10 +177,11 @@ it("plays each act once from the menu left by the last", async ({ onTestFinished
   const held = (await call("play_act", { token: guest, words: share })).value;
   expect(held).toMatchObject({
     stoppedAt: 2,
-    outcome: { code: "personal-details", confirmation: expect.any(String) },
+    outcome: { code: "personal-details", outcome: "refused", correction: expect.any(String) },
   });
+  expect(held.outcome.confirmation).toBeUndefined();
   const cleared = (
-    await call("play_act", { token: guest, words: share, ticket: held.outcome.confirmation })
+    await call("play_act", { token: guest, words: share, ticket: held.outcome.correction })
   ).value;
   expect(cleared.results).toMatchObject([
     { position: 2, outcome: { status: "committed", text: `You said: ${phone}` } },
