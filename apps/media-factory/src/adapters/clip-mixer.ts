@@ -1,4 +1,4 @@
-// A free clip has one bed and fixed-time effects. Keep the 24 kHz PCM
+// Free clips mix beds and fixed-time effects. Keep the 24 kHz PCM
 // samples between mixes and go straight from the master to the MP3 encoder.
 import encode from "@audio/encode-mp3";
 import loudness from "@audio/loudness-lufs";
