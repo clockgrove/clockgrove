@@ -75,11 +75,18 @@ try {
   const parallel = (trips, flights) => [
     { ...row("wake", trips, "worker"), file: "world", flights },
   ];
-  assert.deepEqual(regressions(parallel(2, 4), parallel(3, 4)), []);
+  const steady = (trips) => pairedRuns(parallel(trips, 4), parallel(trips, 4));
+  assert.deepEqual(regressions(steady(2), steady(3)), [
+    "world > talk > worker wake: 2 trips (0.08 s) -> 3 trips (0.12 s)",
+  ]);
   assert.equal(regressions(parallel(2, 4), parallel(3, 5)).length, 1);
-  const varied = pairedRuns(parallel(234, 240), parallel(236, 242));
+  assert.deepEqual(
+    regressions(parallel(234, 240), pairedRuns(parallel(234, 240), parallel(236, 242))),
+    [],
+  );
+  const varied = pairedRuns(parallel(234, 240), parallel(236, 240));
   assert.deepEqual(regressions(parallel(234, 240), varied), []);
-  assert.equal(regressions(varied, pairedRuns(parallel(237, 243), parallel(238, 244))).length, 1);
+  assert.equal(regressions(varied, pairedRuns(parallel(237, 240), parallel(238, 240))).length, 1);
   if (process.argv.includes("--repeat")) {
     const samples = [];
     for (const run of ["first", "second"]) {

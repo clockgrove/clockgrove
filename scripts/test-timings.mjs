@@ -30,11 +30,8 @@ export function regressions(before, after) {
   const failures = [];
   for (const row of after) {
     const prior = previous.get(workKey(row));
-    // The same parallel flights can finish in different orders. While flights
-    // still overlap, a deeper draw alone doesn't establish additional work.
-    const reordered = prior && prior.flights === row.flights && row.flights > row.trips;
     const confirmed = row.low ?? row.trips;
-    if (prior && confirmed > prior.trips && !reordered)
+    if (prior && confirmed > prior.trips)
       failures.push(`${label(row)}: ${cost(prior.trips)} -> ${cost(row.trips)}`);
     if (prior === undefined && row.kind === "player" && worst >= 0 && confirmed > worst)
       failures.push(

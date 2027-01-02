@@ -65,7 +65,7 @@ Compare the maximum per file, full test name, kind and work name. Native childre
 
 The first complete night seeds `passing-database-trips`. Compare the lower of tonight's two maxima to the high end of the last passing range. A single observation stands alone. One extra trip fails if both runs show it. Overlapping ranges retain their combined endpoints so a low draw cannot reset a known high. A lower disjoint range replaces the old one. Removed work passes. New player calls must clear the previous global player maximum to fail. A failure leaves the reference unchanged.
 
-Parallel flights can finish in different orders. If the deeper observation still has overlapping flights (total flights exceed depth) and the total is unchanged, treat the difference as scheduling variation. This can miss a reordering that reduces concurrency while preserving some overlap. A fully serial run or an increase in total flights gets the ordinary depth comparison. Player totals include awaited owners.
+Parallel flights can finish in different orders. The range comparison accounts for variation observed across samples. Even at the same total flight count, serializing some queries can lengthen the chain while others still overlap. A confirmed increase in depth still fails.
 
 Run `node scripts/ci/prove-trips.mjs` for the comparison cases or add `--repeat` for five PostgreSQL journeys. In two local runs 69 figures matched, including six trips for the batched schema installation, eight for the upgrade and 916, 278 and 459 for the populated copy's schema dump, snapshot and restore. In deployed-start, player `play_act` measured 238 then 236 and Worker `ActorAgentDO.playTalk` 163 then 161. These observations set no budgets.
 
