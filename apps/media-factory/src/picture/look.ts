@@ -1,4 +1,4 @@
-// A world's look file: `picture/look.json` in the world's own directory, read only by the factory.
+// A world's look file: `picture/look.json` in the world's own directory, shared by planning and the factory.
 
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, normalize, sep } from "node:path";
@@ -150,8 +150,9 @@ export function soundField(key: string, index: number) {
 
 export class LookError extends ConfigError {}
 
-const fail = (path: string, problem: string): never => {
-  throw new LookError(`look.json ${path}: ${problem}`);
+const fail = (path: string, problem: string, file?: string): never => {
+  const reason = `look.json ${path}: ${problem}`;
+  throw new LookError(file === undefined ? reason : `${reason} ${JSON.stringify(file)}`, reason);
 };
 
 function object(value: unknown, path: string): Record<string, unknown> {
@@ -207,7 +208,7 @@ function pieceType(path: string, bytes: Uint8Array, field: string): Piece["type"
   const head = new TextDecoder().decode(bytes.subarray(0, 256)).trimStart();
   if (path.endsWith(".svg") && (head.startsWith("<svg") || head.startsWith("<?xml")))
     return "image/svg+xml";
-  return fail(field, "must be a PNG or SVG file named for its type");
+  return fail(field, "must be a PNG or SVG file named for its type", path);
 }
 
 /**
@@ -292,12 +293,13 @@ export async function parseLook(
     const field = pieceField(key, pieces.size);
     const { path: file, clean } = inside(path, field);
     const bytes = new Uint8Array(
-      await read(clean).catch(() => fail(field, "cannot read picture file")),
+      await read(clean).catch(() => fail(field, "cannot read picture file", file)),
     );
     const limit = /^place[:@]|^place\.(daylight|illuminated|dark)$/.test(key)
       ? MAX_BACKDROP_BYTES
       : MAX_PIECE_BYTES;
-    if (bytes.length === 0 || bytes.length > limit) fail(field, `must be 1 byte to ${limit} bytes`);
+    if (bytes.length === 0 || bytes.length > limit)
+      fail(field, `must be 1 byte to ${limit} bytes`, file);
     pieces.set(key, { key, path: file, type: pieceType(file, bytes, field), bytes });
   }
   for (const key of REQUIRED_PIECES) if (!pieces.has(key)) fail(`pieces.${key}`, "is missing");
@@ -313,10 +315,10 @@ export async function parseLook(
     if (!known) fail(field, "is not a fact a sound can stand for");
     const file = inside(path, field);
     const bytes = new Uint8Array(
-      await read(file.clean).catch(() => fail(field, "cannot read sound file")),
+      await read(file.clean).catch(() => fail(field, "cannot read sound file", file.path)),
     );
     if (bytes.length === 0 || bytes.length > MAX_SOUND_BYTES)
-      fail(field, `must be 1 byte to ${MAX_SOUND_BYTES} bytes`);
+      fail(field, `must be 1 byte to ${MAX_SOUND_BYTES} bytes`, file.path);
     sounds.set(key, { key, path: file.path, bytes });
   }
   if (sounds.size > 0)

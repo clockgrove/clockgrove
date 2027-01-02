@@ -120,11 +120,20 @@ async function removeFence(connectionString, source, report) {
       await recovery.connect();
       // Serialize with an in-flight COMMIT before looking up its function.
       await recovery.query(`BEGIN;
-        SELECT pg_advisory_xact_lock_shared(hashtext('clockgrove.retire'));
-        DROP FUNCTION IF EXISTS clockgrove.reject_retired_write() CASCADE;
-        COMMIT`);
+        SELECT pg_advisory_xact_lock_shared(hashtext('clockgrove.retire'))`);
+      const { rows } = await recovery.query(
+        "SELECT to_regnamespace('clockgrove') IS NOT NULL AS present",
+      );
+      assert(
+        rows[0].present,
+        `Worker rollback refused: database ${source} was emptied. Select the Worker on the serving database and redeploy the earlier version, or restore a backup.`,
+      );
+      await recovery.query(
+        "DROP FUNCTION IF EXISTS clockgrove.reject_retired_write() CASCADE; COMMIT",
+      );
       return;
-    } catch {
+    } catch (error) {
+      if (error instanceof assert.AssertionError) throw error;
       if (attempt === attempts)
         assert.fail(
           `write fence may remain on database ${source} after ${attempts} attempts; check the serving binding before retrying`,
@@ -189,6 +198,19 @@ async function markRetired(client) {
     END $body$`);
 }
 
+async function emptyEncryptedCopy(client) {
+  // A source awaiting upgrade can predate encrypted journals.
+  const { rows } = await client.query(`SELECT EXISTS (
+          SELECT FROM pg_attribute WHERE attrelid = to_regclass('clockgrove.worlds')
+          AND attname = 'encrypted_player_journal' AND NOT attisdropped
+        ) AS supported`);
+  if (!rows[0].supported) return;
+  const worlds = await client.query(
+    "SELECT EXISTS (SELECT FROM clockgrove.worlds WHERE encrypted_player_journal) AS eligible",
+  );
+  if (worlds.rows[0].eligible) await client.query(dropClockgroveSchemas);
+}
+
 export async function withReleaseLock(
   connectionString,
   operation,
@@ -229,7 +251,10 @@ export async function withReleaseLock(
         assert.equal((await candidate.query("COMMIT")).command, "COMMIT");
         return {
           verify: () => candidate.query("SELECT 1"),
-          retire: () => markRetired(candidate),
+          async retire() {
+            await markRetired(candidate);
+            await emptyEncryptedCopy(candidate);
+          },
           async open() {
             // Once traffic is committed, cleanup failure cannot justify rollback.
             await endFence(candidate);
@@ -262,6 +287,10 @@ export async function withReleaseLock(
         if (writer) assert.equal((await writer.query("COMMIT")).command, "COMMIT");
       },
       markRetired: () => markRetired(writer),
+      async emptyRetiredSource(destination) {
+        assert(writer && frozenSource !== destination, "expected a separate frozen database");
+        await emptyEncryptedCopy(writer);
+      },
       async resumeSource(source = frozenSource) {
         if (!source) return;
         // COMMIT may have succeeded even if its connection died before acknowledgement.

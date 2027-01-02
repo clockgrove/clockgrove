@@ -46,6 +46,14 @@ export async function runMedia(job, frame, { signal, gatewayKey, ready, executab
   return execute(job, frame, env, signal, ready, executable);
 }
 
+/** @param {object} assets @param {string} executable */
+export async function validateMediaAssets(assets, executable) {
+  const frame = Buffer.from(JSON.stringify(assets) + "\n");
+  const result = await execute("validate-assets", frame, {}, undefined, undefined, executable);
+  const answer = JSON.parse(result.toString());
+  if (answer.valid !== true) throw new Error(answer.reason ?? "Media validation failed");
+}
+
 export class FrameTooLarge extends Error {}
 
 /**

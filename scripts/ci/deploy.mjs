@@ -1105,6 +1105,8 @@ export async function activateRelease(previous, publish, restore, lock, destinat
   }
   try {
     await publish();
+    await lock?.verify();
+    await candidateFence?.verify();
     await lock?.markRetired();
   } catch (error) {
     // The restore below can fail for its own reason and end the deploy: say this one first.
@@ -1124,7 +1126,18 @@ export async function activateRelease(previous, publish, restore, lock, destinat
     }
     throw error;
   }
-  await candidateFence?.open();
+  if (candidateFence) {
+    // A lost reply to DROP may mean the previous database is already empty.
+    try {
+      await lock.emptyRetiredSource(destination);
+    } catch (cause) {
+      throw new ActivationUnknownError(
+        "Worker switched. Verify the retired database was emptied before any rollback.",
+        { cause },
+      );
+    }
+    await candidateFence.open();
+  }
 }
 
 // The migration revokes privileges only on the candidate. LOGIN spans both slots.
@@ -1503,6 +1516,7 @@ export async function runDeployment() {
             },
           );
         }
+        if (switchDatabase && change === "recreate") await lock.freeze(source);
         await lock?.verify();
         await activateRelease(
           previous,
@@ -1533,6 +1547,12 @@ export async function runDeployment() {
               for (const other of left) output.log(`left unrelated ${other}`);
             }
             await apply("routing");
+            if (switchDatabase) {
+              const serving = await servingWorker(config, env.CLOUDFLARE_API_TOKEN, [
+                { address: `cloudflare_hyperdrive_config.${slot}[0]`, id: hyperdrive },
+              ]);
+              assert.equal(serving.slot, slot, "Worker did not switch databases");
+            }
           },
           async (version) => {
             const restored = await stoppable(

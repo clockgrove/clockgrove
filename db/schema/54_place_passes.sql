@@ -20,6 +20,7 @@ DECLARE
   firing text;
   cutoff bigint;
   changes boolean;
+  authored jsonb;
 BEGIN
   IF clockgrove.has_runtime_context(t) IS NOT TRUE OR actor IS NULL THEN
     IF jsonb_array_length(place->'firings') > 0 THEN
@@ -41,10 +42,17 @@ BEGIN
   changes := EXISTS (SELECT FROM clockgrove.events WHERE tenant_id=t AND world_id=w
     AND timeline_id=tl AND event_type IN ('rule.authored','RuleControlChanged')
     AND journal_position >= cutoff);
-  IF place->>'hasRules' = 'false' AND NOT changes AND NOT EXISTS (
-    SELECT FROM clockgrove.events WHERE tenant_id=t AND world_id=w AND timeline_id=tl
-      AND event_type='rule.authored'
-  ) AND NOT EXISTS (SELECT FROM clockgrove.rule_firings WHERE tenant_id=t AND timeline_id=tl
+  SELECT jsonb_agg(event) INTO authored FROM (
+    SELECT DISTINCT ON (payload->>'ruleId') payload->'kernelEvent' AS event
+    FROM clockgrove.events WHERE tenant_id=t AND world_id=w AND timeline_id=tl
+      AND event_type='rule.authored' ORDER BY payload->>'ruleId',journal_position DESC) r;
+  -- Another place may have authored the timeline's first rule since this owner loaded.
+  -- Roll back the whole optimistic batch so the visitor's pass runs before its advance.
+  IF place->>'idleAdvance' = 'true' AND authored IS NOT NULL THEN
+    RAISE EXCEPTION 'authored rules changed before idle advance' USING ERRCODE='CG040';
+  END IF;
+  IF place->>'hasRules' = 'false' AND NOT changes AND authored IS NULL
+    AND NOT EXISTS (SELECT FROM clockgrove.rule_firings WHERE tenant_id=t AND timeline_id=tl
       AND partition_id=part AND disposition='pending') THEN
     -- Keep recovery and play-paced clock barriers current even without a pass.
     INSERT INTO clockgrove.rule_pass_cursors(tenant_id,world_id,timeline_id,partition_id,covered_sequence,carry)
@@ -66,10 +74,7 @@ BEGIN
       AND partition_id=part AND disposition='pending' AND NOT (place->'firings' ? firing_id)),
     'depths',(SELECT jsonb_object_agg(firing_id,depth) FROM clockgrove.rule_firings
       WHERE tenant_id=t AND firing_id IN (SELECT jsonb_array_elements_text(place->'firings'))),
-    'authored',(SELECT jsonb_agg(event) FROM (
-      SELECT DISTINCT ON (payload->>'ruleId') payload->'kernelEvent' AS event
-      FROM clockgrove.events WHERE tenant_id=t AND world_id=w AND timeline_id=tl
-        AND event_type='rule.authored' ORDER BY payload->>'ruleId',journal_position DESC) r),
+    'authored',authored,
     'controls',(SELECT jsonb_agg(setting) FROM (
       SELECT DISTINCT ON (payload->>'ruleId') payload AS setting
       FROM clockgrove.events WHERE tenant_id=t AND world_id=w AND timeline_id=tl

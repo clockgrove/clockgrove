@@ -168,7 +168,12 @@ it("checks local pairs and serves only matching scenes from the selected release
               ].map((change) => save(pack, { ...hall, ...change })),
             );
             const stale = await deploy.planFactory(
-              { mediaFactory: { look: { ...factory.mediaFactory.look, pieces: {} } } },
+              {
+                mediaFactory: {
+                  look: { ...factory.mediaFactory.look, style: "Watercolour" },
+                  files: factory.mediaFactory.files,
+                },
+              },
               {},
               {},
               root,

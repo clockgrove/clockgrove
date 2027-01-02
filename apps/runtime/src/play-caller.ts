@@ -64,6 +64,13 @@ class PlayChecks {
   guestBytes?: number;
   door?: CheckedCaller;
   commandId?: string;
+  /** A paid choice can travel with the command it selects, within this admission only. */
+  settlement?: {
+    commandId: string;
+    values: readonly unknown[];
+    committed(): void;
+    finish(): Promise<import("@clockgrove/contracts").WorldModeState>;
+  };
   picked?: { commandId: string; revision?: bigint };
   /** The first talk attempt can still use admission for its answer. */
   answerFor?: string;
@@ -229,7 +236,16 @@ export async function withPlayAdmission<T>(
   for (const [, caller] of values.caller) if (caller?.play) checks.install(caller);
   const call: { checks?: PlayChecks } = { checks };
   try {
-    return await exchange.run(call, () => playRoute(work));
+    return await exchange.run(call, () =>
+      playRoute(async () => {
+        try {
+          return await work();
+        } finally {
+          // A refusal before submission or a failed batch still owes the provider its charge.
+          await checks.settlement?.finish();
+        }
+      }),
+    );
   } finally {
     delete call.checks;
   }

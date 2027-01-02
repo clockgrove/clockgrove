@@ -10,6 +10,7 @@ import { expect, it } from "vitest";
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { adminSql } from "./admin-sql.js";
+import { words as decisions } from "./guest-shared-words/decisions.js";
 import { guestWorlds, scratch, startWorld } from "./guest-shared-world.js";
 import { act, blanks, digits } from "./guest-word-case.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
@@ -112,7 +113,7 @@ it("settles one and two calls and a hint on the wire", async ({ onTestFinished }
     try {
       const { token } = (await call("play_join")).value;
       const sql = (query: string) => adminSql(source.environment, query);
-      const measure = async (tool: string, args: object, calls: number) => {
+      const measure = async (tool: string, args: object, calls: number, interrupted = false) => {
         logs.length = trips.length = holds.length = 0;
         const { value } = await call(tool, { token, ...args });
         const summary = () => logs.find((line) => line.includes('"play_call"'));
@@ -128,10 +129,17 @@ it("settles one and two calls and a hint on the wire", async ({ onTestFinished }
         expect(admissions).toHaveLength(calls);
         const finish =
           "SELECT clockgrove.finish_referee_call($1,$2,$3,$4,$5), mode, reason FROM clockgrove.world_mode($6,$7,$8,$9)";
-        for (const index of admissions) {
-          expect(statements[index + 1]).toBe(finish);
+        const settlements = statements.filter((x) => x.includes("finish_referee_call"));
+        if (interrupted) {
+          // The charge rolls back with the act. Admission must settle it again on its own.
+          const combined = statements[admissions[0]! + 1];
+          expect(combined).toContain("clockgrove.finish_referee_call($6,$7,$8,$9,$10)");
+          expect(combined).toContain("clockgrove.commit_place_batch(");
+          expect(settlements).toEqual([combined, finish]);
+        } else {
+          for (const index of admissions) expect(statements[index + 1]).toBe(finish);
+          expect(settlements).toHaveLength(calls);
         }
-        expect(statements.filter((x) => x.includes("finish_referee_call"))).toHaveLength(calls);
         expect(
           statements.filter((x) =>
             /settle_referee_usage|INSERT INTO clockgrove.feature_model_calls|record_hint\(|SET referee_answer/.test(
@@ -163,14 +171,14 @@ it("settles one and two calls and a hint on the wire", async ({ onTestFinished }
         JOIN clockgrove.command_receipts c ON c.command_id=r.command_id||':act' AND c.xmin=r.xmin
         WHERE r.status='committed' AND r.referee_answer IS NOT NULL`),
       ).toBe("1");
-      // Simulate loss after durable settlement by aborting every attempt to save the act.
+      // Abort the combined write after settlement and before committing the act.
       await sql(`CREATE FUNCTION interrupt_save() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN RAISE EXCEPTION 'interrupted act'; END $$;
         CREATE TRIGGER interrupt_save BEFORE UPDATE ON clockgrove.command_receipts
         FOR EACH ROW WHEN (OLD.referee_answer IS NOT NULL AND NEW.status='committed')
         EXECUTE FUNCTION interrupt_save()`);
       const words = { words: say, key: "speech" };
-      expect((await measure("play_act", words, 1)).outcome.status).toBe("pending");
+      expect((await measure("play_act", words, 1, true)).outcome.status).toBe("pending");
       expect(holds).toEqual(["1"]);
       expect(
         await sql(`SELECT count(*) FROM clockgrove.command_receipts r JOIN clockgrove.feature_model_calls c ON c.xmin=r.xmin
@@ -248,24 +256,34 @@ it("leaves no act or reserve after refusal or model failure", async ({ onTestFin
   ).toBe("1");
 });
 
-it("refuses a typed move when the world pauses after admission", async ({ onTestFinished }) => {
-  const words = "Walk through the north door.";
-  const { call, fixture } = await (await guestWorlds(onTestFinished))("pause", true, undefined, {
-    time: "play",
-    refereeScript: { [words]: act("move", { exit: "north" }) },
-    outbound: async () => {
-      await sql(`INSERT INTO clockgrove.world_modes (tenant_id,world_id,timeline_id,space_id,principal_id,mode)
+it.for(["batch", "alone"])(
+  "refuses a typed move when the world pauses after admission (%s)",
+  async (path, { onTestFinished }) => {
+    const words = "Walk through the north door.";
+    if (!("policy" in decisions)) throw new Error("Missing decision fixture");
+    const { call, fixture } = await (await guestWorlds(onTestFinished))("pause", true, undefined, {
+      time: "play",
+      // A resident decision policy sends visitor.move through the lone journal.
+      ...(path === "alone" && { policy: { ...decisions.policy } }),
+      refereeScript: { [words]: act("move", { exit: "north" }) },
+      outbound: async () => {
+        await sql(`INSERT INTO clockgrove.world_modes (tenant_id,world_id,timeline_id,space_id,principal_id,mode)
         SELECT tenant_id,world_id,timeline_id,space_id,principal_id,'paused' FROM clockgrove.usage_admission_hooks
         ON CONFLICT (tenant_id,world_id,timeline_id,space_id) DO UPDATE SET mode='paused'`);
-      return Response.json({ admit: true });
-    },
-  });
-  const sql = (query: string) => adminSql(fixture!.environment, query);
-  const { token } = (await call("play_join")).value;
-  await sql(registerHook);
-  expect((await call("play_act", { token, words })).value.outcome).toMatchObject({
-    status: "refused",
-    code: "world_mode_refused",
-  });
-  expect(await sql(reservations)).toBe("0");
-});
+        return Response.json({ admit: true });
+      },
+    });
+    const sql = (query: string) => adminSql(fixture!.environment, query);
+    const { token } = (await call("play_join")).value;
+    await sql(registerHook);
+    const moves = () =>
+      sql("SELECT count(*) FROM clockgrove.events WHERE payload->>'kind'='moved'");
+    const before = await moves();
+    expect((await call("play_act", { token, words })).value.outcome).toMatchObject({
+      status: "refused",
+      code: "world_mode_refused",
+    });
+    expect(await sql(reservations)).toBe("0");
+    expect(await moves()).toBe(before);
+  },
+);

@@ -2,7 +2,7 @@
 // a sound the set lacks is made once through the factory's making and kept in the owner's store.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join, normalize, sep } from "node:path";
+import { join } from "node:path";
 import wavefile from "wavefile";
 
 // wavefile is CommonJS: Node gives its exports as the default.
@@ -10,25 +10,15 @@ const { WaveFile } = wavefile;
 
 import type { MakingJobs } from "../making.js";
 import type { PaintingShelf } from "../ports.js";
-import { ConfigError } from "../settings.js";
+import { parseSet, SET_FILE, type SetSound, type SoundSet } from "./set-files.js";
 
-/** A sound to play: its bytes, and whether a model made it because the set lacked it. */
-export interface SetSound {
-  readonly bytes: Uint8Array;
-  readonly made?: true;
-}
-
-export type SoundSet = ReadonlyMap<string, SetSound>;
+export * from "./set-files.js";
 
 /** Decision: the floors and materials the ready-made set has a drop for. */
 export const SET_FLOORS = ["stone", "wood"] as const;
 export const SET_MATERIALS = ["wood", "metal", "glass", "stone", "cloth"] as const;
 /** Decision: the set's rate; Assetgrove's mixer resamples to the profile's 24 kHz. */
 const RATE = 24_000;
-export const SET_FILE = "set.json";
-/** Decision: a set sound is a short cue or loop; a bigger file is a mistake. */
-export const MAX_SET_SOUND_BYTES = 4 * 1024 * 1024;
-
 /** A seeded generator (mulberry32), so the ready-made set is the same bytes every start. */
 function random(seed: number): () => number {
   let state = seed >>> 0;
@@ -176,31 +166,6 @@ export async function readSet(directory: string): Promise<SoundSet> {
     readFile(join(directory, path)),
   );
 }
-export async function parseSet(
-  source: unknown,
-  read: (path: string) => Promise<Uint8Array>,
-): Promise<SoundSet> {
-  const fail = (problem: string): never => {
-    throw new ConfigError(`${SET_FILE} ${problem}`);
-  };
-
-  if (typeof source !== "object" || source === null || Array.isArray(source))
-    fail("must be an object");
-  const set = new Map<string, SetSound>();
-  for (const [key, file] of Object.entries(source as Record<string, unknown>)) {
-    const field = `entry[${set.size}]`;
-    if (typeof file !== "string" || file.trim() === "") fail(`${field}: must name a file`);
-    const clean = normalize(file as string);
-    if (isAbsolute(clean) || clean.split(sep).includes(".."))
-      fail(`${field}: the file must be inside the set's directory`);
-    const bytes = await read(clean).catch(() => fail(`${field}: cannot read sound file`));
-    if (bytes.length === 0 || bytes.length > MAX_SET_SOUND_BYTES)
-      fail(`${field}: must be 1 byte to ${MAX_SET_SOUND_BYTES} bytes`);
-    set.set(key, { bytes });
-  }
-  return set;
-}
-
 /** Why a sound could not be had: making is off or spent, or the making failed. */
 export type NoSound = "off" | "budget" | "failed";
 
