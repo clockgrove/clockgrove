@@ -3,6 +3,7 @@ import {
   ContractDecodeError,
   integer,
   literalVersion,
+  mediaTextMetadata,
   record,
   string,
 } from "@clockgrove/contracts/client";
@@ -20,7 +21,7 @@ export type TurnMediaRequest = { readonly presents?: ClientPresents } & (
 );
 
 const fields = fieldsAt("turn");
-const words = fields({ type: choice("text"), text: string });
+const words = fields({ type: choice("text"), text: string }, { _meta: mediaTextMetadata });
 function part(value: unknown, path: string) {
   switch (record(value, path).type) {
     case "image":

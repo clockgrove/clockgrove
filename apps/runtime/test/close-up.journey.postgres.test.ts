@@ -279,7 +279,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       permitted = true;
       allowance = 0;
       expect(await ask("three", [])).toContainEqual(
-        expect.objectContaining({ text: expect.stringContaining("budget") }),
+        expect.objectContaining({ text: expect.stringContaining("none left for now") }),
       );
       expect(paints).toBe(start + 1);
       allowance = 2000000;

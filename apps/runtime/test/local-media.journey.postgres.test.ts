@@ -1,18 +1,19 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 6
-// test-claim: Local commands share the session cap with gameplay and settle against the world's reservation.
+// test-claim: Local commands log only picture failure codes and share the session cap while settling the world reservation.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { localMedia } from "../local/media.js";
 import { localSpend } from "../local/spend.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { art, recordedFactory } from "./recorded-factory.js";
 import { withClient } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
-it("holds the session and world limits while painting and keeps a lost bill in full", async () => {
+it("logs only picture failure codes, holds both limits while painting and keeps a lost bill in full", async () => {
   const factory = new URL("../../media-factory/", import.meta.url);
   const answer = JSON.parse(
     readFileSync(new URL("../media-factory/test/fixtures/painting/answers.json", factory), "utf8"),
@@ -38,7 +39,33 @@ it("holds the session and world limits while painting and keeps a lost bill in f
   expect(png.subarray(start, start + 8).toString("hex")).toBe("89504e470d0a1a0a");
   expect(JSON.parse(png.toString("utf8", 0, start)).alt).toBeTruthy();
   const paint = () => job("paint", { answer, making, limitMicrousd: 100000 });
-  expect((await draw(paint())).status).toBe(402);
+  const unavailable = await draw(paint());
+  expect(unavailable.status).toBe(402);
+  expect(unavailable.headers.get("x-media-failure")).toBe("not-configured");
+  const { factory: recorded } = recordedFactory({ readings: [art.readings.cave] });
+  const board = localMedia(
+    {
+      key: crypto.randomUUID(),
+      spend: localSpend("fixture", 100000, "owner", "http://127.0.0.1:1234"),
+    },
+    recorded.mediaCommand,
+  );
+  const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(
+      (await board(job("paint", { answer, making, living: true, limitMicrousd: 100000 }))).status,
+    ).toBe(200);
+    const broken = localMedia(undefined, async () => {
+      throw new Error("raw factory diagnostics");
+    });
+    expect((await broken(job("draw", { answer }))).status).toBe(502);
+    expect(warnings.mock.calls).toEqual([
+      ['{"event":"picture-failed","reason":"unqualified"}'],
+      ['{"event":"picture-failed","reason":"failed"}'],
+    ]);
+  } finally {
+    warnings.mockRestore();
+  }
 
   await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {
     const store = worldMediaStore(

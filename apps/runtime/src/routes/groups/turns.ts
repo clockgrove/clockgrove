@@ -9,6 +9,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { guestTurns } from "../../guest-tools/turn-content.js";
+import { notice } from "../../media-failure.js";
 import { placeRead } from "../../play-metrics.js";
 import { comicPlayers, story } from "../../turn-art.js";
 import {
@@ -160,7 +161,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               (asked === "painting" || asked === "pictures" || asked === "both") &&
               (shows === "pictures" || shows === "both")
                 ? await shippedPainting(factory, scope, answer, grant).catch(() => [
-                    { type: "text" as const, text: "Painting unavailable." },
+                    notice("Painting", "unavailable"),
                   ])
                 : undefined;
             if (painting && asked !== "both")
@@ -267,9 +268,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                   painting ? "sound" : asked,
                 )
               : {
-                  content: [
-                    { type: "text", text: "Pictures and sound unavailable. Media is off." },
-                  ],
+                  content: [notice("Pictures and sound", "off", "Media is off.")],
                 };
             const [media] = await Promise.all([rendering, unchanged ? finish() : undefined]);
             if (drawing) await finish();

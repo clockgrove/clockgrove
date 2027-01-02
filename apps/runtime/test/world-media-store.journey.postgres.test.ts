@@ -78,8 +78,9 @@ it("serializes world spending and only releases the current holder's painting", 
       status: "refused",
     });
     const next = { ...winner, moment: "hall", automatic: true };
-    expect(await store(500000)(next, lost)).toEqual({ status: "failed" });
-    expect(await store(500000)(next, lost)).toEqual({ status: "attempted" });
+    const failure = { status: "failed", cause: "failed" };
+    expect(await store(500000)(next, lost)).toEqual(failure);
+    expect(await store(500000)(next, lost)).toEqual(failure);
     expect(calls).toBe(1);
     expect(await charged()).toBe("144000");
     const current = store(500000);
