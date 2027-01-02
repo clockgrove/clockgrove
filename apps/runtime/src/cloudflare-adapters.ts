@@ -437,7 +437,7 @@ import {
  * most that much longer and the question costs one short read in ten minutes.
  */
 const REST_CHECK_MS = 10 * 60_000;
-/** Decision: a pass takes a few database trips, so longer than this is a fault and the talk goes on. */
+/** Decision: a pass takes a few database trips, so longer than this is a fault and play goes on. */
 const REMEMBERED_BY_MS = 1000;
 
 /** How long after an act starts its recovery alarm goes off, unless the act settles first. */
@@ -2876,6 +2876,10 @@ export class SpaceDO extends OwnerAdapter {
       {
         ownerGeneration: generation,
         turnScoped: () => !!playChecks(),
+        beforeDecision: () =>
+          this.perceptionState === "pending"
+            ? this.waitForMemory(this.settledPerceptions())
+            : undefined,
         writerConnection: runtimeConnection(this.environment, "dedicated"),
         looked: () => this.looks.lookedPlace,
         metrics: this.metrics,
@@ -3132,6 +3136,7 @@ export class SpaceDO extends OwnerAdapter {
   }
 
   #perceptions: Promise<void> = Promise.resolve();
+  private perceptionState: "idle" | "pending" | "slow" = "idle";
   /**
    * Passes run one after another per owner, scheduled with `waitUntil` and never awaited by the
    * command. A failed or timed-out pass is logged by class and the chain goes on; the cursor stays
@@ -3234,7 +3239,12 @@ export class SpaceDO extends OwnerAdapter {
           );
       }
     });
-    this.#perceptions = this.#perceptions.then(pass);
+    if (this.perceptionState === "idle") this.perceptionState = "pending";
+    const tail = this.#perceptions.then(pass);
+    this.#perceptions = tail;
+    void tail.then(() => {
+      if (this.#perceptions === tail) this.perceptionState = "idle";
+    });
     keepWork(this.state, this.#perceptions);
   }
   #rules: Promise<void> = Promise.resolve();
@@ -3989,11 +3999,19 @@ export class SpaceDO extends OwnerAdapter {
    */
   private async rememberedBefore({ command }: WorldCommandInput): Promise<void> {
     if (command.type !== "visitor.say" || message(command.payload)?.actorId === undefined) return;
+    await this.waitForMemory(this.#perceptions);
+  }
+
+  /** Played decisions share one grace period while a stalled chain drains. */
+  private async waitForMemory(passes: Promise<void>): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, REMEMBERED_BY_MS);
+      timer = setTimeout(() => {
+        this.perceptionState = "slow";
+        resolve();
+      }, REMEMBERED_BY_MS);
     });
-    await Promise.race([this.#perceptions, late]);
+    await Promise.race([passes, late]);
     clearTimeout(timer);
   }
   /**

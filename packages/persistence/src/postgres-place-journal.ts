@@ -477,6 +477,8 @@ export interface PlaceClockFacts {
 }
 
 export interface PostgreSqlPlaceJournalOptions {
+  /** Let earlier perceptions invalidate learned inputs before a played step uses them. */
+  readonly beforeDecision?: () => Promise<void> | undefined;
   /** A caller-owned session cannot linger past its answer. */
   readonly turnScoped?: () => boolean;
   /** A lingering writer can outlive the request that pumped the queue. */
@@ -522,6 +524,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   /** The last capture committed by a batch or by what ran alone, which the next is written against. */
   readonly #captures: CaptureMemory = new Map();
   #memory: PlaceMemory | undefined;
+  #learnedRevision = 0;
   #quietHead: WrittenPlace | undefined;
   /** The last save itself fenced and advanced the rule cursor through its entire batch. */
   savedQuietClock(scope: Parameters<PostgreSqlPlaceJournal["clockFacts"]>[0]) {
@@ -870,6 +873,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const bytes = JSON.stringify([commandHex, principalId, worldMembershipId, personaId]);
     let evidence: ActEvidence | undefined;
     const advanced = new Set<string>();
+    let checkedPerceptions = false;
     let guards: Awaited<ReturnType<typeof readHeldGuards>>;
     let askedShared: PlaceMemory | undefined;
     for (let stale = false; ; ) {
@@ -1006,6 +1010,16 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           return alone();
         }
         continue;
+      }
+      if (!checkedPerceptions && learners.length && memory.clockPolicy.time === "play") {
+        checkedPerceptions = true;
+        const pending = this.options.beforeDecision?.();
+        if (pending) {
+          // The pass may discard a cached input. Recheck the place and the learners
+          // before opening the live step, while there is still nothing to roll back.
+          await pending;
+          continue;
+        }
       }
       const locked = memory.locked;
       const from = memory.simulationTime;
@@ -1315,6 +1329,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     learners: readonly string[],
     checkCaller = false,
   ): Promise<boolean> {
+    // A perception can invalidate even a cache miss while its snapshot is in flight.
+    const revision = this.#learnedRevision;
     const held = memory.visitors.holds(asked, checkCaller);
     if (learners.length === 0 && held) return true;
     const { authorization } = request;
@@ -1333,7 +1349,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         }),
       );
       if (learned === "malformed-row") return false;
-      for (const [actorId, held] of learned) memory.learned.set(actorId, held);
+      if (revision === this.#learnedRevision)
+        for (const [actorId, held] of learned) memory.learned.set(actorId, held);
       return true;
     }
     return this.#connect(act, (client) =>
@@ -1347,7 +1364,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             readHeldLearnedCognition(client, route, learners),
           );
           if (learned === "malformed-row") return false;
-          for (const [actorId, held] of learned) memory.learned.set(actorId, held);
+          if (revision === this.#learnedRevision)
+            for (const [actorId, held] of learned) memory.learned.set(actorId, held);
           return true;
         },
       ),
@@ -1357,6 +1375,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   /** The owner recorded what these actors learned: the next act that needs it reads it again, where
    * its batch would otherwise be refused as stale. */
   learnedChanged(actorIds: readonly string[]): void {
+    this.#learnedRevision++;
     for (const actorId of actorIds) this.#memory?.learned.delete(actorId);
   }
 

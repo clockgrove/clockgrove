@@ -6,16 +6,18 @@ export async function startWait(
   pilotInHallRelationships?: object,
   /** What its things are made of; the world then looks at wet, heat and fire every minute. */
   materials?: readonly { subject: string; fact: "material"; value: string }[],
+  race?: { build(work: string): Promise<string>; log(line: string): void },
 ) {
   const trips: { roundTrips: number; connections: number }[] = [];
   const passes: string[] = [];
-  const start = await guestWorlds(ctx.onTestFinished);
+  const start = await guestWorlds(ctx.onTestFinished, race?.build);
   const { call, fixture, world } = await start("wait", true, undefined, {
     time: "play",
     modelsOff: true,
     perceive: true,
     ...(pilotInHallRelationships && { pilotInHallRelationships }),
     onRuntimeLog(line) {
+      race?.log(line);
       if (line.includes("perception_pass_succeeded")) passes.push(line);
       if (line.includes('"play_call"')) {
         const call = JSON.parse(line);
