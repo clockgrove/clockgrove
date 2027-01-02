@@ -10,7 +10,7 @@
   "sqlite.guest_actions": "Shared-play guest action keys and their first answers (issue 1876) are deleted on world expiry or at the next guest-actions access after 365 days, the guest token's lifetime.",
   "clockgrove.player_attempt_words": "One wording per referee decision, deleted with the player receipt or decision.",
   "clockgrove.player_history": "One private summary per settled living act, deleted with its timeline by cascade.",
-  "clockgrove.pending_player_erasures": "One pending request per town and player, including the linked guest or account. Delete at cleanup completion or with the town. Never copy into timeline history.",
+  "clockgrove.pending_player_erasures": "One pending request per town and player, including the linked guest or account. Clear the sign-out pair on acknowledgement or the first recovery sweep after 24 hours. Delete at cleanup completion or with the town. Never copy into timeline history.",
   "clockgrove.player_journal_keys": "One wrapped key per contributing player and world. Destroy on player erasure or with the world. Never copy into timeline history.",
   "clockgrove.player_mutes": "One preference per listener and muted player in a world, removed on unmute or with the world.",
   "clockgrove.hint_requests": "One answer per request, removed with the timeline.",
