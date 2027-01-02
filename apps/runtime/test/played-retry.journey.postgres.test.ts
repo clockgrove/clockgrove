@@ -1,7 +1,8 @@
 // test-tier: 1
 // test-seconds: 36
-// test-claim: A pending typed wait survives a failed batch and resumes once from the saved minute.
+// test-claim: A pending typed wait survives a failed batch and resumes once from the saved minute without exposing its call key in the retry.
 // test-reason: The guest deadline must elapse while a real PostgreSQL write waits for a lock.
+import { decodeJwt } from "jose";
 import { expect, it } from "vitest";
 import { startWait } from "./played-wait-world.js";
 import { truthOf } from "./world-fixture.js";
@@ -33,11 +34,12 @@ it("resumes a pending wait after its next save fails", { timeout: 90000 }, async
   EXECUTE FUNCTION interrupt_wait();`);
   const gate = fixture!.runtime;
   await gate.query("select pg_advisory_lock(3744)");
+  const key = ["4111", "1111", "1111", "1111"].join("");
   let retry: string;
   try {
     const { value } = await call("play_act", {
       token,
-      key: "wait",
+      key,
       action: { kind: "sleep", minutes: 185 },
     });
 
@@ -47,6 +49,7 @@ it("resumes a pending wait after its next save fails", { timeout: 90000 }, async
       retry: expect.any(String),
     });
     retry = value.outcome.retry;
+    expect(JSON.stringify(decodeJwt(retry))).not.toContain(key);
     expect(await count()).toBe("180");
   } finally {
     await gate.query("select pg_advisory_unlock(3744)");

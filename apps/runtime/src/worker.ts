@@ -2254,7 +2254,7 @@ export class RuntimeWorker {
    * pack did not write; none when clean. It names only the category, and reads the pack only on a hit.
    */
   async sensitiveText(
-    texts: readonly string[],
+    texts: Parameters<typeof screenSensitiveText>[0],
     scope: RuntimeScope,
     context: TrustedContext,
     note: RequestNote,

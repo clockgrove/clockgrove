@@ -8,9 +8,14 @@ records why they are built this way.
 ## What is screened
 
 Every free-text field a visitor sends: speech, emotes, whispers, Talk, attempts in their own
-words, conversation titles, way-back place names, media search words, message IDs, action keys and world start keys. This covers private [games](../world-and-play.md#game), the shared
+words, conversation titles, way-back place names, media search words and message IDs. This covers private [games](../world-and-play.md#game), the shared
 space and member conversations. It applies over HTTP and over `/mcp`, whose tools reach the same
 HTTP doors.
+
+An app’s action or world-start `key` identifies a call. Only this field skips the payment-card
+check. Bank accounts, private keys and API keys are still screened. The runtime keeps only a
+hash of the key for replay. Its text stays out of tables, retry tokens, logs and traces.
+Player words and names still receive every check, even on a keyed call.
 
 ## What counts
 

@@ -2,6 +2,7 @@
 // test-seconds: 45
 // test-claim: Both starts require a player for a key, nested act fields replay, and overtaken waits and talk leave later speech unread.
 // test-reason: The guest action store, MCP tools and PostgreSQL perception cursor must agree across overlapping calls.
+import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -98,7 +99,9 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
     if (key === "speech") {
       const [directory] = await readdir(join(state, "visitors"));
       using db = new DatabaseSync(join(state, "visitors", directory!, "visitors.sqlite"));
-      const row = db.prepare("SELECT bytes FROM guest_actions WHERE key='speech'").get();
+      const row = db
+        .prepare("SELECT bytes FROM guest_actions WHERE key = ?")
+        .get(createHash("sha256").update(JSON.stringify("speech")).digest("hex"));
       expect(row?.bytes).toContain("visitor.referee");
       expect(row?.bytes).not.toContain(words);
     }
