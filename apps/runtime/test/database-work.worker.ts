@@ -6,7 +6,7 @@ import worker, {
   type RuntimeEnvironment,
 } from "../local/world-entry.js";
 import { activationHintNotifier } from "../src/cloudflare-entry.js";
-import { retainWork } from "../src/database-work.js";
+import { countedStub, databaseWork, retainWork, webhookRead } from "../src/database-work.js";
 import {
   HyperdrivePostgreSqlClient,
   withHyperdrivePostgreSqlClient,
@@ -49,6 +49,11 @@ export class AuthoringWorkflow extends WorkflowEntrypoint<RuntimeEnvironment> {
 }
 
 export class SpaceDO extends LocalSpace {
+  async failedStatements() {
+    await this.parallelStatements();
+    throw new TypeError("owner failed");
+  }
+
   streamedStatements() {
     const connection = this.environment.HYPERDRIVE?.connectionString ?? "";
     return new ReadableStream<Uint8Array>(
@@ -91,6 +96,28 @@ export class SpaceDO extends LocalSpace {
 // A writer can stay on the first call's stack after its answer, awaiting the next act.
 type NextAct = ReturnType<typeof Promise.withResolvers<OwnerActivation>>;
 const probes = {
+  async ownerTotals(stub: SpaceDO) {
+    const owner = countedStub(stub);
+    const body = await new Response(await owner.streamedStatements()).text();
+    try {
+      await owner.failedStatements();
+    } catch (error) {
+      if (!(error instanceof TypeError) || error.message !== "owner failed") throw error;
+      return Response.json({ body, ...databaseWork()?.inclusive });
+    }
+    throw new Error("expected owner failure");
+  },
+  replay(env: RuntimeEnvironment, gate: Promise<void>) {
+    return {
+      delivery: webhookRead(async () => {
+        await gate;
+        await withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          client.query("SELECT 1"),
+        );
+        return new Response("delivered");
+      }),
+    };
+  },
   opening(mailbox: OwnerMailbox, client: HyperdrivePostgreSqlClient, next: NextAct) {
     return mailbox.admit({ kind: "inspect" }, async () => {
       await client.query("SELECT 1");
@@ -197,9 +224,15 @@ export default {
       await Promise.all(loops);
       return Response.json(loops.length);
     }
+    if (path === "/replay") {
+      const gate = Promise.withResolvers<void>();
+      const { delivery } = probes.replay(env, gate.promise);
+      gate.resolve();
+      return delivery;
+    }
     if (path === "/parallel" || path === "/stream") {
       const owner = env.SPACE_DO.get(env.SPACE_DO.idFromName("probe")) as unknown as SpaceDO;
-      if (path === "/stream") return new Response(await owner.streamedStatements());
+      if (path === "/stream") return probes.ownerTotals(owner);
       return new Response(await owner.parallelStatements());
     }
     if (path === "/untracked") {

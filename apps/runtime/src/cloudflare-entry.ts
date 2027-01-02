@@ -337,7 +337,6 @@ import {
 } from "./play-caller.js";
 import {
   actorModelProgress,
-  capturePlayMetrics,
   collectingPlayMetrics,
   countPlay,
   includeOwnerMetrics,
@@ -345,6 +344,7 @@ import {
   measuringPlay,
   playStep,
   playWorld,
+  queuedPass,
   recordDoor,
 } from "./play-metrics.js";
 import {
@@ -6802,15 +6802,7 @@ interface ActivationHints {
   types: Set<string>;
   passStartedAt: number;
   wake?: () => void;
-  queued?: ReturnType<typeof hintPass>;
-}
-
-// A connection can serve many callers. Reserve the leading caller's work as
-// soon as a pass is queued, and release it before the connection goes idle.
-function hintPass() {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  retainWork(promise);
-  return { run: capturePlayMetrics(), finish: resolve };
+  queued?: ReturnType<typeof queuedPass>;
 }
 
 const activationHints = new Map<string, ActivationHints>();
@@ -6844,13 +6836,13 @@ export function activationHintNotifier(
       const running = activationHints.get(key);
       if (running !== undefined && now() - running.passStartedAt < HINT_PASS_DEADLINE_MS) {
         // The first commit in each coalesced pass owns the work, even on a lingering connection.
-        running.queued ??= hintPass();
+        running.queued ??= queuedPass();
         for (const type of types) running.types.add(type);
         running.wake?.();
         return;
       }
       const entry: ActivationHints = {
-        queued: hintPass(),
+        queued: queuedPass(),
         types: new Set(types),
         passStartedAt: now(),
       };

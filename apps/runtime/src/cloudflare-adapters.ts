@@ -342,6 +342,7 @@ import {
   measuredOwner,
   placeRead,
   playStep,
+  queuedPass,
   unstalled,
 } from "./play-metrics.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
@@ -1319,7 +1320,7 @@ export class SpaceDO extends OwnerAdapter {
           ),
         ),
       ),
-    (work) => keepWork(this.state, work),
+    (work) => this.state.waitUntil(work),
     () => this.state.getWebSockets?.() ?? [],
   );
   /** One membership lookup: the current grants and ceiling, never an attachment's stale copy. */
@@ -1395,26 +1396,30 @@ export class SpaceDO extends OwnerAdapter {
     );
   }
   private sceneFanout: Promise<void> | undefined;
-  private sceneDirty = false;
+  private nextScene?: ReturnType<typeof queuedPass>;
   private pendingCues: SceneCueHint[] = [];
   private notifyScene(): void {
     for (const wake of this.readers) wake();
     this.readers.clear();
-    this.sceneDirty = true;
+    this.nextScene ??= queuedPass();
     if (this.sceneFanout !== undefined) return;
     const work = (async () => {
-      while (this.sceneDirty) {
-        this.sceneDirty = false;
-        await this.fanoutScene();
+      while (this.nextScene) {
+        const pass = this.nextScene;
+        delete this.nextScene;
+        try {
+          await pass.run(() => this.fanoutScene());
+        } finally {
+          pass.finish();
+        }
       }
     })();
     this.sceneFanout = work;
-    keepWork(
-      this.state,
+    this.state.waitUntil(
       work.finally(() => {
         if (this.sceneFanout === work) {
           this.sceneFanout = undefined;
-          if (this.sceneDirty) this.notifyScene();
+          if (this.nextScene) this.notifyScene();
         }
       }),
     );
@@ -2965,6 +2970,7 @@ export class SpaceDO extends OwnerAdapter {
   #consolidating: Promise<void> | undefined;
   #nextConsolidation:
     | {
+        readonly pass: ReturnType<typeof queuedPass>;
         readonly commit: ConsolidationCadenceCommit;
         readonly trace: TraceContext;
         readonly perceptions: Promise<void>;
@@ -2975,55 +2981,63 @@ export class SpaceDO extends OwnerAdapter {
   private async scheduleConsolidationPass(result: JournalExecuteResult): Promise<void> {
     const commit = result.consolidationCadence;
     if (commit === undefined || this.environment.CONSOLIDATION_WORKFLOW === undefined) return;
+    this.#nextConsolidation?.pass.finish();
     this.#nextConsolidation = {
+      pass: queuedPass(),
       commit,
       trace: currentTrace() ?? { traceId: freshTraceId() },
       perceptions: this.#perceptions,
     };
     if (this.#consolidating) return;
     this.#consolidating = this.drainConsolidation();
-    keepWork(this.state, this.#consolidating);
+    this.state.waitUntil(this.#consolidating);
   }
 
   private async drainConsolidation(): Promise<void> {
     try {
       for (let hint = this.#nextConsolidation; hint !== undefined; hint = this.#nextConsolidation) {
         this.#nextConsolidation = undefined;
-        await hint.perceptions;
-        const controller = new AbortController();
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const deadline = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            const timeout = Object.assign(new Error("consolidation hint deadline"), {
-              code: "ETIMEDOUT",
-            });
-            controller.abort(timeout);
-            reject(timeout);
-          }, HINT_PASS_DEADLINE_MS);
-        });
         try {
-          await tracedPass("consolidation", hint.trace, hint.commit.scope.worldId, () =>
-            Promise.race([
-              retainWork(
-                startDueConsolidation(
-                  this.environment,
-                  runtimeConnection(this.environment, "dedicated"),
-                  hint.commit,
-                  controller.signal,
-                ),
+          await hint.perceptions;
+          const controller = new AbortController();
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const deadline = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              const timeout = Object.assign(new Error("consolidation hint deadline"), {
+                code: "ETIMEDOUT",
+              });
+              controller.abort(timeout);
+              reject(timeout);
+            }, HINT_PASS_DEADLINE_MS);
+          });
+          try {
+            await hint.pass.run(() =>
+              tracedPass("consolidation", hint.trace, hint.commit.scope.worldId, () =>
+                Promise.race([
+                  retainWork(
+                    startDueConsolidation(
+                      this.environment,
+                      runtimeConnection(this.environment, "dedicated"),
+                      hint.commit,
+                      controller.signal,
+                    ),
+                  ),
+                  deadline,
+                ]),
               ),
-              deadline,
-            ]),
-          );
-        } catch (error) {
-          this.logger.log(
-            runtimeLogRecord("warn", "consolidation_pass_failed", {
-              ...hint.commit.scope,
-              failureClass: queueFailureClass(error),
-            }),
-          );
+            );
+          } catch (error) {
+            this.logger.log(
+              runtimeLogRecord("warn", "consolidation_pass_failed", {
+                ...hint.commit.scope,
+                failureClass: queueFailureClass(error),
+              }),
+            );
+          } finally {
+            clearTimeout(timer);
+          }
         } finally {
-          clearTimeout(timer);
+          hint.pass.finish();
         }
       }
     } finally {

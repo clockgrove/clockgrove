@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { currentTrace, withTrace } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { captureDatabaseWork, databaseWork, retainWork } from "./database-work.js";
 import { SharedRefusal } from "./guest-tools/accepted.js";
@@ -64,6 +65,16 @@ export function capturePlayMetrics() {
   const call = current.getStore();
   const restore = captureDatabaseWork();
   return <R>(work: () => R) => restore(() => current.run(call, work));
+}
+
+// A drain can serve many callers. Reserve the leading caller's work as
+// soon as a pass is queued, and release it when the pass ends or is superseded.
+export function queuedPass() {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  retainWork(promise);
+  const restore = capturePlayMetrics();
+  const trace = currentTrace();
+  return { run: <T>(work: () => T) => restore(() => withTrace(trace, work)), finish: resolve };
 }
 
 export function bindPlayMetrics<A extends unknown[], R>(work: (...args: A) => R) {

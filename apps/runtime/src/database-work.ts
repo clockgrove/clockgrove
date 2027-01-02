@@ -106,39 +106,91 @@ export function databaseFlight(client: object, statements: string[]) {
   };
 }
 
-function observeStream(stream: ReadableStream) {
-  const pipe = new TransformStream();
-  retainWork(stream.pipeTo(pipe.writable));
-  return pipe.readable;
-}
-
-function answer(value: unknown) {
-  // Preserve workerd's implicit length for buffered bodies and downloads. Only
-  // the streaming HTTP transports produce more work while the answer is read.
+function streamingBody(value: unknown) {
+  // Preserve workerd's implicit length for buffered bodies and downloads.
   if (value instanceof Response && value.body && value.status !== 101) {
     const type = value.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
-    if (type === "text/event-stream" || type === "application/x-ndjson")
-      return new Response(observeStream(value.body), value);
+    if (type === "text/event-stream" || type === "application/x-ndjson") return value.body;
   }
-  if (value instanceof ReadableStream) return observeStream(value);
-  return value;
+  return value instanceof ReadableStream ? value : undefined;
 }
 
-function execute(name: string, traceId: string, run: () => unknown, rpc = false) {
+function replaceBody(value: unknown, body: ReadableStream) {
+  return value instanceof Response ? new Response(body, value) : body;
+}
+
+// RPC snapshots the reply before the consumer pulls. Send the final totals
+// separately so neither application bytes nor their backpressure carry metadata.
+function streamCounts(done: Promise<void>, work: Work) {
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      await done.catch(() => {});
+      controller.enqueue(new TextEncoder().encode(JSON.stringify(work.inclusive)));
+      controller.close();
+    },
+  });
+}
+
+function receiveStream(value: unknown, counts: ReadableStream, include: (counts: Totals) => void) {
+  const stream = streamingBody(value)!;
+  const final = retainWork(
+    new Response(counts)
+      .json()
+      .then((counts) => include(counts as Totals))
+      .catch(() => {}),
+  );
+  const pipe = new TransformStream();
+  // Make the completed depth visible before the consumer resumes from EOF.
+  void stream
+    .pipeTo(pipe.writable, { preventClose: true, preventAbort: true })
+    .then(
+      async () => {
+        await final;
+        await pipe.writable.close();
+      },
+      async (error) => {
+        await final;
+        await pipe.writable.abort(error);
+      },
+    )
+    .catch(() => {});
+  return replaceBody(value, pipe.readable);
+}
+
+function execute(
+  name: string,
+  traceId: string,
+  run: () => unknown,
+  rpc: boolean | "fetch" = false,
+) {
   const work = new Work(name, traceId);
   return active.run(work, () => {
     const finish = (result: unknown) => {
-      const value = answer(result);
+      const body = streamingBody(result);
+      if (body) {
+        const pipe = new TransformStream();
+        const done = retainWork(body.pipeTo(pipe.writable));
+        const value = replaceBody(result, pipe.readable);
+        if (rpc === true) return { value, finalCounts: streamCounts(done, work) };
+        return rpc ? { value, databaseCounts: work.inclusive } : value;
+      }
+      const value = result;
       return rpc ? { value, databaseCounts: work.inclusive } : value;
+    };
+    const fail = (error: unknown) => {
+      if (rpc !== true) throw error;
+      return { databaseError: error, databaseCounts: work.inclusive };
     };
     let asyncResult = false;
     try {
       const result = run();
       if (result instanceof Promise) {
         asyncResult = true;
-        return result.then(finish).finally(() => work.release());
+        return result.then(finish, fail).finally(() => work.release());
       }
       return finish(result);
+    } catch (error) {
+      return fail(error);
     } finally {
       // Synchronous helpers invoked from constructors must retain their return type.
       if (!asyncResult) work.release();
@@ -148,11 +200,16 @@ function execute(name: string, traceId: string, run: () => unknown, rpc = false)
 
 // The SDK polls and rechecks deliveries from timers after manageWebhook has returned.
 export function webhookRead(read: () => Promise<Response>) {
-  if (databaseWork()?.pending) return withTrace({ traceId: freshTraceId() }, read);
+  if (databaseWork()?.pending) return retainWork(withTrace({ traceId: freshTraceId() }, read));
   const traceId = freshTraceId();
   return execute("McpOperatorDO.webhookRead", traceId, () =>
     withTrace({ traceId }, read),
   ) as Promise<Response>;
+}
+
+export function presenceTimer(refresh: () => void) {
+  const traceId = freshTraceId();
+  execute("SpaceDO.presenceTimer", traceId, () => withTrace({ traceId }, refresh));
 }
 
 const traceHeader = "x-clockgrove-work-trace";
@@ -191,8 +248,10 @@ export function countedStub<T>(stub: T): T {
           return clean;
         }
         const reply = await Reflect.apply(call, target, [...args, { databaseTrace: work.traceId }]);
+        if (reply?.finalCounts) return receiveStream(reply.value, reply.finalCounts, include);
         if (!reply?.databaseCounts) return reply;
         include(reply.databaseCounts);
+        if ("databaseError" in reply) throw reply.databaseError;
         return reply.value;
       };
     },
@@ -279,7 +338,7 @@ function instrument(
           name ? name + "." + key : key,
           trace,
           name ? () => withTrace({ traceId: trace }, run) : run,
-          rpc || validTrace(header),
+          rpc || (validTrace(header) && "fetch"),
         );
         if (!validTrace(header)) return result;
         return Promise.resolve(result).then((reply) => {

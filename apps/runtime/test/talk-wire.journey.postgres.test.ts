@@ -131,7 +131,15 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
             mostRepeated: 2,
           },
         ]);
-      expect(await (await fetch(world.origin + "/stream")).text()).toBe("complete");
+      expect(await (await fetch(world.origin + "/replay")).text()).toBe("delivered");
+      await expect.poll(() => tripsFor("replay")).toEqual([1]);
+      expect(await (await fetch(world.origin + "/stream")).json()).toEqual({
+        body: "complete",
+        roundTrips: 5,
+        statements: 6,
+        connections: 3,
+        longestRun: 4,
+      });
       await expect
         .poll(() => lines().filter((line) => line.name === "SpaceDO.streamedStatements"))
         .toEqual([
