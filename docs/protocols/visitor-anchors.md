@@ -615,6 +615,12 @@ recorded: the choice says only where in it the writing stands, and `<attempt>:ac
 from the command ID and the words, so the same ID with other words is `command_id_reused`. The words'
 answers are recorded as word numbers alone.
 
+Standalone questions in any language about what the player carries or the time or day
+use the first act-boundary choice. The `no-effect` reason answers with carried names
+(or an empty inventory) or the local light reading from the player's look. Without a
+reading the player cannot tell the time. These questions take no world time. A question
+addressed to someone stays speech.
+
 Words that fit nothing are refused with `no-effect` and up to four acts open now.
 Joining and withdrawing media are not on the list; [leaving](#leaving) is. A long list is asked in order, one closed choice per page including none.
 If several pages nominate an act, the referee chooses again among just those nominees
