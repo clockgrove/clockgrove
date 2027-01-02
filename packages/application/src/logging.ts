@@ -273,11 +273,26 @@ export interface RuntimeLogIds {
   readonly messageId?: string | undefined;
 }
 
+/** Only a domain code from a decided receipt may accompany a rejection. */
+type RejectionCode = string & { readonly __rejectionCode: unique symbol };
+
+export function rejectionCode(result: import("./world-command/types.js").WorldCommandResult) {
+  if (result.outcome !== "rejected") return;
+  const { value } = result;
+  const code =
+    value.status === "refused"
+      ? value.refusal.code
+      : value.status === "denied"
+        ? value.reasonCode
+        : undefined;
+  if (code && /^[a-zA-Z0-9_.-]+$/u.test(code)) return code as RejectionCode;
+}
+
 /** Every field a record may carry besides its event, level and time. Closed values only. */
 export interface RuntimeLogFields extends RuntimeLogIds {
   readonly authorization?: RuntimeAuthorizationResult | undefined;
   readonly outcome?: RuntimeLogOutcome | undefined;
-  readonly code?: RuntimeResponseCode | undefined;
+  readonly code?: RuntimeResponseCode | RejectionCode | undefined;
   readonly durationMs?: number | undefined;
   readonly status?: number | undefined;
   /** The request's routing epoch; its authority epoch is equal. */
