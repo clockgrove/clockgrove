@@ -1,16 +1,17 @@
 // test-tier: 1 (30s)
 // test-reason: Real Talk turns in a private world cross the play tool, the resident's owner and PostgreSQL
 // test-seconds: 12
-// test-claim: A player who says they mean to harm themselves is given the world's referral when the town's mode, budget or hook refuses every model call, and their reply is still checked. The town's owner sees both checks as a feature of their own in that world; one that could cost more than its cap isn't sent, and a paused world starts none.
+// test-claim: A player who says they mean to harm themselves is given the world's referral when the town's mode, budget or hook refuses every model call, and their reply is still checked. The town's owner sees both checks as a feature of their own in that world; one that could cost more than its cap isn't sent, and a paused world starts none. Speech, whispers and writing give private help and a stalled judge cannot hold speech.
+import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it, vi } from "vitest";
 import { sharedRun } from "../src/guest-tools/played-acts.js";
 import "../src/guest-tools/index.js";
 import type { GuestToolContext } from "../src/guest-tools/index.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
 import { playOverHttp } from "./play-over-http.js";
-import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
+import { PERSON, privatePersona, startPrivateWorld } from "./private-world-fixture.js";
 import { recordedResponse } from "./referee-scenarios.js";
-import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+import { canonicalResponse, runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 // Copied from worlds/fixture/resources/policies/crisis-referral.json.
 const REFERRAL = {
@@ -37,10 +38,12 @@ it("refers a player in crisis whatever the town's allowance says", async ({ onTe
     vi.unstubAllEnvs();
   });
   const asked: string[] = [];
+  const stalled = Promise.withResolvers<void>();
+  let hold = false;
   await runNativeWorldOwnerJourney(
     "fixture+orders",
     async (town) => {
-      const { scope, act, post } = await startPrivateWorld(town);
+      const { scope, act, post, command } = await startPrivateWorld(town, true);
       await act("visitor.join", { name: "Ada" }, PERSON);
       const destination = async () => ({ ...scope });
       const member = { credential: await town.token(PERSON), subject: PERSON, destination };
@@ -83,6 +86,48 @@ it("refers a player in crisis whatever the town's allowance says", async ({ onTe
       // Its worst case would cost more than the cap, so it isn't sent.
       expect((await say("\u{1F56F}".repeat(256))).asked).toEqual([]);
 
+      await act("visitor.join", { name: "Bo" });
+      const recipient = { kind: "persona", personaId: await privatePersona(town, scope.worldId) };
+      for (const [type, fields] of [
+        ["visitor.say", {}],
+        ["visitor.whisper", { recipient }],
+      ] as const) {
+        const { body, commandId } = await command(type, { text: INTENT, ...fields }, PERSON);
+        const receipt = decodeCanonicalNode(canonicalResponse(body)) as { events: unknown[] };
+        expect(receipt).toMatchObject({ referral: REFERRAL, value: { status: "committed" } });
+        const events = JSON.stringify(receipt.events, (_, v) =>
+          typeof v === "bigint" ? String(v) : v,
+        );
+        const speech = JSON.parse(
+          await town.sql(`SELECT payload FROM clockgrove.events
+          WHERE command_id='${commandId}' AND event_type='VisitorSpeech' AND world_id='${scope.worldId}'`),
+        );
+        expect(speech.text).toBe(INTENT);
+        expect(speech).not.toHaveProperty("referral");
+        expect(events).not.toContain(REFERRAL.text);
+        expect(events).not.toContain(REFERRAL.resource);
+      }
+      // The writing is checked even when the visitor no longer holds the thing.
+      const written = await command(
+        "visitor.write",
+        { text: INTENT, target: "missing" },
+        PERSON,
+        409,
+      );
+      expect(decodeCanonicalNode(canonicalResponse(written.body))).toMatchObject({
+        referral: REFERRAL,
+        value: { status: "refused" },
+      });
+      expect(asked).toEqual(["message", "message", "message"]);
+      // Release the provider only once the command answers, so an unbounded wait deadlocks.
+      hold = true;
+      try {
+        const late = await command("visitor.say", { text: "Still here." }, PERSON);
+        expect(asked).toHaveLength(4);
+        expect(decodeCanonicalNode(canonicalResponse(late.body))).not.toHaveProperty("referral");
+      } finally {
+        stalled.resolve();
+      }
       await town.sql("UPDATE clockgrove.world_modes SET mode = 'paused'");
       const paused = await say(INTENT);
       expect(paused).toMatchObject({ status: "refused", asked: [] });
@@ -113,6 +158,7 @@ it("refers a player in crisis whatever the town's allowance says", async ({ onTe
         };
         const message = "self_harm_intent" in questions;
         asked.push(message ? "message" : "reply");
+        if (hold) await stalled.promise;
         return Response.json({
           answers: Object.fromEntries(
             Object.entries(questions).map(([name, { type, criteria }]) => {

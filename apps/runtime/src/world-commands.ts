@@ -197,6 +197,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { type AnswerLine, answerFields } from "./answer-lines.js";
 import { now, nowDate } from "./clock.js";
 import { consoleRuntimeLogger } from "./cloudflare-logs.js";
+import { crisisReferralWorldPolicyOf } from "./crisis-referral.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
@@ -605,9 +606,7 @@ function authoredValues(resources: readonly Pick<WorldActResource, "path" | "con
 
 function screeningPolicy(policies: readonly Pick<WorldActResource, "path" | "content">[]) {
   if (policies.length === 0) throw new Error("personal-details policies unavailable");
-  return visitorPolicyOf(
-    policies.map((resource) => decodeResource(resource.content, resource.path)),
-  );
+  return policies.map((resource) => decodeResource(resource.content, resource.path));
 }
 
 function judgedSpace(
@@ -617,8 +616,10 @@ function judgedSpace(
 ): PersonalDetailsSpace {
   if (kind !== "live" && kind !== "branch")
     throw new Error("personal-details timeline unavailable");
-  const policy = screeningPolicy(policies);
+  const decoded = screeningPolicy(policies);
+  const policy = visitorPolicyOf(decoded);
   return {
+    crisis: crisisReferralWorldPolicyOf(decoded),
     names: policy?.entities.map((entity) => entity.name) ?? [],
     places: policy?.spaces.map((space) => space.name) ?? [],
     open: invitedPlayers !== true,

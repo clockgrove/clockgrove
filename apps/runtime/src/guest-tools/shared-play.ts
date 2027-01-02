@@ -575,15 +575,20 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const result = canonical(body);
     const value = message(result?.value);
     if (value?.status === "preview") return { status: "preview", stakes: value.stakes };
+    const help = result?.referral ? { referral: result.referral } : {};
     if (value?.status === "committed")
-      return committedOutcome(
-        speech.text === undefined ? value : { ...value, spoken: speech.text },
-        list(result?.events),
-        result?.commandId,
-      );
-    if (value?.status === "waiting") return waitingOutcome(result?.commandId, value);
+      return {
+        ...help,
+        ...committedOutcome(
+          speech.text === undefined ? value : { ...value, spoken: speech.text },
+          list(result?.events),
+          result?.commandId,
+        ),
+      };
+    if (value?.status === "waiting")
+      return { ...help, ...waitingOutcome(result?.commandId, value) };
     const declined = commandRefusal(body);
-    if (declined) return withReceipt(declined, value ?? {}, result?.commandId);
+    if (declined) return { ...help, ...withReceipt(declined, value ?? {}, result?.commandId) };
     if (message(body)?.error === "place_overloaded" && !uncertain) {
       const seconds = message(body)?.retryAfterSeconds;
       return {

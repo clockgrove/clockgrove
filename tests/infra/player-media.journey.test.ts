@@ -71,6 +71,7 @@ it("publishes the same variables and asks for the same secrets for a world witho
     DURABLE_OBJECT_LOCATION_HINT: "wnam",
     PERSONAL_DETAILS: "opt-out",
     MODERATION_SHADOW_CONFIG: "",
+    CRISIS_REFERRAL_CONFIG: "",
     BRING_MEDIA: "",
   });
   expect(workerVariables(config, { MEDIA_DESK: "old" })).not.toHaveProperty("MEDIA_DESK");

@@ -239,6 +239,10 @@ it refers and steers the reply, never blocking.
 - Wording is world data: the pack's `clockgrove.crisis-referral-policy` (`version`, `text`,
   `resource`, `steering`); the fixture's is a placeholder. Without it, `CRISIS_REFERRAL_CONFIG` or
   the key, nothing is judged ([setup and evaluation](../runbooks/runtime.md#crisis-referral)).
+- Standalone `visitor.say`, `visitor.whisper` and `visitor.write` check the player's actual text
+  alongside submission. Policy and player reads share the judge deadline. Only the sender's
+  command response and play outcome carry `referral` (text and resource). Events and stored
+  receipts stay unchanged. A Talk turn checks its first line only at the actor owner.
 - Each human Talk turn first makes one decide call (`judgeCrisisReferral`):
   `intent`/`none`/`cant_tell`, questions `self_harm_intent` and `self_harm_encouragement`. Only
   `intent` at or above the threshold refers; encouraging others, fiction and in-world peril are `none`. Late, failed, abstaining, low or over-ceiling is `unjudged`.

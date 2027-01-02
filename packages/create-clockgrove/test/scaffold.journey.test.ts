@@ -317,6 +317,24 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
       expect(await readFile(path.join(world, ".github/workflows/check.yml"), "utf8")).toContain(
         "npm run check",
       );
+      const pack = JSON.parse(run("git", ["show", "HEAD:pack/manifest.json"], world));
+      const referral = pack.policies.find(
+        ({ id }: { id: string }) => id === "brief.crisis-referral",
+      );
+      expect(
+        JSON.parse(run("git", ["show", `HEAD:pack/resources/${referral.path}`], world)),
+      ).toMatchObject({
+        type: "clockgrove.crisis-referral-policy",
+        resource: "In the United States, call or text 988 for the Suicide & Crisis Lifeline.",
+      });
+      expect(JSON.parse(run("git", ["show", "HEAD:deploy/crisis-judge.json"], world))).toEqual({
+        crisisJudge: {
+          modelAlias: "operator.crisis-referral",
+          model: "google/gemini-2.5-flash-lite",
+          priceUsdPerMTok: { input: 0.1, output: 0.4 },
+          maxOutputTokens: 64,
+        },
+      });
       const manifest = JSON.parse(run("git", ["show", "HEAD:package.json"], world));
       expect(
         run(path.join(world, "node_modules/.bin/assetgrove"), ["--version"], world).trim(),

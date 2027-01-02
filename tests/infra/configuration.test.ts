@@ -24,6 +24,7 @@ import { MODEL_GATEWAYS } from "../../packages/model-gateway/src/gateways.ts";
 import {
   applyStage,
   artifactKeyring,
+  assertProvisionableWorld,
   assertSharedGuestsServed,
   boundedDeploymentPhase,
   cloudflareAccountEnv,
@@ -280,6 +281,67 @@ it("publishes the personal-details setting always and clears a removed judge", a
     confidenceThreshold: 7000,
     maxCostMicrousd: 1000,
   });
+});
+
+it("requires a priced crisis judge and installed wording before deploying a speaking world with models", async () => {
+  const base = { ...(await fixture()), modelGateway: "vercel" };
+  const crisisJudge = {
+    modelAlias: "operator.crisis",
+    model: "operator/decision",
+    priceUsdPerMTok: { input: 0.1, output: 0.4 },
+    maxOutputTokens: 64,
+  };
+  for (const invalid of [
+    { priceUsdPerMTok: { input: -1, output: 1 } },
+    { priceUsdPerMTok: { input: 1 } },
+    { deadlineMs: 5001 },
+    { maxOutputTokens: 0 },
+    { confidenceThreshold: 10001 },
+    { maxCostMicrousd: 0 },
+  ])
+    expect(() =>
+      fixtureSchema.parse({ ...base, crisisJudge: { ...crisisJudge, ...invalid } }),
+    ).toThrow("crisisJudge");
+  const config = fixtureSchema.parse({ ...base, crisisJudge });
+  const directory = path.join(root, "worlds/fixture");
+  await expect(assertProvisionableWorld(directory, fixtureSchema.parse(base))).rejects.toThrow(
+    "set crisisJudge",
+  );
+  await expect(
+    assertProvisionableWorld(directory, {
+      ...config,
+      crisisJudge: { ...crisisJudge, maxCostMicrousd: 30 },
+    }),
+  ).rejects.toThrow("increase maxCostMicrousd");
+  await expect(
+    assertProvisionableWorld(directory, { ...config, modelGateway: "openrouter" }),
+  ).rejects.toThrow("enforceable output limit");
+  await expect(assertProvisionableWorld(directory, { playerMedia: {} })).rejects.toThrow(
+    "set crisisJudge",
+  );
+  await assertProvisionableWorld(directory, config);
+  expect(workerVariables(config, {}).CRISIS_REFERRAL_CONFIG).toBe(
+    '{"modelAlias":"operator.crisis","model":"operator/decision","priceUsdPerMTok":{"input":0.1,"output":0.4},"maxOutputTokens":64}',
+  );
+  expect(
+    workerVariables(await fixture(), { CRISIS_REFERRAL_CONFIG: "{}" }, true).CRISIS_REFERRAL_CONFIG,
+  ).toBe("");
+  const copy = await mkdtemp(path.join(tmpdir(), "crisis-pack-"));
+  try {
+    await cp(path.join(directory, "resources"), path.join(copy, "resources"), { recursive: true });
+    const manifest = await readJson(directory, "manifest.json");
+    manifest.policies = manifest.policies.filter(
+      ({ id }: { id: string }) => id !== "beacon.crisis-referral",
+    );
+    await rm(path.join(copy, "resources/policies/crisis-referral.json"));
+    await writeFile(path.join(copy, "manifest.json"), JSON.stringify(manifest));
+    await expect(assertProvisionableWorld(copy, config)).rejects.toThrow(
+      "add a clockgrove.crisis-referral-policy",
+    );
+    await assertProvisionableWorld(copy, fixtureSchema.parse(await fixture()));
+  } finally {
+    await rm(copy, { recursive: true, force: true });
+  }
 });
 
 it("always writes the guest definition, empty when the pack declares no visitor policy", () => {

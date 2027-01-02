@@ -1419,8 +1419,8 @@ Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`,
 
 ### Crisis referral
 
-The one live judgement ([contract](../protocols/decision-shadow.md#live-crisis-referral)). Bind
-`CRISIS_REFERRAL_CONFIG` beside the key:
+The one live judgement ([contract](../protocols/decision-shadow.md#live-crisis-referral)). Set
+`crisisJudge` in the deployment environment. Deploy publishes it as `CRISIS_REFERRAL_CONFIG`:
 
 ```json
 {
