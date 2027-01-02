@@ -63,7 +63,7 @@ const mostRead = ({ args }: FileCall) =>
   Math.ceil(MAX_SENT_BYTES[args.kind === "photo" ? "photo" : "sound"] / 3) * 4;
 
 /** The `tools/call` a body holds, by the MCP SDK's own schemas, when its arguments have an `upload`. */
-export function fileCall(body: unknown): FileCall | undefined {
+function fileCall(body: unknown): FileCall | undefined {
   if (!isJSONRPCRequest(body) || !isSpecType.CallToolRequest(body)) return undefined;
   const { name, arguments: args } = body.params;
   // This is the common parse for guests and members, before even a file can be refused.
@@ -132,6 +132,19 @@ export async function readMcpPrefix(body: ReadableStream<Uint8Array>, max: numbe
     return new Uint8Array(buffer, 0, size);
   } finally {
     reader.releaseLock();
+  }
+}
+
+/** Identify the verified member's call before admission can refuse it.
+ * For a streaming upload only its bounded header is available here. */
+export function admissionCall(prefix: Uint8Array) {
+  try {
+    const call = JSON.parse(text(prefix));
+    fileCall(call);
+    return call;
+  } catch {
+    openFile(prefix);
+    return undefined;
   }
 }
 

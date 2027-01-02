@@ -6,7 +6,7 @@ import { type Fields, message } from "./guest-tools/schema.js";
 import { sharedPlay } from "./guest-tools/shared-play.js";
 import { type MemberPlay, memberPlay } from "./member-play.js";
 import { admissionChecks } from "./play-caller.js";
-import { identifyPlayTool, playAnswer } from "./play-metrics.js";
+import { identifyPlayTool, playAnswer, playRefusal } from "./play-metrics.js";
 import { bearerOf } from "./request-admission.js";
 import { BodyTooLargeError, readBoundedJson } from "./routes/requests.js";
 import {
@@ -19,6 +19,7 @@ import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "./world-mcp-reads.js";
 function refusal(body: Fields) {
   const status =
     typeof body.status === "number" && body.status >= 400 && body.status < 600 ? body.status : 400;
+  playRefusal(status, body);
   return Response.json(body, { status });
 }
 

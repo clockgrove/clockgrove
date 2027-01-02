@@ -20,7 +20,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
 import { McpBodyTooLargeError } from "./mcp-file.js";
 import { memberPlay } from "./member-play.js";
-import { playAnswer, playInputRefused } from "./play-metrics.js";
+import { playAnswer, playFailed, playInputRefused } from "./play-metrics.js";
 import { withParentTrace } from "./request-trace.js";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
@@ -396,20 +396,24 @@ export async function handleWorldMcpRequest(
               typeof args.token === "string" &&
               "personId" in args
             ) {
-              const reply = await remove.shared.required(
-                "runtime",
-                "/v1/runtime/private-worlds/remove",
-                args.token,
-                {
-                  version: 1,
-                  ...(await remove.shared.scopeOf(args.token)),
-                  personId: args.personId,
-                },
-              );
-              return playAnswer({
-                content: [{ type: "text", text: JSON.stringify(reply) }],
-                structuredContent: reply,
-              });
+              try {
+                const reply = await remove.shared.required(
+                  "runtime",
+                  "/v1/runtime/private-worlds/remove",
+                  args.token,
+                  {
+                    version: 1,
+                    ...(await remove.shared.scopeOf(args.token)),
+                    personId: args.personId,
+                  },
+                );
+                return playAnswer({
+                  content: [{ type: "text", text: JSON.stringify(reply) }],
+                  structuredContent: reply,
+                });
+              } catch (error) {
+                return playFailed(error);
+              }
             }
             const result = await operateWorldMcpTool(
               application,

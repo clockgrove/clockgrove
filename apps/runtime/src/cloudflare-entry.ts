@@ -263,7 +263,7 @@ import {
 } from "./local-clock.js";
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
-import { fileCall, readMcpPrefix } from "./mcp-file.js";
+import { admissionCall, readMcpPrefix } from "./mcp-file.js";
 import { checkSlot, containerFactory, type FactoryState, mediaSlot } from "./media-container.js";
 import { finishDue, type MediaGonePorts, resumeWithdrawals } from "./media-gone.js";
 import { mediaSearchIndex } from "./media-search-index.js";
@@ -3058,8 +3058,7 @@ async function doorRequest(
       if (!request?.body) return;
       checks.prefix = await readMcpPrefix(request.body, WORLD_MCP_MAX_REQUEST_BYTES);
       bytes = checks.prefix.byteLength;
-      const call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(checks.prefix));
-      fileCall(call);
+      const call = admissionCall(checks.prefix);
       ({ token = "world" } = call?.params?.arguments ?? {});
       if (
         call?.method === "tools/call" &&

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { now } from "./clock.js";
+import { SharedRefusal } from "./guest-tools/accepted.js";
 import { type PlayObservation, playKind, playOutcome, toolOutcome } from "./play-observation.js";
 
 function counters() {
@@ -135,7 +136,16 @@ export function playInputRefused() {
   if (call?.tool) call.outcome ??= "refused";
 }
 
+export function playRefusal(status: number, body: Record<string, unknown>) {
+  const call = current.getStore();
+  if (call?.tool) call.outcome = playOutcome(status, body);
+}
+
 export function playFailed(error: unknown): never {
+  if (error instanceof SharedRefusal) {
+    playRefusal(typeof error.body.status === "number" ? error.body.status : 400, error.body);
+    throw error;
+  }
   const call = current.getStore();
   if (call?.tool) call.outcome = "failed";
   throw error;
@@ -227,6 +237,14 @@ export async function unstalled<T>(ms: number, work: () => Promise<T>) {
   }
 }
 
+async function notifyModel(call: Counters, index: number, start: number, end?: number) {
+  try {
+    await progress.get(call)?.(index, start, end);
+  } catch {
+    // The place may have already answered and released its RPC callback.
+  }
+}
+
 export async function playWait<T>(
   kind: WaitKind,
   work: () => Promise<T>,
@@ -239,9 +257,7 @@ export async function playWait<T>(
   if (kind === "modelMs") {
     call.modelCalls++;
     call.modelIntervals.push([start, Infinity]);
-    void progress
-      .get(call)?.(index, start)
-      .catch(() => {});
+    void notifyModel(call, index, start);
   }
   try {
     return await playStep(step, work);
@@ -250,9 +266,7 @@ export async function playWait<T>(
     call[kind] += end - start;
     if (kind === "modelMs") {
       call.modelIntervals[index] = [start, end];
-      void progress
-        .get(call)?.(index, start, end)
-        .catch(() => {});
+      void notifyModel(call, index, start, end);
     }
   }
 }
