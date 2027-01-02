@@ -64,20 +64,21 @@ export type DispatchSettlement =
  * dispatch whose lease expired is claimable again with the next attempt number.
  */
 export interface DispatchStore {
+  /** One fenced result per input, in input order. */
+  settlePage(
+    authorization: RuntimeAuthorizationContext,
+    settlements: readonly DispatchSettlement[],
+  ): Promise<readonly boolean[]>;
   /** Leases due dispatches of the channel, oldest due first. */
   claim(request: DispatchClaimRequest): Promise<readonly ClaimedDispatch[]>;
-  /**
-   * Settles a claim. Returns false, and changes nothing, unless the dispatch is still leased at
-   * exactly `settlement.attempt`.
-   */
-  settle(
-    authorization: RuntimeAuthorizationContext,
-    settlement: DispatchSettlement,
-  ): Promise<boolean>;
 }
 
 /** Publishes one dispatch message. Delivery is at least once: consumers dedupe on `messageId`. */
 export interface DispatchPublisher {
+  /** Queue adapters pack a page into provider batches and report each message in input order. */
+  publishBatch?(
+    messages: readonly QueueEnvelope<unknown>[],
+  ): Promise<readonly PromiseSettledResult<void>[]>;
   publish(message: QueueEnvelope<unknown>): Promise<void>;
 }
 
@@ -146,40 +147,43 @@ export async function sweepDispatches(
   for (;;) {
     const claimed = await store.claim(request);
     if (claimed.length === 0) return counts;
-    for (const dispatch of claimed) {
+    const messages = claimed.map(dispatchMessage);
+    const results = publisher.publishBatch
+      ? await publisher.publishBatch(messages)
+      : await Promise.allSettled(messages.map(async (message) => publisher.publish(message)));
+    if (results.length !== claimed.length) throw new Error("missing dispatch publication result");
+    const settlements = claimed.map((dispatch, index): DispatchSettlement => {
       const base = { dispatchId: dispatch.dispatchId, attempt: dispatch.attempt };
-      let settlement: DispatchSettlement;
-      let cause: unknown;
-      try {
-        await publisher.publish(dispatchMessage(dispatch));
-        settlement = { ...base, outcome: "delivered" };
-      } catch (error) {
-        cause = error;
-        const permanent = classify?.(error) === "permanent";
-        settlement =
-          permanent || dispatch.attempt >= (request.maxAttempts ?? Infinity)
-            ? { ...base, outcome: "failed", errorClass: permanent ? "permanent" : "retryable" }
-            : {
-                ...base,
-                outcome: "retry",
-                errorClass: "retryable",
-                retryAfterMs:
-                  request.retryAfterMs === 0
-                    ? 0
-                    : Math.min(
-                        request.maxRetryAfterMs ?? 86_400_000,
-                        request.retryAfterMs *
-                          2 ** Math.min(dispatch.attempt - 1, MAX_BACKOFF_EXPONENT),
-                      ),
-              };
-      }
-      if (!(await store.settle(request.authorization, settlement))) counts.stale += 1;
+      const result = results[index]!;
+      if (result.status === "fulfilled") return { ...base, outcome: "delivered" };
+      const error: unknown = result.reason;
+      const permanent = classify?.(error) === "permanent";
+      return permanent || dispatch.attempt >= (request.maxAttempts ?? Infinity)
+        ? { ...base, outcome: "failed", errorClass: permanent ? "permanent" : "retryable" }
+        : {
+            ...base,
+            outcome: "retry",
+            errorClass: "retryable",
+            retryAfterMs:
+              request.retryAfterMs === 0
+                ? 0
+                : Math.min(
+                    request.maxRetryAfterMs ?? 86_400_000,
+                    request.retryAfterMs *
+                      2 ** Math.min(dispatch.attempt - 1, MAX_BACKOFF_EXPONENT),
+                  ),
+          };
+    });
+    const accepted = await store.settlePage(request.authorization, settlements);
+    for (const [index, settlement] of settlements.entries()) {
+      if (!accepted[index]) counts.stale += 1;
       else if (settlement.outcome === "delivered") counts.delivered += 1;
       else if (settlement.outcome === "retry") counts.retried += 1;
       else {
         counts.failed += 1;
         try {
-          failed?.(dispatch, cause);
+          const result = results[index]!;
+          if (result.status === "rejected") failed?.(claimed[index]!, result.reason);
         } catch {
           /* An alert sink never stops the sweep. */
         }

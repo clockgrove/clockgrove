@@ -19,6 +19,7 @@ import {
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   LEARNED_READ_LIMIT,
+  snapshotCompatibility,
   type VisitorLooker,
   visitorCommandGrant,
   visitorKey,
@@ -27,6 +28,8 @@ import {
 import {
   decodeCanonicalNode,
   decodeOpaqueId,
+  decodePrivacyCeiling,
+  FLASHBACK_BOUNDS,
   type PartitionId,
   type SpaceId,
   type StreamId,
@@ -42,8 +45,10 @@ import {
 import { decodeRecognitionVisit } from "./postgres-notebook.js";
 import { OwnerSeatTakenError } from "./postgres-owner-placements.js";
 import {
+  alarmContent,
   contentFor,
   heldContent,
+  heldPacks,
   type PackFacts,
   type PackIdentity,
 } from "./postgres-pack-content.js";
@@ -62,6 +67,7 @@ import { type WordHistory, wordHistorySql } from "./postgres-referee.js";
 import {
   decodeSceneReplay,
   type RecognitionHint,
+  sceneEvents,
   sceneReplaySql,
 } from "./postgres-scene-replay.js";
 import {
@@ -73,6 +79,7 @@ import {
   SCHEDULE_COLUMNS,
   STANDING_DUE,
 } from "./postgres-schedules.js";
+import { listedSnapshot, listedSnapshotSql } from "./postgres-snapshots.js";
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
@@ -106,6 +113,7 @@ import {
   record,
   text,
 } from "./postgres-world-command.js";
+import { birthStateSql, storedBirth } from "./postgres-world-provisioning.js";
 
 // Match fatalScene's canonical bytes at the selected head. Its partition is the kernel's
 // header ID, which may differ from the routed place ID.
@@ -230,6 +238,31 @@ const ROUTE_FROM = `FROM clockgrove.timeline_partitions AS head
            JOIN clockgrove.partition_states AS state USING (tenant_id, world_id, timeline_id, partition_id, space_id)
            JOIN (SELECT tenant_id,world_id,timeline_id,kind FROM clockgrove.timelines WHERE state='active') AS timeline USING (tenant_id,world_id,timeline_id)`;
 
+const PLACE_HEAD = `head.partition_id, head.space_id, stream.stream_id, head.routing_epoch::text AS routing_epoch,
+          state.revision::text AS revision, state.covered_head_sequence::text AS "coveredHeadSequence",
+          state.clock_owner_generation::text AS generation,
+          installation.content_hash AS "packContentHash", installation.pack_id AS "packId",
+          installation.pack_version AS "packVersion", ${PHYSICAL_SNAPSHOT}
+          state.continuation, state.continuation_hash, state.continuation_command_id, policy.*`;
+const PLACE_ROUTE = `${ROUTE_FROM}
+          JOIN clockgrove_birth.pack_installations installation USING (tenant_id,world_id)
+          LEFT JOIN clockgrove_birth.world_birth_states birth USING (tenant_id,world_id,timeline_id)
+          CROSS JOIN LATERAL (SELECT ${CLOCK_POLICY_COLUMNS} OFFSET 0) policy`;
+
+function placeState(row: Record<string, unknown>) {
+  if (!Array.isArray(row.schedules)) throw new TypeError("Missing place schedules");
+  return {
+    ...routeOf(row),
+    ...decodeLockedPartitionState(
+      row,
+      row.schedules.map(decodePendingScheduleRow),
+      decodeContinuationRow(row),
+      row.cognition == null ? undefined : decodePartitionCognitionRow(row.cognition),
+    ),
+    clockPolicy: clockPolicyOf(row),
+  };
+}
+
 export function routeOf(stored: Readonly<Record<string, unknown>>): WorldOwnerRoute {
   return {
     partitionId: decodeOpaqueId(stored.partition_id, "PartitionId"),
@@ -271,6 +304,266 @@ export interface InstalledWorldResources {
     readonly sha256: string;
     readonly content: Uint8Array;
   }[];
+}
+
+const RECOGNITION_VISIT = `LEFT JOIN LATERAL (
+        SELECT jsonb_build_object('event_id',event_id,'sequence',partition_sequence::text,
+            'undone',(SELECT max(through_sequence)::text FROM clockgrove.taken_back
+              WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=head.partition_id)) AS visit
+          FROM clockgrove.journal_events events
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
+            AND space_id=$4 AND event_type='VisitorTransition' AND partition_sequence<=state.covered_head_sequence
+            AND principal_id=clockgrove.runtime_principal_id()
+            AND attribution->>'worldMembershipId'=$5 AND attribution->>'personaId'=$6
+            AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
+            AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
+              WHERE gone.tenant_id=$1 AND gone.timeline_id=$3 AND gone.partition_id=head.partition_id
+                AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
+            AND EXISTS (SELECT FROM clockgrove.partition_state_rows body
+              WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
+                AND body.partition_id=head.partition_id AND body.collection='visitor' AND body.row_key<>$8)
+          ORDER BY partition_sequence DESC LIMIT 1
+      ) recognition ON true`;
+
+type ListedWorld = { worldId: string; timelineId: string; spaceId: string; watching?: true };
+
+// Resolve each world as the identity that requested the list. A claimed guest may
+// have a different playing principal in each world. Install that principal only
+// inside its correlated scan, after checking the original account's membership.
+function listedSql(projection: string) {
+  return `WITH checked AS MATERIALIZED (
+    SELECT item.*,clockgrove.scoped_play_membership($1,settings.w,settings.tl,settings.s,settings.person,NULL) AS m
+    FROM jsonb_to_recordset($3) item("worldId" text,"timelineId" text,"spaceId" text,watching boolean,start_at bigint,compatible jsonb)
+    CROSS JOIN LATERAL (SELECT set_config('app.world_id',item."worldId",true) w,
+      set_config('app.timeline_id',item."timelineId",true) tl,
+      set_config('app.space_id',item."spaceId",true) s,
+      set_config('app.principal_id',$2,true) person OFFSET 0) settings
+  )
+  SELECT c."worldId",c."timelineId",c.watching,place.*
+  FROM checked c CROSS JOIN LATERAL (
+    WITH player AS MATERIALIZED (
+      SELECT set_config('app.principal_id',c.m->>'player_id',true) person,
+        set_config('app.privacy_ceiling',c.m->>'privacy_ceiling',true) ceiling,
+        c.m->>'player_membership' member,c.m->>'player_persona' persona,
+        CASE WHEN c.watching THEN 'runtime:world-observe' ELSE 'runtime:world-command' END required
+      WHERE c.m->>'banned_at' IS NULL AND c.m->>'player_banned'='false'
+        AND c.m->>'signed_in'='false' AND c.m->>'player_membership' IS NOT NULL
+        AND c.m#>'{privacy_ceiling,allowedCategories}' ? 'public_scene'
+        AND CASE WHEN c.watching THEN c.m->'roles' ? 'world-watcher' AND c.m->'grants' ? 'runtime:world-observe'
+                 ELSE c.m->'grants' ? 'runtime:world-command' END
+    )
+    SELECT player.*,physical.* FROM player CROSS JOIN LATERAL (
+      ${projection}
+      WHERE head.tenant_id=$1 AND head.world_id=c."worldId" AND head.timeline_id=c."timelineId"
+        AND head.space_id=c."spaceId" AND timeline.kind='live'
+        AND clockgrove.visitor_authorized($1,c."worldId",c."timelineId",head.partition_id,
+          c."spaceId",player.member,player.persona,NULL,NULL,player.required)
+      OFFSET 0
+    ) physical OFFSET 0
+  ) place`;
+}
+
+const listedFields = (sql: string) =>
+  sql.replace(
+    /\$(\d+)/gu,
+    (_, key: string) =>
+      [
+        "",
+        "$1",
+        'c."worldId"',
+        'c."timelineId"',
+        'c."spaceId"',
+        "player.member",
+        "player.persona",
+        "player.required",
+        "format('[%s,%s,%s]',to_json(player.person),to_json(player.member),to_json(player.persona))",
+      ][Number(key)]!,
+  );
+
+/** In the listing transaction. Bans, mutes, placements and bodies share the list's cut. */
+export async function listedPlaces(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  worlds: readonly ListedWorld[],
+) {
+  const { tenantId, principalId } = authorization;
+  const { rows } = await client.query(
+    listedSql(`SELECT ${SEALED_DEADLINE_SQL} ${PLACE_HEAD},
+    ARRAY(SELECT muted_id FROM clockgrove.my_player_mutes(head.tenant_id,head.world_id)) AS muted,
+    ARRAY(SELECT field#>>'{1,1}' FROM clockgrove.partition_state_rows body
+      CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
+      WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
+      AND body.partition_id=head.partition_id AND body.collection='visitor' AND field->>0='placedBy'
+      AND clockgrove.visitor_authorized($1,head.world_id,head.timeline_id,head.partition_id,
+        head.space_id,player.member,player.persona,NULL,field#>>'{1,1}',player.required)) AS admitted,
+    recognition.visit, ${listedFields(BROUGHT_SNAPSHOT)} AS brought
+    ${PLACE_ROUTE} ${listedFields(RECOGNITION_VISIT)}`),
+    [tenantId, principalId, JSON.stringify(worlds)],
+  );
+  const places = rows.map((value) => record(value, "listed place"));
+  const packs = new Map(heldPacks());
+  const missing = places.filter((row) => !packs.has(text(row, "packContentHash")));
+  if (missing.length) {
+    const result = await client.query(
+      `SELECT a.content_hash, a.authoring_declarations->'facts' AS facts,
+      (SELECT jsonb_agg(jsonb_build_object('resource_kind',resource_kind,'resource_id',resource_id,
+        'resource_version',resource_version,'path',path,'sha256',sha256,'content',encode(content,'base64'))
+        ORDER BY path) FROM clockgrove_birth.pack_artifact_resources r
+       WHERE (r.tenant_id,r.pack_id,r.pack_version)=(a.tenant_id,a.pack_id,a.pack_version)) resources
+       FROM clockgrove_birth.pack_artifacts a WHERE tenant_id=$1 AND content_hash=ANY($2::text[])`,
+      [tenantId, missing.map((row) => text(row, "packContentHash"))],
+    );
+    for (const value of result.rows) {
+      const row = record(value, "listed pack");
+      const hash = text(row, "content_hash");
+      packs.set(hash, alarmContent(hash, row.resources, row.facts));
+    }
+  }
+  return places.map((row) => {
+    const stored = placeState(row);
+    const worldId = decodeOpaqueId(row.worldId, "WorldId");
+    const timelineId = decodeOpaqueId(row.timelineId, "TimelineId");
+    const contentHash = text(row, "packContentHash");
+    const content = packs.get(contentHash);
+    if (!content) throw new Error("Missing listed pack");
+    if (!Array.isArray(row.brought) || !Array.isArray(row.muted) || !Array.isArray(row.admitted))
+      throw new TypeError("Missing company");
+    const brought = decodeBrought(row.brought);
+    const admitted = new Set(row.admitted);
+    return {
+      ...selectedContent(
+        worldId,
+        { contentHash, packId: text(row, "packId"), packVersion: text(row, "packVersion") },
+        content,
+        ["policies", "spaces"],
+        true,
+      ),
+      stored,
+      deadline:
+        stored.clockPolicy.running && typeof row.sealed_deadline === "string"
+          ? BigInt(row.sealed_deadline)
+          : undefined,
+      brought,
+      scope: {
+        tenantId,
+        worldId,
+        timelineId,
+        spaceId: stored.spaceId,
+        ...(row.watching === true && { watching: true as const }),
+      },
+      principalId: decodeOpaqueId(row.person, "PrincipalId"),
+      worldMembershipId: decodeOpaqueId(row.member, "WorldMembershipId"),
+      personaId: decodeOpaqueId(row.persona, "WorldPersonaId"),
+      privacyCeiling: decodePrivacyCeiling(JSON.parse(text(row, "ceiling"))),
+      muted: new Set<string>(row.muted),
+      visit: decodeRecognitionVisit(row.visit),
+      present: (beside: Parameters<typeof presentPersonas>[0]) =>
+        presentPersonas(beside.filter((body) => admitted.has(body.placedBy))),
+      birth: (value: unknown) => storedBirth(record(value, "listed birth"), content.resources),
+      replay: (value: unknown) => decodeSceneReplay(value, content, brought),
+      page: (events: unknown, from: bigint) =>
+        Array.from(sceneEvents(events, from), (event) => event.bytes),
+    };
+  });
+}
+
+type ListedPlace = Awaited<ReturnType<typeof listedPlaces>>[number];
+
+// A failed optional read must not abort the listing transaction. Only split a
+// rejected batch to isolate the unavailable world, never on a successful read.
+async function companyRows(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  sql: string,
+  requests: ListedWorld[],
+): Promise<Record<string, unknown>[]> {
+  if (!requests.length) return [];
+  await client.query("SAVEPOINT company");
+  try {
+    const { rows } = await client.query(sql, [
+      authorization.tenantId,
+      authorization.principalId,
+      JSON.stringify(requests),
+    ]);
+    const records = rows.map((value) => record(value, "listed recognition"));
+    await client.query("RELEASE SAVEPOINT company");
+    return records;
+  } catch {
+    await client.query("ROLLBACK TO SAVEPOINT company");
+    await client.query("RELEASE SAVEPOINT company");
+    if (requests.length === 1) return [];
+    const mid = Math.floor(requests.length / 2);
+    return [
+      ...(await companyRows(client, authorization, sql, requests.slice(0, mid))),
+      ...(await companyRows(client, authorization, sql, requests.slice(mid))),
+    ];
+  }
+}
+
+/** Fetch only the missing starts. A remembered fold needs fresh withdrawal evidence too. */
+export async function listedRecognition(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  places: { place: ListedPlace; cached: bigint | undefined }[],
+) {
+  const rows = await companyRows(
+    client,
+    authorization,
+    listedSql(`SELECT checkpoint.*,
+    CASE WHEN c.start_at IS NOT NULL AND checkpoint.ref IS NULL THEN ${listedFields(birthStateSql)} END AS origin,
+    jsonb_build_object('from','0','events','[]'::jsonb,
+      'withdrawn',ARRAY(SELECT payload->>'objectId' FROM clockgrove.events
+        WHERE tenant_id=$1 AND world_id=head.world_id AND timeline_id=head.timeline_id AND event_type='visitor.withdrawn')) replay
+    ${ROUTE_FROM} JOIN clockgrove_birth.world_birth_states birth USING(tenant_id,world_id,timeline_id)
+    ${listedSnapshotSql}`),
+    places.map(({ place, cached }) => ({
+      ...place.scope,
+      ...(cached === undefined && {
+        start_at: place.visit!.after.toString(),
+        compatible: snapshotCompatibility(place.installed.contentHash),
+      }),
+    })),
+  );
+  const byId = new Map(places.map(({ place }) => [String(place.scope.worldId), place]));
+  return new Map(
+    rows.map((row) => {
+      const id = text(row, "worldId");
+      const place = byId.get(id)!;
+      return [
+        id,
+        async () => {
+          const replay = place.replay(row.replay);
+          if (!replay) throw new Error("Missing recognition evidence");
+          return {
+            ...replay,
+            ...(row.ref != null && {
+              snapshot: await listedSnapshot(row, place.installed.contentHash),
+            }),
+            ...(row.origin != null && { birth: place.birth(row.origin) }),
+          };
+        },
+      ];
+    }),
+  );
+}
+
+/** One scene-history page per active fold, all at the listing transaction's cut. */
+export async function listedPage(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  requests: { place: ListedPlace; from: bigint }[],
+) {
+  const rows = await companyRows(
+    client,
+    authorization,
+    listedSql(`SELECT
+    clockgrove.look_replay($1,head.world_id,head.timeline_id,head.partition_id,head.space_id,
+      player.member,player.persona,c.start_at,
+      least(c.start_at+${FLASHBACK_BOUNDS.catchUpEvents},state.covered_head_sequence),player.required) events
+    ${ROUTE_FROM}`),
+    requests.map(({ place, from }) => ({ ...place.scope, start_at: (from - 1n).toString() })),
+  );
+  return new Map(rows.map((row) => [text(row, "worldId"), row.events]));
 }
 
 function snapshotSql(
@@ -369,24 +662,7 @@ function snapshotSql(
       ${ROUTE_FROM}
       JOIN clockgrove_birth.pack_installations installation USING (tenant_id,world_id)
       LEFT JOIN clockgrove_birth.world_birth_states birth USING (tenant_id,world_id,timeline_id)
-      LEFT JOIN LATERAL (
-        SELECT jsonb_build_object('event_id',event_id,'sequence',partition_sequence::text,
-            'undone',(SELECT max(through_sequence)::text FROM clockgrove.taken_back
-              WHERE tenant_id=$1 AND timeline_id=$3 AND partition_id=head.partition_id)) AS visit
-          FROM clockgrove.journal_events events
-          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=head.partition_id
-            AND space_id=$4 AND event_type='VisitorTransition' AND partition_sequence<=state.covered_head_sequence
-            AND principal_id=clockgrove.runtime_principal_id()
-            AND attribution->>'worldMembershipId'=$5 AND attribution->>'personaId'=$6
-            AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
-            AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
-              WHERE gone.tenant_id=$1 AND gone.timeline_id=$3 AND gone.partition_id=head.partition_id
-                AND gone.after_sequence<events.partition_sequence AND gone.through_sequence>=events.partition_sequence)
-            AND EXISTS (SELECT FROM clockgrove.partition_state_rows body
-              WHERE body.tenant_id=head.tenant_id AND body.timeline_id=head.timeline_id
-                AND body.partition_id=head.partition_id AND body.collection='visitor' AND body.row_key<>$8)
-          ORDER BY partition_sequence DESC LIMIT 1
-      ) recognition ON true
+      ${RECOGNITION_VISIT}
       CROSS JOIN LATERAL (SELECT ${CLOCK_POLICY_COLUMNS} OFFSET 0) policy
       LEFT JOIN LATERAL (
         ${
@@ -1347,6 +1623,28 @@ export class PostgreSqlWorldOwnerReader {
         };
       },
     );
+  }
+
+  /** Physical heads of already authorized stays, under the reporting visitor's snapshot. */
+  async stayStates(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    spaces: readonly string[],
+  ) {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const { rows } = await this.client.query(
+        `SELECT ${PLACE_HEAD} ${PLACE_ROUTE}
+          WHERE head.tenant_id=$1 AND head.world_id=$2 AND head.timeline_id=$3 AND head.space_id=ANY($4::text[])`,
+        [scope.tenantId, scope.worldId, scope.timelineId, spaces],
+      );
+      return new Map(
+        rows.map((value) => {
+          const row = record(value, "stay");
+          const stored = placeState(row);
+          return [stored.spaceId, stored];
+        }),
+      );
+    });
   }
 
   async hydrate(

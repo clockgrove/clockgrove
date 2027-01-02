@@ -1,3 +1,4 @@
+import { listedCompany } from "./listed-company.js";
 import { playChecks } from "./play-caller.js";
 // Worlds people start from a town's pack and enter by invitation (issue 2165). A private world is an
 // ordinary world: these routes start one, let people in and set the operator's rule. Everything
@@ -105,6 +106,7 @@ export interface PrivateWorldsPort {
   list(
     town: RuntimeScope,
     context: TrustedExecutionContext,
+    company?: boolean,
   ): Promise<
     readonly {
       worldId: string;
@@ -114,6 +116,7 @@ export interface PrivateWorldsPort {
       keeper: boolean;
       lastVisit: string;
       watching?: true;
+      people?: string[] | null;
     }[]
   >;
   /** Starts the caller's own world from the town's pack; the same `key` again answers the same world. */
@@ -215,6 +218,7 @@ export function privateWorldsPort(
   /** Runs the work its time has made due (`SpaceDO.liveThrough`). */
   liveThrough: (scope: RuntimeScope, context: TrustedExecutionContext) => Promise<void>,
   metrics: RuntimeMetrics,
+  ready: (scope: RuntimeScope, town: boolean, deadline?: bigint) => Promise<boolean>,
 ): PrivateWorldsPort {
   const store = <T>(operation: (store: PostgreSqlKeptWorldStore) => Promise<T>) =>
     withClient((client) => operation(new PostgreSqlKeptWorldStore(client)));
@@ -265,6 +269,13 @@ export function privateWorldsPort(
         return ended;
       }),
     );
+  const arrive: PrivateWorldsPort["arrive"] = async (scope, context) => {
+    const { worldId, timelineId } = scope;
+    if (timelineId.startsWith("branch:")) return;
+    // An authorized read for a deletion may need to catch up, but it isn't a return to play.
+    if (deletionReceipt in context || (await letIn(context, { worldId })))
+      await liveThrough(scope, context);
+  };
   return {
     roster: (scope, context) =>
       withClient((client) =>
@@ -309,37 +320,62 @@ export function privateWorldsPort(
           },
         ),
       ),
-    list: (town, context) =>
-      withClient((client) =>
-        withClientTransaction(
-          client,
-          { begin: "BEGIN READ ONLY", authorization: worldAuthorization(context) },
-          async () => {
-            const { rows } = await client.query("SELECT * FROM clockgrove.player_worlds($1,$2)", [
-              town.tenantId,
-              town.worldId,
-            ]);
-            return rows.map((row) => {
-              const { world_id, timeline_id, space_id, keeper, last_visit, watching } = row as {
-                world_id: string;
-                timeline_id: string;
-                space_id: string;
-                keeper: boolean;
-                last_visit: string | Date;
-                watching: boolean;
-              };
+    list: async (town, context, company) => {
+      const read = (retry: boolean) =>
+        withClient((client) =>
+          withClientTransaction(
+            client,
+            {
+              begin: company ? "BEGIN ISOLATION LEVEL REPEATABLE READ" : "BEGIN READ ONLY",
+              authorization: worldAuthorization(context),
+            },
+            async () => {
+              const { rows } = await client.query("SELECT * FROM clockgrove.player_worlds($1,$2)", [
+                town.tenantId,
+                town.worldId,
+              ]);
+              const worlds = rows.map((row) => {
+                const { world_id, timeline_id, space_id, keeper, last_visit, watching } = row as {
+                  world_id: string;
+                  timeline_id: string;
+                  space_id: string;
+                  keeper: boolean;
+                  last_visit: string | Date;
+                  watching: boolean;
+                };
+                return {
+                  ...namedWorld(world_id),
+                  timelineId: timeline_id,
+                  spaceId: space_id,
+                  keeper,
+                  lastVisit: new Date(last_visit).toISOString(),
+                  ...(watching && { watching: true as const }),
+                };
+              });
+              if (!company || !worlds.length) return { worlds };
+              const { names, pending } = await listedCompany(
+                client,
+                context,
+                worlds,
+                (scope, deadline) => ready(scope, scope.worldId === town.worldId, deadline),
+                retry,
+              );
               return {
-                ...namedWorld(world_id),
-                timelineId: timeline_id,
-                spaceId: space_id,
-                keeper,
-                lastVisit: new Date(last_visit).toISOString(),
-                ...(watching && { watching }),
+                worlds: worlds.map((world) => ({
+                  ...world,
+                  people: names.get(world.worldId) ?? null,
+                })),
+                pending,
               };
-            });
-          },
-        ),
-      ),
+            },
+          ),
+        );
+      const first = await read(false);
+      if (!first.pending?.length) return first.worlds;
+      // Like look, allow one arrival. Release the snapshot before advancing any clock.
+      await Promise.allSettled(first.pending.map(({ scope, context }) => arrive(scope, context)));
+      return (await read(true)).worlds;
+    },
     remove: async (scope, context, personId) =>
       (await endWatch(scope, context, personId)) ||
       withClient((client) =>
@@ -492,13 +528,7 @@ export function privateWorldsPort(
           mark());
       }
     },
-    arrive: async (scope, context) => {
-      const { worldId, timelineId } = scope;
-      if (timelineId.startsWith("branch:")) return;
-      // An authorized read for a deletion may need to catch up, but it isn't a return to play.
-      if (deletionReceipt in context || (await letIn(context, { worldId })))
-        await liveThrough(scope, context);
-    },
+    arrive,
     invite: (context, worldId, kind, invitation, scope, options) =>
       withClient(async (client) => {
         const capacity =
@@ -533,7 +563,7 @@ function newInvitation(): string {
 
 const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
   roster: [],
-  list: [],
+  list: ["company"],
   carryover: ["gameId", "text", "operation"],
   start: ["key", "entry", "time", "operation", "privateWorldId", "confirmation"],
   remove: ["personId"],
@@ -601,7 +631,8 @@ export async function privateWorldAnswer(
       ? answer(200, { roster })
       : refuse(403, "not-playing", "Only current players can read the roster.");
   }
-  if (action === "list") return answer(200, { worlds: await port.list(scope, context) });
+  if (action === "list")
+    return answer(200, { worlds: await port.list(scope, context, fields.company === true) });
   const leaderRefusal = async (error: string, fallback: string) => {
     const leader = await port.leader(scope, context);
     return refuse(

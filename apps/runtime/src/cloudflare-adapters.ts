@@ -2223,6 +2223,17 @@ export class SpaceDO extends OwnerAdapter {
     );
   }
 
+  // The list already checked membership and read sealed deadlines in one snapshot.
+  // Never enter the command lane while it holds those membership locks.
+  async listedReady(scope: RuntimeScope, town: boolean, deadline?: bigint) {
+    await this.assertAlarmRoute(scope);
+    return (
+      !this.played &&
+      (town || !this.mayHaveRested) &&
+      (deadline === undefined || deadline > this.now())
+    );
+  }
+
   /** Whether a visitor's read that PostgreSQL answers waits for `liveThrough` first. */
   async mayRest(scope: RuntimeScope, measure = false) {
     return measuredOwner(measure, async () => {
@@ -2964,7 +2975,7 @@ export class SpaceDO extends OwnerAdapter {
             Promise.race([
               startDueConsolidation(
                 this.environment,
-                runtimeConnection(this.environment),
+                runtimeConnection(this.environment, "dedicated"),
                 hint.commit,
                 controller.signal,
               ),
@@ -6984,6 +6995,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       respond: this.responder(),
       prepare: this.preparer(),
       research: this.research(),
+      readyModelStep: async (participant, fiber, limits) => {
+        const withheld = this.#providerTimeline?.kind === "branch";
+        const result = await this.stores()((store) =>
+          store.readyModelStep!(participant, fiber, limits, withheld),
+        );
+        if (typeof result === "string") return result;
+        return admitSpend(
+          this.stores(),
+          this.admissionFetch(),
+          () => this.environment.USAGE_WEBHOOK_SECRET,
+          participant,
+          fiber,
+          "model_call",
+          undefined,
+          "run_step",
+          withheld,
+          result,
+        );
+      },
       grants: (participant, fiber) =>
         this.grants(participant, fiber.scope, fiber.actorId, fiber.sessionId, spokenTurn(fiber)),
       submitCommand: (participant, fiber, proposal, call) =>

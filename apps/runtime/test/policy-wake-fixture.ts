@@ -8,6 +8,7 @@ import {
   decodeOpaqueId,
   type SimTimeMs,
 } from "@clockgrove/contracts";
+import type { ConsolidationPolicy } from "@clockgrove/kernel";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlPolicyBindings,
@@ -15,6 +16,7 @@ import {
   WebCryptoKeyring,
 } from "@clockgrove/persistence";
 import { expect } from "vitest";
+import { consolidationStoreFor } from "../src/consolidation.js";
 import type { PolicyShadowComparison } from "../src/policy-shadow.js";
 import { type DatabaseFixture, truthOf } from "./world-fixture.js";
 import {
@@ -25,6 +27,22 @@ import {
 
 export const ACTOR = "fixture.companion";
 export const MEMBER = "local-reader-session";
+
+// Probe real admission repeatedly without consuming the votes or budget.
+export function probeWakeAdmission(
+  owner: NativeWorldOwner,
+  actorId: string,
+  slot: number,
+  time: number,
+  policy: ConsolidationPolicy,
+) {
+  return owner.withSqlClient((client) =>
+    consolidationStoreFor(
+      { query: (sql, values) => client.query(sql === "COMMIT" ? "ROLLBACK" : sql, values) },
+      "local",
+    ).openDue(owner.scope, [actorId], slot, time, 1, policy, new AbortController().signal),
+  );
+}
 
 export async function grantPolicyAccess(fixture: DatabaseFixture) {
   await truthOf(fixture)(`UPDATE clockgrove.world_memberships

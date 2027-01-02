@@ -145,6 +145,7 @@ import {
   WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
   withTrace,
+  withVisitorSnapshot,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { ActivationOwners } from "./activation-routes.js";
@@ -399,6 +400,7 @@ import {
   type ResearchConfiguration,
   type ResearchResumeTarget,
   researchArtifactStore,
+  runResearchSweeps,
   worldApprover,
 } from "./research.js";
 import { PostgreSqlResidentBeliefsInspector } from "./resident-beliefs.js";
@@ -864,11 +866,11 @@ function mediaGonePorts(env: RuntimeEnvironment): MediaGonePorts | undefined {
   const sql: MediaGonePorts["sql"] = (operation) =>
     withHyperdrivePostgreSqlClient(connection, operation);
   return {
-    attached: (gone) => playerMediaStore(sql, gone, 0).attached(gone.item),
+    attached: (world, items) => playerMediaStore(sql, world, 0).attached(items),
     sql,
-    forget: (gone) =>
+    forget: (world, items) =>
       sql(async (client) => {
-        await deleteErasedObjects(env, client, await forgetGoneMedia(client, gone));
+        await deleteErasedObjects(env, client, await forgetGoneMedia(client, world, items));
       }),
     async withdraw({ tenantId, worldId }, { thing, timelineId, spaceId }) {
       const scope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
@@ -1072,8 +1074,12 @@ export async function expireKeptWorlds(env: RuntimeEnvironment) {
     async (client) => {
       const worlds = await expireIdleWorlds(client, 20);
       const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
-      const objects = await deleteExpiredObjects(client, bucket, 100, (failed) =>
-        reportObjectFailures("expired-world", failed),
+      const objects = await deleteExpiredObjects(
+        client,
+        runtimeConnection(env, "dedicated"),
+        bucket,
+        100,
+        (failed) => reportObjectFailures("expired-world", failed),
       );
       await drainExpiredPlay(env, client);
       await drainExpiredOwners(env, client);
@@ -1192,6 +1198,7 @@ async function createOwnersHere(
   presentOwners.add(route);
 }
 export interface QueueBinding {
+  sendBatch?(messages: readonly { readonly body: unknown }[]): Promise<void>;
   send(body: unknown): Promise<void>;
 }
 interface BatchQueueBinding extends QueueBinding {
@@ -2338,8 +2345,13 @@ export async function signalNews(env: RuntimeEnvironment) {
   const keyring = await keys();
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, (client) =>
     sweepNewsSignals(client, {
-      reader: composeWorldOwnerReader(env, client),
-      artifacts: composeArtifactStore(env, client),
+      withMember: (operation) =>
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE!.connectionString, (runtime) =>
+          operation(runtime, {
+            reader: composeWorldOwnerReader(env, runtime),
+            artifacts: composeArtifactStore(env, runtime),
+          }),
+        ),
       world,
       codeVersion,
       keys: keyring,
@@ -2807,6 +2819,7 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
           | "attend"
           | "liveThrough"
           | "mayRest"
+          | "listedReady"
           | "playTurn"
           | "lookAround"
           | "withdrawGoneMedia"
@@ -3438,6 +3451,7 @@ function composeGuardedResearch(
     ...configuration,
     environment: env.PROVIDER_ENVIRONMENT ?? "",
     publish: (message) => env.EXTERNAL_EFFECTS_QUEUE.send(message),
+    publishBatch: (messages) => publishQueuePage(env.EXTERNAL_EFFECTS_QUEUE, messages),
     wake: async (target) => {
       const route = await runtimeRouteName(
         "actor-agent",
@@ -4423,6 +4437,12 @@ function runtimeWorker(
       );
     },
     analyticsEngineMetrics(env.METRICS),
+    async (scope, town, deadline) => {
+      const route = await runtimeRouteName("space", scope);
+      return callWorldOwner(() =>
+        ownerObject(env, env.SPACE_DO, route).listedReady!(scope, town, deadline),
+      );
+    },
   );
   /**
    * Before a visitor's read: a private world that may have rested lives through that time first. With
@@ -5127,8 +5147,10 @@ function runtimeWorker(
         visitorAway: async (asked, caller) => {
           const { scope, context } = await atHome(env, asked, caller);
           await livedThrough(scope, context);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorAway(scope, context),
+          return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            withVisitorSnapshot(client, worldAuthorization(context), (snapshot) =>
+              new PostgreSqlCommandOwner(snapshot).visitorAway(scope, context),
+            ),
           );
         },
         visitorPlot: async (asked, caller, query) => {
@@ -5761,7 +5783,7 @@ export default {
     ]).get(batch.queue);
     if (queue === undefined) throw new Error("unknown runtime queue");
     const [channel, consumer, dlq] = queue;
-    for (const message of batch.messages) {
+    const deliver = async (message: MessageBatch["messages"][number]) => {
       try {
         if (
           channel === "world-reactions" &&
@@ -5778,7 +5800,7 @@ export default {
           );
           if (result === "retry") message.retry({ delaySeconds: RETRY_SECONDS });
           else message.ack();
-          continue;
+          return;
         }
         await withTrace({ traceId: freshTraceId() }, () =>
           consumer.consume(message.body, (value) => value),
@@ -5813,7 +5835,7 @@ export default {
             await dlq.send(message.body);
             await deadLetter();
             message.ack();
-            continue;
+            return;
           } catch {
             /* Retried below: nothing is lost. */
           }
@@ -5824,7 +5846,11 @@ export default {
         if (message.attempts > QUEUE_MAX_RETRIES) await deadLetter();
         message.retry({ delaySeconds: queueRetryDelaySeconds(message.attempts) });
       }
-    }
+    };
+    // A reaction owns its own transactions and acknowledgement. A place still receives
+    // the events within one command in order (deliverPlaceMessages).
+    if (channel === "world-reactions") await Promise.all(batch.messages.map(deliver));
+    else for (const message of batch.messages) await deliver(message);
   },
   scheduled(controller: { readonly cron: string }, env: RuntimeEnvironment) {
     return withTrace({ traceId: freshTraceId() }, () => scheduledWork(controller, env));
@@ -5862,7 +5888,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     processWorldReactionDispatches(env),
     reconcileOpenWorldProvisioning(env),
     reconcileOpenWorldCatchUp(env),
-    composeRuntime(env).research?.sweep(),
+    runResearchSweeps(composeRuntime(env).research?.sweep),
     deliverUsageWebhooks(env),
     reconcileOpenIngestion(env),
     reconcileCognitiveEmbeddings(env),
@@ -5996,13 +6022,8 @@ export function sweepWorldReactions(
     {
       store,
       publisher: {
-        publish: (message) => {
-          if (
-            new TextEncoder().encode(JSON.stringify(message)).byteLength > QUEUE_MESSAGE_MAX_BYTES
-          )
-            return Promise.reject(new MessageTooLargeError());
-          return queue.send(message);
-        },
+        publish: (message) => queue.send(message),
+        publishBatch: (messages) => publishQueuePage(queue, messages),
       },
       classify: (error) => (error instanceof MessageTooLargeError ? "permanent" : "retryable"),
       // Alert: a permanent failure; the row stays `failed` until an operator repairs it.
@@ -6029,6 +6050,48 @@ export function sweepWorldReactions(
 const QUEUE_MESSAGE_MAX_BYTES = 128_000;
 
 class MessageTooLargeError extends Error {}
+
+// Cloudflare Queues batch limits, same source and decimal units as above.
+const QUEUE_BATCH_MAX_BYTES = 256_000;
+const QUEUE_BATCH_MAX_MESSAGES = 100;
+
+async function publishQueuePage(queue: QueueBinding, messages: readonly QueueEnvelope<unknown>[]) {
+  const results: PromiseSettledResult<void>[] = [];
+  const encoder = new TextEncoder();
+  let batch: { body: QueueEnvelope<unknown>; index: number }[] = [];
+  let bytes = 0;
+  const flush = async () => {
+    if (!batch.length) return;
+    if (queue.sendBatch) {
+      try {
+        await queue.sendBatch(batch.map(({ body }) => ({ body })));
+        for (const { index } of batch) results[index] = { status: "fulfilled", value: undefined };
+      } catch (reason) {
+        for (const { index } of batch) results[index] = { status: "rejected", reason };
+      }
+    } else {
+      const outcomes = await Promise.allSettled(batch.map(async ({ body }) => queue.send(body)));
+      batch.forEach(({ index }, offset) => {
+        results[index] = outcomes[offset]!;
+      });
+    }
+    batch = [];
+    bytes = 0;
+  };
+  for (const [index, body] of messages.entries()) {
+    const size = encoder.encode(JSON.stringify(body)).byteLength;
+    if (size > QUEUE_MESSAGE_MAX_BYTES) {
+      results[index] = { status: "rejected", reason: new MessageTooLargeError() };
+      continue;
+    }
+    if (batch.length === QUEUE_BATCH_MAX_MESSAGES || bytes + size > QUEUE_BATCH_MAX_BYTES)
+      await flush();
+    batch.push({ body, index });
+    bytes += size;
+  }
+  await flush();
+  return results;
+}
 
 /**
  * Scheduled recovery: each sweep owns its client and drains every due principal. One principal's

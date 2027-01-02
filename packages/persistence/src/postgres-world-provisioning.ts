@@ -774,7 +774,7 @@ const sharedList = (name: keyof BirthState, order: string) =>
 const birthScopeSql = `tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND birth_version=birth.birth_version`;
 const packScopeSql = `tenant_id=$1 AND pack_id=birth.pack_id AND pack_version=birth.pack_version`;
 
-const birthStateSql = `to_jsonb(birth) || jsonb_build_object('simulation_epoch', birth.simulation_epoch::text) ||
+export const birthStateSql = `to_jsonb(birth) || jsonb_build_object('simulation_epoch', birth.simulation_epoch::text) ||
   CASE WHEN birth.birth_key IS NOT NULL THEN jsonb_build_object('shared', (
     SELECT pack.birth || jsonb_build_object('birth', pack.birth->'birth' || jsonb_build_object(
       ${sharedList("sections", "item->>'section'")},

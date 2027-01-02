@@ -51,14 +51,17 @@ export function decodeSceneReplay(
     facts: structuredClone(content.facts),
     brought,
     withdrawn: new Set<string>(withdrawn),
-    *events(from: bigint) {
-      for (const item of events) {
-        if (!Array.isArray(item) || typeof item[0] !== "string" || typeof item[1] !== "string")
-          throw new TypeError("Invalid scene event");
-        const sequence = BigInt(item[0]);
-        if (sequence >= from)
-          yield { sequence, bytes: Uint8Array.from(atob(item[1]), (char) => char.charCodeAt(0)) };
-      }
-    },
+    events: (from: bigint) => sceneEvents(events, from),
   };
+}
+
+export function* sceneEvents(events: unknown, from: bigint) {
+  if (!Array.isArray(events)) throw new TypeError("Missing scene events");
+  for (const item of events) {
+    if (!Array.isArray(item) || typeof item[0] !== "string" || typeof item[1] !== "string")
+      throw new TypeError("Invalid scene event");
+    const sequence = BigInt(item[0]);
+    if (sequence >= from)
+      yield { sequence, bytes: Uint8Array.from(atob(item[1]), (char) => char.charCodeAt(0)) };
+  }
 }

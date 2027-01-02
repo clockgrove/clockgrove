@@ -181,8 +181,8 @@ function claim(side: Side, ceiling: Category[], leaseMs = HOUR_MS) {
   return store.claim({ ...request, authorization: authorization(side, ceiling) as never });
 }
 
-function settle(side: Side, ceiling: Category[], settlement: DispatchSettlement) {
-  return store.settle(authorization(side, ceiling) as never, settlement);
+async function settle(side: Side, ceiling: Category[], settlement: DispatchSettlement) {
+  return (await store.settlePage(authorization(side, ceiling) as never, [settlement]))[0];
 }
 
 /** `dispatch_id:status:attempts` of the named tenant A dispatches, as the admin sees them. */

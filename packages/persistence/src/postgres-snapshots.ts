@@ -13,8 +13,10 @@ import {
   decodeStateRows,
   SnapshotConflictError,
   snapshotCompatibility,
+  verifiedPhysicalSnapshot,
 } from "@clockgrove/application";
-import { decodeOpaqueId, decodePrivacyCategory } from "@clockgrove/contracts";
+import { decodeOpaqueId, decodePrivacyCategory, FLASHBACK_BOUNDS } from "@clockgrove/contracts";
+import { publicSnapshotBytes, snapshotArtifactSql } from "./postgres-artifacts.js";
 
 import {
   insertSnapshotCognitions,
@@ -434,4 +436,36 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
   ): Promise<T> {
     return withClientTransaction(this.client, { authorization, begin }, operation);
   }
+}
+
+// Match listRecent, including the limit before compatibility filtering. Cognition
+// is never part of a public guest's reconstruction. For a public bucket
+// checkpoint, let the same query select birth for batched replay instead.
+// Missing or invalid artifact rows still go through publicSnapshotBytes.
+export const listedSnapshotSql = `LEFT JOIN LATERAL (
+  SELECT to_jsonb(recent) AS ref, bytes.*
+  FROM (
+    SELECT ${REF_COLUMNS} FROM clockgrove.snapshots
+    WHERE tenant_id=head.tenant_id AND world_id=head.world_id AND timeline_id=head.timeline_id
+      AND partition_id=head.partition_id AND ${inPlay}
+      AND covered_partition_sequence <= c.start_at
+    ORDER BY snapshots.covered_partition_sequence DESC LIMIT ${FLASHBACK_BOUNDS.snapshotRefs}
+  ) recent
+  LEFT JOIN LATERAL (
+    ${snapshotArtifactSql}
+    WHERE (tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id)=
+      (recent.tenant_id,recent.world_id,recent.timeline_id,recent.partition_id,recent.space_id,recent.artifact_id)
+  ) bytes ON true
+  WHERE recent.compatibility @> c.compatible
+  ORDER BY recent.covered_partition_sequence::bigint DESC LIMIT 1
+) checkpoint ON (checkpoint.in_bucket AND NOT checkpoint.tombstoned
+  AND checkpoint.privacy_class='public_scene' AND checkpoint.encryption='none') IS NOT TRUE`;
+
+export async function listedSnapshot(row: Row, pack: string) {
+  const ref = decodeRef(row.ref as Row);
+  const bytes = await publicSnapshotBytes(row);
+  return {
+    state: verifiedPhysicalSnapshot(ref, bytes, snapshotCompatibility(pack)).state,
+    sequence: ref.coveredPartitionSequence,
+  };
 }

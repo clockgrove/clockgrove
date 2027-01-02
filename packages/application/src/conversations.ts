@@ -301,7 +301,7 @@ export interface ConversationStore {
     holder: string,
     capabilityRevision: number,
     /** Owner-local handoff after commit, only when this claim enters the model. */
-    onModelInput?: (input: ClaimedTurnInput) => void,
+    onModelInput?: (input: ClaimedTurnInput, initialModelAttempt?: boolean) => void,
   ): Promise<TurnFiber | undefined>;
   /** The actor a session addresses: the owner its turns route to. */
   actorOf(
@@ -437,6 +437,13 @@ export interface ConversationStore {
     source?: TurnUsageAdmissionSource,
     previewProviderWithheld?: boolean,
   ): Promise<UsageAdmissionGrant>;
+  /** Reserve and admit the running attempt opened by the claim, before any tool results. */
+  readyModelStep?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    limits: TurnModelStepLimits,
+    previewProviderWithheld: boolean,
+  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | UsageAdmissionGrant>;
   reserveModelStep?(
     participant: ConversationParticipant,
     fiber: TurnFiber,

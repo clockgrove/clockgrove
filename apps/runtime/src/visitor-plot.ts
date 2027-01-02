@@ -344,6 +344,145 @@ export function visiblePlotSources(
   );
 }
 
+interface PlotWindow {
+  part: string;
+  head: string;
+  ids: string[];
+  start: string | undefined;
+}
+
+function plotEvents(events: unknown[]) {
+  // Journal order; a kernel event is decoded once.
+  const decoded = (events as { event_type: string; payload: unknown }[]).map((row) =>
+    row.event_type === "visitor.commons"
+      ? { fact: row.payload as FactPayload }
+      : {
+          kernel: plainValue(
+            decodeCanonicalNode((row.payload as { kernelEvent: unknown }).kernelEvent),
+          ) as AwayReportEvent,
+        },
+  );
+  // The visitor offers the window's settlements close, wherever in the journal they were made.
+  const settled = decoded.flatMap((row) => {
+    const id =
+      "fact" in row
+        ? row.fact.fact?.action === "trade-accept"
+          ? row.fact.fact.tradeId
+          : undefined
+        : (row.kernel.type === "trade.settled" || row.kernel.type === "trade.declined") &&
+            typeof (row.kernel.payload as Record<string, unknown>).offererPersonaId === "string"
+          ? (row.kernel.payload as Record<string, unknown>).tradeId
+          : undefined;
+    return typeof id === "string" ? [id] : [];
+  });
+
+  return { decoded, settled };
+}
+
+async function plotHistory(client: PostgreSqlClient, read: VisitorPlotRead, windows: PlotWindow[]) {
+  const { tenantId, worldId, timelineId } = read.scope;
+  const scoped = `tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=stay.part AND partition_sequence<=stay.head`;
+  return withClientTransaction(
+    client,
+    { authorization: read.authorization, begin: "BEGIN READ ONLY" },
+    async () => {
+      // Limit each plot independently. The reader needs the start even for an empty window.
+      const { rows } = await client.query(
+        `SELECT stay.part, boundary.since, ARRAY(SELECT to_jsonb(event) FROM (
+        SELECT event_type, payload FROM clockgrove.events
+        WHERE ${scoped} AND simulation_time>boundary.since::bigint
+          AND (event_type='visitor.commons' OR payload ? 'kernelEvent' AND (
+            event_type LIKE 'trade.%' OR
+            event_type NOT IN ('routine.selected','growth.integrated') AND EXISTS (
+              SELECT 1 FROM unnest(stay.ids) AS id
+                WHERE position(to_json(id)::text IN payload::text)>0)))
+        ORDER BY partition_sequence DESC LIMIT ${PLOT_REPORT_MAX_EVENTS}
+      ) event) AS events
+      FROM jsonb_to_recordset($4) stay(part text, head bigint, ids text[], start text)
+      CROSS JOIN LATERAL (SELECT coalesce(stay.start,(
+        SELECT payload->>'simulationTime' FROM clockgrove.events
+          WHERE ${scoped} AND event_type='visitor.commons'
+            AND payload->'fact'->>'action'='plot-claim' AND payload->'fact'->>'plotId'=stay.ids[1]
+          ORDER BY partition_sequence DESC LIMIT 1),'0') AS since OFFSET 0) boundary`,
+        [tenantId, worldId, timelineId, JSON.stringify(windows)],
+      );
+      const results = new Map(
+        (rows as { part: string; since: string; events: unknown[] }[]).map(
+          ({ part, since, events }) => {
+            const { decoded, settled } = plotEvents(events.reverse());
+            return [
+              part,
+              { from: since, rows: decoded, settled, offers: new Map<string, Offer>() },
+            ];
+          },
+        ),
+      );
+      const trades = windows.flatMap(({ part, head }) => {
+        const ids = results.get(part)!.settled;
+        return ids.length ? [{ part, head, ids }] : [];
+      });
+      if (trades.length) {
+        // A settlement may close an offer made before the report window.
+        const offers = await client.query(
+          `SELECT stay.part,payload->'fact'->'offer' AS offer,payload->'kernelEvent' AS event
+         FROM jsonb_to_recordset($4) stay(part text,head bigint,ids text[])
+         JOIN clockgrove.events ON ${scoped}
+         WHERE event_type='visitor.commons' AND payload->'fact'->>'action'='trade-offer'
+            AND payload->'fact'->'offer'->>'tradeId'=ANY(stay.ids)
+           OR event_type='trade.offered' AND EXISTS (SELECT 1 FROM unnest(stay.ids) AS id
+              WHERE position(to_json(id)::text IN payload::text)>0)
+         ORDER BY event_type='trade.offered'`,
+          [tenantId, worldId, timelineId, JSON.stringify(trades)],
+        );
+        for (const row of offers.rows as { part: string; offer: Offer | null; event: unknown }[]) {
+          const offer = (row.offer ??
+            (plainValue(decodeCanonicalNode(row.event)) as AwayReportEvent).payload) as Offer & {
+            tradeId?: unknown;
+          };
+          results.get(row.part)!.offers.set(String(offer.tradeId), offer);
+        }
+      }
+      return results;
+    },
+  );
+}
+
+/** All held plots for one visitor in one world, in stay order. */
+export async function awayPlots(
+  client: PostgreSqlClient,
+  places: VisitorPlotRead[],
+  since: string,
+) {
+  const first = places[0];
+  if (!first) return [];
+  const policy = behaviorPolicy(first.resources);
+  const windows = places.flatMap(({ scope, state, personaId, head }) => {
+    const cursor = state.plots?.find((entry) => entry.holderPersonaId === personaId);
+    const plot = policy?.plots?.entries.find((entry) => entry.id === cursor?.plotId);
+    return plot
+      ? [
+          {
+            part: scope.partitionId,
+            head: String(head),
+            start: since,
+            ids: [plot.id, plot.plantId, plot.waterObjectId, plot.foodObjectId].filter(
+              (id) => id !== undefined,
+            ),
+          },
+        ]
+      : [];
+  });
+  if (!windows.length) return [];
+  const history = await plotHistory(client, first, windows);
+  const lines: string[] = [];
+  for (const place of places) {
+    if (!history.has(place.scope.partitionId)) continue;
+    const told = await projectVisitorPlot(client, place, { since }, history);
+    if (told.ok && "report" in told && told.report) lines.push(...told.report.lines);
+  }
+  return lines;
+}
+
 /**
  * A visitor's open plot, as its holder or a helper reads it: the plot, its crop, can and basket at
  * the partition head, and what happened to them in `(since, now]`. `since` defaults to the time of
@@ -352,10 +491,19 @@ export function visiblePlotSources(
  * persona made or was made. Naming a grower's plot where the reader stands returns its crop and what
  * its grower and others did to it, by default since the day began.
  */
-export async function readVisitorPlot(
+export function readVisitorPlot(
   client: PostgreSqlClient,
   read: VisitorPlotRead,
   query: VisitorPlotQuery,
+) {
+  return projectVisitorPlot(client, read, query);
+}
+
+async function projectVisitorPlot(
+  client: PostgreSqlClient,
+  read: VisitorPlotRead,
+  query: VisitorPlotQuery,
+  prepared?: Awaited<ReturnType<typeof plotHistory>>,
 ) {
   const { plotId, since } = query;
   if (plotId !== undefined && (typeof plotId !== "string" || plotId.length > 512))
@@ -457,114 +605,18 @@ export async function readVisitorPlot(
   const placeId = state.entities.find((entity) => entity.objectId === plot.plantId)?.spaceId;
   const sources = visiblePlotSources(policy, state, placeId, read.sight);
 
-  const { tenantId, worldId, timelineId, partitionId } = read.scope;
-  const scoped = `tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
-    AND partition_sequence<=$5`;
-  const head = read.head.toString();
-  const {
-    from,
-    rows,
-    offers: offerFacts,
-  } = await withClientTransaction(
-    client,
-    { authorization: read.authorization, begin: "BEGIN READ ONLY" },
-    async () => {
-      let from =
-        since ??
-        (tended === undefined || policy?.environment === undefined
-          ? undefined
-          : String(state.simulationTime - timeOfDayAt(policy, state.simulationTime)));
-      if (from === undefined) {
-        const claimed = await client.query(
-          `SELECT payload->>'simulationTime' AS time FROM clockgrove.events
-            WHERE ${scoped} AND event_type='visitor.commons'
-              AND payload->'fact'->>'action'='plot-claim' AND payload->'fact'->>'plotId'=$6
-            ORDER BY partition_sequence DESC LIMIT 1`,
-          [tenantId, worldId, timelineId, partitionId, head, plot.id],
-        );
-        from = (claimed.rows[0] as { time: string } | undefined)?.time ?? "0";
-      }
-      // The latest events of the window that visitors made, that are trades or that name the plot or
-      // its things, read newest first and reported in journal order. The rest of a village's day, its
-      // walks and settlements, would crowd them out.
-      const events = await client.query(
-        `SELECT event_type, simulation_time::text AS time, payload FROM clockgrove.events
-          WHERE ${scoped} AND simulation_time>$6::bigint
-            AND (event_type='visitor.commons' OR payload ? 'kernelEvent' AND (
-              event_type LIKE 'trade.%' OR
-              event_type NOT IN ('routine.selected','growth.integrated') AND EXISTS (
-                SELECT 1 FROM unnest($7::text[]) AS id
-                  WHERE position(to_json(id)::text IN payload::text)>0)))
-          ORDER BY partition_sequence DESC LIMIT ${PLOT_REPORT_MAX_EVENTS}`,
-        [tenantId, worldId, timelineId, partitionId, head, from, [plot.id, ...objects]],
-      );
-      // Journal order; a kernel event is decoded once.
-      const decoded = (
-        [...events.rows].reverse() as { event_type: string; payload: unknown }[]
-      ).map((row) =>
-        row.event_type === "visitor.commons"
-          ? { fact: row.payload as FactPayload }
-          : {
-              kernel: plainValue(
-                decodeCanonicalNode((row.payload as { kernelEvent: unknown }).kernelEvent),
-              ) as AwayReportEvent,
-            },
-      );
-      // The visitor offers the window's settlements close, wherever in the journal they were made.
-      const settled = decoded.flatMap((row) => {
-        const id =
-          "fact" in row
-            ? row.fact.fact?.action === "trade-accept"
-              ? row.fact.fact.tradeId
-              : undefined
-            : (row.kernel.type === "trade.settled" || row.kernel.type === "trade.declined") &&
-                typeof (row.kernel.payload as Record<string, unknown>).offererPersonaId === "string"
-              ? (row.kernel.payload as Record<string, unknown>).tradeId
-              : undefined;
-        return typeof id === "string" ? [id] : [];
-      });
-      const offered =
-        settled.length === 0
-          ? []
-          : (
-              await client.query(
-                `SELECT payload->'fact'->'offer' AS offer FROM clockgrove.events
-                  WHERE ${scoped} AND event_type='visitor.commons'
-                    AND payload->'fact'->>'action'='trade-offer'
-                    AND payload->'fact'->'offer'->>'tradeId'=ANY($6::text[])`,
-                [tenantId, worldId, timelineId, partitionId, head, settled],
-              )
-            ).rows;
-      // An offer a grower made is a kernel event, which names its trade as a quoted string.
-      const byGrower =
-        settled.length === 0
-          ? []
-          : (
-              await client.query(
-                `SELECT payload->'kernelEvent' AS event FROM clockgrove.events
-                  WHERE ${scoped} AND event_type='trade.offered' AND EXISTS (
-                    SELECT 1 FROM unnest($6::text[]) AS id
-                      WHERE position(to_json(id)::text IN payload::text)>0)`,
-                [tenantId, worldId, timelineId, partitionId, head, settled],
-              )
-            ).rows.map((row) => ({
-              offer: (
-                plainValue(
-                  decodeCanonicalNode((row as { event: unknown }).event),
-                ) as AwayReportEvent
-              ).payload,
-            }));
-      return {
-        from,
-        rows: decoded,
-        offers: new Map(
-          ([...offered, ...byGrower] as { offer: Offer & { tradeId?: unknown } }[]).map(
-            ({ offer }) => [String(offer.tradeId), offer],
-          ),
-        ),
-      };
-    },
-  );
+  const { partitionId } = read.scope;
+  const start =
+    since ??
+    (tended === undefined || policy?.environment === undefined
+      ? undefined
+      : String(state.simulationTime - timeOfDayAt(policy, state.simulationTime)));
+  const history =
+    prepared ??
+    (await plotHistory(client, read, [
+      { part: partitionId, head: String(read.head), ids: [plot.id, ...objects], start },
+    ]));
+  const { from, rows, offers: offerFacts } = history.get(partitionId)!;
   const personas = new Set<string>();
   const events: AwayReportEvent[] = [];
   // The holders the reader gave from or received into: its own, whatever the policy shows.

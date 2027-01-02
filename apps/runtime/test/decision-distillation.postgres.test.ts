@@ -184,9 +184,17 @@ it("adopts recorded actor choices, uses the matching policy and returns a novel 
         const request = { scope: { ...owner.scope, actorId }, simulationTime };
         const ports = { store, policy, beliefPolicy: DEFAULT_BELIEF_POLICY, decider: undefined };
         const slot = consolidationSlot(simulationTime, policy);
-        expect(await store.due(request.scope, [actorId], slot, simulationTime, 1, policy)).toEqual(
-          [],
-        );
+        expect(
+          await store.openDue(
+            request.scope,
+            [actorId],
+            slot,
+            simulationTime,
+            1,
+            policy,
+            new AbortController().signal,
+          ),
+        ).toEqual([]);
         expect(await openConsolidation(ports, request)).toEqual({ status: "not-due" });
         const proposal = distillDecisionChoices({
           hasOlderChoices: false,

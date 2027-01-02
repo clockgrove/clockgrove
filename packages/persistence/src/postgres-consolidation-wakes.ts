@@ -19,7 +19,7 @@ import { PostgreSqlPolicyBindings } from "./postgres-policy-bindings.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { sha256Hex } from "./r2-bucket.js";
 
-interface WakeRow {
+export interface WakeRow {
   readonly event_id: string;
   readonly payload_hash: string;
   readonly choice_status: DistillationDecisionChoice["status"];
@@ -49,6 +49,17 @@ export async function readWakeProposal(
       frozen?.eventIds ?? null,
     ])
   ).rows as WakeRow[];
+  return proposeWake(rows, scope, consolidationId, minimumChoices, windowSize, frozen);
+}
+
+export async function proposeWake(
+  rows: WakeRow[],
+  scope: ConsolidationScope,
+  consolidationId: string,
+  minimumChoices: number,
+  windowSize: number,
+  frozen?: ConsolidationWakeSelection,
+) {
   // An unknown older vote may belong to this band. A full newer band can still qualify.
   const unknown = rows.findIndex((row) => row.declared_routine === null);
   const size = Math.min(unknown < 0 ? rows.length : unknown, CONSOLIDATION_MAX_MANIFEST_ITEMS);

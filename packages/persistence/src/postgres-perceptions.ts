@@ -14,6 +14,7 @@ import type {
   BeliefRelation,
   BeliefRevisedPayload,
   CognitiveEventDraft,
+  EpisodeRecordedPayload,
   RelationshipRevisedPayload,
 } from "@clockgrove/contracts";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -37,7 +38,7 @@ export interface RecordedPerceptionRow {
 }
 
 /**
- * Decision: at most this many perceptions and relationship revisions go to PostgreSQL in one statement,
+ * Decision: at most this many cognitive drafts go to PostgreSQL in one statement,
  * about half a megabyte of them. A village's working morning perceives thousands of events.
  */
 const RECORD_BATCH = 500;
@@ -600,30 +601,13 @@ export class PostgreSqlPerceptionStore {
       // What was perceived of an act taken back meanwhile is not learned in the world gone back to.
       if ((locked.rows[0] as { in_play: boolean }).in_play !== true) return "moved";
 
-      const lockedActors = new Set<string>();
-      // Perceptions and relationship revisions go in many to a statement, in order. An episode or a
-      // belief is judged against what is already recorded, so those before it are written first.
-      let batch: RecordedPerceptionRow[] = [];
-      const flush = async () => {
-        if (batch.length > 0) await this.insertBatch(authorization, scope, batch);
-        batch = [];
-      };
-      for (const row of perceptions) {
-        if (!lockedActors.has(row.draft.actorId)) {
-          lockedActors.add(row.draft.actorId);
-          await this.lockActor(scope, row.draft.actorId);
-        }
-        if (row.draft.type === "PerceptionRecorded" || row.draft.type === "RelationshipRevised") {
-          batch.push(row);
-          if (batch.length === RECORD_BATCH) await flush();
-          continue;
-        }
-        await flush();
-        const inserted = await this.insert(authorization, scope, row);
-        if (inserted !== undefined && row.draft.type === "BeliefRevised")
-          await this.projectBelief(authorization, scope, row.draft);
-      }
-      await flush();
+      await this.lockActors(scope, perceptions);
+      for (let start = 0; start < perceptions.length; start += RECORD_BATCH)
+        await this.insertBatch(
+          authorization,
+          scope,
+          perceptions.slice(start, start + RECORD_BATCH),
+        );
       await this.client.query(
         `UPDATE clockgrove.perception_cursors
               SET covered_sequence = $4::bigint, updated_at = DEFAULT
@@ -649,63 +633,131 @@ export class PostgreSqlPerceptionStore {
     verifyCognitiveEvents([proposal.draft], JOURNAL_EVENT_REGISTRY);
     return withClientTransaction(this.client, { authorization }, async () =>
       asWorldOwner(this.client, authorization, scope, async () => {
-        await this.lockActor(scope, proposal.draft.actorId);
-        return this.insert(authorization, scope, proposal);
+        await this.lockActors(scope, [proposal]);
+        const linked = await this.insertBatch(authorization, scope, [proposal]);
+        return linked === undefined
+          ? { status: "recorded", episodeId: proposal.draft.eventId }
+          : { status: "linked", episodeId: linked };
       }),
     ) as Promise<EpisodeProposalResult>;
   }
 
-  /**
-   * Moves the belief's current-belief row to this revision, in the transaction that inserted the
-   * revision (the row policy admits no other); an older revision never moves it back.
-   */
-  private async projectBelief(
-    authorization: RuntimeAuthorizationContext,
+  private async lockActors(scope: PerceptionCursorScope, rows: readonly RecordedPerceptionRow[]) {
+    const actors = [...new Set(rows.map(({ draft }) => draft.actorId))].sort();
+    if (actors.length)
+      await this.client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended(key, 0)) FROM unnest($1::text[]) AS key",
+        [
+          actors.map(
+            (actorId) =>
+              `cognitive:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${actorId}`,
+          ),
+        ],
+      );
+  }
+
+  /** Read the fork cut once, then replay the page in order so no episode sees future perceptions. */
+  private async admitEpisodes(
     scope: PerceptionCursorScope,
-    draft: CognitiveEventDraft,
-  ): Promise<void> {
-    const payload = draft.payload as unknown as BeliefRevisedPayload;
-    await this.client.query(
-      `INSERT INTO clockgrove.actor_beliefs (
-         tenant_id, world_id, timeline_id, actor_id, belief_id, revision, revision_event_id,
-         confidence, status, payload, principal_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11)
-       ON CONFLICT (tenant_id, timeline_id, actor_id, belief_id) DO UPDATE
-         SET revision = EXCLUDED.revision, revision_event_id = EXCLUDED.revision_event_id,
-             confidence = EXCLUDED.confidence, status = EXCLUDED.status,
-             payload = EXCLUDED.payload, principal_id = EXCLUDED.principal_id,
-             updated_at = DEFAULT
-       WHERE actor_beliefs.revision < EXCLUDED.revision`,
+    rows: readonly RecordedPerceptionRow[],
+  ) {
+    const episodes = rows
+      .filter(({ draft }) => draft.type === "EpisodeRecorded")
+      .map(({ draft }) => {
+        const payload = draft.payload as unknown as EpisodeRecordedPayload;
+        return {
+          actor: draft.actorId,
+          source: payload.sourceEventId,
+          cited: payload.perceptionIds,
+        };
+      });
+    if (!episodes.length) return { accepted: rows, linked: undefined };
+    const { rows: existing } = await this.client.query(
+      `WITH proposed AS (SELECT * FROM jsonb_to_recordset($5::jsonb) AS p(actor text, source text)),
+        ${namedCognitiveEventsCte(`ARRAY(
+           SELECT unnest($4::text[])
+           UNION ALL
+           SELECT event_id FROM archived JOIN proposed
+             ON actor_id=actor AND payload->>'sourceEventId'=source WHERE event_type='EpisodeRecorded'
+           UNION ALL
+           SELECT clockgrove.actor_episodes_of($1,$2,stream.timeline_id,actor,source)
+             FROM proposed CROSS JOIN (SELECT $3::text UNION ALL SELECT parent_timeline_id FROM cognitive_cut)
+               AS stream(timeline_id))`)}
+        SELECT event_id, actor_id, event_type, schema_version, payload FROM named_events
+        ORDER BY read_sequence`,
       [
         scope.tenantId,
         scope.worldId,
         scope.timelineId,
-        draft.actorId,
-        payload.beliefId,
-        payload.revision,
-        draft.eventId,
-        payload.confidence,
-        payload.status,
-        JSON.stringify(draft.payload),
-        authorization.principalId,
+        [...rows.map(({ draft }) => draft.eventId), ...episodes.flatMap(({ cited }) => cited)],
+        JSON.stringify(episodes),
       ],
     );
+    const held = new Map<string, HeldPerception>();
+    const bySource = new Map<string, number>();
+    const byId = new Map<string, number>();
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    function remember(actor: string, id: string, source: string) {
+      const position = ordered.push(id) - 1;
+      byId.set(JSON.stringify([actor, id]), position);
+      const key = JSON.stringify([actor, source]);
+      if (!bySource.has(key)) bySource.set(key, position);
+    }
+    for (const event of existing as {
+      event_id: string;
+      actor_id: string;
+      event_type: string;
+      schema_version: number;
+      payload: { sourceEventId: string };
+    }[]) {
+      seen.add(event.event_id);
+      if (event.event_type === "PerceptionRecorded" && event.schema_version === 2)
+        held.set(event.event_id, { actorId: event.actor_id, payload: event.payload });
+      if (event.event_type === "EpisodeRecorded")
+        remember(event.actor_id, event.event_id, event.payload.sourceEventId);
+    }
+    let linked: string | undefined;
+    const accepted = rows.filter(({ draft }) => {
+      const { actorId, eventId, payload } = draft;
+      if (draft.type === "EpisodeRecorded") {
+        const refusal = episodeRefusal(actorId, payload, held);
+        if (refusal !== undefined) throw new EpisodeRefusedError(refusal);
+        const { sourceEventId } = payload as unknown as EpisodeRecordedPayload;
+        const prior =
+          ordered[
+            Math.min(
+              bySource.get(JSON.stringify([actorId, sourceEventId])) ?? Infinity,
+              byId.get(JSON.stringify([actorId, eventId])) ?? Infinity,
+            )
+          ];
+        if (prior !== undefined) {
+          linked = prior;
+          return false;
+        }
+        remember(actorId, eventId, sourceEventId);
+      }
+      if (!seen.has(eventId) && draft.type === "PerceptionRecorded" && draft.schemaVersion === 2)
+        held.set(eventId, draft);
+      seen.add(eventId);
+      return true;
+    });
+    return { accepted, linked };
   }
 
-  /**
-   * Inserts perceptions and relationship revisions once each, at their actors' next sequences in
-   * order, as `insert` does one. One already recorded takes no sequence number: the primary key finds
-   * it, by an ID passed as text. Under row-level security an ID read out of JSON in the comparison
-   * keeps the index unused, and every batch would read all the world has perceived.
-   */
+  /** Return the existing episode ID for a linked single proposal. */
   private async insertBatch(
     authorization: RuntimeAuthorizationContext,
     scope: PerceptionCursorScope,
     rows: readonly RecordedPerceptionRow[],
-  ): Promise<void> {
+  ): Promise<string | undefined> {
+    const { accepted, linked } = await this.admitEpisodes(scope, rows);
+    if (!accepted.length) return linked;
     // A draft named twice is recorded where it stands first, as one at a time would.
     const seen = new Set<string>();
-    const named = rows.filter(({ draft }) => !seen.has(draft.eventId) && seen.add(draft.eventId));
+    const named = accepted.filter(
+      ({ draft }) => !seen.has(draft.eventId) && seen.add(draft.eventId),
+    );
     const inserted = await this.client.query(
       `WITH incoming AS MATERIALIZED (
          SELECT item.value AS draft, item.value->>'actorId' AS actor_id, item.ordinality AS place
@@ -758,8 +810,17 @@ export class PostgreSqlPerceptionStore {
     // Each edge moves to the last revision written: a statement may move a row only once.
     const latest = new Map<string, CognitiveEventDraft>();
     const written = new Set((inserted.rows as { event_id: string }[]).map((row) => row.event_id));
-    for (const { draft } of rows) {
-      if (draft.type !== "RelationshipRevised" || !written.has(draft.eventId)) continue;
+    const searchable: string[] = [];
+    const beliefs: string[] = [];
+    for (const { draft } of named) {
+      if (!written.has(draft.eventId)) continue;
+      if (draft.type === "BeliefRevised") beliefs.push(draft.eventId);
+      if (
+        draft.schemaVersion === 2 &&
+        (draft.type === "EpisodeRecorded" || draft.type === "BeliefRevised")
+      )
+        searchable.push(draft.eventId);
+      if (draft.type !== "RelationshipRevised") continue;
       const { relationshipId, revision } = draft.payload as unknown as RelationshipRevisedPayload;
       const key = JSON.stringify([draft.actorId, relationshipId]);
       const held = latest.get(key)?.payload as unknown as RelationshipRevisedPayload | undefined;
@@ -767,6 +828,27 @@ export class PostgreSqlPerceptionStore {
     }
     if (latest.size > 0)
       await this.projectRelationships(authorization, scope, [...latest.values()]);
+    if (searchable.length) await this.indexForSearch(scope, searchable);
+    if (beliefs.length)
+      await this.client.query(
+        `INSERT INTO clockgrove.actor_beliefs (
+           tenant_id, world_id, timeline_id, actor_id, belief_id, revision, revision_event_id,
+           confidence, status, payload, principal_id)
+         SELECT DISTINCT ON (actor_id, payload->>'beliefId')
+                tenant_id, world_id, timeline_id, actor_id, payload->>'beliefId',
+                (payload->>'revision')::integer, event_id, (payload->>'confidence')::integer,
+                payload->>'status', payload, principal_id
+           FROM clockgrove.cognitive_events WHERE tenant_id=$1 AND event_id=ANY($2::text[])
+          ORDER BY actor_id, payload->>'beliefId', (payload->>'revision')::integer DESC, actor_sequence
+         ON CONFLICT (tenant_id, timeline_id, actor_id, belief_id) DO UPDATE
+           SET revision = EXCLUDED.revision, revision_event_id = EXCLUDED.revision_event_id,
+               confidence = EXCLUDED.confidence, status = EXCLUDED.status,
+               payload = EXCLUDED.payload, principal_id = EXCLUDED.principal_id,
+               updated_at = DEFAULT
+         WHERE actor_beliefs.revision < EXCLUDED.revision`,
+        [scope.tenantId, beliefs],
+      );
+    return linked;
   }
 
   /**
@@ -809,7 +891,10 @@ export class PostgreSqlPerceptionStore {
    * (the row policy admits no other), as migration 0098's journal rendering
    * (`clockgrove.cognitive_search_journal`) gives it, the rows its backfill and any rebuild write.
    */
-  private async indexForSearch(scope: PerceptionCursorScope, eventId: string): Promise<void> {
+  private async indexForSearch(
+    scope: PerceptionCursorScope,
+    eventIds: readonly string[],
+  ): Promise<void> {
     await this.client.query(
       `INSERT INTO clockgrove.cognitive_search (
          tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence, source_kind, source_id,
@@ -817,116 +902,8 @@ export class PostgreSqlPerceptionStore {
        SELECT tenant_id, world_id, timeline_id, actor_id, event_id, actor_sequence, source_kind,
               source_id, revision, epistemic, content, byte_length, source_hash, principal_id
          FROM clockgrove.cognitive_search_journal
-        WHERE tenant_id = $1 AND event_id = $2`,
-      [scope.tenantId, eventId],
+        WHERE tenant_id = $1 AND event_id = ANY($2::text[])`,
+      [scope.tenantId, eventIds],
     );
-  }
-
-  private async lockActor(scope: PerceptionCursorScope, actorId: string): Promise<void> {
-    await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-      `cognitive:${scope.tenantId}:${scope.worldId}:${scope.timelineId}:${actorId}`,
-    ]);
-  }
-
-  /**
-   * Inserts one cognitive event once. An episode is validated first, then links to the actor's
-   * earlier episode of the same experience, if any, instead of being inserted. A version-2 belief
-   * revision or episode this call inserts gets its search projection row too.
-   */
-  private async insert(
-    authorization: RuntimeAuthorizationContext,
-    scope: PerceptionCursorScope,
-    { commandId, draft }: RecordedPerceptionRow,
-  ): Promise<EpisodeProposalResult | undefined> {
-    if (draft.type === "EpisodeRecorded") {
-      const payload = draft.payload as { perceptionIds?: unknown; sourceEventId?: unknown };
-      const cited = Array.isArray(payload.perceptionIds)
-        ? payload.perceptionIds.filter((id): id is string => typeof id === "string")
-        : [];
-      const held = await this.client.query(
-        `WITH ${namedCognitiveEventsCte("$4::text[]")}
-         SELECT event_id, actor_id, payload FROM named_events
-          WHERE event_type = 'PerceptionRecorded' AND schema_version = 2`,
-        [scope.tenantId, scope.worldId, scope.timelineId, cited],
-      );
-      const perceptions = new Map<string, HeldPerception>(
-        (held.rows as { event_id: string; actor_id: string; payload: unknown }[]).map((row) => [
-          row.event_id,
-          { actorId: row.actor_id, payload: row.payload },
-        ]),
-      );
-      const refused = episodeRefusal(draft.actorId, draft.payload, perceptions);
-      if (refused !== undefined) throw new EpisodeRefusedError(refused);
-      const linked = await this.client.query(
-        // The ID offered, and those of the actor's episodes of the source event, whatever each is.
-        `WITH ${namedCognitiveEventsCte(`ARRAY(
-           SELECT $4::text
-           UNION ALL
-           SELECT event_id FROM archived WHERE actor_id=$5 AND event_type='EpisodeRecorded'
-             AND payload->>'sourceEventId'=$6
-           UNION ALL
-           SELECT clockgrove.actor_episodes_of($1, $2, stream.timeline_id, $5, $6)
-             FROM (SELECT $3::text UNION ALL SELECT parent_timeline_id FROM cognitive_cut)
-                    AS stream (timeline_id))`)}
-         SELECT event_id FROM named_events
-          WHERE actor_id = $5 AND event_type = 'EpisodeRecorded'
-          ORDER BY read_sequence LIMIT 1`,
-        [
-          scope.tenantId,
-          scope.worldId,
-          scope.timelineId,
-          draft.eventId,
-          draft.actorId,
-          String(payload.sourceEventId),
-        ],
-      );
-      const first = (linked.rows[0] as { event_id?: string } | undefined)?.event_id;
-      if (first !== undefined) return { status: "linked", episodeId: first };
-    } else {
-      // Checked first so a repeated perception takes no sequence number.
-      const existing = await this.client.query(
-        "SELECT 1 FROM clockgrove.cognitive_events WHERE tenant_id = $1 AND event_id = $2",
-        [scope.tenantId, draft.eventId],
-      );
-      if (existing.rows.length > 0) return undefined;
-    }
-    const inserted = await this.client.query(
-      `INSERT INTO clockgrove.cognitive_events (
-         tenant_id, world_id, timeline_id, actor_id, actor_sequence, event_id, event_type,
-         schema_version, simulation_time, privacy_class, payload, payload_hash, principal_id,
-         command_id, authority_decision_id)
-       VALUES ($1, $2, $3, $4, coalesce((
-                SELECT actor_sequence FROM clockgrove.cognitive_events
-                 WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND actor_id = $4
-                 ORDER BY actor_sequence DESC LIMIT 1), 0) + 1,
-              $5, $6, $7, $8::bigint, $9, $10::jsonb, $11, $12, $13,
-              (SELECT authority_decision_id FROM clockgrove.authority_decisions
-                WHERE tenant_id = $1 AND command_id = $13))
-       ON CONFLICT (tenant_id, event_id) DO NOTHING
-       RETURNING event_id`,
-      [
-        scope.tenantId,
-        scope.worldId,
-        scope.timelineId,
-        draft.actorId,
-        draft.eventId,
-        draft.type,
-        draft.schemaVersion,
-        draft.simulationTime.toString(),
-        draft.privacyClass,
-        JSON.stringify(draft.payload),
-        draft.payloadHash,
-        authorization.principalId,
-        commandId,
-      ],
-    );
-    if (
-      inserted.rows.length > 0 &&
-      draft.schemaVersion === 2 &&
-      (draft.type === "BeliefRevised" || draft.type === "EpisodeRecorded")
-    )
-      await this.indexForSearch(scope, draft.eventId);
-    // An episode's status is its proposal's answer; any other draft answers that it was inserted.
-    return { status: "recorded", episodeId: draft.eventId };
   }
 }

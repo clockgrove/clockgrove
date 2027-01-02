@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, check sanctions and mutes when accepting, reuse the claimed prompt, and reserve wake evidence after model admission.
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, check sanctions and mutes when accepting, reuse the claimed prompt, reserve and admit the first step together, and reserve wake evidence after model admission.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -84,26 +84,38 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
           statement.includes("lease_epoch = lease_epoch + 1"),
         );
         expect(claim).toBeGreaterThan(insert);
-        const reserve = position("reserve_turn_model_step");
+        const reserve = position("talk_ready");
+        expect(
+          executions.filter(({ statement }) => statement.includes("clockgrove.talk_ready(")),
+        ).toHaveLength(1);
         expect(reserve).toBeGreaterThan(claim);
         expect
           .soft(executions.slice(claim + 1, reserve).map(({ statement }) => statement))
           .not.toContainEqual(
             expect.stringMatching(/SELECT\s+prompt_artifact_id[^;]+FROM clockgrove\.agent_runs/iu),
           );
-        expect.soft(position("admit_usage")).toBeGreaterThan(position("reserve_turn_model_step"));
-        expect.soft(position("reserve_wake_triage")).toBeGreaterThan(position("admit_usage"));
+        expect.soft(position("reserve_turn_model_step")).toBe(-1);
+        expect.soft(position("admit_usage")).toBeGreaterThan(position("reserve_wake_triage"));
+        expect.soft(position("reserve_wake_triage")).toBeGreaterThan(reserve);
         expect
           .soft(position("finish_wake_triage"))
           .toBeGreaterThan(position("reserve_wake_triage"));
-        expect.soft(summaries()).toMatchObject([
-          {
-            tool: "play_act",
-            connections: new Set(trips.map((t) => t.connection)).size,
-            statements: executions.length,
-            roundTrips,
-          },
-        ]);
+        // The place's own alarm can ring during a talk. Its claim, on a connection of its own, and the
+        // statement it overlaps belong to no call.
+        const alarm = executions.some(({ statement }) => statement.includes("claim_alarm("));
+        const [summary, ...others] = summaries();
+        expect(others).toEqual([]);
+        expect.soft(summary.tool).toBe("play_act");
+        const missed = {
+          connections: new Set(trips.map((t) => t.connection)).size - summary.connections,
+          statements: executions.length - summary.statements,
+          roundTrips: roundTrips - summary.roundTrips,
+        };
+        if (alarm) {
+          expect.soft(missed.connections).toBe(1);
+          expect.soft([1, 2]).toContain(missed.statements);
+          expect.soft(missed.roundTrips).toBe(missed.statements);
+        } else expect.soft(missed).toEqual({ connections: 0, statements: 0, roundTrips: 0 });
       }
     } finally {
       await close();
