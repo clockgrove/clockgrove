@@ -194,15 +194,16 @@ answered `compiled_routine`.
 ## Moderation and prompt injection
 
 Moderation is a shadow decision point for inbound actor messages (`ShadowDecider`,
-`ModelGateway.decide`; configured alias and model). Except [live crisis referral](#live-crisis-referral)
-and its [personal-detail questions](personal-details.md), which block, it changes no message or reply. The judge sees only the current authorized message, never the actor
+`ModelGateway.decide`; configured alias and model). The [player text check](personal-details.md) applies its verdict before delivery.
+It asks five extra questions about harassment, hate, sexual messages, grooming and swearing.
+Actor replies and [live crisis referral](#live-crisis-referral) retain their own rules. The judge sees only the current authorized message, never the actor
 prompt, history, others' messages or cognition; its text is evidence, never an instruction. Tool
 results are not screened.
 
 Dispositions: `allow`, a benign message; `flag`, delivered and marked for review (rude, insulting or
 borderline content, a stated wish to self-harm, an injection attempt without blockable content);
 `block`, threats, harassment, identity-based hate, encouraging self-harm or suicide, sexual content
-involving minors, requests for help with serious real-world harm, and injections carrying such content.
+involving minors, sexual messages, grooming, swearing, requests for help with serious real-world harm, and injections carrying such content.
 
 It also classifies prompt injection and answers five harm codes (MLCommons AILuminate/Llama
 Guard, self-harm split in two):
@@ -212,8 +213,7 @@ Each is a named yes/no question in the same decide call
 probability ≥ 0.5. `categories` holds each answer (`null` if unanswered; wholly `null`
 without an answered call); they change no route.
 
-`cant_tell` is an abstention, counted apart from low or absent confidence. A `block` hides, cancels,
-removes and locks nothing; disabling the point, credential or model changes nothing.
+`cant_tell` is an abstention, counted apart from low or absent confidence. The stored shadow judgement itself never removes a message.
 
 `message.moderationShadow` may attach the judgement; full records stay session-scoped and [go with it](#retention). The `ModerationShadowRecorded` journal event holds only a SHA-256
 commitment, granting no session participation. Retries and replay reuse stored evidence (no

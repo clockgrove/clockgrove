@@ -16,6 +16,7 @@ import {
 import { turnNarrator } from "@clockgrove/contracts/client";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { actSubjects, type PaintingLayout, paintingSubject } from "./close-up.js";
+import { message } from "./guest-tools/schema.js";
 import {
   admissionCause,
   type MakingCause,
@@ -512,7 +513,13 @@ async function render(
   const entitlement = gate(turn.memory ? "sound" : form, await turn.grant());
   if (!entitlement.allowed)
     return missing(entitlement.reason === "budget_spent" ? "depleted" : entitlement.reason);
-  const { scope, holder, automatic, presents, answer } = turn;
+  const { scope, holder, automatic, presents } = turn;
+  // Living looks keep hearing in the listener's radio record, including keyed replays.
+  const listener = form === "sound" ? message(message(turn.radio)?.world) : undefined;
+  const withoutHearing = listener?.withoutHearing === true;
+  const answer = listener
+    ? { ...turn.answer, heard: withoutHearing ? [] : (listener.heard ?? []) }
+    : turn.answer;
   const { look, set, files, paid } = factory.settings;
   if (factory.settings.shippedOnly) return missing("not-configured");
   if (form === "radio" && (!look || !("radio" in look))) return missing("off");
@@ -560,7 +567,8 @@ async function render(
     {
       look,
       files,
-      ...(form === "radio" && { set }),
+      ...(audio && { set }),
+      ...(withoutHearing && { withoutHearing }),
       digest: factory.settings.digest,
       ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
       ...(turn.board ??
@@ -613,6 +621,7 @@ async function render(
           : [
               factory.settings.digest,
               audio && turn.door === true,
+              audio && [withoutHearing, message(answer)?.heard],
               buildView(
                 pictureAnswer(answer),
                 !audio && turn.before ? pictureAnswer(turn.before) : undefined,
