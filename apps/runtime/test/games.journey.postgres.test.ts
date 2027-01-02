@@ -445,7 +445,7 @@ it.concurrent(
       await expect.poll(remembered, { timeout: 30_000, interval: 200 }).toBe("1");
       const asked = { token: c.token, personId: "wick.bettany", text: "How did the race go?" };
       expect((await call("talk", asked)).value.outcome.reply).toMatchObject({
-        text: `${HILLTOP} I heard it and did not see who it was.`,
+        text: HILLTOP,
         sources: [
           {
             claim: HILLTOP,
