@@ -7,9 +7,12 @@ export async function startWait(ctx: TestContext) {
   const { call, fixture, world } = await start("wait", true, undefined, {
     time: "play",
     modelsOff: true,
+    tellDeeds: true,
     onRuntimeLog(line) {
       if (line.includes('"play_call"')) {
         const call = JSON.parse(line);
+        if (call.tool === "play_act")
+          console.log("wait metrics", call.roundTrips, call.connections, call.totalMs);
         if (call.tool === "play_act") trips.push(call.roundTrips);
       }
     },
