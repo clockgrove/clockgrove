@@ -2,6 +2,7 @@ import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { sha256Hex, TENDING_USES } from "@clockgrove/kernel";
 import { decodeJwt, jwtVerify, SignJWT } from "jose";
 import { visitorContexts } from "../attempt-envelope.js";
+import { turnHints } from "../play-caller.js";
 import { requestRefused, SharedRefusal } from "./accepted.js";
 import { withPassage } from "./passage.js";
 import type { GuestToolContext } from "./registry.js";
@@ -154,6 +155,10 @@ export async function playWords(
     let step: Answer;
     try {
       if (arriving) {
+        // The departure's world reaction normally waits for this turn's answer.
+        // Release it now or arrival and the next act wait for each other.
+        const hints = turnHints.getStore()?.pending;
+        if (hints) await Promise.allSettled(hints.splice(0).map((send) => send()));
         // Ask for the world as well as the scene so the bounded read waits for delivery.
         await context.shared.lookAt(
           token,
