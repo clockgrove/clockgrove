@@ -144,6 +144,53 @@ test("painting source states are visible and checked independently of captions",
   expect(captions(false)).toContainEqual(["Stove", ["lit"]]);
 });
 
+test("painting source states distinguish namesakes in different holders", async () => {
+  const scene = paintingScene(
+    {
+      ...answer,
+      living: true,
+      light: "ambient",
+      people: [],
+      visibleFacts: [],
+      look: {
+        ...answer.look,
+        name: "Hut",
+        exits: [],
+        entities: [
+          { id: "hearth", name: "Hearth" },
+          { id: "basket", name: "Basket" },
+          { id: "a", name: "Log", container: { id: "hearth", name: "Hearth" }, lit: true },
+          { id: "b", name: "Log", container: { id: "basket", name: "Basket" } },
+        ],
+      },
+    },
+    { facts: [] },
+  );
+  const request = await paintRequest(scene, look);
+  expect(request.prompt).toContain('"Log", out (no flame or glow), in or on the piece "Basket"');
+  const facts = factsOf(scene);
+  const reader = readRequest(request.references[0], facts);
+  expect(reader.prompt).toContain("every thing labelled with one of these names");
+  expect(reader.prompt).toContain('["Log"]');
+  const verdict = (burning, stored) =>
+    compare(
+      facts,
+      reader.decode({
+        light: "daylight",
+        pieces: [
+          { kind: "place", words: "Hut" },
+          { kind: "thing", words: "Hearth" },
+          { kind: "thing", words: "Basket" },
+          { kind: "thing", words: "Log", holder: "Basket", lit: stored },
+          { kind: "thing", words: "Log", holder: "Hearth", lit: burning },
+        ],
+      }),
+    );
+  expect(verdict(true, false)).toBe("match");
+  expect(verdict(false, true)).toBe("mismatch");
+  expect(verdict(true, true)).toBe("mismatch");
+});
+
 test("identity ignores the player and turn but follows every painted field", async () => {
   expect(digestOf(look)).toBe(pictureLookDigest);
   expect(digestOf(undefined)).toBe(pictureSettings().pictureLookDigest);

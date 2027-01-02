@@ -145,7 +145,9 @@ things appear separately in the inventory band.
 
 Paintings always show and check each visible thing’s explicit `lit` flag, even
 when the look omits it from `facts`. The reader judges flame or glow separately
-from room lighting. An unlit variant can still select artwork, but the painting
+from room lighting. When things share a source’s name, the painter and reader
+cover each one separately. A namesake without a flag is shown as out.
+An unlit variant can still select artwork, but the painting
 omits the unlit caption. Selected lit captions keep their wording.
 
 In `pieces`, append one `@fact=value` per distinct fact, in any order.

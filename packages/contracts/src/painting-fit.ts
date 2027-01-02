@@ -48,13 +48,18 @@ export function words(text: string): string {
 }
 
 export function factsOf(scene: PaintingScene): Facts {
+  // The reader can only identify sources by their painted names. Ask about every
+  // namesake, including a non-burning log that has no flag in the look.
+  const sourceNames = new Set(
+    scene.things.filter((t) => t.lit !== undefined).map((t) => words(t.name)),
+  );
   const pieces: PaintPiece[] = [
     { kind: "place", words: words(scene.place), ...(scene.states && { states: scene.states }) },
     ...scene.ways.map((way) => ({ kind: "way" as const, words: words(way) })),
     ...scene.things.map(({ name, holder, count, states, lit }) => ({
       kind: "thing" as const,
       words: words(name),
-      ...(lit !== undefined && { lit }),
+      ...(sourceNames.has(words(name)) && { lit: lit ?? false }),
       ...(states && { states }),
       ...(holder !== undefined && { holder: words(holder) }),
       ...(count !== undefined && { number: count }),
