@@ -1,10 +1,11 @@
 // test-tier: 1
-// test-seconds: 15
+// test-seconds: 22
 // test-reason: Runs the local media command and real MP3 mixer.
 // test-claim: Free clips play the place and currently audible recordings with light fallback.
 import { expect, it } from "vitest";
 import { localMedia } from "../../runtime/local/media.js";
 import { worldTurn } from "../../runtime/src/world-media.js";
+import { validateAssets } from "../src/assets.js";
 import { run } from "../src/jobs.js";
 import { ambience, answer, files, ink } from "./fixture.mjs";
 import { tone } from "./radio-fixtures.js";
@@ -97,4 +98,29 @@ it("mixes a standing sound only while heard at the same place", async () => {
   const reference = await render({ ...turn.answer, heard }, { ...look, radio }, "ambience", set);
   expect(humming[1].data === reference.toString("base64")).toBe(true);
   expect(await listen([])).toEqual(quiet);
+});
+
+it("mixes identical sources once per exit", async () => {
+  const hum = { sound: "A hum", text: "A hum from below", exit: "down" };
+  const above = { ...hum, text: "A hum from above", exit: "up" };
+  const style = { ...look, radio };
+  const view = { ...at("Rim"), heard: [hum, hum, above] };
+  const clip = await run(
+    "sound",
+    { answer: view, look: style, kind: "clip", set, files: assets },
+    new Uint8Array(),
+  );
+  expect(clip.transcript.slice(1).map((line) => line.words)).toEqual([hum.text, above.text]);
+  const reference = await render({ ...view, heard: [hum, above] }, style, "ambience", set);
+  expect(Buffer.from(clip.bytes).equals(reference)).toBe(true);
+});
+
+it("measures only selected beds for clips and all beds for publication", async () => {
+  const style = { ...ink, sounds: { ...sounds, "place:rim": "hum.wav" } };
+  const hill = at("Hill");
+  expect((await render(hill, style)).equals(await render(hill, look))).toBe(true);
+  await expect(render(at("Rim"), style)).rejects.toThrow("must play for 10 seconds");
+  await expect(validateAssets({ look: style, files: assets })).rejects.toThrow(
+    "must play for 10 seconds",
+  );
 });

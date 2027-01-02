@@ -88,7 +88,12 @@ export function chooseSounds(
       },
     },
   ];
+  const heardWays = new Set<string>();
   for (const entry of withoutHearing ? [] : (heard ?? [])) {
+    // As in radio, keep the first listener phrase for each description and exit.
+    const way = JSON.stringify([entry.sound, entry.exit]);
+    if (heardWays.has(way)) continue;
+    heardWays.add(way);
     const { key, ...placed } = standingBed(radio, entry);
     const sound = set.get(key);
     if (!sound) continue;
@@ -156,25 +161,14 @@ export interface Sounds {
   ): Promise<Clip | "invalid" | "nothing" | "busy">;
 }
 
-/**
- * Sounds for a world, or undefined when its look file gives none: that world sends no sound. Each
- * file is measured first: the beds must be ten seconds and the effects at most two.
- */
-export async function createSounds(
-  look: Pick<Look, "sounds" | "radio"> | undefined,
-  mixer: Mixer,
-  installation?: MixCache,
-  set: SoundSet = new Map(),
-): Promise<Sounds | undefined> {
-  if (look === undefined || look.sounds.size === 0) return undefined;
-  const sounds = new Map(look.sounds);
+function soundReader(sounds: Look["sounds"], mixer: Mixer) {
   // Several light levels can use one bed. Measure identical assets once per
   // invocation, still applying the role-specific duration check to every key.
   const measured = new Map<string, { file: Uint8Array; bytes: Buffer; seconds: number }>();
-  let index = 0;
-  for (const sound of sounds.values()) {
-    const field = soundField(sound.key, index++);
+  return async (key: string, signal: AbortSignal) => {
+    const sound = sounds.get(key)!;
     const invalid = (problem: string) => {
+      const field = soundField(key, [...sounds.keys()].indexOf(key));
       const reason = `look.json ${field}: ${problem}`;
       return new SoundError(`${reason} ${JSON.stringify(sound.path)}`, reason);
     };
@@ -182,16 +176,10 @@ export async function createSounds(
     const shared = prior?.bytes.equals(sound.bytes) ? prior : undefined;
     const seconds = shared
       ? shared.seconds
-      : await mixer
-          .seconds(sound.bytes, {
-            signal: AbortSignal.timeout(MIX_DEADLINE_MS),
-          })
-          .catch(() => {
-            throw invalid(`cannot read sound file`);
-          });
-    // Reuse the same decoded PCM when multiple light keys name the same file.
-    if (shared) sounds.set(sound.key, { ...sound, bytes: shared.file });
-    else
+      : await mixer.seconds(sound.bytes, { signal }).catch(() => {
+          throw invalid(`cannot read sound file`);
+        });
+    if (!shared)
       measured.set(sound.path, {
         file: sound.bytes,
         bytes: Buffer.from(sound.bytes.buffer, sound.bytes.byteOffset, sound.bytes.byteLength),
@@ -203,7 +191,25 @@ export async function createSounds(
       throw invalid(`must play for ${CLIP_SECONDS} seconds`);
     if (!bed && seconds > EFFECT_MAX_S)
       throw invalid(`must play for at most ${EFFECT_MAX_S} seconds`);
-  }
+    return shared?.file ?? sound.bytes;
+  };
+}
+
+/** Publication checks every key, including beds no visitor has selected yet. */
+export async function validateSounds(sounds: Look["sounds"], mixer: Mixer) {
+  const read = soundReader(sounds, mixer);
+  for (const key of sounds.keys()) await read(key, AbortSignal.timeout(MIX_DEADLINE_MS));
+}
+
+export function createSounds(
+  look: Pick<Look, "sounds" | "radio"> | undefined,
+  mixer: Mixer,
+  installation?: MixCache,
+  set: SoundSet = new Map(),
+): Sounds | undefined {
+  if (look === undefined || look.sounds.size === 0) return undefined;
+  const sounds = look.sounds;
+  const read = soundReader(sounds, mixer);
   let mixing = 0;
   return {
     async clip(answer, before, seen, withoutHearing = false) {
@@ -248,7 +254,7 @@ export async function createSounds(
           const files = new Map<string, Uint8Array>();
           const parts: MixPart[] = [];
           for (const { key, part, recording } of chosen) {
-            files.set(part.file, recording ?? sounds.get(key)!.bytes);
+            files.set(part.file, recording ?? (await read(key, signal)));
             if (!recording) parts.push(part);
             else {
               const seconds = await mixer.seconds(recording, { signal });

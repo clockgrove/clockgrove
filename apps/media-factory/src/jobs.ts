@@ -219,7 +219,7 @@ async function sound(
       const set =
         installed?.set ?? (body.set === undefined ? readySet() : await parseSet(body.set, read));
       if (installed) installed.set = set;
-      sounds = await createSounds(
+      sounds = createSounds(
         { sounds: source, ...(look?.radio && { radio: look.radio }) },
         mixer,
         installed,
