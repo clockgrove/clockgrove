@@ -79,12 +79,12 @@ test("only the scene reaches the painter, reader and board", async () => {
 
 test("reader distinguishes sky light from a lamp alone", () => {
   const rules = [
-    "daylight: Light from the sky, directly visible or entering through a window or opening, even when lamps or fires burn.",
-    "illuminated: Light comes only from lamps or fires.",
-    "dark: Neither sky light nor light from lamps or fires.",
-    "Daylight window and a lit lantern: daylight.",
-    "Daylight window and an unlit lantern: daylight.",
-    "Only a lit lantern in a windowless hut: illuminated.",
+    "daylight: Sky light seen directly or entering through a window or opening, even with lamps or fires.",
+    "illuminated: Lamp or fire light only.",
+    "dark: Neither source gives light.",
+    "Daylit window with a lit lantern: daylight.",
+    "Daylit window with an unlit lantern: daylight.",
+    "Lit lantern alone: illuminated.",
   ];
   for (const facts of [undefined, factsOf(paintingScene(answer))]) {
     expect(readRequest({}, facts).prompt).toContain(rules.join("\n"));

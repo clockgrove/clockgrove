@@ -106,18 +106,19 @@ export async function paintRequest(
   };
 }
 
+// The board reservation in settings.ts includes this prompt. See reader.journey.test.mjs.
 const READ_PROMPT = [
   'Read the picture. JSON only: {"light":"daylight"|"illuminated"|"dark"|"cant-tell","pieces":[piece,...]|"nothing"|"cant-tell"}.',
-  "daylight: Light from the sky, directly visible or entering through a window or opening, even when lamps or fires burn.",
-  "illuminated: Light comes only from lamps or fires.",
-  "dark: Neither sky light nor light from lamps or fires.",
-  "Daylight window and a lit lantern: daylight.",
-  "Daylight window and an unlit lantern: daylight.",
-  "Only a lit lantern in a windowless hut: illuminated.",
-  'Each piece: {"kind":"place"|"way"|"thing"|"person","words":exact label,"number":whole number painted with it,"holder":exact label of what it rests in or on,"states":list of exact captions under its label}.',
-  "Keep spelling, punctuation and all captions (including place conditions) with their own piece. Omit absent number, holder and states. Holder requires contact, never mere proximity.",
-  'Exclude the grey sample key below the picture. For every piece of a kind in that key add "sample": the integer under the matching art of that kind. Match the image at the label, ignoring what its words mean. Samples can repeat. Use 0 for no matching art. Omit sample for kinds without a key. Report "cant-tell" if you cannot verify which art belongs to a particular label.',
-  'Place sign alone at top. Ways are exit signs with arrows. Things lie here. People exclude the player. Check every edge and corner. List each piece once. Use "nothing" for no pieces and "cant-tell" for any uncertain field. Never guess.',
+  "daylight: Sky light seen directly or entering through a window or opening, even with lamps or fires.",
+  "illuminated: Lamp or fire light only.",
+  "dark: Neither source gives light.",
+  "Daylit window with a lit lantern: daylight.",
+  "Daylit window with an unlit lantern: daylight.",
+  "Lit lantern alone: illuminated.",
+  'Each piece: {"kind":"place"|"way"|"thing"|"person","words":exact label,"number":whole number,"holder":label of support or container,"states":captions under label}.',
+  "Copy spelling and all captions exactly, including place conditions. Omit absent fields. Holder requires contact.",
+  'Exclude the grey sample key below. For kinds in it add "sample": integer under matching art of that kind. Match by image at label, not words. Reuse allowed. Use 0 for no match. Omit for other kinds.',
+  'Place sign alone at top. Ways have arrows. Things lie here. Exclude player. Check edges and corners. List each piece once. Use "nothing" for no pieces and "cant-tell" for any uncertain field, including sample. Never guess.',
 ].join("\n");
 
 function field<T>(value: unknown, allowed: readonly T[], path: string): T | typeof CANT_TELL {
