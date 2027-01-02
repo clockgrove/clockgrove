@@ -211,15 +211,15 @@ async function townPack(client: PostgreSqlClient, town: RuntimeScope): Promise<P
 export function privateWorldsPort(
   withClient: <T>(operation: (client: PostgreSqlClient) => Promise<T>) => Promise<T>,
   /** Starts the world's own alarm again (`SpaceDO.attend`). */
-  attend: (scope: RuntimeScope) => Promise<void>,
+  attend: (scope: RuntimeScope, recovered: boolean) => Promise<void>,
   /** Runs the work its time has made due (`SpaceDO.liveThrough`). */
   liveThrough: (scope: RuntimeScope, context: TrustedExecutionContext) => Promise<void>,
   metrics: RuntimeMetrics,
 ): PrivateWorldsPort {
   const store = <T>(operation: (store: PostgreSqlKeptWorldStore) => Promise<T>) =>
     withClient((client) => operation(new PostgreSqlKeptWorldStore(client)));
-  const scheduleAlarm = (scope: RuntimeScope) =>
-    attend(scope).catch((error: unknown) =>
+  const scheduleAlarm = (scope: RuntimeScope, recovered = false) =>
+    attend(scope, recovered).catch((error: unknown) =>
       console.error("private world alarm not set", error instanceof Error ? error.name : ""),
     );
   // Whoever is let in is in, whatever becomes of the alarm: their first act sets it as well.
@@ -430,7 +430,7 @@ export function privateWorldsPort(
                 await withClient((client) =>
                   new PostgreSqlCommandOwner(client).followClock(scope, town),
                 );
-                await scheduleAlarm(scope);
+                await scheduleAlarm(scope, true);
               };
             } else await new PostgreSqlCommandOwner(client).followClock(scope, town);
           }

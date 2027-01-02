@@ -475,7 +475,7 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
       beside: (work) => state.waitUntil(outsidePlaySession(work)),
       measures: () => this.measuresItself(),
       colo: () => this.dataCenter(),
-      roundTrip: () => this.roundTrip(),
+      roundTrip: (client) => this.roundTrip(client),
       passOn: (scope, seat) => this.passOn(scope, seat),
     });
   }
@@ -504,7 +504,8 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
   protected dataCenter(): Promise<string> {
     return observePlacement();
   }
-  protected roundTrip(): Promise<number> {
+  protected roundTrip(client?: PostgreSqlClient): Promise<number> {
+    if (client) return databaseRoundTrip(client);
     return runtimeConnection(this.environment)((client) => databaseRoundTrip(client));
   }
   /** For `replace-owner`: where this object runs, whether it is the owner or a new one is tried out. */
@@ -890,6 +891,19 @@ export class SpaceDO extends OwnerAdapter {
               changes,
               (read) => this.consume(turn.context.principalId, read),
               (scope) => this.place?.journal.clockFacts(scope)?.revision,
+              this.joining.getStore(),
+              async (input, context) => {
+                if (!this.joining.getStore() || input.scope.timelineId.startsWith("branch:"))
+                  return;
+                await this.assertCommandRoute(
+                  "space",
+                  input.scope,
+                  context,
+                  worldCommandGrant(input),
+                );
+                await this.assertTakesActs(input);
+                await this.claimAlarmGeneration(input.scope, undefined, true);
+              },
             ),
           ),
         ),
@@ -1727,6 +1741,7 @@ export class SpaceDO extends OwnerAdapter {
           const journal = this.placeJournal(scope, 1n);
           const loaded = await journal.loadFirstPlace(scope, this.instanceId, route, seat);
           if (loaded.observed === undefined) {
+            this.looks.delivered(scope, loaded.cut);
             placeRead("claim", true);
             this.playedKnown = true;
             this.movesWithPlay = journal.clockFacts(scope)?.policy.time === "play";
@@ -1795,7 +1810,7 @@ export class SpaceDO extends OwnerAdapter {
       if (error instanceof OwnerSeatTakenError) await this.seat.lost(scope, error);
       throw error;
     });
-    this.seat.watch(scope, scope.spaceId);
+    this.seat.watch(scope, scope.spaceId, this.joining.getStore());
     // A local generation above this claim was written by a newer incarnation, which fences this
     // one, unless PostgreSQL still holds this claim: then the local one belongs to a database since
     // recreated (a generation only grows within one), and the canonical claim replaces it.
@@ -2072,7 +2087,10 @@ export class SpaceDO extends OwnerAdapter {
   }
 
   /** Someone came to a private world: an alarm in a second starts its clock's work again. */
-  async attend(scope: RuntimeScope): Promise<void> {
+  async attend(scope: RuntimeScope, recovered = false): Promise<void> {
+    // A refused join may have loaded paused genesis before the door started the clock
+    // directly in PostgreSQL. Drain that place and plan from the committed policy.
+    if (recovered) return this.reconcileAlarm(scope);
     await this.assertAlarmRoute(scope);
     this.restCheckAt = clockNow() + REST_CHECK_MS;
     await this.retainAlarm(scope, await this.claimAlarmGeneration(scope));
@@ -3588,6 +3606,7 @@ export class SpaceDO extends OwnerAdapter {
                     generation,
                     loaded.observed,
                   );
+                this.looks.delivered(input.scope, loaded.cut);
                 placeRead("act", true);
               }
               // An earlier act in this batch may have just closed the round. Check here,
@@ -4332,7 +4351,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       beside: (work) => this.objectState.waitUntil(outsidePlaySession(work)),
       measures: () => this.measuresItself(),
       colo: () => this.dataCenter(),
-      roundTrip: () => this.roundTrip(),
+      roundTrip: (client) => this.roundTrip(client),
       passOn: (_scope, seat) => this.passOn(seat),
     });
     return this.#seat;
@@ -4343,7 +4362,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
   protected dataCenter(): Promise<string> {
     return observePlacement();
   }
-  protected roundTrip(): Promise<number> {
+  protected roundTrip(client?: PostgreSqlClient): Promise<number> {
+    if (client) return databaseRoundTrip(client);
     return runtimeConnection(this.environment)((client) => databaseRoundTrip(client));
   }
   async measureOwner(scope: RuntimeScope, context: TrustedExecutionContext) {

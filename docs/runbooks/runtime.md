@@ -433,13 +433,13 @@ Cloudflare places an owner once, when it is first asked for, and never moves it.
   creates eight owners each way and prints each one's data center and median round trip, then the
   better setting (`owner-placement.json`). The Worker's own round trip, printed first, is
   Hyperdrive's part. If it says `hint`, set that in staging's Wrangler file and deploy.
-- **Far owners.** Each space and actor owner measures itself once a day: the
+- **Far owners.** Each space and actor owner records its placement daily. Private entry waits for the answer before recording. Owners in the same tenant and data center share the UTC day’s sample, the
   median of seven `SELECT 1`, `near` under `NEAR_DATABASE_MS` (10 ms). A far one logs
   `owner_far_from_database`. One whose data center can't be read logs `owner_measurement_failed` and
   measures again within the hour. All
   are in `clockgrove.owner_placements`, `runtime-state`'s `owners` and `owner_db_round_trip_ms`.
 - **Replacing one.** Send `replace-owner` with its `route` from `owners`; for a space, in that
-  space's scope. It tries four new objects and moves to the nearest, if nearer. The old owner
+  space's scope. It measures four new objects independently and moves to the nearest, if nearer. The old owner
   finishes what it is deciding and gives the seat up in one transaction that also ends its clock
   generation, so only one owner can ever write. Calls that wait go on to the new owner; scene
   sockets reconnect. An actor in the middle of a turn answers `owner_busy`, and so does an owner

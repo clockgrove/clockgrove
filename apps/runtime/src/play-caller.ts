@@ -50,6 +50,7 @@ class PlayChecks {
   recoverClock?: () => Promise<void>;
   created = false;
   joined = false;
+  joinAnswered: Promise<void> | undefined;
   joinGames?: Record<string, unknown>;
   town?: RuntimeScope;
   entering?: "start" | "join";
@@ -64,23 +65,23 @@ class PlayChecks {
   install(caller: CheckedCaller) {
     this.door = caller;
     const { scope, play } = caller;
+    if (scope && this.entry) {
+      const { issuer, subject } = this.entry;
+      this.caller.seed([
+        [
+          JSON.stringify([
+            issuer,
+            subject,
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+            scope.spaceId,
+          ]),
+          caller,
+        ],
+      ]);
+    }
     if (scope && play?.home) {
-      if (this.entry) {
-        const { issuer, subject } = this.entry;
-        this.caller.seed([
-          [
-            JSON.stringify([
-              issuer,
-              subject,
-              scope.tenantId,
-              scope.worldId,
-              scope.timelineId,
-              scope.spaceId,
-            ]),
-            caller,
-          ],
-        ]);
-      }
       this.commandId = play.commandId;
       this.played.seed([
         [JSON.stringify([scope.tenantId, scope.worldId, play.player]), play.played],

@@ -44,11 +44,13 @@ async function townGuest(context: Player, resume?: string, destination?: Fields)
     (sameTown && (town.timelineId !== scope.timelineId || town.spaceId !== scope.spaceId))
   )
     token = await inWorld(context, token, { world: town });
+  const checks = admissionChecks();
+  if (checks?.entering) {
+    checks.town = decodeBrowserScope(town);
+  }
   // A private token in the target tenant already has town membership.
   if (town.tenantId !== scope.tenantId || sameTown)
     await required("runtime", GUEST_JOIN_ROUTE, token, { ...town, privateEntry: true });
-  const checks = admissionChecks();
-  if (checks?.entering) checks.town = decodeBrowserScope(town);
   await charge(token);
   if (checks?.door?.play?.removed)
     throw new SharedRefusal({
