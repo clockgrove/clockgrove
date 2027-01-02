@@ -6,21 +6,23 @@ import { adminSql } from "./admin-sql.js";
 export async function visitUpperPlace(
   environment: Parameters<typeof adminSql>[0],
   worldId: string,
-  act: (action: Record<string, string>) => Promise<void>,
+  act: (action: Record<string, string>) => Promise<unknown>,
 ) {
-  for (const [exit, room] of [
-    ["north", "beacon.store"],
-    ["south", "beacon.hall"],
+  for (const [exit, room, arrivals] of [
+    ["north", "beacon.store", "1"],
+    ["south", "beacon.hall", "2"],
   ] as const) {
-    await act({ kind: "go", exit });
+    expect(await act({ kind: "go", exit })).toMatchObject({ crossing: { spaceId: room } });
     await expect
       .poll(() =>
         adminSql(
           environment,
-          `SELECT count(*) FROM clockgrove.events WHERE world_id='${worldId}'
-       AND event_type='place.arrived' AND payload->>'spaceId'='${room}'`,
+          `SELECT count(DISTINCT causation_id) FROM clockgrove.events
+            WHERE world_id='${worldId}' AND event_type='place.arrived'
+              AND causation_id IN (SELECT event_id FROM clockgrove.events
+                WHERE world_id='${worldId}' AND event_type='place.departed')`,
         ),
       )
-      .toBe("1");
+      .toBe(arrivals);
   }
 }

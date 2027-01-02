@@ -110,6 +110,7 @@ it("bounds away and world list trips", async ({ onTestFinished }) => {
         const moved = await play("play_act", { token, action });
         expect(moved.outcome.status).toBe("committed");
         token = moved.token ?? token;
+        return moved.outcome;
       };
       // Compare from the same warm place after the same local walk. A crossing
       // alone leaves the owner needing a clock check on the next read.
