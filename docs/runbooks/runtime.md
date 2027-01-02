@@ -1115,8 +1115,9 @@ declares the key in `<name>.secrets.json` ([infrastructure](infrastructure.md#ch
 naming none keeps Vercel AI Gateway. The Worker reads `MODEL_GATEWAY` and that gateway's key
 (`VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`); an unknown name resolves no key, so no call leaves.
 Under `openrouter` every runtime model call goes through OpenRouter's SDKs: Vercel routes move with the
-same `vendor/model` id and price, direct Anthropic routes are dropped, and a capped decision (the
-[crisis-referral](#crisis-referral) judge) answers `unjudged` unsent. Write a world's own model ids as
+same `vendor/model` id and price and direct Anthropic routes are dropped. For
+[crisis referral](#crisis-referral) choose a chat model supporting structured output and a token cap.
+On Vercel choose a decision model that returns probabilities. Write a world's own model ids as
 its gateway names them. The `dev:world` spend host and the demo and pilot keys stay Vercel. Contract:
 [model gateway](../../packages/model-gateway/docs/model-gateway.md).
 
@@ -1421,8 +1422,8 @@ Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`,
 
 ### Crisis referral
 
-The one live judgement ([contract](../protocols/decision-shadow.md#live-crisis-referral)). Bind
-`CRISIS_REFERRAL_CONFIG` beside the key:
+The one live judgement ([contract](../protocols/decision-shadow.md#live-crisis-referral)). Set
+`crisisJudge` in the deployment environment. Deploy publishes it as `CRISIS_REFERRAL_CONFIG`:
 
 ```json
 {

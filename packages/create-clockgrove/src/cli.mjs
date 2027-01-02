@@ -197,6 +197,12 @@ try {
       path.join(destination, "README.md"),
       `# ${brief.name}\n\n${brief.pitch}\n\nRun npm ci --ignore-scripts, install Chromium with npx --no-install playwright-core install chromium, then npm run check.\n\nThe original brief is world-brief.yaml, editable source is pack/, and the web target builds in web/. Replay screenshots stay outside Git. Reference-only images belong in reference-images/.
 
+## Crisis support
+
+Before launch, check the wording and crisis number for your players’ country. The starter uses [988 in the United States](https://www.samhsa.gov/mental-health/988). Find brief.crisis-referral in pack/manifest.json and edit the file at its path under pack/resources/.
+
+When setting up deployment, copy the crisisJudge field from deploy/crisis-judge.json into the top level of each deploy/environments/<name>.json. The starter uses a Vercel decision model and conservative price ceilings. For OpenRouter choose a chat model supporting structured output. Verify the model and prices with your gateway and configure its key as a deployment secret.
+
 ## Before you deploy
 
 1. Finish changes to the look, picture assets and recorded plays.

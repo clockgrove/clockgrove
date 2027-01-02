@@ -399,6 +399,7 @@ export function workerVariables(config, vars, keepVars = false) {
     SAFETY_RULES: JSON.stringify(config.authentication.safetyRules),
     PERSONAL_DETAILS: config.personalDetails ?? "on",
     MODERATION_SHADOW_CONFIG: config.moderationJudge ? JSON.stringify(config.moderationJudge) : "",
+    CRISIS_REFERRAL_CONFIG: config.crisisJudge ? JSON.stringify(config.crisisJudge) : "",
     BRING_MEDIA: config.bringing ? JSON.stringify(config.bringing) : "",
     ...(keepVars ? { MEDIA_DESK: "", MEDIA_SEARCH: "" } : {}),
   };
@@ -885,15 +886,52 @@ export function worldFailureReason(error) {
     ? error.name
     : "unknown error";
 }
-// A failed deployment's status: `unknown` while a phase that may have changed state (an apply, a
-// publication or the migrations; `mayChangeState`) with an open effect
-// decides it (a provision apply that a later attempt passed does not), else `failed` once the
-// workspace exists, else `held`.
+// Check the validated resources that provisioning installs. Visitors can speak even in a world
+// without residents, and an actor can receive a conversation without a guest definition.
+async function assertCrisisReferral(config, resources, visitors) {
+  if (config?.crisisJudge) {
+    const { crisisReferralPolicy, crisisReferralInputBytes, crisisReferralWorstCaseMicrousd } =
+      await import("../../packages/application/src/crisis-referral.ts");
+    const policy = crisisReferralPolicy(JSON.stringify(config.crisisJudge));
+    assert(
+      policy,
+      "check crisisJudge against the crisis referral configuration in the runtime runbook",
+    );
+    assert(
+      crisisReferralWorstCaseMicrousd(crisisReferralInputBytes("x"), policy) <=
+        policy.maxCostMicrousd,
+      "crisisJudge cannot judge even one character at the verified price: increase maxCostMicrousd or reduce maxOutputTokens",
+    );
+  }
+  // Paid media also publishes the Worker-wide Vercel key (media-factory-deploy.mjs).
+  const models = config?.modelGateway || config?.playerMedia || config?.mediaFactory?.paid;
+  if (!models || !(visitors || resources.some(({ kind }) => kind === "actors"))) return;
+  const { CRISIS_REFERRAL_POLICY_TYPE, decodeResource } = await import(
+    "../../packages/world-pack-sdk/src/index.ts"
+  );
+  const wording = resources.some(
+    ({ kind, bytes, path }) =>
+      kind === "policies" && decodeResource(bytes, path)?.type === CRISIS_REFERRAL_POLICY_TYPE,
+  );
+  const missing = [];
+  if (!wording)
+    missing.push(
+      "add a clockgrove.crisis-referral-policy with version, text, resource and steering to the pack's manifest policies",
+    );
+  if (!config.crisisJudge)
+    missing.push(
+      "set crisisJudge with modelAlias, model, priceUsdPerMTok and maxOutputTokens in the deployment environment",
+    );
+  assert(!missing.length, `models with talk or speech require crisis help: ${missing.join("; ")}`);
+}
+
 // The world's pack loads, builds, seeds and declares a space the deploy can provision: checked
 // before any account changes, so a pack the provisioning step would refuse never gets that far.
 export async function assertProvisionableWorld(directory, config) {
   let pack;
   let privateGuests;
+  let resources;
+  let visitors;
   try {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
     // The pack toolchain alone: the runtime's provisioning and Workflows load only to provision.
@@ -903,6 +941,8 @@ export async function assertProvisionableWorld(directory, config) {
     const { artifact, birth, source } = await packWorld(directory);
     pack = { artifact, world: birth.world, media: await packMediaFiles(directory) };
     const guests = await guestDefinition(source, birth);
+    resources = birth.resources;
+    visitors = guests !== undefined;
     // As the runtime reads it: an open town offers private worlds too unless the pack says not.
     const policy = guests?.definition.policy;
     pack.reportRecipient = reportRecipient(policy);
@@ -912,6 +952,7 @@ export async function assertProvisionableWorld(directory, config) {
       message: `world pack cannot be provisioned; ${worldFailureReason(error)}; other sensitive details withheld`,
     });
   }
+  await assertCrisisReferral(config, resources, visitors);
   // Only a signed-in owner can send the rule for private worlds. With no issuer to sign in through
   // and no rule here, every guest's start would be refused by a world that looks healthy.
   assert(
@@ -973,6 +1014,10 @@ export async function checkProvisioningCase({ connectionString, pack, target, co
   }
 }
 
+// A failed deployment's status: `unknown` while a phase that may have changed state (an apply, a
+// publication or the migrations; `mayChangeState`) with an open effect
+// decides it (a provision apply that a later attempt passed does not), else `failed` once the
+// workspace exists, else `held`.
 export function failedDeploymentStatus(phases, started) {
   return outstandingPhases(phases).some((phase) => phase.status === "unknown")
     ? "unknown"

@@ -611,7 +611,7 @@ Identical retries replay stored receipts.
 `actorId` (declares a conversation mode), `text` (not blank, at most 1024 UTF-8 bytes), and
 optional `channel` (opaque), `threadId`, `ingress` (channel adapters).
 
-`200` answers `{type: "public_say", speech, attribution, audience?}`:
+`200` answers `{type: "public_say", speech, attribution, audience?, referral?}`:
 
 - `speech`: `{type: "public_speech", messageId, scope, speakerId, text, sentAt}`. `text` is the
   actor's scripted line, never the caller's words.
@@ -626,6 +626,10 @@ Nothing is stored and no other observer receives the speech. Other values are `i
 
 Say, Talk and visitor speech await the [personal-details check](personal-details.md#the-doors);
 tickets resend as `personalDetailsTicket`.
+
+Say receipts, held Talk responses and visitor command results can include
+`referral: {text, resource}` for the sender, including when the words were held.
+Display this [crisis help](decision-shadow.md#live-crisis-referral) privately, outside the scene.
 
 ### Conversations and Talk (summary)
 

@@ -1,12 +1,23 @@
 import { AuthorizationRefusedError, normalizeInboundEnvelope } from "@clockgrove/application";
-import { ContractDecodeError, DEFAULT_CHANNEL, decodeSayRequest } from "@clockgrove/contracts";
+import {
+  ContractDecodeError,
+  DEFAULT_CHANNEL,
+  decodeOpaqueId,
+  decodeSayRequest,
+} from "@clockgrove/contracts";
 import { nowDate } from "../../clock.js";
 import { CONVERSATION_REFUSAL_STATUS, ConversationRefusedError } from "../../conversations.js";
 import { OBSERVE_GRANT } from "../../inspector.js";
 import { sayAudience, scriptedSay } from "../../interactions.js";
 import { refuseOnlooker } from "../../world-commands.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, type RequestNote, readBoundedJson, readMetadata } from "../requests.js";
+import {
+  jsonResponse,
+  type RequestNote,
+  readBoundedJson,
+  readMetadata,
+  withSpeechReferral,
+} from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -57,10 +68,13 @@ async function say(
       note,
     );
     if (sensitive !== undefined) return sensitive;
+    const check = server.bindings
+      .speechReferral?.(say.scope, context, decodeOpaqueId(say.messageId, "CommandId"), say.text)
+      .catch(() => undefined);
     const held = await server.personalDetails([say.text], say.scope, context, note, request);
-    if (held !== undefined) return held;
+    if (held !== undefined) return withSpeechReferral(held, await check);
     const addressed = await server.addressed(say.scope, say.actorId, context, note);
-    if (addressed instanceof Response) return addressed;
+    if (addressed instanceof Response) return withSpeechReferral(addressed, await check);
     note.outcome = "read";
     const participant = {
       ...context,
@@ -92,7 +106,10 @@ async function say(
       state === undefined
         ? undefined
         : sayAudience(state, say.scope.spaceId, say.actorId, say.messageId);
-    return jsonResponse(scriptedSay(say, participant, nowDate().toISOString(), envelope, audience));
+    return withSpeechReferral(
+      jsonResponse(scriptedSay(say, participant, nowDate().toISOString(), envelope, audience)),
+      await check,
+    );
   } catch (error) {
     if (error instanceof ConversationRefusedError)
       return jsonResponse({ error: error.code }, CONVERSATION_REFUSAL_STATUS[error.code]);

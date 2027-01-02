@@ -16,7 +16,22 @@ import {
 
 import { livingCode } from "./living-refusals.js";
 
-export interface VisitorReceipt {
+interface VisitorHelp {
+  readonly referral?: Readonly<{ text: string; resource: string }>;
+}
+
+export function visitorHelp(body: unknown): VisitorHelp {
+  if (!body || typeof body !== "object" || !("referral" in body)) return {};
+  const value = record(body.referral, "referral");
+  return {
+    referral: {
+      text: string(value.text, "referral.text"),
+      resource: string(value.resource, "referral.resource"),
+    },
+  };
+}
+
+export interface VisitorReceipt extends VisitorHelp {
   readonly status: "committed";
   /** Absent while the other players have yet to agree. */
   readonly accountHeld?: boolean;
@@ -116,7 +131,7 @@ export interface PersonalDetailsChallenge {
  * The act waits for an earlier one of the visitor's to end. It keeps its place and is done once,
  * though nobody asks again; the same command again says how it stands, and so do a look's `acts`.
  */
-export interface VisitorWaiting {
+export interface VisitorWaiting extends VisitorHelp {
   readonly status: "waiting";
   readonly commandId: CommandId;
   /** The kind of act that waits. */
@@ -133,7 +148,7 @@ export interface VisitorWaiting {
 export type VisitorPreview =
   | Readonly<{ status: "accepted" }>
   | Readonly<{ status: "confirm" | "refused"; refusal: VisitorRefusal }>
-  | Readonly<{ status: "failed"; refused: string }>;
+  | Readonly<VisitorHelp & { status: "failed"; refused: string }>;
 
 export function decodeVisitorPreview(body: unknown): VisitorPreview {
   const { status, refusal } = record(body, "visitor preview");
@@ -154,14 +169,15 @@ export type VisitorCommandResult =
   | VisitorReceipt
   | VisitorWaiting
   | Readonly<
-      VisitorPlayReport & {
-        status: "refused";
-        refusal: VisitorRefusal;
-        /** Present when the text was held for personal details: its tickets for the resend. */
-        personalDetails?: PersonalDetailsChallenge;
-      }
+      VisitorHelp &
+        VisitorPlayReport & {
+          status: "refused";
+          refusal: VisitorRefusal;
+          /** Present when the text was held for personal details: its tickets for the resend. */
+          personalDetails?: PersonalDetailsChallenge;
+        }
     >
-  | Readonly<{ status: "failed"; refused: string }>;
+  | Readonly<VisitorHelp & { status: "failed"; refused: string }>;
 
 function decimal(value: unknown, path: string): string {
   const text = string(value, path);
@@ -392,6 +408,7 @@ export function decodeVisitorCommandResult(
     const chosenEffect = chosen && turnAct(chosen.kind, chosen, value);
     return {
       status: "committed",
+      ...visitorHelp(result),
       ...(chosenEffect && { chosenEffect }),
       ...(fact?.action === "game-account" &&
         typeof fact.held === "boolean" && { accountHeld: fact.held }),
@@ -408,17 +425,19 @@ export function decodeVisitorCommandResult(
     value.status === "waiting" &&
     (httpStatus === undefined || httpStatus === 202)
   )
-    return decodeWaiting(commandId, value);
+    return { ...decodeWaiting(commandId, value), ...visitorHelp(result) };
   if (result.outcome === "rejected") {
     if (value.status === "refused" && (httpStatus === undefined || httpStatus === 409))
       return {
         status: "refused",
+        ...visitorHelp(result),
         refusal: decodeVisitorRefusal(value.refusal),
         ...playReport(value),
       };
     if (value.status === "denied" && (httpStatus === undefined || httpStatus === 403))
       return {
         status: "refused",
+        ...visitorHelp(result),
         refusal: decodeVisitorRefusal({ code: value.reasonCode, reason: value.reason }),
       };
   }

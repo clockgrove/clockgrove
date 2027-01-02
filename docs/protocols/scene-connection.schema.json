@@ -3785,6 +3785,22 @@
           "type": "string",
           "const": "public_say"
         },
+        "referral": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "$ref": "#/$defs/__schema57"
+            },
+            "resource": {
+              "$ref": "#/$defs/__schema57"
+            }
+          },
+          "required": [
+            "text",
+            "resource"
+          ],
+          "additionalProperties": false
+        },
         "speech": {
           "$ref": "#/$defs/__schema62"
         },

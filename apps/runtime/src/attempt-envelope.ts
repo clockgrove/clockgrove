@@ -44,6 +44,8 @@ export const freshAttempts = new WeakMap<
 export interface AttemptDetails {
   text?: string;
   nextAct?: number;
+  // Automatic resends of the same bytes share the first attempt's deadline.
+  check?: Promise<Readonly<{ text: string; resource: string }> | undefined>;
 }
 export const attemptSpeech = new WeakMap<Request, AttemptDetails>();
 

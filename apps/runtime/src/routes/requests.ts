@@ -204,3 +204,17 @@ export function ownerInterrupted(error: unknown): boolean {
   const marks = error as { readonly retryable?: unknown; readonly durableObjectReset?: unknown };
   return marks.retryable === true || marks.durableObjectReset === true;
 }
+
+export type SpeechReferral = Readonly<{ text: string; resource: string }>;
+
+export async function withSpeechReferral(
+  response: Response,
+  referral?: SpeechReferral,
+): Promise<Response> {
+  if (!referral) return response;
+  const body = (await response.json()) as object;
+  return new Response(JSON.stringify({ ...body, referral }), {
+    status: response.status,
+    headers: response.headers,
+  });
+}

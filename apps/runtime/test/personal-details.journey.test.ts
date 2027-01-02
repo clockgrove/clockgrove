@@ -10,7 +10,12 @@ import {
   checkSpeechAudience,
   type ShadowDecider,
 } from "@clockgrove/application";
-import { decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
+import {
+  decodeCanonicalNode,
+  decodeOpaqueId,
+  decodeSayReceipt,
+  encodeCanonicalNode,
+} from "@clockgrove/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
@@ -22,6 +27,7 @@ import { GUEST_PATH } from "../src/guest-shared.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
 import { sharedRetry } from "../src/guest-tools/shared-retry.js";
 import "../src/guest-tools/shared-say.js";
+import { OwnerMailboxError } from "../src/mailbox.js";
 import { moderationShadowPolicy } from "../src/moderation-shadow.js";
 import type { PersonalDetailsPort } from "../src/personal-details.js";
 import type { SpendAdmission } from "../src/usage-admission.js";
@@ -123,8 +129,10 @@ function visitorDoor(
   port: Parameters<typeof runtime>[1] = {},
   submitUnheard?: unknown,
   prepared = () => false,
+  speechReferral?: RuntimeOwnerBindings["speechReferral"],
 ) {
   const door = runtime("observer", port, {
+    ...(speechReferral && { speechReferral }),
     worldCommands: {
       prepare: async () => ({
         ready: true,
@@ -486,6 +494,42 @@ describe("personal details at the runtime's doors", () => {
     ]);
   });
 
+  it("keeps a player's private help on a held line and on its confirmed resend", async () => {
+    const referral = { text: "World help", resource: "World resource" };
+    const door = visitorDoor(
+      async ({ command }: { command: { commandId: string } }) => ({
+        commandId: command.commandId,
+        outcome: "committed",
+        value: { status: "committed" },
+        events: [],
+      }),
+      {
+        pick: async (request) => ({
+          ...(await scripted(request)),
+          status: "completed",
+          label: "allow_clean",
+          confidence: 1,
+          answers: { full_name: true },
+        }),
+      },
+      undefined,
+      undefined,
+      async () => referral,
+    );
+    const send = (ticket?: string) =>
+      door.send(
+        "/v1/runtime/commands",
+        visitorCommand({ kind: "say", text: "I am Tom Baker." }),
+        ticket,
+        true,
+      );
+    const held = await send();
+    expect(held.body).toMatchObject({ error: "personal-details", outcome: "confirm", referral });
+    const committed = await send(held.body.confirmation as string);
+    expect(committed.status).toBe(200);
+    expect(decodeCanonicalNode(committed.body)).toMatchObject({ referral });
+  });
+
   it("keeps the judging of a sender-only title alive past the response", async () => {
     const retained: Promise<unknown>[] = [];
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
@@ -821,6 +865,58 @@ describe("personal details at the runtime's doors", () => {
     expect(JSON.stringify(owner)).toContain(generated);
     await worldCommandRpc(logger, ownerLogIds(SCOPE as never, context, "operator-command"), fail);
     expect(JSON.stringify(owner)).toContain(email);
+  });
+
+  it("returns private help through a hold and a retried command", async () => {
+    const referral = { text: "World help", resource: "World resource" };
+    const check = vi.fn(async () => referral);
+    const door = visitorDoor(
+      async () => {
+        throw new OwnerMailboxError("owner_mailbox_timeout", 1);
+      },
+      {},
+      undefined,
+      undefined,
+      check,
+    );
+    const send = (text: string) =>
+      door.send("/v1/runtime/commands", visitorCommand({ kind: "say", text }), undefined, true);
+    const held = await send(PHONE);
+    expect(held).toMatchObject({ status: 422, body: { error: "personal-details", referral } });
+    const refused = guestPlay(() => held);
+    expect(await refused.play.act("guest-token", "say", { text: PHONE })).toMatchObject({
+      outcome: { status: "refused", referral },
+    });
+    const card = ["4111", "1111", "1111", "1111"].join(" ");
+    check.mockClear();
+    const sensitive = await send(HELLO + " " + card);
+    expect(sensitive).toMatchObject({
+      status: 422,
+      body: { error: "sensitive-text" },
+    });
+    expect(sensitive.body).not.toHaveProperty("referral");
+    expect(check).not.toHaveBeenCalled();
+    const publicSay = runtime("observer", {}, { speechReferral: check });
+    expect(decodeSayReceipt((await publicSay.say(HELLO)).body).referral).toEqual(referral);
+    const replay = {
+      status: 200,
+      body: encodeCanonicalNode({
+        commandId: "said",
+        outcome: "committed",
+        value: { status: "committed" },
+        events: [],
+      }),
+    };
+    const timeout = await send(HELLO);
+    expect(timeout).toMatchObject({
+      status: 503,
+      body: { error: "owner_mailbox_timeout", referral },
+    });
+    const attempts = [timeout, replay];
+    const { play } = guestPlay(() => attempts.shift() ?? replay);
+    expect(await play.act("guest-token", "say", { text: HELLO })).toMatchObject({
+      outcome: { status: "committed", referral },
+    });
   });
 
   it("a guest's command held after an attempt that may have committed stays pending, never refused", async () => {
