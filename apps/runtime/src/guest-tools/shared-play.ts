@@ -1269,6 +1269,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     features: ReadonlySet<string>,
     description: string,
     properties: Record<string, JsonSchemaType>,
+    guestEntry: GuestToolContext["guestEntry"],
   ) => { description: string; properties: Record<string, JsonSchemaType> } | undefined;
   readonly properties: Record<string, JsonSchemaType>;
   readonly run: (shared: SharedPlay, args: Args, context: GuestToolContext) => Promise<Fields>;
@@ -1762,7 +1763,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     register: (context) => {
       const listing =
         context.sharedFeatures && spec.discover
-          ? spec.discover(context.sharedFeatures, description, properties)
+          ? spec.discover(context.sharedFeatures, description, properties, context.guestEntry)
           : { description, properties };
       if (!listing) return;
       context.server.registerTool(

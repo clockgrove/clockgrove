@@ -169,11 +169,11 @@ async function guesses(owner: NativeWorldOwner) {
 
   // In the live world it answers with the guess, goes there at its next decision, and is wrong.
   const { reply } = await talk(live, KEEPER, "ask", "Is it at the hollow?");
-  expect(reply.text).toContain(`I believe ${DISH} is at ${HOLLOW} (active, confidence 3900)`);
+  // Neither thing has a name here, so the words say "it" and only the source says which.
+  expect(reply.text).toContain("I believe it is at it (active, confidence 3900)");
   // It names both beliefs it came from, one of them faded since and the other told, and no more.
-  const source = reply.grounding?.sources?.find(({ claim }) =>
-    claim.includes(`${DISH} is at ${HOLLOW}`),
-  );
+  const source = reply.grounding?.sources?.find(({ how }) => how.way === "guessed");
+  expect(source?.claim).toContain("it is at it");
   expect(source?.how).toEqual({
     way: "guessed",
     from: [

@@ -3547,6 +3547,7 @@ export class SpaceDO extends OwnerAdapter {
             generation,
             { executionEnabled: ruleExecutionEnabled(this.environment), given: recovered },
             (commands) => this.hydrated(commands),
+            () => this.mailbox.waitingClient,
             place,
           );
           return [

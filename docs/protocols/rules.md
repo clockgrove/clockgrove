@@ -23,6 +23,11 @@ the save and enter the next batch. The rule pass still awaits the receipt and se
 submitting another firing. A missing cut, failed pass or change of rule sources uses journal recovery. With no
 rules or pending firings the batch itself advances coverage.
 
+For a played wait the owner checks each proposed process step for triggers. The first possible
+response ends the batch and gets its ordinary committed pass. PostgreSQL advances coverage over
+the preceding quiet steps only at the checked cursor and authored rule cut, with no held group
+or pending firing. The owner yields between saves and ends a save early for queued commands or reads.
+
 A pass:
 
 1. When the host allows rule commands, resumes the partition's pending firings, oldest first, at

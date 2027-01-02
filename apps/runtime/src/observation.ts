@@ -293,6 +293,7 @@ export class PostgreSqlLivingSceneReader {
     scene: LivingScene;
     sensory?: SensoryProjection;
     visitors?: NonNullable<ReturnType<typeof visitorPolicyOf>>;
+    environment?: NonNullable<WorldBehaviorPolicy["environment"]>;
     stored: HydratedWorldOwner;
     authorization: RuntimeAuthorizationContext;
   }> {
@@ -306,17 +307,18 @@ export class PostgreSqlLivingSceneReader {
     ]);
     if (stored.packContentHash !== installed.contentHash)
       throw new AuthorizationRefusedError("scene pack changed");
-    const policy = visitorPolicyOf(
-      installed.resources
-        .filter((r) => r.kind === "policies")
-        .map((r) => decodeResource(r.content, r.path)),
-    );
+    const policies = installed.resources
+      .filter((r) => r.kind === "policies")
+      .map((r) => decodeResource(r.content, r.path));
+    const policy = visitorPolicyOf(policies);
+    const environment = behaviorPolicyOf(policies)?.environment;
     if (!policy || !usesVisitorSenses(policy))
       return {
         scene: livingSceneOf(scope, state),
         stored,
         authorization,
         ...(policy && { visitors: policy }),
+        ...(environment && { environment }),
       };
 
     const { worldMembershipId, personaId, callerKind, authentication } = context;
@@ -383,7 +385,14 @@ export class PostgreSqlLivingSceneReader {
         presentation: { ...entity.presentation, label: labels.get(entity.objectId)! },
       })),
     };
-    return { scene, stored, authorization, visitors: policy, sensory: { entities, publicIds } };
+    return {
+      scene,
+      stored,
+      authorization,
+      ...(environment && { environment }),
+      visitors: policy,
+      sensory: { entities, publicIds },
+    };
   }
 
   /** The scene's authority: the observe grant for `scope` and a public-scene privacy ceiling. */

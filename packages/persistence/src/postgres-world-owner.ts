@@ -859,7 +859,10 @@ export class PostgreSqlWorldOwnerReader {
   clockOwner(
     scope: RuntimeAuthorizationScope,
     ownerGeneration?: bigint,
-    rules?: { readonly executionEnabled: boolean },
+    rules?: {
+      readonly executionEnabled: boolean;
+      readonly authority?: RuntimeAuthorizationContext;
+    },
     correlationId?: RuntimeAuthorizationContext["correlationId"],
     planningAlarm = false,
     claim?: {
@@ -994,6 +997,18 @@ export class PostgreSqlWorldOwnerReader {
         );
         return state;
       });
+    // A live place already holds the system authorization. Check it is still the
+    // ready principal in the same protected statement as the clock and rule head.
+    if (rules?.authority) {
+      const auth = rules.authority;
+      return authorizedRead(
+        this.client,
+        auth,
+        query +
+          " AND head.tenant_id=caller.tenant AND clockgrove.resolve_ready_clock_principal($1,$2,$3,$4)=$6",
+        [...args, rules.executionEnabled, auth.principalId],
+      ).then((result) => (result.rows.length ? decode(result, auth) : undefined));
+    }
     return withClientTransaction(
       this.client,
       correlationId === undefined ? {} : { settings: { application_name: correlationId } },

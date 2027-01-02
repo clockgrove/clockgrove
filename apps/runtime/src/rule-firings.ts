@@ -34,6 +34,7 @@ import {
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import {
+  type PlaceActGroup,
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   type PostgreSqlClient,
@@ -81,6 +82,103 @@ function ruleState(state: WorldState): WorldState {
         open: publicGames.open.map(({ assignments: _starts, ...game }) => game),
       },
     }),
+  };
+}
+
+function authoredAtCut(events: readonly unknown[]) {
+  return events.map(
+    (event) =>
+      (
+        plainValue(decodeCanonicalNode(event as never)) as {
+          payload: import("@clockgrove/domain").AuthoredRuleChange;
+        }
+      ).payload,
+  );
+}
+
+function effectiveRules(
+  packRules: readonly DeclaredRule[],
+  changes: readonly import("@clockgrove/domain").AuthoredRuleChange[],
+) {
+  const effective = new Map(changes.map((change) => [change.ruleId, change.rule]));
+  return [
+    ...packRules.filter((rule) => !effective.has(rule.id)),
+    ...Array.from(effective.values()).flatMap((rule) => (rule ? [rule] : [])),
+  ];
+}
+
+/** A preview can only stop a stretch. The committed pass owns evidence and dispatch.
+ * With no cooldowns, depth or suppression even a suppressed trigger ends the stretch. */
+export function quietPlayedRules(
+  client: PostgreSqlClient,
+  authorization: import("@clockgrove/application").RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+): NonNullable<PlaceActGroup["quiet"]> {
+  const reader = new PostgreSqlRuleReplayReader(
+    client,
+    authorization,
+    scope.worldId,
+    "perceptions",
+  );
+  let rules: DeclaredRule[] | undefined;
+  return (pack, authored, before, from, through, drafts, commandId) => {
+    rules ??= effectiveRules(
+      pack.resources
+        .filter((r) => r.kind === "rules")
+        .map((r) => decodeResource(r.content, r.path) as DeclaredRule),
+      authoredAtCut(authored ?? []),
+    );
+    if (!rules.length) return true;
+    const events = drafts
+      .map((draft, index) => ({
+        ...draft,
+        commandId,
+        partitionSequence: before.coveredHeadSequence + BigInt(index + 1),
+      }))
+      .filter((event) => reader.carriesPayload(event));
+    const changes = ruleChanges(events);
+    // Event and schedule triggers can be checked without replaying the command.
+    let needsState = false;
+    for (const rule of rules) {
+      const { trigger } = rule as import("@clockgrove/domain").RuleDefinition;
+      if (trigger.kind === "event") {
+        if (
+          changes.kernelEvents.some(
+            ({ event }) =>
+              event.type === trigger.eventType && event.schemaVersion === trigger.eventVersion,
+          )
+        )
+          return false;
+      } else if (trigger.kind === "schedule") {
+        const { everyMs, offsetMs } = trigger;
+        const next = offsetMs + (from < offsetMs ? 0n : (from - offsetMs) / everyMs + 1n) * everyMs;
+        if (next <= through) return false;
+      } else needsState = true;
+    }
+    if (!needsState) return true;
+    const perception = rules.some((rule) => rule.trigger.kind === "perception")
+      ? installedPerceptionPolicy(pack)
+      : undefined;
+    const transition = ruleTransition(
+      changes,
+      ruleState(before.document.state),
+      rules,
+      perception,
+      undefined,
+    );
+    if (!transition) return true;
+    return (
+      evaluateRuleTransition(transition, {
+        line: scope.timelineId,
+        commandId,
+        depth: 0,
+        carried: undefined,
+        advance: true,
+        holdEnd: false,
+        suppression: undefined,
+        cooldowns: [],
+      }).firings.length === 0
+    );
   };
 }
 
@@ -416,24 +514,11 @@ export async function recordCommittedRuleFirings(
         )
       : [];
   const authored = live
-    ? (live.facts.authored ?? []).map(
-        (event) =>
-          (
-            plainValue(decodeCanonicalNode(event as never)) as {
-              payload: import("@clockgrove/domain").AuthoredRuleChange;
-            }
-          ).payload,
-      )
+    ? authoredAtCut(live.facts.authored ?? [])
     : hasAuthoredRules
       ? await store.authoredRulesBefore(authorization, scope, ruleCutoff)
       : [];
-  const effective = new Map(
-    [...inherited, ...authored].map((change) => [change.ruleId, change.rule]),
-  );
-  const rules = [
-    ...packRules.filter((rule) => !effective.has(rule.id)),
-    ...Array.from(effective.values()).flatMap((rule) => (rule ? [rule] : [])),
-  ];
+  const rules = effectiveRules(packRules, [...inherited, ...authored]);
   const watched = handled && rules.some(watchesThing);
   const packHash = installed?.contentHash ?? branch?.packHash;
   const policies =

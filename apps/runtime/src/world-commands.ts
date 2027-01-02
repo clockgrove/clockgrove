@@ -235,7 +235,7 @@ import {
   PURCHASE_COMMAND_TYPES,
   PURCHASE_GRANT,
 } from "./purchases.js";
-import { recordCommittedRuleFirings } from "./rule-firings.js";
+import { quietPlayedRules, recordCommittedRuleFirings } from "./rule-firings.js";
 import { authoredSensitiveValues } from "./sensitive-text.js";
 import {
   RuntimeEpochConflictError,
@@ -3997,8 +3997,69 @@ export class PostgreSqlCommandOwner {
   }
 
   /**
+   * One save per mailbox turn. Give incoming requests a chance to queue after
+   * each ordinary pass and stop early for them or for a slow place.
+   */
+  private async playedStretch(
+    place: OwnedPlace,
+    scope: RuntimeScope,
+    first: PlaceClockFacts,
+    owner: ClockOwnerState,
+    onStep: (commands: readonly WorldCommandResult[]) => void,
+    waiting: () => boolean,
+    started: number,
+  ): Promise<void> {
+    let facts = first;
+    const group: PlaceActGroup = {
+      speculative: false,
+      quiet: quietPlayedRules(this.client, owner.authorization, scope),
+    };
+    const answers: ReturnType<typeof advanceDueWork>[] = [];
+    let refused: boolean;
+    try {
+      // Three hours of minute deadlines per write fits a quiet day in eight saves (#3744).
+      while (answers.length < 180) {
+        const step = await this.dueWorkInPlace(
+          place,
+          scope,
+          facts,
+          nextThrough(facts),
+          group,
+          false,
+        );
+        answers.push(step.answer);
+        const next = place.journal.clockFacts(scope);
+        if (
+          group.barrier ||
+          step.stepMs === undefined ||
+          !next ||
+          next.incarnation !== first.incarnation ||
+          next.revision <= facts.revision ||
+          next.policy.version !== first.policy.version ||
+          next.nextDueAt === null ||
+          next.nextDueAt > first.policy.simulationAnchor ||
+          !place.journal.quietDeadline(next)
+        )
+          break;
+        if (answers.length % OVERDUE_DEADLINE_LIMIT === 0)
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        // Reserve most of the 30 s mailbox deadline for the write and its notifications.
+        if (waiting() || performance.now() - started >= 5_000) break;
+        facts = next;
+      }
+    } finally {
+      // Even if a later step throws, finish the queued prefix before leaving the owner lane.
+      place.journal.release(group);
+      const steps = await Promise.all(answers);
+      onStep(steps.flatMap((step) => step.commands));
+      refused = steps.some((step) => step.status === "refused");
+    }
+    if (refused) throw new WorldCatchingUpError();
+  }
+
+  /**
    * Lives through the time a player's act took, where time moves with play: the due work a town's
-   * alarm would run, one deadline per transaction, then the last stretch to where the act took the
+   * alarm would run, in bounded stretches, then the last stretch to where the act took the
    * clock. It stops after each step whose events a rule may answer, so the caller lets the rules
    * settle first, as they do in a town between one deadline and the next.
    */
@@ -4008,55 +4069,71 @@ export class PostgreSqlCommandOwner {
     /** `given`: the partition head whose rules have had their second pass; time goes on past it. */
     rules: { readonly executionEnabled: boolean; readonly given: bigint | undefined },
     onStep: (commands: readonly WorldCommandResult[]) => void,
+    waiting: () => boolean,
     place?: OwnedPlace,
   ): Promise<{ readonly owner: ClockOwnerState; readonly lived: boolean }> {
-    const read = async () => {
-      const owner = await this.reader.clockOwner(scope, ownerGeneration, rules, undefined, true);
-      if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
-      return owner;
-    };
-    let owner = await read();
-    for (let steps = 0; steps < OVERDUE_DEADLINE_LIMIT; steps++) {
-      const { policy, simulationTime, unsettledRuleHead } = owner;
-      if (policy.time !== "play" || !policy.running) return { owner, lived: true };
-      const until = policy.simulationAnchor;
-      if (unsettledRuleHead !== undefined && unsettledRuleHead !== rules.given)
-        return { owner, lived: false };
-      if (clockAdvanceComplete(owner, until)) return { owner, lived: true };
-      const due = owner.continuation || (owner.nextDueAt !== null && owner.nextDueAt <= until);
-      const through = due ? nextThrough(owner) : until;
-      try {
-        // Keep the rule-head read above. A move's final clock step can use the same live
-        // partition as the move, with the usual batch fence and one deadline per commit.
-        const facts = place?.journal.clockFacts(scope);
-        const lone = () => this.dueWorkStep(owner, scope, ownerGeneration, through, !due);
-        const step =
-          place &&
-          facts &&
-          facts.revision === owner.revision &&
-          facts.routingEpoch === owner.routingEpoch &&
-          facts.policy.version === policy.version &&
-          facts.continuation === owner.continuation &&
-          facts.simulationTime === simulationTime
-            ? await (await this.dueWorkInPlace(place, scope, facts, through, undefined, !due))
-                .answer
-            : await (place ? place.journal.exclusive(lone) : lone());
+    const started = performance.now();
+    const authority = await place?.journal.remember("clock-authorization", () =>
+      this.clockAuthorization(scope),
+    );
+    const owner = await this.reader.clockOwner(
+      scope,
+      ownerGeneration,
+      authority ? { ...rules, authority } : rules,
+      undefined,
+      true,
+    );
+    if (!owner) throw new AuthorizationRefusedError("ready clock scope required");
+    const { policy, simulationTime, unsettledRuleHead } = owner;
+    if (policy.time !== "play" || !policy.running) return { owner, lived: true };
+    const until = policy.simulationAnchor;
+    if (unsettledRuleHead !== undefined && unsettledRuleHead !== rules.given)
+      return { owner, lived: false };
+    if (clockAdvanceComplete(owner, until)) return { owner, lived: true };
+    const due = owner.continuation || (owner.nextDueAt !== null && owner.nextDueAt <= until);
+    const through = due ? nextThrough(owner) : until;
+    try {
+      // Keep the rule-head read above. A move's final clock step can use the same live
+      // partition as the move, with the usual batch fence.
+      const facts = place?.journal.clockFacts(scope);
+      const lone = () => this.dueWorkStep(owner, scope, ownerGeneration, through, !due);
+      const held =
+        place &&
+        facts &&
+        facts.revision === owner.revision &&
+        facts.routingEpoch === owner.routingEpoch &&
+        facts.policy.version === policy.version &&
+        facts.continuation === owner.continuation &&
+        facts.simulationTime === simulationTime;
+      if (
+        held &&
+        unsettledRuleHead === undefined &&
+        due &&
+        facts.nextDueAt === owner.nextDueAt &&
+        place.journal.quietDeadline(facts)
+      ) {
+        await this.playedStretch(place, scope, facts, owner, onStep, waiting, started);
+      } else {
+        const step = held
+          ? await (await this.dueWorkInPlace(place, scope, facts, through, undefined, !due)).answer
+          : await (place ? place.journal.exclusive(lone) : lone());
         onStep(step.commands);
         if (step.status === "refused" || (step.status === "idle" && simulationTime >= until))
           throw new WorldCatchingUpError();
-      } catch (error) {
-        // A resident acted meanwhile, or a wait ended: what is left is read again.
-        if (
-          !(
-            error instanceof JournalRevisionConflictError &&
-            (error.kind === "partition" || error.kind === "clock-policy")
-          )
-        )
-          throw error;
-        this.retried(scope);
       }
-      owner = await read();
+    } catch (error) {
+      // A resident acted meanwhile, or a wait ended: what is left is read again.
+      if (
+        !(
+          error instanceof PlaceBatchStaleError ||
+          (error instanceof JournalRevisionConflictError &&
+            (error.kind === "partition" || error.kind === "clock-policy"))
+        )
+      )
+        throw error;
+      this.retried(scope);
     }
+    // Re-admit behind queued work after this save's rule pass has settled.
     return { owner, lived: false };
   }
 
