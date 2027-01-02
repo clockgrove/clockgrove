@@ -54,7 +54,9 @@ const UNAVAILABLE: Refusal = {
 
 interface RefereeModel {
   readonly usageSecret?: string;
-  readonly gateway: ModelGateway | ((action: string) => ModelGateway | ScriptedRefusal | undefined);
+  readonly gateway:
+    | ModelGateway
+    | ((action: string, next: boolean) => ModelGateway | ScriptedRefusal | undefined);
   readonly alias: ModelAliasDefinition;
   /** Picks one act for words that name no thing; without it, such words are unavailable. */
   readonly words?: WordsModel;
@@ -90,8 +92,7 @@ interface WordsCall {
 }
 
 export interface WordsModel {
-  operandBytes?(state: string, questions: Asked["questions"]): number;
-  inputBytes?(state: string, question: Choice): number;
+  inputBytes?(state: string, questions: Asked["questions"]): number;
   readonly limits?: Pick<DecisionAliasDefinition, "maxInputBytes" | "maxOptions">;
   readonly usageSecret?: string;
   /** The name its calls are recorded under. */
@@ -221,17 +222,16 @@ export function structuredWords(gateway: ModelGateway, alias: ModelAliasDefiniti
     system: CLOSED_QUESTIONS,
     messages: [{ role: "user" as const, text: JSON.stringify({ state, questions }) }],
   });
-  const menuSchema = z.toJSONSchema(wordsAnswer(["q"]));
+
   return {
     alias: alias.alias,
     // inputTokenBound charges at most one token per byte, including the schema.
     limits: { maxInputBytes: alias.maxInputTokens },
-    operandBytes: (state, questions) =>
+    inputBytes: (state, questions) =>
       inputTokenBound(
         prompt(state, questions),
         z.toJSONSchema(wordsAnswer(Object.keys(questions))),
       ),
-    inputBytes: (state, q) => inputTokenBound(prompt(state, { q }), menuSchema),
     plan({ callId, attribution, state, questions }) {
       const primary = alias.routes[0];
       const request = {
@@ -424,7 +424,7 @@ async function answerOperands(
   const { maxOptions = Infinity, maxInputBytes = Infinity } = model.limits ?? {};
   const fits = (batch: Asked["questions"]) =>
     Object.values(batch).every((q) => Object.keys(q.options).length <= maxOptions) &&
-    (model.operandBytes?.(state, batch) ?? octets(state) + octets(JSON.stringify(batch))) <=
+    (model.inputBytes?.(state, batch) ?? octets(state) + octets(JSON.stringify(batch))) <=
       maxInputBytes;
   if (fits(questions)) return ask(questions, false);
 
@@ -480,6 +480,51 @@ async function answerOperands(
   return UNAVAILABLE;
 }
 
+/** The model names a boundary, never new player text. Keep masked names indivisible. */
+function nextWords(action: string, mask: ReturnType<typeof modelPlayers>["mask"]) {
+  const names: { from: number; to: number; label: string }[] = [];
+  mask(action, (from, to, label) => names.push({ from, to, label }));
+  const words = [...new Intl.Segmenter(undefined, { granularity: "word" }).segment(action)].flatMap(
+    ({ segment, index, isWordLike }) => {
+      const name = names.find(({ from, to }) => from <= index && index < to);
+      if (name) return name.from === index ? [{ index, segment: name.label }] : [];
+      return isWordLike ? [{ index, segment }] : [];
+    },
+  );
+  const questions: Record<string, Choice> = {};
+  // Each closed choice fits the referee's 255-option ceiling (#3486), including none.
+  for (let start = 1; start < words.length; start += 254) {
+    const options: Record<string, string> = { none: "No next act starts in this range" };
+    for (const [i, word] of words.slice(start, start + 254).entries())
+      options[String(start + i + 1)] = word.segment;
+    questions[start === 1 ? "next" : "next" + start] = {
+      type: "choice",
+      instructions:
+        "Choose the first word of the SECOND distinct act the player wants to perform, even if either act is impossible here. Ignore connecting words. Choose none for a single act, its purpose or operands, and for speech, questions and instructions to someone else, whatever the line contains.",
+      options,
+    };
+  }
+  return {
+    words,
+    questions: (q: Choice) => ({
+      q: {
+        ...q,
+        instructions:
+          q.instructions +
+          " Match ONLY the first act, even if a later one fits better. Saying, asking or telling someone something is one act including its entire content.",
+      },
+      ...questions,
+    }),
+    offset(labels: Labels & { status: "completed" }) {
+      for (const name of Object.keys(questions)) {
+        const word = words[Number(labels.labels[name]) - 1];
+        if (word) return word.index;
+      }
+      return undefined;
+    },
+  };
+}
+
 /** Asks for the act, then for what that act still takes from the words, each call admitted first. */
 async function answerWords(
   model: WordsModel,
@@ -521,6 +566,7 @@ async function answerWords(
     });
   }
 
+  let nextAct: number | undefined;
   function completed(
     record: CallRecord,
     proposal: object,
@@ -532,11 +578,13 @@ async function answerWords(
         status: "completed",
         record,
         value: { proposal },
+        ...(nextAct && { nextAct }),
         ...(operandsRecord && { operandsRecord }),
       },
     };
   }
 
+  const boundary = nextWords(request.action, mask);
   const list = listMenu(request);
   type Offer = NonNullable<ReturnType<MenuDecision["choice"]>>;
   let offers: readonly Offer[] = list.offers;
@@ -574,18 +622,29 @@ async function answerWords(
       {
         mask,
         json,
-        ...(model.inputBytes && { inputBytes: model.inputBytes }),
+        inputBytes: (state, question) => {
+          const questions = boundary.questions(question);
+          return (
+            model.inputBytes?.(state, questions) ??
+            octets(state) + octets(JSON.stringify(questions))
+          );
+        },
       },
     )) {
       if (!page) return UNAVAILABLE;
       calls++;
       const id = calls === 1 ? callId : `${callId}:menu:${calls}`;
-      const listed = await ask({ ...asQuestion(request, page, id), partial: page.partial });
-      if ("ok" in listed) return listed;
+      const listed = await ask({
+        ...asQuestion(request, page, id),
+        questions: boundary.questions(page.question),
+        partial: page.partial,
+      });
+      if ("ok" in listed) return { ...listed, ...(nextAct && { nextAct }) };
       // The application verifies the attempt against its original call ID.
       firstRecord ??= listed.record;
       if (listed.status === "failed")
-        return { ok: true, reply: { ...listed, record: firstRecord } };
+        return { ok: true, reply: { ...listed, record: firstRecord, ...(nextAct && { nextAct }) } };
+      if (calls === 1) nextAct = boundary.offset(listed);
       const label = listed.labels.q!;
       const proposal = page.proposal(label)!;
       const winner = page.choice(label);
@@ -641,12 +700,18 @@ async function answerWords(
   if (!firstRecord || !picked) return UNAVAILABLE;
   const record = firstRecord;
   if (picked.kind !== "act") return completed(record, picked);
+  if (["say", "talk", "whisper", "ask", "tell", "order"].includes(picked.act.kind))
+    nextAct = undefined;
   if (!("offer" in picked)) return completed(record, picked.act);
   const index = Number(picked.offer);
   const offer = menu.acts[index]!;
   if (!offer.asks) return completed(record, { kind: "act", offer: index });
-  const action =
-    offer.says === request.action ? (request.original ?? request.action) : request.action;
+  // Keep operands in the first act. Its indices still refer to the original sentence.
+  const action = nextAct
+    ? request.action.slice(0, nextAct).trimEnd()
+    : offer.says === request.action
+      ? (request.original ?? request.action)
+      : request.action;
   // Keep the original word numbers and offsets even for a multiword name or hyphenated id.
   const spans: { from: number; to: number; label: string }[] = [];
   mask(action, (from, to, label) => spans.push({ from, to, label }));
@@ -688,7 +753,7 @@ async function answerWords(
       });
     },
   );
-  if ("ok" in found) return { ...found, pickedOffer: index };
+  if ("ok" in found) return { ...found, pickedOffer: index, ...(nextAct && { nextAct }) };
   if (found.status === "failed")
     return {
       ok: true,
@@ -697,6 +762,7 @@ async function answerWords(
         record,
         operandsRecord: found.record,
         // Which act it was: the evidence of a writing leaves the words out.
+        ...(nextAct && { nextAct }),
         rejectedProposal: { kind: "act", offer: index },
       },
     };
@@ -706,7 +772,9 @@ async function answerWords(
 
 function strikeCall(model: RefereeModel | undefined, request: VisitorRefereeRequest) {
   const gateway =
-    typeof model?.gateway === "function" ? model.gateway(request.action) : model?.gateway;
+    typeof model?.gateway === "function"
+      ? model.gateway(request.action, !!request.nextWords)
+      : model?.gateway;
   if (gateway && "code" in gateway) return gateway;
   return model && gateway && planVisitorRefereeCall(gateway, model.alias, request);
 }
@@ -770,7 +838,7 @@ class ChoiceWriteFailed extends Error {}
 
 async function decide(
   visit: Consultation,
-  request: VisitorRefereeRequest & { readonly menu?: VisitorWordsMenu },
+  request: VisitorRefereeRequest & { readonly menu?: VisitorWordsMenu; readonly onlyNamed?: true },
   model: RefereeModel,
   signal?: AbortSignal,
 ): Promise<RefereeAnswer> {
@@ -800,7 +868,13 @@ async function decide(
         visit,
         signal,
       );
+    const positions = request.onlyNamed ? nextWords(request.action, players.mask).words : [];
     const call = strikeCall(model, {
+      ...(positions.length > 1 && {
+        nextWords: Object.fromEntries(
+          positions.slice(1).map(({ segment }, i) => [String(i + 2), segment]),
+        ),
+      }),
       ...request,
       action: players.mask(request.action),
       ...(request.tool && { tool: players.mask(request.tool) }),
@@ -825,6 +899,10 @@ async function decide(
     if ("ruling" in result) return refusal(result.ruling, result.cause);
     if (result.finish) visit.finish = result.finish;
     const reply = result.answer;
+    if (reply.status === "completed") {
+      const nextAct = positions[Number(reply.value.next) - 1]?.index;
+      if (nextAct) return { ok: true, reply: { ...reply, nextAct } };
+    }
     if (reply.status === "failed" && primaryFailure(reply.code, reply.record) !== reply.code)
       return { ok: true, reply: { ...reply, code: "unavailable" } };
     return { ok: true, reply };

@@ -918,7 +918,10 @@ export class SpaceDO extends OwnerAdapter {
     if (this.movesWithPlay && turn.name === "play_act") await this.settledRules();
     if (turn.name !== "private_join") {
       const hints: PlayHints = [];
-      const batch: { pending?: PlayHints } = { pending: hints };
+      const batch: { pending?: PlayHints; flush: () => Promise<void> } = {
+        pending: hints,
+        flush: () => outsidePlaySession(() => this.sendPlayHints(hints.splice(0))),
+      };
       try {
         return await turnHints.run(batch, answer);
       } finally {
