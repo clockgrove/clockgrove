@@ -650,11 +650,18 @@ BEGIN
         WHEN v_words ~ '\["kind",\["string","game-(orders|choose|withdraw)"\]\]' THEN 'secret'
         WHEN v_fields #>> '{type,1}' = 'visitor.answer' THEN 'answer'
         ELSE 'act' END;
-      SELECT (field #> '{1,1}')::text INTO v_recipient
-        FROM jsonb_array_elements(CASE WHEN v_fields #>> '{payload,0}' = 'record' THEN v_fields #> '{payload,1}' END) field
-        WHERE field #>> '{1,0}' = 'string' AND field->>0 = CASE v_fields #>> '{type,1}'
-          WHEN 'visitor.say' THEN 'actorId'
-          WHEN 'visitor.sound' THEN 'characterId' END;
+      -- Speech addresses a resident directly. A sound targets action.at.
+      IF v_fields #>> '{type,1}' = 'visitor.say' THEN
+        SELECT (field #> '{1,1}')::text INTO v_recipient
+          FROM jsonb_array_elements(CASE WHEN v_fields #>> '{payload,0}' = 'record' THEN v_fields #> '{payload,1}' END) field
+          WHERE field->>0 = 'actorId' AND field #>> '{1,0}' = 'string';
+      ELSIF v_fields #>> '{type,1}' = 'visitor.sound' THEN
+        SELECT (aim #> '{1,1}')::text INTO v_recipient
+          FROM jsonb_array_elements(CASE WHEN v_fields #>> '{payload,0}' = 'record' THEN v_fields #> '{payload,1}' END) field
+          CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN field->>0 = 'action' AND field #>> '{1,0}' = 'record' THEN field #> '{1,1}' END) action_field
+          CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN action_field->>0 = 'at' AND action_field #>> '{1,0}' = 'record' THEN action_field #> '{1,1}' END) aim
+          WHERE aim->>0 = 'characterId' AND aim #>> '{1,0}' = 'string';
+      END IF;
       IF v_recipient IS NOT NULL AND v_undo = 'act' THEN
         v_undo := 'talk:' || encode(sha256(convert_to(v_command_id || v_recipient, 'UTF8')), 'hex');
       END IF;

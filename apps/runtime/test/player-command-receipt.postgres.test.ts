@@ -116,8 +116,8 @@ it("authenticates the original player command before releasing a retry", async (
       const act = journalRequest("a", id, "public_scene", ["public_scene"]);
       Object.assign(act.command, { type, payload, target: request.command.target });
       Object.assign(act.authorityDecision, { worldId: "town", timelineId: "live" });
-      if (id === "talk") {
-        act.command.commandId = "guest-talk:1:said";
+      if (id === "talk" || id === "sound") {
+        act.command.commandId = id === "talk" ? "guest-talk:1:said" : "guest-talk:2:said";
         act.authorityDecision.commandId = act.command.commandId;
         Object.assign(act.command.attribution as object, { personaId: "persona" });
         act.authorityDecision.attribution = act.command.attribution;
@@ -148,6 +148,10 @@ it("authenticates the original player command before releasing a retry", async (
       actorId: "keeper",
       words: "the secret fern",
     });
+    await pending("sound", "visitor.sound", {
+      schemaVersion: 1,
+      action: { kind: "knock", at: { kind: "character", characterId: "baker" } },
+    });
     const join = await pending("entry", "visitor.join", {});
     await pending("secret", "visitor.act", { action: { kind: "game-orders" } });
     await pending("skip", "visitor.act", { action: { kind: "undo" } });
@@ -158,7 +162,9 @@ it("authenticates the original player command before releasing a retry", async (
     expect(
       await db.truth(`SELECT string_agg(command_id||':'||entry||':'||secret,',' ORDER BY command_id)
       FROM clockgrove.undo_points WHERE timeline_id='live'`),
-    ).toBe("command-entry:true:false,command-secret:false:true,guest-talk:1:said:false:false");
+    ).toBe(
+      "command-entry:true:false,command-secret:false:true,guest-talk:1:said:false:false,guest-talk:2:said:false:false",
+    );
     expect(
       await db.truth(`SELECT sealed_undo = 'talk:' || encode(sha256(convert_to('guest-talk:1:said"keeper"','UTF8')),'hex')
       FROM clockgrove.command_receipts WHERE command_id='guest-talk:1:said'`),
@@ -179,16 +185,16 @@ it("authenticates the original player command before releasing a retry", async (
     ).toBe("unavailable:0");
     await db.truth("DELETE FROM clockgrove.player_journal_keys WHERE world_id='town'");
     await db.truth(`UPDATE clockgrove.command_receipts SET status='committed',committed_at=statement_timestamp(),
-        authority_decision_id='decision-'||command_id WHERE command_id='guest-talk:1:said';
+        authority_decision_id='decision-'||command_id WHERE command_id IN ('guest-talk:1:said','guest-talk:2:said');
       SET session_replication_role = replica;
       INSERT INTO clockgrove.channel_bindings (tenant_id,world_id,timeline_id,principal_id,session_id,channel,thread_id)
         SELECT 'tenant-j-a','town','live','principal-j-a',actor,'default','aloud:'||actor FROM unnest(ARRAY['keeper','baker']) actor`);
     expect(
       await db.truth(`SELECT string_agg(clockgrove.act_of_turn(jsonb_populate_record(NULL::clockgrove.conversation_turn_fibers,
-        '{"tenant_id":"tenant-j-a","world_id":"town","timeline_id":"live","principal_id":"principal-j-a","persona_id":"persona","message_id":"guest-talk:1"}'::jsonb
-        || jsonb_build_object('actor_id',actor,'session_id',actor))),',' ORDER BY actor)
-      FROM unnest(ARRAY['keeper','baker']) actor`),
-    ).toBe("baker/guest-talk:1,guest-talk:1:said");
+        '{"tenant_id":"tenant-j-a","world_id":"town","timeline_id":"live","principal_id":"principal-j-a","persona_id":"persona"}'::jsonb
+        || jsonb_build_object('actor_id',actor,'session_id',actor,'message_id',msg))),',' ORDER BY msg,actor)
+      FROM unnest(ARRAY['keeper','baker']) actor CROSS JOIN unnest(ARRAY['guest-talk:1','guest-talk:2']) msg`),
+    ).toBe("baker/guest-talk:1,guest-talk:1:said,guest-talk:2:said,keeper/guest-talk:2");
     await expect(journal(0).recordRefereeAnswer(join, answer)).rejects.toBeInstanceOf(
       CommandIdempotencyInvariantError,
     );
