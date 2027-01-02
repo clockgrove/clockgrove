@@ -16,13 +16,16 @@ import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
 function placeTrips(executions: readonly RoundTrip[]) {
   const sql = executions.map(({ statement }) => statement.trim().replaceAll(/\s+/gu, " "));
-  // The owner opens the conversation with one statement and finishes by reading the answer artifacts.
-  // Count everything outside that span, including queries on new connections.
-  const open = sql.findIndex((statement) => statement.includes("clockgrove.talk_open("));
+  // talk_open takes the channel lock and resolves the binding in one statement.
+  // Count every execution outside the conversation, including those on new connections.
+  const opens = sql.flatMap((statement, index) =>
+    statement.includes("clockgrove.talk_open(") ? [index] : [],
+  );
+  expect(opens).toHaveLength(1);
+  const [open = -1] = opens;
   const lastRead = sql.findLastIndex((statement) =>
     statement.includes("FROM clockgrove.artifact_references AS artifact"),
   );
-  expect(open).toBeGreaterThan(-1);
   expect(lastRead).toBeGreaterThan(open);
   expect(sql[lastRead + 1]).toBe("COMMIT");
   return [...sql.slice(0, open), ...sql.slice(lastRead + 2)].map((statement) => {
@@ -57,7 +60,10 @@ it("saves both sides of each warm talk in two trips", async () => {
           }, options);
         },
       };
+      // Two issuer GETs per guest move, measured before shortening credentials (#3651).
+      let lookups = 0;
       const { call, close } = await startWorld(work, worker, true, undefined, {
+        onGuestLookup: () => lookups++,
         database: {
           fixture,
           mode: "provision",
@@ -73,6 +79,7 @@ it("saves both sides of each warm talk in two trips", async () => {
         const { token } = (await call("play_join")).value;
         expect((await call("listen", { token })).value.outcome.status).toBe("committed");
         const talk = async (text: string, talkId?: string) => {
+          lookups = 0;
           executions.length = 0;
           const { value } = await call("play_act", {
             token,
@@ -82,6 +89,7 @@ it("saves both sides of each warm talk in two trips", async () => {
             status: "committed",
             reply: { text: "I can't talk just now." },
           });
+          if (measuring) expect(lookups).toBe(2);
           if (measuring) expect(placeTrips(executions)).toEqual(["check", "save", "save", "look"]);
           return value.outcome;
         };

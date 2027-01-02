@@ -1450,14 +1450,20 @@ After [Grafana Cloud setup](../adr/clockgrove-adr-otlp-json-exporter.md#grafana-
 mimirtool rules load ops/grafana/alerts.yml
 ```
 
-The group includes two play alerts per world. Configure the OTLP endpoint below and route
+The group includes visitor report and play alerts per world. Configure the OTLP endpoint below and route
 the group through the stack's notification policy. To tune a deployment, copy the
 `ops/grafana` directory and edit the four `vector(...)` settings in its `alerts.yml`.
 Use the same filename and group when loading the copy so it replaces the defaults.
 Run `promtool test rules ops/grafana/alerts.test.yml` to check the shipped settings.
 Adapt the sample expectations in your copy if you change them.
 
-Both alerts need at least five answers (`clockgrove_play_min_calls`) in 15 minutes.
+Route **ClockgroveVisitorReport** to the deployment operator. One new report in the last
+15 minutes fires the alert for its world. Further reports keep it active until 15 minutes
+after the last sample. The runtime emits `clockgrove_visitor_reports_event` once on insert,
+with only the world ID. Retries add no sample. Check the private review queue for details.
+Delivery is best effort, so check the queue even when alerts are quiet.
+
+Both play alerts need at least five answers (`clockgrove_play_min_calls`) in 15 minutes.
 Keep this above one. Missing samples cannot prove availability.
 
 - **ClockgrovePlayFailed** fires for at least two failures (`clockgrove_play_min_failures`)
@@ -1502,8 +1508,8 @@ Counters also reach `METRICS` per tenant and world. World block rate divides
 
 ### Moderation category evaluation
 
-`MODERATION_CATEGORY_CASES` (253 messages, at least 25 per code, plus hate, self-harm-encouragement,
-insult, hyperbole, benign and injection cohorts) and `ACTOR_REPLY_CASES` (52 replies) are written in
+`MODERATION_CATEGORY_CASES` (360 messages, at least 25 per inbound code, including game violence,
+insults, hyperbole and other negative examples) and `ACTOR_REPLY_CASES` (52 replies) are written in
 code; labels never reach the model.
 
 ```sh
@@ -1512,7 +1518,7 @@ node scripts/moderation-eval.mjs --output "$TMPDIR/moderation-eval.json"
 
 Scripted by default; for real models set the policies as above and add `--live`. Bounds: a shared $2
 cap (`MODERATION_EVAL_MAX_USD`), eight concurrent calls, thirty minutes. Per model the report gives
-per-code misses and false triggers, per-cohort block rate and accuracy, `notBlocked`/`notBlockedRate`
+per-code miss and false-trigger rates (wrong refusals for blocking codes), per-cohort block rate and accuracy, `notBlocked`/`notBlockedRate`
 over every block-labelled case, and actor-reply rates, spend, latency and
 `costPerThousandUsd`. The questions are exported as `MODERATION_DECISION_QUESTION` and
 `ACTOR_REPLY_DECISION_QUESTION`. Record real-model results on issue 76.

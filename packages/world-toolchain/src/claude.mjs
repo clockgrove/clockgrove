@@ -168,6 +168,7 @@ export async function playClaude({
     const scrub = (text) => {
       text = text
         .replace(/sk-ant-[\w-]+/g, "[redacted]")
+        .replace(/cgg_[\w-]{32}/g, "[redacted]")
         .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, "[redacted]");
       for (const path of paths) text = text.replaceAll(path, "~");
       return text;

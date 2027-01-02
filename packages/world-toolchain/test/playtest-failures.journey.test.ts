@@ -41,6 +41,7 @@ const {
 const apiKey = "planted-api-key-0f3c9a";
 const oauth = "planted-oauth-token-7d21be";
 const token = "planted-guest-token-91e4d7";
+const unissued = "cgg_" + "a_9-".repeat(8);
 
 // Each stand-in `claude` fails its own way. It has the planted secrets in `planted` and leaves its
 // home folder and process id in the file `started`.
@@ -91,10 +92,11 @@ console.log(JSON.stringify({type:"result",subtype:"error_during_execution",is_er
 const sharedJoin = `
 started();
 const token = ${JSON.stringify(token)};
+const echo = ${JSON.stringify(unissued)};
 console.log(JSON.stringify({type:"assistant",message:{model:"scripted-player",content:[{type:"tool_use",name:"mcp__world__play_join",id:"1",input:{}},{type:"tool_use",name:"mcp__world__play_look",id:"2",input:{token}}]}}));
-console.log(JSON.stringify({type:"user",message:{content:[{type:"tool_result",tool_use_id:"1",content:[{type:"text",text:JSON.stringify({personaId:"persona-guest-1", token})}]},{type:"tool_result",tool_use_id:"2",content:[{type:"text",text:"No visitor holds " + token}]}]}}));
+console.log(JSON.stringify({type:"user",message:{content:[{type:"tool_result",tool_use_id:"1",content:[{type:"text",text:JSON.stringify({personaId:"persona-guest-1", token})}]},{type:"tool_result",tool_use_id:"2",content:[{type:"text",text:"No visitor holds " + token + " or " + echo}]}]}}));
 console.log(JSON.stringify({type:"result",subtype:"success",is_error:true,result:"Stopped holding " + token}));
-process.stderr.write(token + "\\n");
+process.stderr.write(token + " " + echo + "\\n");
 process.exitCode = 1;
 `;
 
@@ -136,7 +138,7 @@ async function standIn() {
     const [agentHome, pid] = (await readFile(started, "utf8")).split("\n");
     expect(agentHome).toMatch(/clockgrove-claude-/u);
     for (const text of [JSON.stringify(agent), JSON.stringify(verdict), line]) {
-      for (const secret of [apiKey, oauth, token, agentHome, cliHome])
+      for (const secret of [apiKey, oauth, token, unissued, agentHome, cliHome])
         expect(text).not.toContain(secret);
     }
     return { agent, verdict, line, pid: Number(pid) };
@@ -225,7 +227,9 @@ it("keeps a shared player's token out of its calls, transcript events and failur
   const { agent, line } = await run(sharedJoin, { tools: ["play_join", "play_look"] });
   expect(agent.calls).toMatchObject([
     { name: "play_join", answer: { personaId: "persona-guest-1", token: "[redacted]" } },
-    { name: "play_look", answer: "No visitor holds [redacted]" },
+    { name: "play_look", answer: "No visitor holds [redacted] or [redacted]" },
   ]);
-  expect(line).toBe("agent failed (exited with code 1): Stopped holding [redacted] [redacted]");
+  expect(line).toBe(
+    "agent failed (exited with code 1): Stopped holding [redacted] [redacted] [redacted]",
+  );
 });

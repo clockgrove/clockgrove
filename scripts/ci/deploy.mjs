@@ -4,6 +4,7 @@ import { hkdfSync } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { otlpHeaders } from "../../apps/runtime/src/otlp-headers.ts";
 import { modelGatewayCredentials } from "../../infra/environment-schema.ts";
 import { maskedOutput } from "../check-secrets.mjs";
 import { deploymentRolesInput, roleCheckFailures } from "../database/deployment-roles.mjs";
@@ -107,6 +108,14 @@ export async function verifyDatabaseIsolation(connectionString, fixtureStaging =
     const row = result.rows[0];
     for (const [name, passed] of Object.entries(row))
       assert.equal(passed, true, `database role isolation failed: ${name}`);
+    const reports = await client.query(`
+      SELECT current_user = 'clockgrove_migrator' AND has_function_privilege(
+        current_user, to_regprocedure('clockgrove.operator_reports(text,bigint,boolean)'), 'EXECUTE'
+      ) AS accessible`);
+    assert(
+      reports.rows[0]?.accessible,
+      "database role isolation failed: the world operator (clockgrove_migrator) cannot read player reports",
+    );
   } catch (error) {
     if (error.message.startsWith("database role isolation failed:")) throw error;
     throw new Error(
@@ -328,22 +337,40 @@ export function mediaSearchBindings(config, declarations, env, { tenantId, world
   };
 }
 
+export function reportRecipient(policy) {
+  if (policy?.sharedGuests || policy?.privateGuests)
+    return "The world operator (clockgrove_migrator) receives player reports. Grafana alerts require TELEMETRY_OTLP_ENDPOINT.";
+}
+
 /**
- * The optional OTLP telemetry secrets a deployment publishes: the backend's base URL and its
+ * The OTLP telemetry secrets a deployment publishes: the backend's base URL and its
  * headers in `OTEL_EXPORTER_OTLP_HEADERS` form. An unset GitHub secret arrives empty, so empty is
  * absent. Without them the runtime exports no telemetry and the services qualification fails.
  * @param {string | undefined} endpoint `TELEMETRY_OTLP_ENDPOINT`
  * @param {string | undefined} headers `TELEMETRY_OTLP_HEADERS`
+ * @param {string | undefined} recipient Report delivery requirement for a multiplayer pack.
  */
-export function telemetrySecrets(endpoint, headers) {
+export function telemetrySecrets(endpoint, headers, recipient = undefined) {
+  if (recipient) assert(endpoint?.trim(), recipient);
   if (!endpoint?.trim()) {
     assert(!headers?.trim(), "TELEMETRY_OTLP_HEADERS needs TELEMETRY_OTLP_ENDPOINT");
     return {};
   }
   assert(
-    URL.canParse(endpoint) && new URL(endpoint).protocol === "https:",
-    "TELEMETRY_OTLP_ENDPOINT must be an https URL",
+    /^https:\/\/[^/\s]/iu.test(endpoint) &&
+      !/[?#\\\s]/u.test(endpoint) &&
+      URL.canParse(endpoint) &&
+      !new URL(endpoint).username &&
+      !new URL(endpoint).password,
+    "TELEMETRY_OTLP_ENDPOINT must be an https URL without credentials, query or fragment",
   );
+  if (headers?.trim()) {
+    try {
+      otlpHeaders(headers);
+    } catch {
+      assert.fail("invalid TELEMETRY_OTLP_HEADERS: expected comma-separated name=value pairs");
+    }
+  }
   return {
     TELEMETRY_OTLP_ENDPOINT: endpoint,
     ...(headers?.trim() ? { TELEMETRY_OTLP_HEADERS: headers } : {}),
@@ -356,7 +383,7 @@ export function telemetrySecrets(endpoint, headers) {
  * `MODERATION_SHADOW_CONFIG` and `BRING_MEDIA` are always written, the judge and the bringing cap
  * as the empty string when the world names none, so a Wrangler file keeping earlier vars cannot keep
  * an old opt-out, a removed judge or an old cap. Clear retired settings even with keep_vars.
- * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown }, personalDetails?: "on" | "opt-out", moderationJudge?: Record<string, unknown>, bringing?: Record<string, unknown> }} config
+ * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown }, personalDetails?: "on" | "opt-out", allowSwearing?: boolean, moderationJudge?: Record<string, unknown>, bringing?: Record<string, unknown> }} config
  * @param {Record<string, string> | undefined} vars the Wrangler file's `vars`
  * @param {boolean} [keepVars] the Wrangler file's `keep_vars`
  * @returns {Record<string, string>}
@@ -371,6 +398,7 @@ export function workerVariables(config, vars, keepVars = false) {
     CLIENT_ORIGINS: JSON.stringify(config.authentication.clientOrigins),
     SAFETY_RULES: JSON.stringify(config.authentication.safetyRules),
     PERSONAL_DETAILS: config.personalDetails ?? "on",
+    ALLOW_SWEARING: config.allowSwearing === true ? "true" : "false",
     MODERATION_SHADOW_CONFIG: config.moderationJudge ? JSON.stringify(config.moderationJudge) : "",
     BRING_MEDIA: config.bringing ? JSON.stringify(config.bringing) : "",
     ...(keepVars ? { MEDIA_DESK: "", MEDIA_SEARCH: "" } : {}),
@@ -878,6 +906,7 @@ export async function assertProvisionableWorld(directory, config) {
     const guests = await guestDefinition(source, birth);
     // As the runtime reads it: an open town offers private worlds too unless the pack says not.
     const policy = guests?.definition.policy;
+    pack.reportRecipient = reportRecipient(policy);
     privateGuests = (policy?.privateGuests ?? policy?.sharedGuests) === true;
   } catch (error) {
     throw new assert.AssertionError({
@@ -1246,6 +1275,12 @@ export async function runDeployment() {
       "invalid RUNTIME_SIGNING_SECRET",
     );
     const pack = await assertProvisionableWorld(world.directory, config);
+    if (pack.reportRecipient) output.log(pack.reportRecipient);
+    const telemetry = telemetrySecrets(
+      env.TELEMETRY_OTLP_ENDPOINT,
+      env.TELEMETRY_OTLP_HEADERS,
+      pack.reportRecipient,
+    );
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
     const search = mediaSearchBindings(config, declarations, env, pack.world);
     const factory = await planFactory(config, declarations, env, root, world.directory);
@@ -1253,7 +1288,6 @@ export async function runDeployment() {
     const player = playerDeployment(config, declarations, env, pack.world);
     const apps = await readMcpApps(config, world.directory, wrangler);
     if (player || factory?.container) await assertContainerAccess(config, env.CLOUDFLARE_API_TOKEN);
-    const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
     const issuerKeys = trustedIssuerKeys(
       config.authentication.trustedIssuers,
       env.TRUSTED_ISSUER_KEYS,
@@ -1467,6 +1501,7 @@ export async function runDeployment() {
           ...gateway.vars,
           ...search.vars,
         };
+        output.log(`allowSwearing: ${wrangler.vars.ALLOW_SWEARING}`);
         assert.equal(
           config.authentication.providerEnvironment,
           target,

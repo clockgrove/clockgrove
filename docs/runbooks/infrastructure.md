@@ -82,6 +82,12 @@ Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` 
 
 `privateWorlds` in `deploy/environments/<name>.json` sets the [rule](../protocols/private-worlds.md) for starting private worlds at every deploy: `worldsPerPerson`, and optionally `guestIdleDays` (14), `personIdleDays` (365) and `guestLimit` (1024). It replaces a rule the owner sent. Without it the owner's rule stays. A pack whose [guests](../../packages/world-pack-sdk/docs/visitor-policy/guests.md) may start private worlds, as they may in any open town by default, needs it or a trusted issuer its owner signs in through. The deploy and `--plan` refuse otherwise.
 
+### Player reports
+
+The world operator receives player reports and reads them through `clockgrove.operator_reports` using the `clockgrove_migrator` database login (`MIGRATION_DATABASE_URL`). Deployment checks that access after migrations and before publication.
+
+If the pack allows shared guests or private guests (including play by invitation), `--plan` names the operator without requiring secrets. Deployment requires `TELEMETRY_OTLP_ENDPOINT`, the HTTPS base URL of the OTLP backend feeding Grafana. Put authentication in `TELEMETRY_OTLP_HEADERS` as comma-separated `name=value` pairs with percent-encoded values. Route Grafana alerts to the operator. Preflight checks the configuration locally and cannot confirm alert delivery.
+
 ### Players' own words
 
 `playerWords` in `deploy/environments/<name>.json` switches on [acts in a player's own words](../protocols/visitor-anchors.md#referee-budget) at every deploy, for a world whose owner has no sign-in: `allowanceMicrousd` is the most the world may spend on them in all, in millionths of a US dollar. What was spent stays counted, except in a recreated database. It needs `modelGateway`. Without it the owner's setting stays, which is off until the owner changes it: players then have only the listed acts.
@@ -120,6 +126,8 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 A world's environment manifest may set `"modelGateway": "vercel"` or `"openrouter"`; naming none publishes nothing new. Its key is a deploy secret, never JSON or a Worker variable: declare `VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY` (consumer `runtime/model-gateway`) in `<name>.secrets.json` and supply it in the deploy environment (CI: repository secrets `AI_GATEWAY_API_KEY` and `OPENROUTER_API_KEY`). The deploy publishes it as a Worker secret, the name as `MODEL_GATEWAY`. Runtime: [runtime runbook](runtime.md#choosing-the-model-gateway).
 
 A world may also set `"personalDetails"`: `"on"` (the default) or `"opt-out"`, published as `PERSONAL_DETAILS`, and a `moderationJudge` (`modelAlias`, `model`, optional `policyVersion`, `confidenceThreshold`, `maxCostMicrousd`), published as `MODERATION_SHADOW_CONFIG`. Without both `modelGateway` and `moderationJudge` the check's models are off, and the deploy refuses unless the world states `"opt-out"`; then passwords and government ids are caught only by the exact checks ([personal details](../protocols/personal-details.md)).
+
+Set `"allowSwearing": true` in `deploy/environments/<name>.json` to allow swearing between players. This leaves all other abuse rules in force. The deploy logs `allowSwearing` and publishes `ALLOW_SWEARING` as `"true"` or `"false"`. Omitting the setting restores `"false"` even when Wrangler keeps earlier variables.
 
 Enable [player files](player-media.md) with the world’s existing storage and a separate check container.
 
