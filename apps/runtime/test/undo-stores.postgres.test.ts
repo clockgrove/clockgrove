@@ -244,7 +244,7 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
       bare(`INSERT INTO clockgrove.command_receipts (tenant_id, command_id, request_hash, command_bytes, target_address, status,
             provenance, attribution, action_id, correlation_id, expected, authority_decision_id, committed_at)
           VALUES ('tenant-a', '${talk(n)}:said', '', convert_to('[["payload",["record",[["actorId",["string","${to}"]]]]],["type",["string","${type}"]]]', 'UTF8'),
-            '{}', 'committed', 'attributed', '{}', '', '', '{}', 'said-${n}', statement_timestamp());
+            '{}', 'committed', 'attributed', '{"causalRootActionId": ""}', '', '', '{}', 'said-${n}', statement_timestamp());
         INSERT INTO clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id,
             action_id, attribution, inputs)
           VALUES ('tenant-a', 'said-${n}', '${talk(n)}:said', 'allow', 'world-a', 'timeline-a', '', '{"personaId": "persona-a"}',
@@ -305,7 +305,7 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
     const refused = (n: string) =>
       bare(`INSERT INTO clockgrove.command_receipts (tenant_id, command_id, request_hash, command_bytes, target_address, status,
             provenance, attribution, action_id, correlation_id, expected, authority_decision_id, committed_at)
-          VALUES ('tenant-a', 'trusted:rule:${n.repeat(64)}', '', '', '{}', 'rejected', 'attributed', '{}', '', '', '{}', '${n}', statement_timestamp())`);
+          VALUES ('tenant-a', 'trusted:rule:${n.repeat(64)}', '', '', '{}', 'rejected', 'attributed', '{"causalRootActionId": ""}', '', '', '{}', '${n}', statement_timestamp())`);
     await bare(`INSERT INTO clockgrove.conversation_sessions (tenant_id, world_id, timeline_id, partition_id, space_id, session_id, actor_id, voice_mode)
       VALUES (${at}, 'partition-a', 'space-a', 'reading', 'keeper', 'cognitive')`);
     await read("read-before");
@@ -499,7 +499,7 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
       sql(`INSERT INTO clockgrove.command_receipts (tenant_id, command_id, request_hash, command_bytes, target_address, status,
           provenance, attribution, action_id, correlation_id, expected)
         VALUES ('tenant-a', 'edit-${n}', '', convert_to('[["kind",["string","game-orders"]]]', 'UTF8'),
-          '{}', 'pending', 'attributed', '{}', '', '', '{}');
+          '{}', 'pending', 'attributed', '{"causalRootActionId": ""}', '', '', '{}');
         INSERT INTO clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id,
           action_id, attribution, inputs)
         VALUES ('tenant-a', 'order-${n}', 'edit-${n}', 'allow', 'world-a', 'timeline-a', '', '{}', '{"principalId":"principal-a2"}');

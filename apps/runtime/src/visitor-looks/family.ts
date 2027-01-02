@@ -167,6 +167,8 @@ export interface LookFamily<K extends keyof LookFamilies = keyof LookFamilies> {
   /** The things a look must be able to name wherever they are, besides those in view. */
   readonly glanced?: (standing: Standing) => readonly string[];
   readonly looks?: readonly LookPart[];
+  /** Forms that need at least one visible offer, even when a quantity is still up to the player. */
+  readonly sceneForms?: readonly string[];
   /**
    * The acts of this family this world has for a visitor beside those a look lists, as `play_act`
    * takes them: with the ids the world alone knows, and without what the player is to choose.

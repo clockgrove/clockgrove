@@ -211,6 +211,9 @@ Kernel checks `value.proposal` against pack policy. Destroy/kill require visitor
 Explain refusals. Retain failure receipts/nullable costs.
 
 `visitorRefereeDecision(menu)` fits one Choice with an option per offer plus `none`.
+In typed play the runtime adds a closed question to the same call for the
+start of a second act, with masked word labels or `none`. A constrained strike
+can carry the same choice as `next` beside its proposal.
 Typed play reserves another label, `which`, for ambiguous requests. It carries the
 previous act and words in masked state. For clarification, a nomination question
 picks a remaining match or `none` without offering `which` again.

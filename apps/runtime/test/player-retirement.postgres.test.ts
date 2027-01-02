@@ -83,6 +83,8 @@ it("rolls back a mixed-world request and drains writers before destroying the pl
         await runtime.query(insert);
         retiring = admin.query(retire);
         await blocked(eraser, writer);
+        // A command that just sealed next locks the world before it can commit.
+        await runtime.query("SELECT FROM clockgrove.worlds WHERE world_id='town' FOR SHARE NOWAIT");
       });
       expect((await retiring).rows).toEqual(done);
       const retired = "here,old\ntown/friend,world-j-a/principal-j-a";

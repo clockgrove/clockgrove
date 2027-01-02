@@ -10,6 +10,7 @@ import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/serve
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import {
+  type AttemptDetails,
   attemptSpeech,
   freshAttempts,
   isWordsCommand,
@@ -98,6 +99,7 @@ import {
   turnMedia,
 } from "./schema.js";
 import { type GuestTurn, guestTurns, visitorTurn } from "./turn-content.js";
+import { playWords } from "./word-sequence.js";
 
 const lookFields = inOrder(namedParts((family) => family.look?.fields));
 
@@ -299,7 +301,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     history?: HistoryRequest | typeof deletionReceipt,
     internal?: PrivateRead,
     beforePick?: (type: string, payload: Fields) => Promise<void>,
-    speech?: { text?: string },
+    speech?: AttemptDetails,
   ): Promise<Response> {
     const read =
       path === PERCEPTIONS || path === "sceneView" || path === "commandContext" ? path : undefined;
@@ -523,7 +525,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     return referral ? enrichOutcome(outcome, { referral }) : outcome;
 
     async function send(): Promise<Fields> {
-      const speech: { text?: string } = {};
+      const speech: AttemptDetails = {};
       // An attempt answered by neither a receipt nor a personal-details hold may still commit
       // (`owner_mailbox_timeout`), so a later hold is no answer for this command. A retry token
       // carries this from the call that issued it.
@@ -564,18 +566,21 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         reason:
           "The world has not answered whether this happened, and this text is not kept for a retry. Look before trying again; repeating the action could do it twice.",
       };
-      const retry = async (code: unknown) => ({
-        status: "pending",
-        code,
-        reason:
-          "The world has not answered whether this happened. Pass this retry back to ask again; repeating the action could do it twice.",
-        // Every retry follows an attempt that may have committed; the token says so.
-        retry: await new SignJWT({ bytes, listener, uncertain: true })
-          .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
-          .setSubject(retrySubject(token, guest.member?.subject))
-          .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
-          .sign(encoder.encode(guest.retrySecret!)),
-      });
+      const continuation = (outcome: Fields) =>
+        speech.nextAct ? enrichOutcome(outcome, { nextAct: speech.nextAct }) : outcome;
+      const retry = async (code: unknown) =>
+        continuation({
+          status: "pending",
+          code,
+          reason:
+            "The world has not answered whether this happened. Pass this retry back to ask again; repeating the action could do it twice.",
+          // Every retry follows an attempt that may have committed; the token says so.
+          retry: await new SignJWT({ bytes, listener, uncertain: true })
+            .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
+            .setSubject(retrySubject(token, guest.member?.subject))
+            .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
+            .sign(encoder.encode(guest.retrySecret!)),
+        });
       if (uncertain && personalDetailsHold(message(body)?.error)) {
         // The check could not run: the original command, unchanged, may be asked about again. Its
         // token goes back only to its own sender.
@@ -585,17 +590,28 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }
       const result = canonical(body);
       const value = message(result?.value);
-      if (value?.status === "preview") return { status: "preview", stakes: value.stakes };
+      if (value?.status === "preview")
+        return continuation({ status: "preview", stakes: value.stakes });
       referral ??= result?.referral;
       if (value?.status === "committed")
-        return committedOutcome(
-          speech.text === undefined ? value : { ...value, spoken: speech.text },
-          list(result?.events),
-          result?.commandId,
+        return continuation(
+          committedOutcome(
+            speech.text === undefined ? value : { ...value, spoken: speech.text },
+            list(result?.events),
+            result?.commandId,
+          ),
         );
-      if (value?.status === "waiting") return waitingOutcome(result?.commandId, value);
+      if (value?.status === "waiting")
+        return continuation(waitingOutcome(result?.commandId, value));
       const declined = commandRefusal(body);
-      if (declined) return withReceipt(declined, value ?? {}, result?.commandId);
+      if (declined)
+        return continuation(
+          withReceipt(
+            declined.confirm && value?.ruling ? { ...declined, ruling: value.ruling } : declined,
+            value ?? {},
+            result?.commandId,
+          ),
+        );
       if (message(body)?.error === "place_overloaded" && !uncertain) {
         const seconds = message(body)?.retryAfterSeconds;
         return {
@@ -609,7 +625,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         return { ...unkept, code: message(body)?.error ?? `http-${status}` };
       if (status >= 500 && !personalDetailsHold(message(body)?.error))
         return retry(message(body)?.error ?? `http-${status}`);
-      return refused(status, body);
+      return continuation(refused(status, body));
     }
   }
 
@@ -1591,8 +1607,12 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         await attach(token, { outcome: { status: "departing" } });
         return leaveId;
       };
+      const execute =
+        name === "play_act"
+          ? (caller: GuestToolContext, args: Fields) => playWords(caller, args, invoke)
+          : invoke;
       const project = async () =>
-        invoke(
+        execute(
           report !== undefined && name === "play_leave"
             ? { ...context, beforeLeave }
             : namedGuest
@@ -1634,11 +1654,16 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         !(leaveId && message(answered.outcome)?.status === "committed")
       )
         await attach(entering ? (answered.token ?? given.token) : given.token, answered);
-      const passed = await withPassage(context, String(given.token), answered);
+      const passed = await withPassage(context, String(answered.token ?? given.token), answered);
       // Whoever goes to another place played nothing.
       const { result: opened, shown } =
         opens && passed === answered
-          ? await withOpened(context.shared, String(given.token), answered, presents)
+          ? await withOpened(
+              context.shared,
+              String(answered.token ?? given.token),
+              answered,
+              presents,
+            )
           : { result: passed, shown: undefined };
       const result =
         !clip && !group && spec.tell && !checks?.joined
@@ -1656,12 +1681,17 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           turnMedia: "available",
           clip: undefined,
         });
-      const turn = await visitorTurn(context.shared, String(given.token), result, {
-        fresh,
-        turnMedia: clip ? "radio" : (turnMedia ?? (turns ? "preferred" : undefined)),
-        clip,
-        presents,
-      });
+      const turn = await visitorTurn(
+        context.shared,
+        String(answered.token ?? given.token),
+        result,
+        {
+          fresh,
+          turnMedia: clip ? "radio" : (turnMedia ?? (turns ? "preferred" : undefined)),
+          clip,
+          presents,
+        },
+      );
       const { [MADE]: made, ...said } = result as Fields & { [MADE]?: ShownFile[] };
       const citeAnswer = (fields: Fields) => {
         for (const key of ["items", "latest"]) {

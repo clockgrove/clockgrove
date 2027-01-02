@@ -496,6 +496,9 @@ CREATE FUNCTION clockgrove.begin_command(p_command_bytes bytea, p_request jsonb,
 DECLARE
   v_tenant text := clockgrove.runtime_tenant_id();
   v_command_id text := p_request->>'commandId';
+  v_receipt_bytes bytea := p_command_bytes;
+  v_sealed boolean := false;
+  v_existing boolean;
   v_request_hash text := 'sha256:' || encode(sha256(p_command_bytes), 'hex');
   v_timeline text := p_request#>>'{target,timelineId}';
   v_world text := p_request#>>'{target,worldId}';
@@ -601,6 +604,38 @@ BEGIN
     RAISE EXCEPTION 'journal route not found' USING ERRCODE = 'CG005';
   END IF;
 
+  IF v_outcome = 'deny' THEN
+    rejected_result := jsonb_build_object(
+      'receiptVersion', 2, 'value', p_request->'stableResult', 'events', '[]'::jsonb,
+      'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
+    );
+  END IF;
+
+  -- Only the canonical bytes determine the digest and the undo lock. A writer that
+  -- does not know how to seal visitor commands must fail before creating a receipt.
+  IF v_visitor THEN
+    SELECT encrypted_player_journal INTO STRICT v_sealed FROM clockgrove.worlds
+      WHERE tenant_id = v_tenant AND world_id = v_world;
+  END IF;
+  IF v_sealed AND v_outcome='deny' AND NOT clockgrove.owns_player_journal_key(
+      v_tenant, v_world, clockgrove.runtime_principal_id()) THEN
+    -- No authority to hold content. Keep only the canonical digest. An
+    -- empty envelope cannot be opened, even if the caller later joins.
+    v_receipt_bytes := ''::bytea;
+  ELSIF v_sealed THEN
+    v_receipt_bytes := decode(p_request->>'sealedCommand', 'hex');
+    -- Artifact v1 carries a format byte, 12-byte nonce and 16-byte tag.
+    IF v_receipt_bytes IS NULL OR octet_length(v_receipt_bytes) <> octet_length(p_command_bytes) + 29
+       OR NOT starts_with(p_request->>'sealedCommand', '01')
+       OR NOT EXISTS (SELECT FROM clockgrove.player_journal_keys k
+           WHERE k.tenant_id=v_tenant AND k.world_id=v_world
+             AND k.principal_id=clockgrove.runtime_principal_id()) THEN
+      RAISE EXCEPTION 'Sealed player command required' USING ERRCODE='42501';
+    END IF;
+  ELSIF p_request ? 'sealedCommand' THEN
+    RAISE EXCEPTION 'Unexpected sealed command' USING ERRCODE='22023';
+  END IF;
+
   -- The world's lock comes before every other, so that an undo and its writers never wait in a circle.
   -- What answers another place's event holds only on the line it was read on.
   v_line := clockgrove.lock_undo_line(v_tenant, v_timeline, p_command_bytes);
@@ -611,18 +646,27 @@ BEGIN
   -- Create/wait for and lock the receipt; compare exact bytes. A decided command returns its stored
   -- outcome without recording another decision.
   INSERT INTO clockgrove.command_receipts (
-    tenant_id, command_id, request_hash, command_bytes, target_address, status, provenance,
+    tenant_id, command_id, request_hash, command_bytes, command_sealed, target_address, status, provenance,
     attribution, action_id, correlation_id, causation_id, expected, routed_space_id
   ) VALUES (
-    v_tenant, v_command_id, v_request_hash, p_command_bytes, p_request->'target', 'pending',
+    v_tenant, v_command_id, v_request_hash, v_receipt_bytes, v_sealed, p_request->'target', 'pending',
     'attributed', v_attribution, v_attribution->>'causalRootActionId',
     p_request->>'correlationId', p_request->>'causationId', p_request->'expected', v_primary_space
   ) ON CONFLICT ON CONSTRAINT command_receipts_pkey DO NOTHING;
+  v_existing := NOT FOUND;
   SELECT * INTO STRICT stored_receipt
     FROM clockgrove.command_receipts AS receipt
    WHERE receipt.tenant_id = v_tenant AND receipt.command_id = v_command_id
    FOR UPDATE;
-  IF stored_receipt.command_bytes IS DISTINCT FROM p_command_bytes
+  IF v_sealed AND v_outcome='deny' AND v_receipt_bytes=''::bytea
+     AND stored_receipt.command_sealed AND stored_receipt.request_hash=v_request_hash
+     AND stored_receipt.target_address=p_request->'target' AND v_existing THEN
+    -- A denied retry can never recover an earlier answer.
+    RETURN jsonb_build_object('status','decided','result',rejected_result);
+  END IF;
+  IF stored_receipt.command_sealed IS DISTINCT FROM v_sealed
+     OR stored_receipt.command_bytes IS DISTINCT FROM v_receipt_bytes
+     OR (v_sealed AND stored_receipt.target_address IS DISTINCT FROM p_request->'target')
      OR stored_receipt.request_hash IS DISTINCT FROM v_request_hash THEN
     RAISE EXCEPTION 'command ID reused with different bytes' USING ERRCODE = 'CG001';
   END IF;
@@ -753,10 +797,6 @@ BEGIN
 
   IF v_outcome = 'deny' THEN
     -- A denial appends no events or dispatches and changes no heads or state.
-    rejected_result := jsonb_build_object(
-      'receiptVersion', 2, 'value', p_request->'stableResult', 'events', '[]'::jsonb,
-      'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
-    );
     UPDATE clockgrove.command_receipts AS receipt
        SET status = 'rejected', result = rejected_result,
            authority_decision_id = v_decision_id, committed_at = statement_timestamp()
@@ -977,6 +1017,14 @@ BEGIN
           set_config('application_name',
             coalesce(p_acts#>>'{0,correlationId}', current_setting('application_name')), true);
   PERFORM clockgrove.install_place_caller(p_writes#>ARRAY['callers', p_acts#>>'{0,by}']);
+  -- Only the lone writer can seal or authenticate a visitor receipt.
+  -- CG041 without a command detail routes the whole batch through that path.
+  IF EXISTS (SELECT FROM clockgrove.worlds WHERE tenant_id=v_tenant AND world_id=v_world
+             AND encrypted_player_journal)
+     AND EXISTS (SELECT FROM jsonb_array_elements(p_acts) a
+                 WHERE a ? 'visitor' OR a->>'commandType' LIKE 'visitor.%') THEN
+    RAISE EXCEPTION 'Visitor command needs individual sealing' USING ERRCODE='CG041';
+  END IF;
   -- As `begin_command`: before any other lock. An undo is never in a batch.
   v_lock_start := clock_timestamp();
   PERFORM clockgrove.hold_line(v_tenant, v_timeline);
@@ -1974,7 +2022,8 @@ CREATE FUNCTION clockgrove.preserve_command_request() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-  IF NEW.request_hash IS DISTINCT FROM OLD.request_hash
+  IF NEW.command_sealed IS DISTINCT FROM OLD.command_sealed
+     OR NEW.request_hash IS DISTINCT FROM OLD.request_hash
      OR NEW.command_bytes IS DISTINCT FROM OLD.command_bytes
      OR NEW.target_address IS DISTINCT FROM OLD.target_address THEN
     RAISE EXCEPTION 'command request identity is immutable';
@@ -2092,6 +2141,7 @@ CREATE TABLE clockgrove.command_receipts (
     routed_space_id text,
     character_dispatch jsonb,
     character_answer jsonb,
+    command_sealed boolean DEFAULT false NOT NULL,
     CONSTRAINT command_receipts_committed_at_shape CHECK (((status = ANY (ARRAY['committed'::text, 'rejected'::text])) = (committed_at IS NOT NULL))),
     CONSTRAINT command_receipts_failed_at_shape CHECK (((status = 'failed'::text) = (failed_at IS NOT NULL))),
     CONSTRAINT command_receipts_provenance_check CHECK (provenance = 'attributed'),

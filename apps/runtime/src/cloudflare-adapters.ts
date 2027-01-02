@@ -918,7 +918,10 @@ export class SpaceDO extends OwnerAdapter {
     if (this.movesWithPlay && turn.name === "play_act") await this.settledRules();
     if (turn.name !== "private_join") {
       const hints: PlayHints = [];
-      const batch: { pending?: PlayHints } = { pending: hints };
+      const batch: { pending?: PlayHints; flush: () => Promise<void> } = {
+        pending: hints,
+        flush: () => outsidePlaySession(() => this.sendPlayHints(hints.splice(0))),
+      };
       try {
         return await turnHints.run(batch, answer);
       } finally {
@@ -2252,6 +2255,8 @@ export class SpaceDO extends OwnerAdapter {
   private async checkRest(scope: RuntimeScope): Promise<boolean> {
     await this.assertAlarmRoute(scope);
     await this.settleBeforeRead(scope);
+    // An act answers before the rules it set off. Where time moves with play they can move it on again.
+    if (this.movesWithPlay) await this.settledRules();
     return (
       this.played !== undefined ||
       (this.mayHaveRested && this.withOwner((owner) => this.rested(owner, scope)))
