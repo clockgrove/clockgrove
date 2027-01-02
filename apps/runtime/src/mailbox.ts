@@ -247,6 +247,11 @@ export class OwnerMailbox {
     return slot.answer.promise as Promise<T>;
   }
 
+  /** Commands and reads have deadlines. Recovery alarms can wait for the current save. */
+  get waitingClient(): boolean {
+    return this.queued.some((slot) => slot.clock === undefined);
+  }
+
   state(): OwnerMailboxState {
     const now = clockNow();
     // Client acts may start ahead of waiting clock work, so the oldest may stand in any place.
