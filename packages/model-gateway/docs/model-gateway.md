@@ -90,8 +90,8 @@ cost from `usage.cost`.
 and price; the gateway's id prefix and credential; no `baseURL`), keeps `scripted` routes and the
 gateway's own, and drops others (the `anthropic` fallback), so no call or key leaves it. `decisionAliasThroughGateway` does the same.
 Budgets, records, costs and replay are provider-neutral. A new gateway is one registry entry and an
-adapter branch. The `dev:world` spend host forwards only to Vercel; `openrouter` routes fail
-closed there.
+adapter branch. The `dev:world` spend host forwards only to the selected gateway (Vercel by default,
+or OpenRouter with `--environment` and `modelGateway: "openrouter"`).
 
 ## Routing, fallback and breakers
 

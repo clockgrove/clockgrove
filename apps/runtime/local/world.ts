@@ -21,12 +21,14 @@ import {
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
 import { CONSOLIDATION_PAGE } from "@clockgrove/kernel";
+import { MODEL_GATEWAYS } from "@clockgrove/model-gateway";
 import {
   PostgreSqlWorldProvisioningStore,
   type R2BucketLike,
   type R2ObjectEraser,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
+import type { LocalEnvironment } from "../../../infra/local-environment.js";
 import { pictureSettings, validateLocalAssets } from "../../../infra/media-factory.js";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
@@ -54,7 +56,7 @@ import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import { localCheck, localMedia } from "./media.js";
 import type { RefereeScript } from "./referee-decisions.js";
 import { readScenario, runScenario } from "./scenario.js";
-import { localSpend } from "./spend.js";
+import { localSpend, pricedJudge } from "./spend.js";
 import { createTestIssuer } from "./test-issuer.js";
 import {
   guestDefinition,
@@ -146,6 +148,7 @@ export interface LocalWorldOptions {
   readonly outbound?: (request: Request) => Promise<Response>;
   /** A scripted moderation judge on the in-process outbound transport. */
   readonly testJudge?: boolean;
+  readonly play?: Omit<LocalEnvironment, "playerMedia">;
   /** Test journeys may reuse clean, reset PostgreSQL sessions on this world’s fixture bridge. */
   readonly reuseSessions?: boolean;
   /** The pack directory. */
@@ -226,6 +229,7 @@ export interface LocalWorldOptions {
   readonly playerMedia?:
     | {
         settings: import("../src/player-media-intake.js").PlayerMediaSettings;
+        rekognitionRegion?: string;
         executable?: string;
         slot?: { fetch(request: Request): Promise<Response> };
         bucket?: R2BucketLike & R2ObjectEraser;
@@ -452,18 +456,28 @@ export async function runLocalWorld(
   options: LocalWorldOptions,
   ready: (line: LocalWorldReady) => void,
   stop: Promise<void>,
-  gatewayKey = process.env.VERCEL_AI_GATEWAY_API_KEY,
+  gatewayKey = process.env[MODEL_GATEWAYS[options.play?.modelGateway ?? "vercel"].credential],
+  mediaGatewayKey = options.play?.modelGateway === "openrouter" ? undefined : gatewayKey,
 ): Promise<void> {
   if (process.env.MEDIA_DESK_SIGNING_JWK?.trim())
     throw new Error("Remove MEDIA_DESK_SIGNING_JWK before starting a local world");
+  const play = options.play;
+  const crisis = play?.crisisJudge && pricedJudge(play.crisisJudge);
+  const moderation = play?.moderationJudge && pricedJudge(play.moderationJudge);
+  const { priceUsdPerMTok: _price, ...shadow } = moderation ?? {};
+  const gateway = play?.modelGateway ?? "vercel";
+  const credential = MODEL_GATEWAYS[gateway].credential;
+  const mediaKey = mediaGatewayKey?.trim();
   const rawMedia = options.mediaFactory === true ? {} : options.mediaFactory;
   // The installed launcher validates before sending settings to this child over IPC.
   if (!standalone && (rawMedia?.look || rawMedia?.set)) await validateLocalAssets(rawMedia);
   const key = gatewayKey?.trim();
   const recorded = options.refereeScript;
   const cap = options.spendCapMicrousd;
-  if (key && (cap === undefined || !Number.isSafeInteger(cap) || cap <= 0))
-    throw new Error("VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>");
+  if ((key || mediaKey) && (cap === undefined || !Number.isSafeInteger(cap) || cap <= 0))
+    throw new Error(
+      (key ? credential : "VERCEL_AI_GATEWAY_API_KEY") + " requires --spend-cap <dollars>",
+    );
   const telemetry = Object.fromEntries(
     ["TELEMETRY_OTLP_ENDPOINT", "TELEMETRY_OTLP_HEADERS", "TELEMETRY_PSEUDONYM_KEY"].flatMap(
       (key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]]),
@@ -489,10 +503,14 @@ export async function runLocalWorld(
       files &&
       (files.slot ?? {
         fetch: localCheck(
-          { ...process.env, AI_GATEWAY_API_KEY: undefined },
-          key
+          {
+            ...process.env,
+            ...(files.rekognitionRegion && { AWS_REGION: files.rekognitionRegion }),
+            AI_GATEWAY_API_KEY: undefined,
+          },
+          mediaKey
             ? {
-                key,
+                key: mediaKey,
                 reserve: () => spend?.reserveMedia(files.settings.limitMicrousd),
               }
             : undefined,
@@ -590,8 +608,12 @@ export async function runLocalWorld(
         : {}),
     };
     const spend =
-      key && cap !== undefined
-        ? localSpend(key, cap, credentials.owner, options.gatewayOrigin)
+      (key || mediaKey) && cap !== undefined
+        ? localSpend(key, cap, credentials.owner, options.gatewayOrigin, {
+            gateway,
+            moderation,
+            crisis,
+          })
         : undefined;
     const provided = options.database;
     const saved = save?.database;
@@ -685,7 +707,7 @@ export async function runLocalWorld(
         const bindings = await runtimeBindings(pack);
         const media = options.mediaFactory
           ? localMedia(
-              key && spend && !options.gatewayOrigin ? { key, spend } : undefined,
+              mediaKey && spend && !options.gatewayOrigin ? { key: mediaKey, spend } : undefined,
               options.mediaCommand,
             )
           : undefined;
@@ -907,11 +929,16 @@ export async function runLocalWorld(
                     MODERATION_SHADOW_CONFIG: JSON.stringify({ modelAlias: "judge", model: "j/j" }),
                     VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex"),
                   }),
+                ...(play && { PERSONAL_DETAILS: play.personalDetails ?? "on" }),
+                ...(moderation && { MODERATION_SHADOW_CONFIG: JSON.stringify(shadow) }),
+                ...(crisis && { CRISIS_REFERRAL_CONFIG: JSON.stringify(crisis) }),
+                ...(play?.bringing && { BRING_MEDIA: JSON.stringify(play.bringing) }),
                 ...telemetry,
                 ...(!provided?.disableWakeTriage && {
                   WAKE_TRIAGE_CONFIG: JSON.stringify({ model: "scripted/wake-triage" }),
                 }),
-                ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
+                ...(play?.modelGateway && { MODEL_GATEWAY: gateway }),
+                ...(key && spend ? { [credential]: randomBytes(32).toString("hex") } : {}),
                 MANAGEMENT_DATABASE_URL: managementUrl,
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
                 ...(issuers.length && { TRUSTED_ISSUERS: JSON.stringify(issuers) }),

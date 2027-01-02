@@ -283,7 +283,11 @@ it("publishes the personal-details setting always and clears a removed judge", a
       ...base,
       personalDetails: undefined,
       modelGateway: "openrouter",
-      moderationJudge: { ...judge, confidenceThreshold: 7000 },
+      moderationJudge: {
+        ...judge,
+        confidenceThreshold: 7000,
+        priceUsdPerMTok: { input: 1, output: 2 },
+      },
     }),
     kept,
   );

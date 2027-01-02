@@ -444,7 +444,7 @@ export function observeGateway(feature: string, gateway: ModelGateway): ModelGat
 }
 
 export function engineGateway(feature: string, options: ModelGatewayOptions): ModelGateway {
-  return observeGateway(feature, createModelGateway(options));
+  return observeGateway(feature, createModelGateway({ ...options, decisionFeature: feature }));
 }
 
 export function observeReportedCalls(

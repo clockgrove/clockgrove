@@ -129,6 +129,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/examples/world-packs/garden-rain-shelter.json",
         "$TURBO_ROOT$/examples/world-packs/weather-rain-shelter.json",
+        "$TURBO_ROOT$/infra/local-environment.ts",
         "$TURBO_ROOT$/infra/mcp-apps-schema.ts",
         "$TURBO_ROOT$/infra/media-factory.ts",
         "$TURBO_ROOT$/infra/picture-font.ts",
@@ -345,6 +346,7 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/infra/local-environment.ts",
         "$TURBO_ROOT$/infra/media-factory.ts",
         "$TURBO_ROOT$/infra/picture-font.ts",
         "$TURBO_ROOT$/scripts/database/lib.mjs",

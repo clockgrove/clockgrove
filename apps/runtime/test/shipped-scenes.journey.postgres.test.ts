@@ -150,6 +150,11 @@ it("checks local pairs and serves only matching scenes from the selected release
             const custom = await save(pack, hall, original, "studio/ink");
             const findKey = await save(pack, found, replacement);
             const local = await files.sceneAssets(await files.sceneInputs(pack, { paid }));
+            // Changing the live painter should still serve the same two verified images.
+            const mixed = await files.sceneAssets(
+              await files.sceneInputs(pack, { paid: factory.mediaFactory.paid }, false, true),
+            );
+            expect(mixed).toEqual(local);
             const audio = await deploy.planFactory(
               { mediaFactory: { paid, maxInstances: 1 } },
               {

@@ -67,9 +67,11 @@ export interface ModelGatewayOptions {
   readonly decisionAliases?: readonly DecisionAliasDefinition[];
   /**
    * A Node host shares its own session account with the Worker, isolated from other hosts: its
-   * decisions and its Vercel AI Gateway generations reserve and settle there.
+   * decisions and its gateway generations reserve and settle there.
    */
   readonly decisionSpend?: LocalSpendService;
+  /** Distinguishes local judge tariffs when decision aliases coincide. */
+  readonly decisionFeature?: string;
   readonly decisionAdapters?: Readonly<Partial<Record<ProviderKind, DecisionAdapter>>>;
   /**
    * The pseudonymous identifier vendors receive for a principal's calls (issue 270): the
@@ -283,7 +285,8 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
             inputLimit,
             outputLimit,
             options.decisionSpend,
-            request.spendFor,
+            request.spendFor ?? options.decisionFeature,
+            alias.alias,
           )
         : undefined;
     if (typeof local === "string") {
@@ -321,7 +324,9 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
           ...(local
             ? {
                 [dispatch]: local[dispatch],
-                maxOutputTokens: outputLimit,
+                // OpenRouter uses an explicit output limit to select structured chat.
+                // A reservation estimate alone must leave Decisions on its own endpoint.
+                ...(route.provider === "openrouter" ? {} : { maxOutputTokens: outputLimit }),
                 maxInputBytes: inputLimit,
               }
             : {}),
@@ -665,7 +670,8 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     // Admitting the half-open route's one trial is `open>half_open`; the trial's own end answers it.
     moved(admission.move, started);
     const local =
-      (options.decisionSpend || hasLocalSpend()) && route.provider === "vercel-ai-gateway"
+      (options.decisionSpend || hasLocalSpend()) &&
+      (route.provider === "vercel-ai-gateway" || route.provider === "openrouter")
         ? await reserveLocal(
             route.model,
             // The local host reserves in ordinary input units at the pinned tariff.
