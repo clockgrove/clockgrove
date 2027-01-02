@@ -2,7 +2,7 @@
 // test-seconds: 30
 // test-claim: Both local launchers draw a guest turn with a 2 MiB style read from disk.
 // test-reason: The OS launch boundary, installed renderer, workerd and PostgreSQL must all participate.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -48,10 +48,23 @@ it("draws the lighthouse in a large local style through both launchers", async (
   const style = JSON.stringify({ look, files });
   expect(Buffer.byteLength(style)).toBeGreaterThanOrEqual(2 * 1024 * 1024);
   await writeFile(join(cwd, "style.json"), style);
+  await writeFile(
+    join(cwd, "invalid.json"),
+    JSON.stringify({ look: { ...look, font: "missing.ttf" }, files }),
+  );
   for (const launch of [
     [join(root, "scripts/dev-world.mjs")],
     ["node_modules/.bin/clockgrove", "dev"],
   ]) {
+    const invalid = spawnSync(
+      process.execPath,
+      [...launch, "--ephemeral", "--pack", "pack", "--media-file", "invalid.json"],
+      { cwd, env, encoding: "utf8" },
+    );
+    expect(invalid.status).toBe(2);
+    expect(invalid.stderr.split("\n")[0]).toBe(
+      'look.json font "missing.ttf": cannot read a single outline font',
+    );
     const world = spawn(
       process.execPath,
       [...launch, "--ephemeral", "--port", "0", "--pack", "pack", "--media-file", "style.json"],

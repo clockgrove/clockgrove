@@ -179,7 +179,20 @@ export function pictureDigest(look: object | undefined, pieces: readonly (readon
   return sha256(picture);
 }
 
-export async function localFactory(raw: string | undefined, key: string | undefined) {
+type LocalAssets = { look?: unknown; set?: unknown; files?: unknown };
+
+// Only checkout callers resolve source modules. The installed launcher uses its pinned command.
+export async function validateLocalAssets(input: LocalAssets) {
+  const modulePath = "../apps/media-factory/src/assets.ts";
+  const { validateAssets }: { validateAssets(input: LocalAssets): Promise<void> } = await import(modulePath);
+  await validateAssets(input);
+}
+
+export async function localFactory(
+  raw: string | undefined,
+  key: string | undefined,
+  validate = validateLocalAssets,
+) {
   if (!raw) return undefined;
   let settings;
   try {
@@ -199,13 +212,7 @@ export async function localFactory(raw: string | undefined, key: string | undefi
   if (settings.paid && !key?.trim())
     throw new Error("Paid WORLD_MEDIA needs VERCEL_AI_GATEWAY_API_KEY");
   const { look, set, files, paid } = settings;
-  if (look || set) {
-    // Schema consumers such as world-toolchain do not load the factory's codec declarations.
-    const modulePath = "../apps/media-factory/src/assets.ts";
-    const { validateAssets }: { validateAssets(input: z.infer<typeof factorySettings>): Promise<void> } =
-      await import(modulePath);
-    await validateAssets(settings);
-  }
+  if (look || set) await validate({ look, set, files });
   return {
     ...pictureSettings(look, files),
     ...(look && { look }),

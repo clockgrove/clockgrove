@@ -27,7 +27,7 @@ import {
   type R2ObjectEraser,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-import { pictureSettings } from "../../../infra/media-factory.js";
+import { pictureSettings, validateLocalAssets } from "../../../infra/media-factory.js";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psqlQuery, sharedServerVariable, withDisposableDatabase, withSavedDatabase } from "../../../scripts/database/lib.mjs";
@@ -451,10 +451,8 @@ export async function runLocalWorld(
   if (process.env.MEDIA_DESK_SIGNING_JWK?.trim())
     throw new Error("Remove MEDIA_DESK_SIGNING_JWK before starting a local world");
   const rawMedia = options.mediaFactory === true ? {} : options.mediaFactory;
-  if (rawMedia?.look || rawMedia?.set) {
-    const { validateAssets } = await import("../../media-factory/src/assets.js");
-    await validateAssets(rawMedia);
-  }
+  // The installed launcher validates before sending settings to this child over IPC.
+  if (!standalone && (rawMedia?.look || rawMedia?.set)) await validateLocalAssets(rawMedia);
   const key = gatewayKey?.trim();
   const recorded = options.refereeScript;
   const cap = options.spendCapMicrousd;
