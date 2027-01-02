@@ -7,7 +7,7 @@ export const introductions = new WeakMap<object, Fields>();
 export function introduction(look: object, goals: unknown) {
   const game = message(list(goals)[0]?.game);
   const pack = introductions.get(look);
-  const title = game?.name ?? pack?.title;
+  const title = pack?.title ?? game?.name;
   const about = game?.about ?? pack?.about;
   return {
     ...(typeof title === "string" && { title }),

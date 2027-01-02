@@ -24,6 +24,7 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const pack = await packWith(join(import.meta.dirname, "../../../worlds/tallowmere"), work, {
       visitors: (policy) => {
+        policy.title = "Tallowmere";
         const race = {
           name: "Town race",
           about: "Find the finish before the others.",
@@ -57,7 +58,7 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
         return reply.value;
       }
       function first(answer: Record<string, unknown>) {
-        expect(answer.title).toBe("Town race");
+        expect(answer.title).toBe("Tallowmere");
         expect(answer.howTo).toMatch(/^Find the finish before the others\./u);
         expect(answer.opening).toBe(opening);
         expect(answer.look).toBeDefined();
@@ -102,6 +103,7 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
       }
       for (const { token } of [town, home, friend]) {
         const back = await play("play_join", { token });
+        expect(back.title).toBe("Tallowmere");
         expect(back).not.toHaveProperty("opening");
         expect(back.goals).toEqual([goal]);
         expect((await play("play_recap", { token })).opening).toBe(opening);

@@ -174,6 +174,8 @@ derive from its identity. Introduce the world by `title` when present. The priva
 `worldNamePurpose` labels `worldName` as a lookup key. Mention the three words only to
 save or find that world again. The first suggestion in `howTo` comes from the game's
 `about`, then the opening, then an available conversation, exit or examination.
+A declared world title takes precedence over a game name. Once the world stops,
+`howTo` repeats the ending notice and offers no first step.
 A limit refusal also pairs each kept world's name with its ID for give-up. Members also have `world_start`, `world_enter`, `world_invite` and `play_remove`, which take
 the HTTP fields.
 

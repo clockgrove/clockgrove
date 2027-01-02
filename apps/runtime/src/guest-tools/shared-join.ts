@@ -147,9 +147,10 @@ export async function join(
       ...("steppedOutBy" in joined && { steppedOutBy: joined.steppedOutBy }),
       narrator: look.narrator ?? null,
       howTo:
+        playing.gameOver ??
         (about ? about + " " : typeof opening === "string" ? opening + " " : "") +
-        "Look around to see the people, things and exits here. Wait to hear what happens next. You can also greet everyone, whisper to one person or take a listed exit." +
-        (typeof question === "string" ? " " + question : ""),
+          "Look around to see the people, things and exits here. Wait to hear what happens next. You can also greet everyone, whisper to one person or take a listed exit." +
+          (typeof question === "string" ? " " + question : ""),
       look,
       ...unread,
       ...(message(back.away) && { away: back.away }),

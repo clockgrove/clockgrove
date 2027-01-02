@@ -184,6 +184,7 @@ export async function tell(
     const { actions: _actions, ...look } = seen ?? {};
     if (
       typeof told.howTo === "string" &&
+      told.over === undefined &&
       told.opening === undefined &&
       seen &&
       !introduction(seen, told.goals).about
