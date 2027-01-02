@@ -181,7 +181,7 @@ it("believes a false story of a visitor, asks them about it, and seeks its food 
     provenance: { acquisition: "testimony", epistemic: "hearsay" },
   });
   const TOLD = `${COMPANION} told me`;
-  const claim = `${VISITOR} took ${DISH} of ${KEEPER} in ${PLACE} told by ${COMPANION}`;
+  const claim = `${VISITOR} took ${DISH} of ${KEEPER} in ${PLACE}`;
   const known = `I believe ${DISH} relieves hunger ${KEEPER} (active, confidence 7500)`;
   const told = answers(main);
   expect(told.wren).toContain(`First tell me about this, ${VISITOR}. I believe: ${claim}. I rem`);
@@ -230,7 +230,7 @@ it("sees a theft and refuses the thief until the clock, not the asking, softens 
   });
   const { once, twice, thrice, later } = answers(main);
   expect(once).toBe(
-    `I will not help you, ${DEPENDENT}. I believe: ${DEPENDENT} took some of ${DISH} of ${KEEPER} in ${PLACE} seen.`,
+    `I will not help you, ${DEPENDENT}. I believe: ${DEPENDENT} took some of ${DISH} of ${KEEPER} in ${PLACE}.`,
   );
   expect([twice, thrice]).toEqual([once, once]);
   expect(later).toContain(`First tell me about this, ${DEPENDENT}.`);

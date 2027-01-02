@@ -230,7 +230,10 @@ export function memoryClaim(text: string, actorId: string, personaId: string): s
   if (SCENE.test(text) || /@\d+/u.test(text)) return;
   const claim = text.replace(REFERENCE, (id, at: number) => {
     if (decimal(id)) return id;
-    if (id === actorId) return at === 0 ? "I" : "me";
+    if (id === actorId) {
+      if (at === 0) return "I";
+      return text.slice(0, at).endsWith("relieves hunger ") ? "for me" : "me";
+    }
     if (id === personaId) return "you";
     const before = text.slice(0, at);
     if (before.endsWith("in ")) return "that place";
@@ -304,12 +307,13 @@ export function beliefWords(
     readonly confidence: number;
   },
   nameOf: (id: string) => string = (id) => id,
+  form: "record" | "speech" = "record",
 ): string {
   const { subject, relation, object } = proposition;
   if (plan)
     return `${nameOf(plan.tellerId)} told me ${plan.who} would ${plan.what} at ${nameOf(plan.placeId)} at ${plan.at} (${plan.status})`;
   return deed !== undefined && isDeedKind(relation)
-    ? deedWords(relation, deed, confidence, nameOf)
+    ? deedWords(relation, deed, confidence, nameOf, form)
     : `${nameOf(subject)} ${relation} ${nameOf(object)}`;
 }
 
@@ -340,6 +344,7 @@ export function recalledBeliefText(
       proposition: { ...proposition, relation: proposition.relation.replace(/[._-]+/gu, " ") },
     },
     (id) => names.get(id) ?? visitors?.get(id) ?? guestLabel(id) ?? id,
+    "speech",
   );
   return `I believe ${words} (${status}, confidence ${confidence})`;
 }

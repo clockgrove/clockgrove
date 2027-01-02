@@ -237,12 +237,12 @@ it("keeps what a player perceived and was told, and by whom", {
 
       // Neither a nearby player nor the listener heard the teller's name until asked.
       await act("talk", { token, personId: corwin.id, text: LONG });
-      const long = (await read({ about: corwin.id })).entries.at(-1);
-      expect(long.said).toContain(NEWS);
-      expect(long.sources).toBeUndefined();
+      const [first, last] = (await read({ about: corwin.id })).entries.slice(-2);
+      expect(`${first.said} ${last.said}`).toContain(NEWS);
+      expect([first.sources, last.sources]).toEqual([undefined, undefined]);
       expect(
         await sql(
-          "SELECT count(*) FROM clockgrove.events WHERE payload ? 'sources' AND payload->>'speakerId'='wick.corwin'",
+          "SELECT count(*) FROM clockgrove.events WHERE event_type='VisitorSpeech' AND payload ? 'sources' AND payload->>'speakerActorId'='wick.corwin'",
         ),
       ).toBe("0");
       await act("talk", { token, personId: corwin.id, text: "How do you know?" });

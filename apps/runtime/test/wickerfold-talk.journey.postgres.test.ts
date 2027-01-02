@@ -112,13 +112,14 @@ it("answers a guest who asks a grower about the well from what that grower has h
       expect(forged.status).toBe(400);
 
       // Memories are recorded after the command that makes them.
-      const remembers = (actor: string, words: string) =>
+      const remembers = (actor: string, words: string, speaker?: string) =>
         expect
           .poll(
             () =>
               sql(`SELECT count(*) FROM clockgrove.cognitive_events c JOIN clockgrove.events e
                 ON e.event_id=c.payload->>'sourceEventId' WHERE c.event_type='EpisodeRecorded'
-                AND c.actor_id='${actor}' AND e.payload->>'text'='${words}'`),
+                AND c.actor_id='${actor}' AND e.payload->>'text'='${words}'
+                ${speaker ? `AND e.payload->>'speakerActorId'='${speaker}'` : ""}`),
             { timeout: 30_000, interval: 200 },
           )
           .toBe("1");
@@ -163,7 +164,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
       });
       await hears({ kind: "say", speakerId: asker.personaId, text: WELL }, false);
       await hears({ kind: "say", speakerId: bettany.id, text: heard });
-      await remembers(corwin.id, heard);
+      await remembers(corwin.id, heard, bettany.id);
       expect((await talk(WELL, corwin.id)).outcome.reply.text).toBe(fromBettany);
       // The guest standing by perceives both lines of each talk, each by its own speaker.
       const says = (speaker: object, text: string) => ({ speaker, kind: "say", text });
@@ -197,7 +198,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
         const response = await post("/v1/runtime/guests/talk", message, asker.token);
         return [response.status, await response.json()];
       };
-      await remembers(corwin.id, fromBettany);
+      await remembers(corwin.id, fromBettany, corwin.id);
       const first = await send();
       expect(recalled).toBe(true);
       expect(first).toEqual([
