@@ -117,12 +117,14 @@ it("paints only missing living scenes and repaints one by place or key", async (
   expect(result.stdout).toMatch(/Lantern room [a-f0-9]{64} limit/u);
   expect(result.stdout).toContain("Spent 7000 micro-USD");
   const folder = join(cwd, "picture/scenes");
-  expect((await readdir(folder)).sort()).toEqual([gallery + ".json", gallery + ".png"]);
-  const file = join(folder, gallery + ".png");
+  expect((await readdir(folder)).sort()).toEqual([gallery + ".jpg", gallery + ".json"]);
+  const file = join(folder, gallery + ".jpg");
   const saved = await readFile(file);
+  expect(saved.subarray(0, 3).toString("hex")).toBe("ffd8ff");
   expect(saved.includes("trainedAlgorithmicMedia")).toBe(true);
   const metadata = JSON.parse(await readFile(join(folder, gallery + ".json"), "utf8"));
   expect(metadata).toMatchObject({
+    type: "image/jpeg",
     scene: { place: "Chart gallery", ways: ["south", "up"], people: [], things: [] },
     sha256: createHash("sha256").update(saved).digest("hex"),
     spentMicrousd: 3000,

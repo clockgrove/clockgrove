@@ -73,6 +73,8 @@ jq -cn --argjson p "$policy" '$p+{kind:"filters"}' | "$media" check
 
 Use `keep:"words"` for text alone. For a photo use `kind:"photo"` with `describe` containing `model`, `inputMicrousdPerToken` and `outputMicrousdPerToken` instead of transcription settings. Supply `ANTHROPIC_API_KEY`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary credentials, `AWS_SESSION_TOKEN` alongside the judge key. This build has no known-image matcher. Photos are refused unless the owner explicitly sets `allowUnmatchedPhotos:true`.
 
+A failed scene comparison writes one diagnostic per rejected painting or panel to stderr. Local and container hosts forward these lines. For example, `clockgrove-media: painting refused fact=light expected=daylight read=illuminated` identifies a daylight scene read as lamp light. Count by the first differing fact with `awk '/^clockgrove-media: painting refused / {print $4}' factory.log | sort | uniq -c`. Lettering is reported only as absent, present or different. An uncertain field reads `cant-tell`.
+
 ## World hosts
 
 The local host calls `runMedia(job, frame, { gatewayKey, signal })` in
