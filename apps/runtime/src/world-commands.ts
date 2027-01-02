@@ -184,7 +184,7 @@ import {
   WorldModeRefusedError,
   withAtomicWorldCommands,
   withClientTransaction,
-  withVisitorSnapshot,
+  withHistorySnapshot,
   worldMode,
   worldModeRefusesActions,
 } from "@clockgrove/persistence";
@@ -1057,23 +1057,32 @@ export class PostgreSqlCommandOwner {
   ) {
     const checks = playChecks();
     if (!checks?.returning) return look(this);
-    return withVisitorSnapshot(this.client, worldAuthorization(context), async (client) => {
-      const owner = new PostgreSqlCommandOwner(
-        client,
-        this.metrics,
-        this.notifier,
-        new PostgreSqlWorldOwnerReader(client, undefined, this.historyArtifacts?.(client)),
-        this.model,
-        this.utility,
-        this.historyArtifacts,
-      );
-      const result = await look(owner);
-      if (typeof result !== "string") {
-        checks.returning = false;
-        checks.returned = { away: await owner.visitorAway(scope, context).catch(() => undefined) };
-      }
-      return result;
-    });
+    const { result, away } = await withHistorySnapshot(
+      this.client,
+      worldAuthorization(context),
+      async (client, optional) => {
+        const owner = new PostgreSqlCommandOwner(
+          client,
+          this.metrics,
+          this.notifier,
+          new PostgreSqlWorldOwnerReader(client, undefined, this.historyArtifacts?.(client)),
+          this.model,
+          this.utility,
+          this.historyArtifacts,
+        );
+        const result = await look(owner);
+        const away =
+          typeof result === "string"
+            ? undefined
+            : await optional(() => owner.visitorAway(scope, context));
+        return { result, away };
+      },
+    );
+    if (typeof result !== "string") {
+      checks.returning = false;
+      checks.returned = { away };
+    }
+    return result;
   }
 
   private async visitorRead(

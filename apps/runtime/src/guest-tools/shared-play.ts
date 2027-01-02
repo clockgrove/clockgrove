@@ -1266,6 +1266,13 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     result: Fields,
     fresh: boolean,
   ) => Promise<Fields>;
+  /** Paint only after the history projection has committed and released its locks. */
+  readonly paint?: (
+    shared: SharedPlay,
+    args: Args,
+    page: Fields,
+    presents: unknown,
+  ) => Promise<Fields>;
   /** Optional fields only a program that plays for guests is offered. */
   readonly programProperties?: Record<string, JsonSchemaType>;
 }): void {
@@ -1583,7 +1590,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           throw error;
         });
       const group = (name === "play_recap" || name === "play_notebook") && checks?.historyRead;
-      const { answered, fresh } = group
+      const { answered: page, fresh } = group
         ? await group(async () => {
             const { answered, fresh } = await project();
             return {
@@ -1594,6 +1601,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             };
           })
         : await project();
+      const answered = spec.paint
+        ? await spec.paint(context.shared, given as Args, page, presents)
+        : page;
       if (
         !namedGuest &&
         report !== undefined &&

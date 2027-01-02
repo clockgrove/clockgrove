@@ -51,11 +51,14 @@ export class PostgreSqlJournalRangeSource implements JournalRangeSource {
               AND torn.payload->>'targetId'=events.payload->>'objectId')
           THEN jsonb_build_object('words',clockgrove.brought_media_words($1,$2,$3,event_id),
               'late',recorded_at<=statement_timestamp()-make_interval(secs=>$5)) END AS media
-          FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+          FROM jsonb_to_recordset($4) AS requested(id text,lo bigint,hi bigint)
+          CROSS JOIN LATERAL (
+            SELECT * FROM clockgrove.events
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+              AND partition_id=requested.id AND partition_sequence BETWEEN requested.lo AND requested.hi
           ${evidence ? "AND event_type IN ('visitor.sense','visitor.holding')" : ""}
-          AND EXISTS (SELECT FROM (SELECT id,range_agg(int8range(lo,hi,'[]')) AS spans
-            FROM jsonb_to_recordset($4) AS r(id text,lo bigint,hi bigint) GROUP BY id) requested
-            WHERE partition_id=requested.id AND partition_sequence <@ requested.spans)`,
+            OFFSET 0
+          ) AS events`,
           [...args, bounds, withinSeconds],
         );
         for (const row of result.rows as {

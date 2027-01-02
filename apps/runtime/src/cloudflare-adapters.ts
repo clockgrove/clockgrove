@@ -4016,8 +4016,11 @@ export class SpaceDO extends OwnerAdapter {
           let news: LookNews | undefined;
           let turn: import("./visitor-turn.js").JoinedTurn | undefined;
           const read = (checkDeadline: boolean) =>
-            this.withOwner((source) =>
-              source.returningLook(scope, context, (owner) => {
+            this.withOwner(async (source) => {
+              let receipt: (() => void) | undefined;
+              const look = (owner: PostgreSqlCommandOwner) => {
+                receipt = undefined;
+                world = leader = news = turn = undefined;
                 // A claim and the decision to deliver it must use the same readiness.
                 const ready =
                   this.played !== undefined ? "none" : this.mayHaveRested ? "town" : "all";
@@ -4068,8 +4071,12 @@ export class SpaceDO extends OwnerAdapter {
                             history: {
                               ...history,
                               recorded() {
-                                checks.recorded = history.id;
-                                delete checks.history;
+                                const recorded = () => {
+                                  checks.recorded = history.id;
+                                  delete checks.history;
+                                };
+                                if (checks.returning) receipt = recorded;
+                                else recorded();
                               },
                             },
                           }),
@@ -4092,8 +4099,12 @@ export class SpaceDO extends OwnerAdapter {
                       }
                     : undefined,
                 );
-              }),
-            );
+              };
+              if (!playChecks()?.returning) return look(source);
+              const result = await source.returningLook(scope, context, look);
+              receipt?.();
+              return result;
+            });
           let look = await read(true);
           if (look === "due") {
             await this.settleBeforeRead(scope, through);

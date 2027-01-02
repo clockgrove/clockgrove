@@ -140,6 +140,26 @@ it("bounds notebook and recap trips", async ({ onTestFinished }) => {
       await act({ kind: "go", exit: "south" });
       const there = await report(2);
       there.forEach((count, i) => expect(count).toBeLessThanOrEqual(here[i]!));
+
+      // Reproduce a concurrent cursor advancement once per read. Sequences
+      // survive rollback, so success requires a fresh transaction.
+      await adminSql(
+        guest!.environment,
+        `
+        CREATE SEQUENCE cursor_attempt;
+        CREATE FUNCTION race_cursor() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+        BEGIN
+          IF nextval('cursor_attempt') % 2 = 1 THEN RAISE SQLSTATE '40001'; END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER race_cursor BEFORE INSERT ON clockgrove.member_feed_cursors
+          FOR EACH ROW EXECUTE FUNCTION race_cursor()`,
+      );
+      for (const name of ["play_recap", "play_notebook", "play_join"]) {
+        const answer = await play(name, { token });
+        expect(answer.may.act).toContainEqual({ kind: "wait" });
+      }
+      expect(await adminSql(guest!.environment, "SELECT last_value FROM cursor_attempt")).toBe("6");
     } finally {
       await close();
     }

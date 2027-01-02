@@ -7,6 +7,7 @@ import {
   type WorldPartitionScope,
 } from "@clockgrove/application";
 
+import { FLASHBACK_BOUNDS } from "@clockgrove/contracts";
 import {
   historySnapshotSql,
   listedSnapshot,
@@ -144,29 +145,65 @@ export async function stayHistory(
     }
     starts.set(key(partitionId, after), start);
   }
-  // PostgreSQL returns the union once. Never charge the same bytes to
-  // every visit or every source referring to that stretch of the journal.
-  const bounds = visits.flatMap(({ partitionId, after, through }) => {
+  // Coalesce overlapping checkpoint runs before counting page capacity.
+  const intervals = new Map<string, { partitionId: string; from: bigint; to: bigint }[]>();
+  for (const { partitionId, after, through } of visits) {
     const start = starts.get(key(partitionId, after));
     if (!start) throw new Error("Missing stay history");
-    if (through <= start.sequence || (budget !== undefined && after - start.sequence >= budget))
-      return [];
-    const end =
-      budget === undefined || through - start.sequence < budget ? through : start.sequence + budget;
-    return [{ partitionId, from: start.sequence + 1n, to: end }];
+    if (through <= start.sequence || (budget !== undefined && through - start.sequence > budget))
+      continue;
+    const ranges = intervals.get(partitionId) ?? [];
+    ranges.push({ partitionId, from: start.sequence + 1n, to: through });
+    intervals.set(partitionId, ranges);
+  }
+  const bounds = [...intervals.values()].flatMap((ranges) => {
+    const merged: typeof ranges = [];
+    for (const range of ranges.sort((a, b) => Number(a.from - b.from))) {
+      const last = merged.at(-1);
+      if (!last || last.to + 1n < range.from) merged.push(range);
+      else if (range.to > last.to) last.to = range.to;
+    }
+    return merged;
   });
-  const { events: rowsByPlace, media } = await new PostgreSqlJournalRangeSource(
-    client,
-    authorization,
-  ).visitorPages(scope, bounds, OPEN_WITHIN_S);
+  const source = new PostgreSqlJournalRangeSource(client, authorization);
+  // Retain just one catch-up page. Small visits and glances share its spare
+  // capacity. A long stretch advances only when the scene fold asks for it.
+  let loaded: typeof bounds = [];
+  let page: Awaited<ReturnType<typeof source.visitorPages>> | undefined;
   return (partitionId: string, after: bigint) => {
     const start = starts.get(key(partitionId, after));
     if (!start) throw new Error("Missing stay history");
-    const found = rowsByPlace.get(partitionId);
     return {
       ...start,
-      media,
-      read(from: bigint, to: bigint) {
+      get media() {
+        return page?.media;
+      },
+      async read(from: bigint, to: bigint) {
+        if (
+          !page ||
+          !loaded.some((r) => r.partitionId === partitionId && r.from <= from && r.to >= to)
+        ) {
+          const limit = BigInt(FLASHBACK_BOUNDS.catchUpEvents);
+          const current = bounds.find(
+            (r) => r.partitionId === partitionId && r.from <= from && r.to >= to,
+          );
+          const first =
+            current && current.to - current.from < limit ? current : { partitionId, from, to };
+          loaded = [first];
+          let left = limit - (first.to - first.from + 1n);
+          for (const range of bounds) {
+            if (!left) break;
+            if (range === current) continue;
+            const count = range.to - range.from + 1n;
+            if (count <= left) {
+              loaded.push(range);
+              left -= count;
+            }
+          }
+          page = undefined;
+          page = await source.visitorPages(scope, loaded, OPEN_WITHIN_S);
+        }
+        const found = page.events.get(partitionId);
         const bytes: Uint8Array[] = [];
         if (found)
           for (let n = from; n <= to; n++) {

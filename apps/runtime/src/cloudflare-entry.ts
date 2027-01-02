@@ -144,6 +144,7 @@ import {
   WebCryptoKeyring,
   WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
+  withHistorySnapshot,
   withTrace,
   withVisitorSnapshot,
 } from "@clockgrove/persistence";
@@ -5105,7 +5106,7 @@ function runtimeWorker(
             checks.historyRead = async (project) => {
               await livedThrough(scope, context);
               return withHyperdrivePostgreSqlClient(connection, (client) =>
-                withVisitorSnapshot(client, worldAuthorization(context), (scoped) =>
+                withHistorySnapshot(client, worldAuthorization(context), (scoped) =>
                   historyClient.run(scoped, project),
                 ),
               );
@@ -5292,7 +5293,7 @@ function runtimeWorker(
           return current
             ? project(current)
             : withHyperdrivePostgreSqlClient(connection, (client) =>
-                withVisitorSnapshot(client, worldAuthorization(context), project),
+                withHistorySnapshot(client, worldAuthorization(context), project),
               );
         },
         playerMentions: async (asked, caller) => {
@@ -5325,7 +5326,7 @@ function runtimeWorker(
           const read = () =>
             withHyperdrivePostgreSqlClient(connection, (connection) =>
               again && "latest" in again
-                ? withVisitorSnapshot(connection, worldAuthorization(context), project)
+                ? withHistorySnapshot(connection, worldAuthorization(context), project)
                 : project(connection),
             );
           return consume && (!again || "entering" in again) ? consume(read) : read();

@@ -242,7 +242,7 @@ export async function* sceneHistory(
   for (let from = through + 1n; from <= head; from += ROWS) {
     const range = { from, to: from + ROWS > head ? head : from + ROWS - 1n };
     const rows = request.stay
-      ? { eventBytes: request.stay.read(from, range.to), takenBack: undefined }
+      ? { eventBytes: await request.stay.read(from, range.to), takenBack: undefined }
       : lookReplay?.page
         ? { eventBytes: await lookReplay.page(from), takenBack: undefined }
         : supplied
