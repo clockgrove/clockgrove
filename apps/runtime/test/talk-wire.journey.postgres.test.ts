@@ -1,6 +1,7 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, load the route, recovery list and policies in one statement alongside the guest save, accept the initial key, sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and publish the referral decision under the original guest reservation, publish the sealed prompt and run with first-step reservation and admission in one statement, and start wake reservation immediately after dispatch using the loaded world day length.
+// test-claim: Unscoped Worker SQL fails at its source. Newly exported methods count overlapping
+//   statements and streamed work. First and later resident talks report all PostgreSQL executions and round trips through the actor owner, load the route, recovery list and policies in one statement alongside the guest save, accept the initial key, sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and publish the referral decision under the original guest reservation, publish the sealed prompt and run with first-step reservation and admission in one statement, and start wake reservation immediately after dispatch using the loaded world day length.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -100,6 +101,21 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
             mostRepeated: 2,
           },
         ]);
+      expect(await (await fetch(world.origin + "/stream")).text()).toBe("complete");
+      await expect
+        .poll(() => lines().filter((line) => line.name === "SpaceDO.streamedStatements"))
+        .toEqual([
+          {
+            event: "database_work",
+            name: "SpaceDO.streamedStatements",
+            traceId: expect.stringMatching(/^[0-9a-f]{32}$/u),
+            roundTrips: 4,
+            statements: 4,
+            connections: 2,
+            longestRun: 3,
+            mostRepeated: 4,
+          },
+        ]);
       const { token } = (await call("play_join")).value;
       for (const key of ["first", "later"]) {
         await quietWire(trips);
@@ -132,10 +148,14 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         const counts = lines();
         const player = counts.find((line) => line.name === "play_act");
         const actor = counts.find((line) => line.name === "ActorAgentDO.playTalk");
+        expect(actor, JSON.stringify(counts)).toBeDefined();
         expect(actor.traceId).toBe(player.traceId);
         expect(player.longestRunWithOwners).toBeGreaterThan(player.longestRun);
         expect(player.longestRunWithOwners).toBeGreaterThanOrEqual(actor.longestRun);
         expect(JSON.stringify(counts)).not.toMatch(/Hello|beacon|master/u);
+        const onTrace = counts.filter((line) => line.traceId === player.traceId);
+        for (const key of ["statements", "roundTrips", "connections"])
+          expect(onTrace.reduce((sum, line) => sum + line[key], 0)).toBe(summaries()[0][key]);
         const position = (name: string) =>
           executions.findIndex(({ statement }) => statement.includes(`clockgrove.${name}(`));
         expect.soft(position("check_caller")).toBe(0);

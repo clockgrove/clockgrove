@@ -10,7 +10,6 @@ function counters() {
     placeVisits: 0,
     runtimeRequests: 0,
     looks: 0,
-
     databaseMs: 0,
     placeMs: 0,
     modelMs: 0,

@@ -9,6 +9,34 @@ import * as entries from "./database-work.worker.js";
 export * from "../local/world-entry.js";
 
 export class SpaceDO extends LocalSpace {
+  streamedStatements() {
+    const connection = this.environment.HYPERDRIVE?.connectionString ?? "";
+    return new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          await withHyperdrivePostgreSqlClient(
+            connection,
+            (first) =>
+              withHyperdrivePostgreSqlClient(
+                connection,
+                async (second) => {
+                  // Warm both sockets in order, then overlap two distinct flights.
+                  await first.query("SELECT 1");
+                  await second.query("SELECT 1");
+                  await Promise.all([first.query("SELECT 1"), second.query("SELECT 1")]);
+                },
+                "dedicated",
+              ),
+            "dedicated",
+          );
+          controller.enqueue(new TextEncoder().encode("complete"));
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+  }
+
   async parallelStatements() {
     return withHyperdrivePostgreSqlClient(
       this.environment.HYPERDRIVE?.connectionString ?? "",
@@ -25,8 +53,9 @@ export default {
   ...worker,
   async fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
     const path = new URL(request.url).pathname;
-    if (path === "/parallel") {
+    if (path === "/parallel" || path === "/stream") {
       const owner = env.SPACE_DO.get(env.SPACE_DO.idFromName("probe")) as unknown as SpaceDO;
+      if (path === "/stream") return new Response(await owner.streamedStatements());
       return new Response(await owner.parallelStatements());
     }
     if (path === "/untracked") {

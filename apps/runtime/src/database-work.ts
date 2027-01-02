@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { freshTraceId } from "@clockgrove/persistence";
+import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 
 function totals() {
   return { roundTrips: 0, statements: 0, connections: 0, longestRun: 0 };
@@ -18,7 +18,7 @@ class Work {
   pending = 1;
   constructor(
     readonly name: string,
-    readonly traceId: string,
+    public traceId: string,
   ) {}
 
   release() {
@@ -65,10 +65,19 @@ export function retainWork<T>(promise: Promise<T>) {
   return promise;
 }
 
+let strict = false;
+
+/** Test-only Worker entries that do not use the local Wrangler build. */
+export function requireDatabaseWork() {
+  strict = true;
+}
 declare const CLOCKGROVE_TEST_WORKER: boolean;
 
 export function checkDatabaseWork() {
-  if (typeof CLOCKGROVE_TEST_WORKER !== "undefined" && CLOCKGROVE_TEST_WORKER && !databaseWork())
+  if (
+    (strict || (typeof CLOCKGROVE_TEST_WORKER !== "undefined" && CLOCKGROVE_TEST_WORKER)) &&
+    !databaseWork()?.pending
+  )
     throw new Error("PostgreSQL send outside counted Worker work");
 }
 
@@ -84,15 +93,16 @@ export function databaseFlight(client: object, statements: string[]) {
     frequencies.set(text, count);
     work.mostRepeated = Math.max(work.mostRepeated, count);
   }
-  const runs = [local, inclusive].map((counts) => {
+  const localDepth = local.longestRun + 1;
+  const inclusiveDepth = inclusive.longestRun + 1;
+  for (const counts of [local, inclusive]) {
     counts.roundTrips++;
     counts.statements += statements.length;
     if (opening) counts.connections++;
-    return counts.longestRun + 1;
-  });
+  }
   return () => {
-    local.longestRun = Math.max(local.longestRun, runs[0]!);
-    inclusive.longestRun = Math.max(inclusive.longestRun, runs[1]!);
+    local.longestRun = Math.max(local.longestRun, localDepth);
+    inclusive.longestRun = Math.max(inclusive.longestRun, inclusiveDepth);
   };
 }
 
@@ -136,6 +146,14 @@ const countsHeader = "x-clockgrove-work-counts";
 const validTrace = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{32}$/u.test(value);
 
+function copyResponse(response: Response) {
+  const init =
+    response.status === 101 && "webSocket" in response
+      ? { status: 101, headers: response.headers, webSocket: response.webSocket }
+      : response;
+  return new Response(response.body, init);
+}
+
 /** Keep transport metadata outside application arguments and results. */
 export function countedStub<T>(stub: T): T {
   if (!stub || typeof stub !== "object") return stub;
@@ -145,20 +163,20 @@ export function countedStub<T>(stub: T): T {
       if (typeof key !== "string" || typeof call !== "function" || key === "then") return call;
       return async (...args: unknown[]) => {
         const work = databaseWork();
-        if (!work) return call.apply(target, args);
+        if (!work) return Reflect.apply(call, target, args);
         const include = work.owner();
         if (key === "fetch") {
           const request = new Request(args[0] as Request, args[1] as RequestInit);
           request.headers.set(traceHeader, work.traceId);
-          const response: Response = await call.call(target, request);
+          const response: Response = await Reflect.apply(call, target, [request]);
           const counts = response.headers.get(countsHeader);
           if (!counts) return response;
           include(JSON.parse(counts));
-          const clean = new Response(response.body, response);
+          const clean = copyResponse(response);
           clean.headers.delete(countsHeader);
           return clean;
         }
-        const reply = await call.call(target, ...args, { databaseTrace: work.traceId });
+        const reply = await Reflect.apply(call, target, [...args, { databaseTrace: work.traceId }]);
         if (!reply?.databaseCounts) return reply;
         include(reply.databaseCounts);
         return reply.value;
@@ -174,9 +192,14 @@ function workflowStep(step: object, name: string, trace: string) {
       if (typeof method !== "function") return method;
       if (key !== "do") return method.bind(target);
       return (...args: unknown[]) => {
+        // Step names are authored phases and loop indexes. Payloads never enter the line.
+        const stepName = name + "." + args[0];
         const callback = args.pop() as (...args: unknown[]) => unknown;
         return method.call(target, ...args, (...input: unknown[]) =>
-          execute(name, trace, () => callback(...input)),
+          // An override can delegate to super.run with the same step.
+          databaseWork()
+            ? callback(...input)
+            : execute(stepName, currentTrace()?.traceId ?? trace, () => callback(...input)),
         );
       };
     },
@@ -194,7 +217,7 @@ function instrument(target: object, name: string, bases: object[], workflow = fa
     proto = Object.getPrototypeOf(proto)
   ) {
     for (const key of Object.getOwnPropertyNames(proto)) {
-      if (seen.has(key)) continue;
+      if (seen.has(key) || (workflow && key !== "run")) continue;
       seen.add(key);
       const descriptor = Object.getOwnPropertyDescriptor(proto, key);
       const method = descriptor?.value;
@@ -205,29 +228,35 @@ function instrument(target: object, name: string, bases: object[], workflow = fa
         const request = key === "fetch" && args[0] instanceof Request ? args[0] : undefined;
         const header = name && request?.headers.get(traceHeader);
         const tag =
-          name && !request ? (args.at(-1) as { databaseTrace?: unknown } | undefined) : undefined;
+          name && !request && !workflow
+            ? (args.at(-1) as { databaseTrace?: unknown } | undefined)
+            : undefined;
         const rpc = validTrace(tag?.databaseTrace);
         if (rpc) args.pop();
+        if (request && validTrace(header)) {
+          const clean = new Request(request);
+          clean.headers.delete(traceHeader);
+          args[0] = clean;
+        }
         const trace = rpc
           ? String(tag?.databaseTrace)
           : validTrace(header)
             ? header
             : freshTraceId();
         if (workflow && key === "run" && args[1]) {
-          args[1] = workflowStep(args[1] as object, name + ".step", trace);
+          args[1] = workflowStep(args[1] as object, name, trace);
           return run();
         }
         const result = execute(
           name ? name + "." + key : key,
           trace,
-          run,
+          name ? () => withTrace({ traceId: trace }, run) : run,
           rpc || validTrace(header),
         );
         if (!validTrace(header)) return result;
         return Promise.resolve(result).then((reply) => {
           const { value, databaseCounts } = reply as { value: Response; databaseCounts: Totals };
-          if (value.status === 101) return value;
-          const response = new Response(value.body, value);
+          const response = copyResponse(value);
           response.headers.set(countsHeader, JSON.stringify(databaseCounts));
           return response;
         });

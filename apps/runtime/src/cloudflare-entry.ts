@@ -6143,7 +6143,9 @@ export default {
     else for (const message of batch.messages) await deliver(message);
   },
   scheduled(controller: { readonly cron: string }, env: RuntimeEnvironment) {
-    return withTrace({ traceId: freshTraceId() }, () => scheduledWork(controller, env));
+    return withTrace({ traceId: databaseWork()?.traceId ?? freshTraceId() }, () =>
+      scheduledWork(controller, env),
+    );
   },
 };
 
@@ -7144,7 +7146,7 @@ export async function reconcileCognitiveEmbeddings(env: RuntimeEnvironment): Pro
 }
 
 import * as runtimeEntries from "./cloudflare-entry.js";
-import { countEntries, countedStub, retainWork } from "./database-work.js";
+import { countEntries, countedStub, databaseWork, retainWork } from "./database-work.js";
 
 function waitUntil(work: Promise<unknown>) {
   platformWaitUntil(retainWork(work));
