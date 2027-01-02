@@ -25,6 +25,7 @@ async function makers(body: Header, account: ReturnType<typeof budget>): Promise
     const { assetgroveMaker } = await import("./adapters/assetgrove.js");
     maker = assetgroveMaker({
       ...config,
+      livingPainting: body.living === true && body.chain === undefined && body.panels === undefined,
       bill: account.bill,
       failure: account.failure,
       apiKey: required("AI_GATEWAY_API_KEY"),
