@@ -14,6 +14,7 @@ import { type Call, growersModel, serving, wickerfold } from "./wickerfold-world
 
 const indirect = "say hi to Bettany and ask how her day was";
 const report = "[Reported speech] say hi to Bettany and ask how her day was";
+const hour = "ask Bettany what time it is";
 const introduced = "tell Bettany: the gate is open";
 const greeting = "Good morning, Bettany!";
 const to = "wick.bettany";
@@ -38,6 +39,7 @@ const script = {
     ]),
   ),
   [indirect]: { kind: "act", act: { kind: "talk", to, speech: "report" } },
+  [hour]: { kind: "act", act: { kind: "talk", to, speech: "report" } },
   [introduced]: {
     kind: "act",
     act: { kind: "talk", to, speech: "excerpt" },
@@ -86,6 +88,7 @@ it("reports a question, extracts a line and keeps a greeting through play_act", 
     const { token, personaId } = (await call("play_join")).value;
     const other = (await call("play_join")).value;
     for (const [words, heard, reply] of [
+      [hour, "[Reported speech] ask Bettany what time it is", "Hello!"],
       [indirect, report, day],
       [introduced, "the gate is open", gate],
       [greeting, greeting, morning],
