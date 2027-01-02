@@ -191,7 +191,8 @@ export interface TurnFiberHost {
     participant: ConversationParticipant,
     fiber: TurnFiber,
     limits: TurnModelStepLimits,
-  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | AdmissionAnswer>;
+    promptEpoch: string,
+  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | "outdated" | AdmissionAnswer>;
   authoredResponse?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -580,6 +581,7 @@ export class TurnFibers {
     participant: ConversationParticipant,
     accepted: TurnFiber,
     emit: (frame: TalkStreamFrame) => void,
+    rebuild = false,
   ): Promise<TurnOutcome> {
     // A turn still waiting for its approval is not claimed: a claim would open a new attempt and
     // run only to find the same wait, and a pending activation's alarm resumes it every second
@@ -601,6 +603,7 @@ export class TurnFibers {
           claimedInput = input;
           initialModelAttempt = running === true;
         },
+        rebuild,
       ),
     );
     if (fiber === undefined) return this.settled(participant, accepted);
@@ -848,11 +851,17 @@ export class TurnFibers {
                 maxCostMicrousd: policy.maxCostMicrousd,
                 reserveMicrousd,
               };
-              const result = ready
-                ? await ready(participant, current, limits)
-                : await this.store((store) =>
-                    store.reserveModelStep!(participant, current, limits),
-                  );
+              const result =
+                ready && recorded
+                  ? await ready(participant, current, limits, recorded.promptEpoch)
+                  : await this.store((store) =>
+                      store.reserveModelStep!(participant, current, limits),
+                    );
+              if (result === "outdated") {
+                // One fresh claim per dispatch. Never send a twice-invalidated prompt.
+                if (rebuild) throw new ConversationRefusedError("conversation_busy");
+                return this.run(participant, current, emit, true);
+              }
               if (typeof result !== "string") initialAdmission = result;
               const reserved = typeof result === "string" ? result : "reserved";
               if (reserved === "fenced") return this.settled(participant, current);
