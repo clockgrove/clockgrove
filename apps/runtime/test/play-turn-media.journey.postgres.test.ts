@@ -174,7 +174,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       const go = { token, action: { kind: "go", exit: "north" }, key: "north" };
       const went = await tool("play_act", { ...go, turnMedia: "pictures" });
       expect(went.outcome).toMatchObject({ status: "committed" });
-      expect(turn()).toEqual([
+      expect(went.clip ? await collect(went.clip) : turn()).toEqual([
         {
           type: "text",
           _meta: { alt: expect.stringContaining("You are in Darkness") },
@@ -193,7 +193,9 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       // How it is shown is no part of the act: the same key answers the same act another way.
       await tool("play_act", { token, action: { kind: "go", exit: "south" } });
       const again = { ...go, turnMedia: "pictures", presents: "pictures" };
-      expect((await tool("play_act", again)).outcome).toEqual(went.outcome);
+      const repeated = await tool("play_act", again);
+      expect(repeated.outcome).toEqual(went.outcome);
+      if (repeated.clip) await collect(repeated.clip, "pictures");
       expect(last.carried).toEqual(IMAGE);
       expect(inputs.at(-1)!.answer.light).toBe("dark");
 
@@ -218,7 +220,13 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       const listen = { token, action: { kind: "listen" }, key: "listen" };
       const heard = await tool("play_act", listen);
       expect(heard.outcome.text).toBe("You listen. A low hum from the north.");
-      await tool("play_act", { ...listen, turnMedia: "pictures", presents: "pictures" });
+      const listenPicture = { ...listen, turnMedia: "pictures", presents: "pictures" };
+      const heardView = await tool("play_act", listenPicture);
+      if (heardView.clip) {
+        expect(heardView.outcome).toEqual(heard.outcome);
+        expect(await collect(heardView.clip, "pictures")).toContainEqual(IMAGE);
+        await tool("play_act", listenPicture);
+      }
       expect(turn()[0]).toEqual({ type: "text", text: heard.outcome.text });
       expect(turn()).toContainEqual(IMAGE);
 
@@ -233,8 +241,13 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       picture.resolve();
       const shown = await collect(drawing.clip, "pictures");
       expect(shown[0].text).toContain("Bo (visitor, new)");
-      await tool("play_look", { token, turnMedia: "pictures", presents: "pictures" });
-      expect(turn()[0].text).toContain("Bo (visitor),");
+      const familiar = await tool("play_look", {
+        token,
+        turnMedia: "pictures",
+        presents: "pictures",
+      });
+      const next = familiar.clip ? await collect(familiar.clip, "pictures") : turn();
+      expect(next[0].text).toContain("Bo (visitor),");
 
       stall = true;
       const delayed = await tool("play_look", { token, turnMedia: "both", presents: "both" });
