@@ -2,11 +2,14 @@
 // test-seconds: 20
 // test-claim: Author recordings reach the turn mixer and deployed ambience and memories without sound generation.
 // test-reason: Runs a lighthouse world, local R2 and real media commands.
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+
 import { createRequire } from "node:module";
 import { expect, it, onTestFinished } from "vitest";
 import { deployedFactory, localFactory } from "../../../infra/media-factory.js";
 // @ts-expect-error -- the deploy runs directly in Node.
 import { factoryDeployment } from "../../../scripts/ci/media-factory-deploy.mjs";
+import { runtimeLogs } from "../../../scripts/database/test-context.mjs";
 // @ts-expect-error -- repository-local command fixture.
 import { ambience } from "../../media-factory/test/fixture.mjs";
 import { RADIO, tone } from "../../media-factory/test/radio-fixtures.js";
@@ -97,6 +100,7 @@ it("loads deployed recordings by the digest of look, set and files", async () =>
       script: "export default {}",
       r2Buckets: ["ASSETS_BUCKET"],
       cf: false,
+      ...runtimeLogs(),
     }),
   );
   onTestFinished(() => world.dispose());

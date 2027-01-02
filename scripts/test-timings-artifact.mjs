@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { maxima } from "./database-work.mjs";
 import { allTierEntries, tierListDirectories } from "./test-tiers.mjs";
 import { toolchainVersions } from "./toolchain-versions.mjs";
 
@@ -45,7 +46,13 @@ export async function assembleTimings(directory) {
   const files = new Map();
   let complete = true;
   let errors = 0;
-  const reports = (await readdir(directory)).filter((name) => /^run-.*\.json$/u.test(name)).sort();
+  const names = await readdir(directory);
+  const setup = await Promise.all(
+    names
+      .filter((name) => /^work-.*\.json$/u.test(name))
+      .map((name) => json(path.join(directory, name))),
+  );
+  const reports = names.filter((name) => /^run-.*\.json$/u.test(name)).sort();
   const severity = { passed: 0, skipped: 1, pending: 2, queued: 2, failed: 3 };
   for (const name of reports) {
     const report = await json(path.join(directory, name));
@@ -58,6 +65,9 @@ export async function assembleTimings(directory) {
         prior
           ? {
               file: observation.file,
+              ...((prior.work || observation.work) && {
+                work: maxima([...(prior.work ?? []), ...(observation.work ?? [])]),
+              }),
               ...((prior.failures || observation.failures) && {
                 failures: [...(prior.failures ?? []), ...(observation.failures ?? [])],
               }),
@@ -73,6 +83,7 @@ export async function assembleTimings(directory) {
   }
   const artifact = {
     ...facts,
+    setup: maxima(setup.flat()),
     complete: complete && reports.length > 0,
     errors,
     files: [...files.values()].sort((a, b) => a.file.localeCompare(b.file)),

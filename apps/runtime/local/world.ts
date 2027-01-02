@@ -32,6 +32,8 @@ import { pictureSettings, validateLocalAssets } from "../../../infra/media-facto
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { applyMigrations, psqlQuery, sharedServerVariable, withDisposableDatabase, withSavedDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { runtimeLogs } from "../../../scripts/database/test-context.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import {
   HyperdrivePostgreSqlClient,
@@ -751,12 +753,10 @@ export async function runLocalWorld(
               resourcePersistencePath: storage ?? path.join(save?.root ?? owner, "storage"),
               cf: false,
               ...(options.outbound && { outboundService: options.outbound }),
-              ...(options.onRuntimeLog === undefined
-                ? {}
-                : {
-                    handleStructuredLogs: (log: { readonly message: string }) =>
-                      options.onRuntimeLog?.(log.message),
-                  }),
+              ...runtimeLogs(
+                options.onRuntimeLog &&
+                  ((log: { message: string }) => options.onRuntimeLog?.(log.message)),
+              ),
               durableObjects: {
                 MCP_OPERATOR_DO: { className: "McpOperatorDO", useSQLite: true },
                 WORLD_DO: { className: "WorldDO", useSQLite: true },

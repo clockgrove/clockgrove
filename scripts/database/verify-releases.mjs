@@ -3,7 +3,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { baseCommit } from "../check-test-budget.mjs";
-import { ownedSubprocess } from "../lib/subprocess.mjs";
 import {
   applyMigrations,
   databaseCreateOptions,
@@ -15,6 +14,7 @@ import {
   schemaStamp,
   upgradeSql,
 } from "./lib.mjs";
+import { databaseCommand } from "./measure.mjs";
 
 const fixture = "db/fixtures/current-schema.sql";
 const migrations = "db/upgrades";
@@ -139,7 +139,7 @@ COMMENT ON SCHEMA clockgrove IS '${stamp}';`,
 }
 
 async function definition(tools, environment) {
-  const dump = await ownedSubprocess(
+  const dump = await databaseCommand(
     tools.pg_dump,
     ["--schema-only", "--create", "--restrict-key=clockgrove"],
     { env: environment },
@@ -184,7 +184,7 @@ const timestamp = /(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d(?:\.\d+)?)\+00(?::00)?/g
 
 /** Every row but the upgrade records, each with its times apart, in an order no time decides. */
 async function rows({ tools, environment }) {
-  const dump = await ownedSubprocess(
+  const dump = await databaseCommand(
     tools.pg_dump,
     ["--data-only", "--exclude-schema=clockgrove_release", "--restrict-key=clockgrove"],
     { env: { ...environment, PGTZ: "UTC" } },

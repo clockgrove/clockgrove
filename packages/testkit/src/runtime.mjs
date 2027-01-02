@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { runtimeLogs } from "../../../scripts/database/test-context.mjs";
 import { copyWorldDatabase } from "../../../scripts/database/world-settings.mjs";
 
 export const runtimeBundleVariable = "CLOCKGROVE_RUNTIME_BUNDLE";
@@ -138,7 +139,7 @@ export function createWorldClock(apply) {
 export async function withRuntimeWorld(
   {
     Miniflare,
-    options,
+    options: makeOptions,
     ownRuntime = false,
     beside = false,
     storage: kept,
@@ -147,6 +148,10 @@ export async function withRuntimeWorld(
   operation,
 ) {
   const state = shared();
+  const options = (directory, world) => {
+    const config = makeOptions(directory, world);
+    return { ...config, ...runtimeLogs(config.handleStructuredLogs) };
+  };
   const lent = !ownRuntime && state.holding.getStore() === undefined;
   const aside = lent && beside && state.held > 0 && !state.beside;
   const borrow = lent && !aside;

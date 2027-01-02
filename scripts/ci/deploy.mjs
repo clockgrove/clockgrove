@@ -19,8 +19,9 @@ import {
   schemaBaseline,
   unclaimedBaseline,
 } from "../database/lib.mjs";
+import { databaseCommand } from "../database/measure.mjs";
 import { recreatedNotice } from "../database/migrate.mjs";
-import { ownedSubprocess, withSubprocessDeadline } from "../lib/subprocess.mjs";
+import { withSubprocessDeadline } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
 import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
 import {
@@ -698,7 +699,7 @@ export function boundedDeploymentPhase(
 // A bounded call stops gracefully: SIGINT to tofu's process group (as a terminal's Ctrl-C does;
 // provider plugins ignore it, tofu asks them to stop), SIGKILL after the grace.
 const stoppable = (executable, args, options) =>
-  ownedSubprocess(executable, args, { ...options, stopSignal: "SIGINT" });
+  databaseCommand(executable, args, { ...options, stopSignal: "SIGINT" });
 // Runs one phase and records it. With `timeoutMs` the call is bounded as above; a call stopped at
 // its limit is `unknown` with reason `timeout`, never retried, and stops the deploy. With
 // `refused` (from tofuBounds) nothing runs: the call is recorded `failed` with reason `budget` and
@@ -745,6 +746,7 @@ export async function recordDeploymentPhase(
     maxBuffer: 32 * 1024 * 1024,
     timeoutMs,
     ...spawnOptions,
+    ...(run === stoppable && { work: name }),
   });
   const observed = subprocessEvidence(command);
   const timedOut = command.timedOut === true;

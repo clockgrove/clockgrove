@@ -22,6 +22,7 @@ import {
   withSubprocessDeadline,
 } from "../lib/subprocess.mjs";
 
+import { databaseCommand } from "./measure.mjs";
 import { withOwnedPostgresWireBridge } from "./native-transport.mjs";
 import { currentDatabaseTestContext } from "./test-context.mjs";
 
@@ -465,9 +466,16 @@ export async function startPostgresCluster({
 /** How `clockgrove_admin` reaches a server's `postgres` database at `host` and `port`. */
 export function clientEnvironment(host, port, password) {
   // An inherited PGPASSWORD never reaches the fixture: its presence marks loopback mode.
+  const task = currentDatabaseTestContext()?.task;
   const { PGPASSWORD: _inherited, ...inheritedEnvironment } = process.env;
   return {
     ...inheritedEnvironment,
+    ...(task && {
+      CLOCKGROVE_DATABASE_CASE: JSON.stringify({
+        file: path.relative(repositoryRoot, task.file.filepath),
+        test: task.fullTestName,
+      }),
+    }),
     PGDATABASE: "postgres",
     PGHOST: host,
     PGPORT: String(port),
@@ -741,7 +749,7 @@ export async function applyMigrations(tools, environment, options = {}) {
     ],
     // The whole baseline in one transaction takes longer than the 30 s subprocess default
     // against a fresh hosted database (the staging deploy of 6fb189b stopped at ETIMEDOUT).
-    { environment, input, timeoutMs: 300_000 },
+    { environment, input, timeoutMs: 300_000, work: upgrade ? "upgrade" : "schema" },
   );
   if (upgrade) return "upgraded";
   return recreate ? "recreated" : "created";
@@ -775,10 +783,11 @@ export async function applySqlFile(tools, environment, relativePath) {
   await psql(tools, environment, sql, ["--single-transaction"]);
 }
 
-export async function psql(tools, environment, sql, extraArguments = []) {
+export async function psql(tools, environment, sql, extraArguments = [], work) {
   await run(tools.psql, ["--no-psqlrc", "--set=ON_ERROR_STOP=1", ...extraArguments, "--file=-"], {
     environment,
     input: sql,
+    work,
   });
 }
 
@@ -800,7 +809,7 @@ export async function psqlQuery(tools, environment, sql, options = {}) {
 
 /** @param {{environment?: NodeJS.ProcessEnv, input?: string | Buffer, timeoutMs?: number}} options */
 export async function run(executable, arguments_, options = {}) {
-  const result = await ownedSubprocess(executable, arguments_, {
+  const result = await databaseCommand(executable, arguments_, {
     ...options,
     env: options.environment ?? process.env,
     inherit: true,
@@ -810,7 +819,7 @@ export async function run(executable, arguments_, options = {}) {
 
 /** @param {{environment?: NodeJS.ProcessEnv, input?: string, timeoutMs?: number}} options */
 async function capture(executable, arguments_, options = {}) {
-  const result = await ownedSubprocess(executable, arguments_, {
+  const result = await databaseCommand(executable, arguments_, {
     ...options,
     env: options.environment ?? process.env,
   });

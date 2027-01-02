@@ -103,7 +103,7 @@ export async function borrowDatabase(
     databaseFixture({ ...server, database, temporaryRoot, active: () => active });
   // `clockgrove_admin` on the cluster's maintenance database.
   const admin = clientEnvironment(server.host, server.port, server.password);
-  const sql = (text) => psql(server.tools, admin, text, ["--quiet"]);
+  const sql = (text, work) => psql(server.tools, admin, text, ["--quiet"], work);
   // Unique across the run's processes, nested runs included.
   const database = `clockgrove_${process.pid}_${++copies}`;
   let failed = true;
@@ -133,6 +133,7 @@ export async function borrowDatabase(
       `CREATE DATABASE ${name} OWNER clockgrove_migrator TEMPLATE ${source};
        ${worldDatabaseSettings(name)};
        ${source === baseline ? `COMMENT ON DATABASE ${name} IS '${unclaimedBaseline}';` : ""}`,
+      "copy world",
     );
   }
 

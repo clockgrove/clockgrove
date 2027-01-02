@@ -2,6 +2,44 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
+import { cost, label, maxima, workKey } from "./database-work.mjs";
+
+export function databaseRuns(reports) {
+  const rows = reports.flatMap((report) => [
+    ...(report.setup ?? []),
+    ...report.files.flatMap(({ file, work }) => (work ?? []).map((row) => ({ ...row, file }))),
+  ]);
+  for (const { file, test, name, kind, trips } of rows) {
+    assert(
+      [file, test, name].every((field) => typeof field === "string" && field.length) &&
+        ["worker", "player", "command"].includes(kind) &&
+        Number.isSafeInteger(trips) &&
+        trips >= 0,
+      "Malformed database work observation",
+    );
+  }
+  return maxima(rows);
+}
+
+export function regressions(before, after) {
+  const previous = new Map(before.map((row) => [workKey(row), row.trips]));
+  const worst = before.reduce(
+    (limit, row) => (row.kind === "player" ? Math.max(limit, row.trips) : limit),
+    -1,
+  );
+  const failures = [];
+  for (const row of after) {
+    const prior = previous.get(workKey(row));
+    if (prior !== undefined && row.trips > prior)
+      failures.push(`${label(row)}: ${cost(prior)} -> ${cost(row.trips)}`);
+    if (prior === undefined && row.kind === "player" && worst >= 0 && row.trips > worst)
+      failures.push(
+        `${label(row)}: new, previous player maximum ${cost(worst)} -> ${cost(row.trips)}`,
+      );
+  }
+  return failures;
+}
+
 function filesByName(artifact, label) {
   assert(artifact && Array.isArray(artifact.files), `${label}: files must be an array`);
   assert(
@@ -96,6 +134,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       process.argv.slice(2).map(async (file) => JSON.parse(await readFile(file, "utf8"))),
     );
     process.stdout.write(compareTimings(...artifacts));
+    const failures = regressions(...artifacts.map((report) => databaseRuns([report])));
+    if (failures.length) {
+      console.error(failures.join("\n"));
+      process.exitCode = 1;
+    }
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

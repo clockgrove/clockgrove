@@ -28,6 +28,8 @@ import {
   withDisposableDatabase,
   // @ts-expect-error -- repository-local helper.
 } from "../../../scripts/database/lib.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { runtimeLogs } from "../../../scripts/database/test-context.mjs";
 import { mintTestOwnerToken } from "../local/hosted-fixture.js";
 import { createTestIssuer } from "../local/test-issuer.js";
 import { composeMcpOperator } from "../src/mcp-composition.js";
@@ -222,6 +224,7 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
               compatibilityDate: "2026-10-01",
               compatibilityFlags,
               cf: false,
+              ...runtimeLogs(),
               log: new CapturedLog(),
               durableObjects: { MCP_OPERATOR_DO: { className: "McpOperatorDO", useSQLite: true } },
               hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime") },

@@ -9,3 +9,35 @@ export function withDatabaseTestContext(operation, context) {
 export function currentDatabaseTestContext() {
   return borrowingTest.getStore();
 }
+
+// Bind once when creating a world. The log callback runs on Miniflare's stream,
+// which can outlive a borrow and need not have the caller's async context.
+export function databaseWorkSink() {
+  const task = currentDatabaseTestContext()?.task ?? globalThis.__vitest_worker__?.current;
+  if (!task) return;
+  return (kind, name, trips) => {
+    const rows = (task.meta.databaseWork ??= []);
+    const prior = rows.find((row) => row.name === name && row.kind === kind);
+    if (prior) prior.trips = Math.max(prior.trips, trips);
+    else rows.push({ kind, name, trips });
+  };
+}
+
+export function runtimeLogs(forward) {
+  const record = databaseWorkSink();
+  if (!record && !forward) return {};
+  return {
+    handleStructuredLogs(log) {
+      const message = log.message;
+      if (record && message.startsWith('{"event":"database_work",')) {
+        const work = JSON.parse(message);
+        record("worker", work.name, work.longestRun);
+        if (work.longestRunWithOwners !== undefined)
+          record("player", work.name, work.longestRunWithOwners);
+      }
+      if (forward) forward(log);
+      else if (log.level === "error" || log.level === "warn") console.error(message);
+      else console.log(message);
+    },
+  };
+}

@@ -9,7 +9,6 @@ import {
   testSharedDatabaseServer,
 } from "../../tests/database/lifecycle.mjs";
 import { assertScenarioPrivacy } from "../../tests/database/scenario-privacy.mjs";
-import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { root, selectedTiers, tierEntry } from "../test-tiers.mjs";
 import { runAttackSuite, seedAttackFixtures } from "./authorization.mjs";
 import {
@@ -30,6 +29,7 @@ import {
   scramVerifier,
   withDisposableDatabase,
 } from "./lib.mjs";
+import { databaseCommand } from "./measure.mjs";
 
 await testJournalPlans();
 await testDisposableDatabaseLifecycle();
@@ -69,7 +69,7 @@ await withDisposableDatabase(
     };
     const passwords = Object.fromEntries(restrictedRoleKeys.map((key) => [key, generated()]));
     const provision = async () => {
-      const result = await ownedSubprocess(
+      const result = await databaseCommand(
         tools.psql,
         ["--no-psqlrc", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=-"],
         {
