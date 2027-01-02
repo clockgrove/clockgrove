@@ -15,16 +15,22 @@ import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
 function placeTrips(executions: readonly RoundTrip[]) {
-  const sql = executions.map(({ statement }) => statement.trim().replaceAll(/\s+/gu, " "));
-  // Opening begins with the channel lock. The owner finishes by reading the answer artifacts.
-  // Count everything outside these transactions, including queries on new connections.
-  const open =
-    sql.findIndex((statement) => statement.includes("FROM clockgrove.channel_bindings b JOIN")) - 3;
+  // The cold owner's load overlaps the place save. Its readiness read follows
+  // the save. A warm owner starts directly with the fenced begin statement.
+  const sql = executions
+    .map(({ statement }) => statement.trim().replaceAll(/\s+/gu, " "))
+    .filter((statement) => !statement.includes("clockgrove.talk_load("));
+  const begin = sql.findIndex((statement) => statement.includes("clockgrove.talk_begin("));
+  const ready = sql.findIndex(
+    (statement) =>
+      statement.includes("clockgrove.worlds") && statement.includes("clockgrove.streams"),
+  );
+  const open = ready >= 0 && ready < begin ? ready - 2 : begin;
+  expect(begin).toBeGreaterThan(0);
+  if (open !== begin) expect(sql[open]).toBe("BEGIN READ ONLY");
   const lastRead = sql.findLastIndex((statement) =>
     statement.includes("FROM clockgrove.artifact_references AS artifact"),
   );
-  expect(sql[open]).toBe("BEGIN");
-  expect(sql[open + 2]).toContain("pg_advisory_xact_lock");
   expect(lastRead).toBeGreaterThan(open);
   expect(sql[lastRead + 1]).toBe("COMMIT");
   return [...sql.slice(0, open), ...sql.slice(lastRead + 2)].map((statement) => {

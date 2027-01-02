@@ -9,7 +9,9 @@ never duplicates a message, run commit or turn. Routes are in
 
 ## The owner
 
-The place resolves a heard guest thread with `talk_open` before calling the actor owner. The conversation route uses the same statement. Under the caller’s row policies it locks the thread, reuses its binding or inserts the participant, session and binding together, and returns the session with disclosure. Preview refusal rolls back creation. Title artifacts still use the separate encrypted text path.
+The place saves the guest line while the actor owner loads the thread with `talk_load`. This read can propose a session ID for sealing but creates nothing. The owner keeps one thread and its versioned conversation key in memory. Changing threads or losing the owner requires another load. Only a witnessed line starts a turn. The place sends the hearing event and thread to the owner, which binds the thread inside `talk_begin`. The conversation route and operator can still open a session independently with `talk_open`.
+
+Under the caller’s row policies, `talk_begin` checks the binding and key version, takes the sanction and physical locks before locking the session and fiber, and publishes both sealed inputs with the accepted turn. A rotated key requires a fresh seal. A duplicate returns to the authenticated envelope and text comparison before joining the turn or replaying its receipt. A new owner lease at acceptance leaves the attempt count at zero until the run starts.
 
 `ActorAgentDO` (`apps/runtime/src/cloudflare-adapters.ts`) extends `Agent` from the Agents SDK
 (`agents`, pinned in `apps/runtime/package.json`). It is addressed by
@@ -77,7 +79,7 @@ A unique index allows one open turn per session. A different message sent meanwh
 
 ## Leases, attempts and recovery
 
-The owner reads the current fiber, session and mute together before preparing the prompt.
+The accepting owner passes the input, session, message count, partition revision and prompt epoch directly to prompt preparation. Recovery reads the current fiber, session and mute together.
 The claim checks the mute again under lock and returns the recorded crisis referral with the
 new lease. An undecided turn still reserves its judgement before dispatch. A later step
 reads the decision again because the first step may have recorded it.
@@ -176,9 +178,9 @@ cross-session concurrency; cancel; recovery after lost local storage; the capabi
 
 ## Sanctions
 
-A new turn asks `principal_turn_sanction` for its principal's status (issue 270) before the mute
-check before storing input. The accepting transaction repeats both checks. It holds the principal's
-sanction lock and reads the mute in the fiber insert itself after locking the session.
+A new turn asks `principal_turn_sanction` for its principal's status (issue 270) inside `talk_begin`.
+It holds the principal's sanction lock and reads the mute in the fiber insert after locking the session.
+A mute rolls back both artifact references.
 A warning refusal commits its delivery stamp without inserting a fiber. It answers `403
 principal_suspended`; `409 principal_warned` on the first turn after a warning, stamped delivered,
 and on that turn's retries; `429 principal_rate_limited` at 10 turns an hour while rate limited or

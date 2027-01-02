@@ -13,6 +13,7 @@ import {
 import { expect, it } from "vitest";
 import { TurnFibers } from "../src/actor-agent.js";
 import { admitSpend } from "../src/usage-admission.js";
+import { holdTalkInsert } from "./hold-talk-insert.js";
 import { connect } from "./world-fixture.js";
 import { forkAsFixtureMember } from "./world-owner/fork.js";
 import type { NativeWorldOwner } from "./world-owner/native-harness.js";
@@ -90,23 +91,7 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
       }),
     );
     const artifacts = new PostgreSqlArtifactStore(client, { keyring });
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const store = new PostgreSqlConversationStore(
-      {
-        async query(sql, values) {
-          if (
-            sql.includes("INSERT INTO clockgrove.conversation_turn_fibers") &&
-            values?.[2] === "stopped"
-          ) {
-            entered.resolve();
-            await release.promise;
-          }
-          return client.query(sql, values);
-        },
-      },
-      artifacts,
-    );
+    const store = new PostgreSqlConversationStore(client, artifacts);
     const calls: string[] = [];
     const reply = (id: string) => {
       calls.push(id);
@@ -190,13 +175,18 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         stopped,
       });
     // Hold the final fiber insert after admission, inside its transaction.
+    const gate = await holdTalkInsert(
+      owner.fixture.environment,
+      (statement) => owner.sql(statement),
+      "conversation_turn_fibers",
+    );
     const accepting = store.acceptTurn(member, {
       scope: decodeBrowserScope({ ...live.scope, timelineId: funded }),
       sessionId: "funded-session",
       messageId: "stopped",
       text: "Hello",
     });
-    await entered.promise;
+    await gate.waiting();
     const stopping = control("stop-funded-model", true);
     try {
       await expect
@@ -207,7 +197,7 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         )
         .toBe("1");
     } finally {
-      release.resolve();
+      await gate.release();
     }
     const accepted = await accepting;
     expect((await stopping).status).toBe(200);

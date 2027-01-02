@@ -17,6 +17,7 @@ import {
   AuthenticationRefusedError,
   AuthorizationRefusedError,
   type CatchUpWorkflowEnvelope,
+  ConversationRefusedError,
   DispatchHintNotifier,
   decodeCatchUpWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
@@ -1882,6 +1883,12 @@ export function composeTurnOwners(
     );
   };
   return {
+    loadTalk: async (participant, input) => {
+      const result = await (await owner(input.scope, input.actorId)).loadTalk(participant, input);
+      includeOwnerMetrics(result);
+      if ("error" in result) throw new ConversationRefusedError(result.error);
+      return result.loaded;
+    },
     talk: async (actorId, participant, context, request) => {
       const actor = await owner(request.scope, actorId);
       const args = [
@@ -2853,6 +2860,7 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
       ActorAgentDO,
       | "initialize"
       | "validateRequestEpochs"
+      | "loadTalk"
       | "talk"
       | "turnStatus"
       | "cancelTurn"

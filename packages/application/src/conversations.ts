@@ -231,7 +231,14 @@ export interface SceneReferenceUsage {
   readonly costMicrousd: number | null;
 }
 
+export type LoadedTalk = Pick<ConversationSession, "sessionId" | "disclosure">;
+
 export interface ConversationStore {
+  loadTalk(
+    participant: ConversationParticipant,
+    input: OpenConversation,
+    candidate?: string,
+  ): Promise<LoadedTalk>;
   open(participant: ConversationParticipant, input: OpenConversation): Promise<ConversationSession>;
   list(
     participant: ConversationParticipant,
@@ -290,6 +297,7 @@ export interface ConversationStore {
   acceptTurn(
     participant: ConversationParticipant,
     request: OwnerTalkRequest,
+    holder?: string,
   ): Promise<TurnAcceptance>;
   /**
    * Claims the turn for an owner incarnation: a new lease epoch, and a new run unless the turn has
@@ -549,7 +557,12 @@ export type ClaimedTurnInput = TurnInput | { readonly error: unknown };
 export const PAIRED_FIXTURE_MODEL = "scripted.paired-greeting-v1";
 export const PAIRED_FIXTURE_INPUT = "Hello";
 /** The paired runner sets the origin after verifying both private sessions. */
-export type OwnerTalkRequest = TalkRequest & { readonly previewFixtureRunKey?: string };
+export type OwnerTalkRequest = TalkRequest & {
+  readonly previewFixtureRunKey?: string;
+  readonly guestThread?: OpenConversation;
+  /** Owner-local reference to the material used to seal this thread's inputs. */
+  readonly loadedTalk?: LoadedTalk;
+};
 /** A turn fiber's durable checkpoint (migration 0038). */
 export interface TurnFiber {
   readonly previewFixtureRunKey?: string;

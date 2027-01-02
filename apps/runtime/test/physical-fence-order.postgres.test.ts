@@ -16,6 +16,7 @@ import {
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { holdTalkInsert } from "./hold-talk-insert.js";
 import {
   advanceCommand,
   commandRequest,
@@ -66,33 +67,24 @@ it("a turn admission's death fence and a command on its partition both commit", 
     };
     // The turn's admission fences physical death, then inserts its input artifact, whose foreign
     // key key-shares the partition head. Hold it between the two while a command begins.
-    const fenced = Promise.withResolvers<number>();
-    const release = Promise.withResolvers<void>();
-    const turn = withClient(fixture.environment, async (client) => {
-      const pid = await backend(client);
-      let held = false;
-      const holding: PostgreSqlClient = {
-        async query(text, values) {
-          if (!held && text.includes("INSERT INTO clockgrove.artifact_references")) {
-            held = true;
-            fenced.resolve(pid);
-            await release.promise;
-          }
-          return client.query(text, values);
-        },
-      };
+    const gate = await holdTalkInsert(fixture.environment, sql, "artifact_references");
+    const turn = withClient(fixture.environment, async (holding) => {
       return new PostgreSqlConversationStore(
         holding,
         new PostgreSqlArtifactStore(holding, { keyring }),
-      ).acceptTurn(participant, {
-        scope: decodeBrowserScope({ tenantId, worldId, timelineId, spaceId }),
-        sessionId: "fence-session",
-        messageId: "fenced",
-        text: "Still here?",
-      });
+      ).acceptTurn(
+        participant,
+        {
+          scope: decodeBrowserScope({ tenantId, worldId, timelineId, spaceId }),
+          sessionId: "fence-session",
+          messageId: "fenced",
+          text: "Still here?",
+        },
+        "fence-owner",
+      );
     });
     void turn.catch(() => undefined);
-    const turnPid = await Promise.race([fenced.promise, turn.then(() => 0)]);
+    const turnPid = await Promise.race([gate.waiting(), turn.then(() => 0)]);
     expect(turnPid).not.toBe(0);
     const now = BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states"));
     const commandPid = Promise.withResolvers<number>();
@@ -122,9 +114,21 @@ it("a turn admission's death fence and a command on its partition both commit", 
       await waitsOn(await commandPid.promise, turnPid);
     } finally {
       // Never leave the paused turn holding its connection if the wait fails.
-      release.resolve();
+      await gate.release();
     }
-    expect((await turn).fiber?.messageId).toBe("fenced");
+    expect((await turn).fiber).toMatchObject({
+      messageId: "fenced",
+      phase: "accepted",
+      leaseEpoch: 1,
+      attempt: 0,
+    });
+    expect(
+      await sql(`SELECT count(*) FROM clockgrove.conversation_turn_fibers f
+      JOIN clockgrove.artifact_references a ON a.tenant_id=f.tenant_id
+        AND a.artifact_id IN (f.input_artifact_id,f.inbound_artifact_id)
+      WHERE session_id='fence-session' AND lease_holder='fence-owner'
+        AND a.encryption='aes-256-gcm-v1' AND a.data_key_version=1`),
+    ).toBe("2");
     expect((await command).outcome).toBe("committed");
   });
 });
