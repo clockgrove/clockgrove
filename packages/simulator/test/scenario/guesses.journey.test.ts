@@ -147,10 +147,10 @@ it("guesses, goes to look, is wrong and learns so", async () => {
   const said = `I believe ${DISH} is at ${HOLLOW}`;
   const answers = (run: Rec) => (run.answers as Rec[]).map(({ answer }) => answer);
   const [before, after] = answers(guessing);
-  // It says what it guessed from, and once it has looked, that it saw.
+  // It records what it guessed from, and once it has looked, that it saw.
   const ground = `${DEPENDENT} took some of ${DISH}`;
-  expect(before).toContain(`${said} (active, confidence 5400) (I guessed it from ${ground}`);
-  expect(after).toContain(`${said} (contradicted, confidence 0) (I saw it)`);
+  expect(before).toContain(`${said} (active, confidence 5400)`);
+  expect(after).toContain(`${said} (contradicted, confidence 0)`);
   const [first] = guessing.answers as Rec[];
   const source = (first!.sources as Rec[]).find(({ record }) => record.id === guess!.beliefId);
   expect(source).toMatchObject({

@@ -25,6 +25,7 @@ import {
   decodeTalkStreamFrame,
   decodeTurnRequest,
   isScriptedQuestion,
+  memoryClaim,
   type ObjectId,
   type ReplySource,
   scriptedConversationText,
@@ -117,8 +118,9 @@ export function scriptedConversationReply(
 ): ConversationResponse & { readonly stale?: true } {
   if (disclosure !== undefined && isScriptedQuestion(input)) {
     const personaId = String(session.participants[0]?.personaId ?? "");
-    const sources = disclosure.memories.map((memory): ReplySource => {
-      return sourceOf({ ...memory, words: memoryWords(memory, personaId) }, memory.text);
+    const sources = disclosure.memories.flatMap((memory): ReplySource[] => {
+      const claim = memoryClaim(memory.text, session.actorId, personaId);
+      return claim ? [sourceOf({ ...memory, words: memoryWords(memory, personaId) }, claim)] : [];
     });
     const first = (count: number) => ({
       text: scriptedMemoryAnswer(sources.slice(0, count), disclosure.withheld),
@@ -392,7 +394,8 @@ export function transferAnswer(
     const { transfer } = memory;
     if (!transfer) return [];
     const { thing, place } = transfer;
-    const claim = `I ${transfer.action} the ${thing} in the ${place}.`;
+    const claim = memoryClaim(`I ${transfer.action} the ${thing} in the ${place}.`, "", personaId);
+    if (!claim) return [];
     return [sourceOf({ ...memory, words: memoryWords(memory, personaId) }, claim)];
   });
   if (!sources.length) return;

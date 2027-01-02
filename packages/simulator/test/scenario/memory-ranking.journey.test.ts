@@ -37,10 +37,10 @@ it("ranks inflected scripted Talk memories by runtime term frequency before iden
   for (const step of document.steps.slice(0, 2)) await host.step(step);
   for (const text of ["Fixture?", "Fixtures?"])
     expect(await host.talk({ actorId: "fixture.keeper", text })).toMatchObject({
-      text: "I remember: fixture.keeper used some of fixture.snack-dish in fixture.neighborhood (I saw it); I believe fixture.snack-dish relieves hunger fixture.keeper (active, confidence 7500) (I saw it).",
+      text: "I remember: I used some of it in that place; I believe it relieves hunger me (active, confidence 7500).",
     });
   expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toMatchObject({
-    text: "I remember: I believe fixture.snack-dish relieves hunger fixture.keeper (active, confidence 7500) (I saw it); fixture.keeper used some of fixture.snack-dish in fixture.neighborhood (I saw it).",
+    text: "I remember: I believe it relieves hunger me (active, confidence 7500); I used some of it in that place.",
   });
 });
 
@@ -61,7 +61,7 @@ it("preserves PostgreSQL alphanumeric lexemes in direct Talk", async () => {
       version: 1,
       payload: { consumerId: "fixture.keeper", objectId: snack, kind: "food", quantity: 1 },
     });
-    const answer = `I remember: fixture.keeper used some of ${snack} in fixture.neighborhood (I saw it).`;
+    const answer = `I remember: I used some of it in that place.`;
     expect(await host.talk({ actorId: "fixture.keeper", text: `${query}s?` })).toMatchObject({
       text: inflectedMatches ? answer : "I don't know.",
     });
@@ -89,7 +89,7 @@ it("admits direct Talk memories within the runtime context budget", async () => 
       version: 1,
       payload: { consumerId: keeper, objectId: snack, kind: "food", quantity: 1 },
     });
-  const episode = `${keeper} used some of ${snack} in ${space} (I saw it)`;
+  const episode = `I used some of it in that place`;
   expect(await host.talk({ actorId: keeper, text: "Consumed?" })).toMatchObject({
     text: `I remember: ${Array(15).fill(episode).join("; ")}.`,
   });

@@ -51,8 +51,8 @@ says nothing of the world.
 
 | Member | Meaning |
 | --- | --- |
-| `claim` | What is said, as the reply says it |
-| `words` | The source in the speaker's words, as the reply says it: `Bettany Crake told me` |
+| `claim` | What is said, available when asked |
+| `words` | The source in the speaker's words, available when asked: `Bettany Crake told me` |
 | `how` | The source as data, below |
 | `parts` | The parts of a deed known another way: `{part,how}`, `part` one of `who`, `what`, `whose`, `where` or `sound` |
 | `record` | What holds the source: `{kind,id,revision}`, `kind` one of `belief`, `episode`, `scene`, `source`, `tool` or `script` |
@@ -97,7 +97,7 @@ and the key of the record it rests on, or no key when it says nothing of the wor
 
    | Verdict | Meaning | Sent |
    | --- | --- | --- |
-   | `supported` | Its record says this, in any words | Yes, as phrased, then the source in words |
+   | `supported` | Its record says this, in any words | Yes, as phrased |
    | `unsupported` | Its record doesn't say this, or gives another person, thing, place or deed | No |
    | `no_claim` | It says nothing of the world | Yes |
    | `unsourced` | It says something of the world and names no record | No |
@@ -106,7 +106,13 @@ and the key of the record it rests on, or no key when it says nothing of the wor
 
 3. With nothing left, the reply is `I don't know.`
 4. With no judge, or one that fails, is refused or is late, nothing the model phrased is sent. The
-   reply is what the cited records say in their own words, as with models off, or `I don't know.`
+   reply uses only speakable memories or perceived labels from the cited records. With nothing
+   safe to say, the character answers `I don't know.`
+
+Ordinary `text` contains the speaker's words. Neither the model path nor scripted recall appends
+the evidence in `sources`. The runtime retains the member's tool citation. Internal identifiers,
+versions and raw scene lines stay out of speech. An object fallback uses its perceived label,
+and a whole-scene fallback uses the listed labels, one claim each.
 
 The verdicts are kept once with the turn, as a `private_cognition` artifact.
 
@@ -125,8 +131,9 @@ An ordinary question gives the model those sources too, unless the speaker's `re
 row. It is erased with the run's other artifacts, the verdicts among them, when a memory the reply used, or one
 behind a source it repeated, is forgotten or its media deleted. A replay or retry returns the same words and sources, and calls no model.
 
-A reply [said aloud](guest-talk.md) also puts in its journaled line each claim it said, with the words of its
-source and its `way`, all of which were heard. It leaves out the `tellerId`. `saidIn` names the earlier lines that said some of it, by event id, and `endsClaim` says that this line said the rest of the claim.
+A reply [said aloud](guest-talk.md) puts a source in the journaled line only when the character
+actually says its words, as in an explanation. Then the line carries the claim, source words
+and `way`. The conversation keeps all its sources for replay and `play_why` regardless. It leaves out the `tellerId`. `saidIn` names the earlier lines that said some of it, by event id, and `endsClaim` says that this line said the rest of the claim.
 
 ## Hearing a memory
 

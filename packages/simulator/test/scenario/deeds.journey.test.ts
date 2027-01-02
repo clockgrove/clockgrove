@@ -184,11 +184,9 @@ it("believes a false story of a visitor, asks them about it, and seeks its food 
   const claim = `${VISITOR} took ${DISH} of ${KEEPER} in ${PLACE} told by ${COMPANION}`;
   const known = `I believe ${DISH} relieves hunger ${KEEPER} (active, confidence 7500)`;
   const told = answers(main);
-  expect(told.wren).toContain(
-    `First tell me about this, ${VISITOR}. I believe: ${claim} (${TOLD}). I rem`,
-  );
+  expect(told.wren).toContain(`First tell me about this, ${VISITOR}. I believe: ${claim}. I rem`);
   expect(told.robin).toContain(
-    `I remember: I believe ${claim} (active, confidence 3750) (${TOLD}); ${known}`,
+    `I remember: I believe ${claim} (active, confidence 3750); ${known}`,
   );
   // Asked how it knows, it gives the source of what it just said, and nothing else.
   expect(told.how?.startsWith(`${claim}: ${TOLD}. `)).toBe(true);
@@ -232,7 +230,7 @@ it("sees a theft and refuses the thief until the clock, not the asking, softens 
   });
   const { once, twice, thrice, later } = answers(main);
   expect(once).toBe(
-    `I will not help you, ${DEPENDENT}. I believe: ${DEPENDENT} took some of ${DISH} of ${KEEPER} in ${PLACE} seen (I saw it).`,
+    `I will not help you, ${DEPENDENT}. I believe: ${DEPENDENT} took some of ${DISH} of ${KEEPER} in ${PLACE} seen.`,
   );
   expect([twice, thrice]).toEqual([once, once]);
   expect(later).toContain(`First tell me about this, ${DEPENDENT}.`);

@@ -8,7 +8,13 @@ import {
   SHADOW_USAGE_UNKNOWN,
   type ShadowDecider,
 } from "@clockgrove/application";
-import { knownWords, type ReplySource, scriptedMemoryAnswer } from "@clockgrove/contracts";
+import {
+  isSpeech,
+  knownWords,
+  memoryClaim,
+  type ReplySource,
+  scriptedMemoryAnswer,
+} from "@clockgrove/contracts";
 import { PPLX_DECIDER_MODEL, PPLX_DECIDER_PRICE_CEILING } from "@clockgrove/model-gateway";
 
 /**
@@ -58,13 +64,14 @@ const SEEN_WORDS = "I can see it now";
 
 /** A memory's source in words, naming its teller as the visitor talking or as the pack calls them. */
 export function memoryWords(memory: MemorySource, personaId: string): string {
-  return knownWords(memory, (id) =>
+  const words = knownWords(memory, (id) =>
     memory.record.kind === "source"
       ? "what I was given to read"
       : id === personaId
         ? "you"
-        : (memory.names?.[id] ?? (/^persona\b/u.test(id) ? "a visitor" : id)),
+        : (memory.names?.[id] ?? (/^persona\b/u.test(id) ? "a visitor" : "someone")),
   );
+  return memoryClaim(words, "", personaId) ?? "I can’t say how";
 }
 
 /** Every recorded thing the actor can say this turn. */
@@ -105,7 +112,7 @@ export function sayableRecords(inputs: SayableInputs): readonly SayableRecord[] 
       ({ callId, capability, text, status }): SayableRecord => ({
         key: `[tool:${callId}]`,
         text: `${capability} ${status}${text === "" ? "" : `: ${text}`}`,
-        words: `${capability} told me`,
+        words: "A tool told me",
         how: { way: "told", tellerId: capability },
         record: { kind: "tool", id: callId, revision: 0 },
       }),
@@ -296,7 +303,7 @@ export interface SourcedReply {
   readonly cut: NonNullable<ConversationResponse["cut"]>;
 }
 
-/** The sentences sent of a model's reply, each record's source said once for sentences in a row. */
+/** Only the tool citation is added to a model's own words. */
 function phrasedReply(sent: readonly Sent[]) {
   const sources = sent.flatMap(({ text, record, offersSound }) => {
     if (!record) return [];
@@ -304,31 +311,28 @@ function phrasedReply(sent: readonly Sent[]) {
     return [offersSound && record.memory ? { ...source, memory: record.memory } : source];
   });
   const text = sent
-    .flatMap(({ text, record }, index) => {
-      if (record === undefined) return [text];
-      const cited = record.record.kind === "tool" && record.key.startsWith("[") ? [record.key] : [];
-      const more = sent[index + 1]?.record === record;
-      return [
-        /[.!?…]["'”’)]?$/u.test(text) ? text : `${text}.`,
-        ...cited,
-        ...(more ? [] : [`${record.words}.`]),
-      ];
-    })
+    .map(({ text, record }) =>
+      record?.record.kind === "tool" && record.key.startsWith("[") ? `${text} ${record.key}` : text,
+    )
     .join(" ");
   return {
-    text: text === "" ? scriptedMemoryAnswer([], 0) : text,
+    text: text || scriptedMemoryAnswer([], 0),
     ...(sources.length > 0 && { sources }),
   };
 }
 
-/** What records say themselves. A scene's lines are one claim each, with its source said once. */
-function recordedReply(said: readonly { readonly text: string; readonly record: SayableRecord }[]) {
-  const answers = [...new Set(said.map(({ record }) => record))].map((record) => ({
-    claim: said.flatMap((line) => (line.record === record ? [line.text] : [])).join("\n"),
-    words: record.words,
-  }));
-  const sources = said.map(({ text, record }) => sourceOf(record, text));
-  return { text: scriptedMemoryAnswer(answers, 0), ...(sources.length > 0 && { sources }) };
+/** Never read the scene digest or tool protocol back to the listener. */
+function fallbackClaims(record: SayableRecord, context: ReplyContext): Sent[] {
+  if (record.record.kind === "scene" && !record.lastClaim) {
+    return context.things.flatMap(({ objectId, label }) =>
+      (record.key === "scene" || record.key === objectId) && isSpeech(label) && label !== objectId
+        ? [{ text: `${label} is here.`, record }]
+        : [],
+    );
+  }
+  if (record.record.kind === "tool" && !record.lastClaim) return [];
+  const text = memoryClaim(record.text, context.actorId, context.personaId);
+  return text ? [{ text, record }] : [];
 }
 
 function cuttable<T>(
@@ -346,6 +350,7 @@ export async function sourcedReply(
   judge: ShadowDecider | undefined,
   deadlineMs = DEADLINE_MS,
 ): Promise<SourcedReply> {
+  const sceneLines = context.records.find(({ key }) => key === "scene")?.text.split("\n") ?? [];
   const byKey = new Map(context.records.map((record) => [record.key, record]));
   const phrased = reply.map(({ text, source }) => ({
     // The runtime cites a tool's result itself, from the key its sentence names.
@@ -381,13 +386,13 @@ export async function sourcedReply(
     const cited = new Set(kept.flatMap(({ source }) => source ?? []));
     const said = [...cited].flatMap((key) => {
       const record = byKey.get(key)!;
-      const lines = key === "scene" ? record.text.split("\n") : [record.text];
-      return lines.filter((text) => text.trim() !== "").map((text) => ({ text, record }));
+      return fallbackClaims(record, context);
     });
-    return { ...cuttable(said, recordedReply), ...base };
+    return { ...cuttable(said, phrasedReply), ...base };
   }
   const sent = kept.flatMap(({ text, source }, index): Sent[] => {
     const verdict = verdicts[index];
+    if (!isSpeech(text) || sceneLines.some((line) => line && text.includes(line))) return [];
     if (verdict === "no_claim") return [{ text, record: undefined }];
     // A record can support only a sentence that names it.
     return (verdict === "supported" || verdict === "supported_sound") && source !== undefined

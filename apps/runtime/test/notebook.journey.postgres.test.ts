@@ -57,7 +57,7 @@ it("keeps what a player perceived and was told, and by whom", {
       if (asked.includes(BABBLE)) return { reply: [{ text: "la ".repeat(300) }], command: null };
       const { untrusted } = growerContext(prompt);
       const source = untrusted.find(({ key, text }) => key && text.includes(NEWS))?.key;
-      // Of a long reply the news is said in one line and its source in the next.
+      // The long answer spans lines but still gives no source.
       const day = {
         text: asked.includes(LONG) ? `${"Good day to you. ".repeat(14)}So.` : "Good day.",
       };
@@ -107,20 +107,10 @@ it("keeps what a player perceived and was told, and by whom", {
       ),
       about: expect.arrayContaining([place, person(bettany), well]),
     };
-    const claimed = { claim: NEWS, way: "told" };
-    const fromBettany = {
-      ...told({ ...bettany, kind: "inhabitant" }, `Good day. ${NEWS} A visitor told me.`),
-      // She said no more of who told her, so neither does the notebook.
-      sources: [{ ...claimed, words: "A visitor told me" }],
-    };
-    const fromCorwin = {
-      ...told({ ...corwin, kind: "inhabitant" }, `Good day. ${NEWS} Bettany Crake told me.`),
-      sources: [{ ...claimed, words: "Bettany Crake told me", from: person(bettany) }],
-      about: [person(corwin), person(bettany), place],
-    };
+    const fromBettany = told({ ...bettany, kind: "inhabitant" }, `Good day. ${NEWS}`);
+    const fromCorwin = told({ ...corwin, kind: "inhabitant" }, `Good day. ${NEWS}`);
 
     const kept = await serve("provision", async (world, call) => {
-      const cite = world.expectedCitation;
       const act = async (tool: string, args: Record<string, unknown>) => {
         const { value } = await call(tool, args);
         expect(value.outcome).toMatchObject({ status: "committed" });
@@ -245,18 +235,26 @@ it("keeps what a player perceived and was told, and by whom", {
       );
       expect(page).toEqual({ version: 1, ...larder });
 
-      // A source is in the last line that says some of it, and the journal keeps which said the rest.
+      // Neither a nearby player nor the listener heard the teller's name until asked.
       await act("talk", { token, personId: corwin.id, text: LONG });
-      const [greeting, source] = (await read({ about: corwin.id })).entries.slice(-2);
-      expect([greeting.sources, source.sources]).toEqual([undefined, fromCorwin.sources]);
-      const pairs: [string, string][] = JSON.parse(
-        await sql(`SELECT json_agg(json_build_array(event_id, payload#>>'{sources,0,saidIn,0}'))
-          FROM clockgrove.events WHERE jsonb_array_length(payload#>'{sources,0,saidIn}')=1`),
-      );
-      expect(pairs.map(([id, said]) => [cite(id), cite(said)])).toContainEqual([
-        source.eventId,
-        greeting.eventId,
-      ]);
+      const long = (await read({ about: corwin.id })).entries.at(-1);
+      expect(long.said).toContain(NEWS);
+      expect(long.sources).toBeUndefined();
+      expect(
+        await sql(
+          "SELECT count(*) FROM clockgrove.events WHERE payload ? 'sources' AND payload->>'speakerId'='wick.corwin'",
+        ),
+      ).toBe("0");
+      await act("talk", { token, personId: corwin.id, text: "How do you know?" });
+      for (const by of [token, friend.token]) {
+        const explanation = (await read({ about: corwin.id }, by)).entries.at(-1);
+        expect(explanation.said).toBe(
+          "The well has run sweet since the thaw: Bettany Crake told me.",
+        );
+        expect(explanation.sources).toEqual([
+          { claim: NEWS, way: "told", words: "Bettany Crake told me", from: person(bettany) },
+        ]);
+      }
 
       // Her model's words are no answer, so she says her author's line, and how she knows it only when asked.
       const ask = async (text: string) =>

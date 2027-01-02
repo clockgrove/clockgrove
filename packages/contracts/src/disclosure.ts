@@ -215,7 +215,32 @@ export const ownsUpTo = (ruleId: string | undefined): boolean =>
 
 export const MEMORY_WITHHOLDING_NOTICE = "I am withholding something I remember.";
 
-/** What a character with no model says it remembers, each thing with how it knows it. */
+/** Machine references and scene syntax have no spoken form. */
+const REFERENCE =
+  /\b(?:[\w.-]+@\d+|[\w-]+(?:\.[\w-]+)+|(?:persona|episode|belief|event|object|actor|source|tool|scene):[\w.:-]+|persona-guest-[\w-]+|[0-9a-f]{32,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/giu;
+const SCENE = /(?:^|\s)(?:- \S+:|Scene(?: revision\b|:)|\(\d+ more perceived, not listed\))/u;
+const decimal = (id: string) => /^\d+\.\d+$/u.test(id);
+
+export function isSpeech(text: string): boolean {
+  return text.trim() !== "" && !SCENE.test(text) && (text.match(REFERENCE) ?? []).every(decimal);
+}
+
+/** A memory may still name participants with no public label. Never derive a name from an id. */
+export function memoryClaim(text: string, actorId: string, personaId: string): string | undefined {
+  if (SCENE.test(text) || /@\d+/u.test(text)) return;
+  const claim = text.replace(REFERENCE, (id, at: number) => {
+    if (decimal(id)) return id;
+    if (id === actorId) return at === 0 ? "I" : "me";
+    if (id === personaId) return "you";
+    const before = text.slice(0, at);
+    if (before.endsWith("in ")) return "that place";
+    if (id.startsWith("persona") || before.endsWith("involving ")) return "someone";
+    return "it";
+  });
+  return isSpeech(claim) ? claim : undefined;
+}
+
+/** Reply sources stay beside the claims for a later question about how they are known. */
 export function scriptedMemoryAnswer(
   sources: readonly Pick<ReplySource, "claim" | "words">[],
   withheld: number,
@@ -223,7 +248,10 @@ export function scriptedMemoryAnswer(
   const answer =
     sources.length === 0
       ? "I don't know."
-      : `I remember: ${sources.map(({ claim, words }) => `${claim} (${words})`).join("; ")}.`;
+      : `I remember: ${sources
+          .map(({ claim }) => claim)
+          .join("; ")
+          .replace(/([^.?!])$/u, "$1.")}`;
   return withheld > 0 ? `${answer} ${MEMORY_WITHHOLDING_NOTICE}` : answer;
 }
 

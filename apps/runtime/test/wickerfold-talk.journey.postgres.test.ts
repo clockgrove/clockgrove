@@ -134,8 +134,8 @@ it("answers a guest who asks a grower about the well from what that grower has h
       };
       const corwin = { id: "wick.corwin", name: "Corwin Ashby", proper: true };
       const nothing = "I have heard nothing of it.";
-      const heard = `Good day. ${NEWS} A visitor told me.`;
-      const fromBettany = `Good day. ${NEWS} Bettany Crake told me.`;
+      const heard = `Good day. ${NEWS}`;
+      const fromBettany = heard;
       const told = (words: string, tellerId: string) => [
         { claim: NEWS, words, how: { way: "told", tellerId } },
       ];
