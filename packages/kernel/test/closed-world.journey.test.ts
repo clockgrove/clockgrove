@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 0.1
-// test-claim: Refuses unbacked runtime inventory and legacy source packs
+// test-claim: Refuses unbacked runtime inventory and packs declaring ecology.sources
 
 import { reduceWorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";
@@ -12,7 +12,7 @@ import {
   withFixtureInventory,
 } from "./containment.scenario.js";
 
-it("refuses unbacked runtime inventory and legacy source packs", async () => {
+it("refuses unbacked runtime inventory and packs declaring ecology.sources", async () => {
   const world = withFixtureInventory(await containmentFixture(), [
     { objectId: "store", kind: "food", quantity: 3 },
     { objectId: "bowl", kind: "food", quantity: 0 },
@@ -61,7 +61,10 @@ it("refuses unbacked runtime inventory and legacy source packs", async () => {
     type: "object.created",
     payload: { object: world.partition.state.entities[1]!, quantityAdded: 3 },
   };
-  for (const forged of [created, historic, { ...historic, type: "resource.appeared" }]) {
+  expect(() =>
+    reduceWorldEvent(world.partition.state, { ...historic, type: "resource.appeared" } as never),
+  ).toThrow("event.schemaVersion: unsupported schema version");
+  for (const forged of [created, historic]) {
     expect(
       checkWorldInvariants(world.partition.state, empty.result.state, [forged] as never),
     ).toEqual({
@@ -74,8 +77,8 @@ it("refuses unbacked runtime inventory and legacy source packs", async () => {
     ...world.pack.pack.policy,
     ecology: { schemaVersion: 1, sources: [], perishables: [], plants: [] },
   };
-  const legacy = { ...world, pack: { ...world.pack, pack: { ...world.pack.pack, policy } } };
-  expect(executeWorldKernel(legacy as never, { mode: "test" })).toMatchObject({
+  const withSources = { ...world, pack: { ...world.pack, pack: { ...world.pack.pack, policy } } };
+  expect(executeWorldKernel(withSources as never, { mode: "test" })).toMatchObject({
     ok: false,
     error: { code: "invalid-input", path: "pack.pack.policy.ecology.sources" },
   });

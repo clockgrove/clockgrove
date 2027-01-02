@@ -38,11 +38,21 @@ async function seedForeignFirings(owner: NativeWorldOwner) {
       SELECT tenant_id, world_id, timeline_id, 'foreign-partition', '${owner.scope.spaceId}'
       FROM foreign_firings;
     INSERT INTO clockgrove.command_receipts
-      (tenant_id, command_id, request_hash, command_bytes, target_address, status, committed_at, provenance)
+      (tenant_id, command_id, request_hash, command_bytes, target_address, status, provenance,
+       attribution, action_id, correlation_id, expected)
       SELECT tenant_id, 'foreign-trigger', 'foreign-request-hash', ''::bytea,
         jsonb_build_object('tenantId', tenant_id, 'worldId', world_id, 'timelineId', timeline_id,
-          'kind', 'world', 'id', world_id), 'committed', now(), 'legacy-wave0'
+          'kind', 'world', 'id', world_id), 'pending', 'attributed',
+        jsonb_build_object('effectiveActorId', world_id, 'causalRootActionId', firing_id), firing_id, firing_id, '{}'
       FROM foreign_firings;
+    INSERT INTO clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id, outcome,
+      world_id, timeline_id, action_id, attribution, inputs)
+      SELECT tenant_id, firing_id, command_id, 'allow', world_id, timeline_id, action_id, attribution, '{}'
+      FROM foreign_firings JOIN clockgrove.command_receipts USING (tenant_id)
+      WHERE command_id = 'foreign-trigger';
+    UPDATE clockgrove.command_receipts r SET status = 'committed', committed_at = now(),
+      authority_decision_id = f.firing_id FROM foreign_firings f
+      WHERE r.tenant_id = f.tenant_id AND r.command_id = 'foreign-trigger';
     INSERT INTO clockgrove.rule_firings
       (tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id, rule_version,
        trigger_command_id, simulation_time, depth, trigger, evidence, disposition, reason, principal_id, settled_at)

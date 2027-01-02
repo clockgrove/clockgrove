@@ -533,45 +533,33 @@ export class PostgreSqlPreviewComparison {
     if (!left || !right) return unavailable;
     if (canonicalSerialize(left.bounds) !== canonicalSerialize(right.bounds))
       throw new BranchRefusedError("branch_base_mismatch");
-    const physical = input.section === "partition-metrics" || input.section === "physical-diff";
-    let controlStart = cut.headSequence;
-    let previewStart = cut.headSequence;
-    if (
-      run?.previousRunId !== undefined &&
-      (input.section === "causal-events" ||
-        (physical && (left.sequence === null || right.sequence === null)))
-    ) {
-      const start = await linkedIntervalStart(this.client, input, context.principalId, run, {
-        control: { from: cut.stateRevision, sequence: cut.headSequence },
-        preview: { from: previewRevision, sequence: prepared.applicationSequence },
-      });
-      if (!start) return unavailable;
-      controlStart = start.control;
-      previewStart = start.preview;
-    }
-    const controlEnd = left.sequence ?? controlStart;
-    const previewEnd =
-      right.sequence ??
-      (run?.previousRunId === undefined ? prepared.applicationSequence : previewStart);
+    // Independent eventless advances leave the fork or application position unchanged.
+    const controlEnd = left.sequence ?? cut.headSequence;
+    const previewEnd = right.sequence ?? prepared.applicationSequence;
     if (input.section === "causal-events") {
+      const start =
+        run?.previousRunId === undefined
+          ? { control: cut.headSequence, preview: cut.headSequence }
+          : await linkedIntervalStart(this.client, input, context.principalId, run);
+      if (!start) return unavailable;
       return compareCausalEvents(
         this.client,
         input,
         cut.partitionId,
-        { start: controlStart, end: controlEnd },
-        { start: previewStart, end: previewEnd },
+        { start: start.control, end: controlEnd },
+        { start: start.preview, end: previewEnd },
       );
     }
     if (input.section === "actor-cognition") {
       return compareActorCognition(this.client, input, cut, left, right);
     }
     if (input.section === "execution-evidence") {
-      const controlDraws = recordedWindowDraws(left.advance.commandId, left.delta);
-      const previewDraws = recordedWindowDraws(right.advance.commandId, right.delta);
+      const controlDraws = recordedWindowDraws(left.advance.commandId, left.delta, left.paired);
+      const previewDraws = recordedWindowDraws(right.advance.commandId, right.delta, right.paired);
       const dispatchIntents = () => {
         if (!prepared.operatorEvidence) return { status: "withheld" } as const;
-        const control = recordedDispatchIntents(left.advance.commandId, left.delta);
-        const preview = recordedDispatchIntents(right.advance.commandId, right.delta);
+        const control = recordedDispatchIntents(left.advance.commandId, left.delta, left.paired);
+        const preview = recordedDispatchIntents(right.advance.commandId, right.delta, right.paired);
         return control || preview
           ? ({ status: "recorded", control, preview } as const)
           : ({ status: "unavailable" } as const);
@@ -721,7 +709,7 @@ export class PostgreSqlPreviewComparison {
     receipt: Extract<WorldCommandResult["value"], { status: "committed" }>,
     context: TrustedExecutionContext,
     manifestHash: string,
-    sequence: string | null,
+    sequence: string,
   ) {
     const { scope } = input;
     const result = await this.client.query(
@@ -753,7 +741,6 @@ export class PostgreSqlPreviewComparison {
         })
       | undefined;
     if (!row) {
-      if (sequence === null) return;
       const state = await this.replay?.(
         context,
         { ...scope, partitionId, timelineId },
@@ -847,22 +834,30 @@ export class PostgreSqlPreviewComparison {
       row.value.simulationTime !== input.through
     )
       return;
-    if (request.previewStep && !row.endpoint) return;
-    if (row.endpoint && row.endpoint.through !== input.through) return;
+    const paired = request.previewStep !== undefined;
+    const endpoint = paired ? row.endpoint : null;
+    if (
+      paired &&
+      (!endpoint || endpoint.through !== input.through || typeof endpoint.sequence !== "string")
+    )
+      return;
     return {
       scope,
       delta: row.delta,
-      sequence: row.endpoint?.sequence ?? row.sequence,
+      paired,
+      sequence: endpoint ? endpoint.sequence : row.sequence,
       bounds: command.payload,
       advance: {
         commandId,
         outcome: "committed" as const,
-        value: {
-          ...row.value,
-          revision: row.endpoint?.revision ?? row.value.revision,
-          eventCount: row.endpoint?.eventCount ?? row.value.eventCount,
-          stateHash: row.endpoint?.state_hash ?? row.value.stateHash,
-        },
+        value: endpoint
+          ? {
+              ...row.value,
+              revision: endpoint.revision,
+              eventCount: endpoint.eventCount,
+              stateHash: endpoint.state_hash,
+            }
+          : row.value,
       },
     };
   }
@@ -873,12 +868,11 @@ function comparisonAccess(
   decision: InspectorAccess["decision"],
   reasonCode: InspectorAccess["reasonCode"],
 ): InspectorAccess & { entryId: string } {
-  const { section, ...legacy } = input;
   // One bounded identity for this precise request; private actor and command IDs stay out of the audit.
   return {
     ...input.scope,
     subject: "preview-comparison",
-    entryId: sha256Hex(canonicalBytes(section === "first-decision" ? legacy : input)),
+    entryId: sha256Hex(canonicalBytes(input)),
     decision,
     reasonCode,
   };

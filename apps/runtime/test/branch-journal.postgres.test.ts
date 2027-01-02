@@ -3,7 +3,6 @@
 // test-seconds: 0.4
 // test-claim: Branch partitions compete for one event budget, roll back over-cap commands and leave
 //   live writes independent
-import { readFile } from "node:fs/promises";
 import { type JournalExecuteRequest, replayJournal } from "@clockgrove/application";
 import {
   encodeRequest,
@@ -236,38 +235,25 @@ it("preserves the exact live event and receipt bytes when a branch command inter
   }
 });
 
-it("returns the original stored command result for a pre-versioned receipt", async () => {
+it("rejects an unversioned stored result on retry without appending events", async () => {
   const { clients, truth, close } = await openJournalDatabase(1);
   try {
     const request = journalRequest("a", "after", "public_scene", ["public_scene"]);
-    const old = await readFile(
-      new URL(
-        "../../../packages/contracts/test/fixtures/legacy-journal-result.json",
-        import.meta.url,
-      ),
-      "utf8",
-    );
-    const command = Buffer.from(request.commandBytes).toString("hex");
-    await truth(`INSERT INTO clockgrove.command_receipts
-      (tenant_id,command_id,request_hash,command_bytes,target_address,status,committed_at,provenance,result,canonical_event_ids)
-      VALUES ('tenant-j-a','command-after','sha256:' || encode(sha256(decode('${command}', 'hex')),'hex'),
-        decode('${command}','hex'),'${JSON.stringify(request.command.target)}','committed',now(),'legacy-wave0',
-        $old$${old}$old$::jsonb, ARRAY['event-after-j-a'])`);
-    const legacyResult = () =>
+    await truth(`
+      CREATE FUNCTION clockgrove.strip_result_version() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN NEW.result := NEW.result - 'receiptVersion'; RETURN NEW; END $$;
+      CREATE TRIGGER strip_result_version BEFORE UPDATE ON clockgrove.command_receipts
+        FOR EACH ROW EXECUTE FUNCTION clockgrove.strip_result_version()`);
+    const journal = new PostgreSqlJournal(clients[0]!);
+    await run(journal, request);
+    const stored = () =>
       truth(
         "SELECT encode(convert_to(result::text,'UTF8'),'hex') FROM clockgrove.command_receipts WHERE command_id='command-after'",
       );
-    const before = await legacyResult();
-    const actual = await run(new PostgreSqlJournal(clients[0]!), request);
-    expect(
-      JSON.parse(
-        JSON.stringify(actual, (_key, value) =>
-          typeof value === "bigint" ? value.toString() : value,
-        ),
-      ),
-    ).toEqual(JSON.parse(old));
-    expect(await legacyResult()).toBe(before);
-    expect(await truth("SELECT count(*) FROM clockgrove.events")).toBe("0");
+    const before = await stored();
+    await expect(run(journal, request)).rejects.toThrow("unsupported journal receipt version");
+    expect(await stored()).toBe(before);
+    expect(await truth("SELECT count(*) FROM clockgrove.events")).toBe("1");
   } finally {
     await close();
   }

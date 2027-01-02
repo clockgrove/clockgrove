@@ -92,9 +92,19 @@ async function insertGolden(
     fixture.environment,
     `INSERT INTO clockgrove.command_receipts (
        tenant_id, command_id, request_hash, command_bytes, target_address, status, canonical_event_ids,
-       provenance, committed_at
-     ) VALUES ('tenant-a', ${literal(commandId)}, 'hash', convert_to('c', 'UTF8'), '{}', 'committed',
-               ARRAY[${literal(golden.eventId)}], 'legacy-wave0', statement_timestamp());
+       provenance, attribution, action_id, correlation_id, expected
+     ) VALUES ('tenant-a', ${literal(commandId)}, 'hash', convert_to('c', 'UTF8'), '{}', 'pending',
+               ARRAY[${literal(golden.eventId)}], 'attributed',
+               ${literal(JSON.stringify(golden.attribution))}::jsonb - 'authorityDecisionId',
+               ${literal(golden.attribution.causalRootActionId)}, ${literal(golden.correlationId)}, '{}');
+     INSERT INTO clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id, outcome,
+       world_id, timeline_id, action_id, attribution, inputs)
+       SELECT tenant_id, ${literal(golden.attribution.authorityDecisionId)}, command_id, 'allow',
+         'world-a', 'timeline-main', action_id, attribution, '{}' FROM clockgrove.command_receipts
+       WHERE tenant_id = 'tenant-a' AND command_id = ${literal(commandId)};
+     UPDATE clockgrove.command_receipts SET status = 'committed', committed_at = statement_timestamp(),
+       authority_decision_id = ${literal(golden.attribution.authorityDecisionId)}
+       WHERE tenant_id = 'tenant-a' AND command_id = ${literal(commandId)};
      INSERT INTO clockgrove.events (
        event_id, tenant_id, world_id, timeline_id, partition_id, space_id, stream_id,
        stream_sequence, partition_sequence, event_type, schema_version, simulation_time,

@@ -4,9 +4,6 @@ import { type EnvironmentPolicy, EnvironmentValidationError } from "../environme
 import { type Attempt, stopAtFirst, together } from "../faults.js";
 import type { WorldEntity } from "../world.js";
 
-/** Material kinds retained for historical journal decoding. */
-export type EcologyResourceKind = "food" | "water";
-
 export interface EcologyPerishable {
   readonly objectId: ObjectId;
   /** Positive shelf life of the food the holder holds, in simulation milliseconds. */
@@ -82,10 +79,6 @@ export type EcologyEventData =
   | Readonly<{
       type: "resource.weather-integrated";
       payload: EcologyWaterState & Readonly<{ collected: number; evaporated: number }>;
-    }>
-  | Readonly<{
-      type: "resource.appeared";
-      payload: Readonly<{ objectId: ObjectId; kind: EcologyResourceKind; quantity: number }>;
     }>
   | Readonly<{
       type: "resource.spoiled";

@@ -171,7 +171,7 @@ export function endStay(
       standing: "stays",
     });
   // A crop that stays is not named by the end of its claim.
-  for (const plotId of ending.plots ?? []) next = endPlotClaim(next, plotId, "", "stays", true);
+  for (const plotId of ending.plots ?? []) next = endPlotClaim(next, plotId, "", "stays");
   if (!sharesPersona(state, player)) next = withoutPermissions(next, personaId);
   const ends = (body: VisitorBody) =>
     body.principalId === principalId && !(sparesPlaced && (isPlaced(body) || body.steppedOut));

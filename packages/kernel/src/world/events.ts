@@ -47,7 +47,6 @@ export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
   "weather.transitioned",
   "exposure.threshold-crossed",
   "resource.spoiled",
-  "resource.appeared",
   "resource.weather-integrated",
   "surface.band-crossed",
   "surface.carried-drained",
@@ -167,7 +166,6 @@ export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof World
     "needs.relieved": ["actor"],
     "resource.spoiled": ["resource"],
     "claim.lapsed": ["resource", "ownership"],
-    "resource.appeared": ["resource"],
     "resource.weather-integrated": ["resource"],
     "growth.stage-changed": ["resource"],
     "resource.consumed": ["resource"],
@@ -208,7 +206,11 @@ export function pouredBy(
     event.type !== "delivery.given"
   )
     return [];
-  return (event.payload.moves?.changes ?? []).flatMap((change) =>
+  const changes =
+    event.type === "delivery.acted"
+      ? (event.payload.moves?.changes ?? [])
+      : event.payload.moves.changes;
+  return changes.flatMap((change) =>
     change.type === "resource.transferred" ? [change.payload] : [],
   );
 }

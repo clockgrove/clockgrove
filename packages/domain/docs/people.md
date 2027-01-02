@@ -32,7 +32,7 @@ Each pending invitation records its helper, the bearer who asked and the revisio
 
 ## Know-how
 
-The pack's [`knowHow`](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#know-how) says which uses need it. A use
+The pack's [`knowHow`](../../world-pack-sdk/docs/visitor-policy/people.md#know-how) says which uses need it. A use
 is refused `know-how` to whoever lacks any kind that opens it.
 
 `decideTeaching` is the one act of teaching. Whoever teaches must know it (`not-known`), whoever
@@ -42,7 +42,7 @@ pack names, or performing the declared act, teaches too.
 
 ## Tiredness
 
-Under the pack's [`tiredness`](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#tiredness), each act of work
+Under the pack's [`tiredness`](../../world-pack-sdk/docs/visitor-policy/people.md#tiredness), each act of work
 moves `tiredUntil` on by `restMs`. `tirednessOf` counts the acts not yet rested from. At the `limit`
 the next is refused `tired`, until enough world time has passed. Warm rest and meals can also shorten this deadline under the pack’s rules.
 

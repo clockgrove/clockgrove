@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { executeWorldKernel, type WorldKernelInput } from "@clockgrove/kernel";
-import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { referenceMismatch } from "../../cli/reference.js";
 import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
@@ -18,13 +18,6 @@ const REVISION_2 =
   "belief-revision:064439074786ea63f83aa1be69e2204b3d3f1e71d203392b409a136eff49d713";
 const MEAL = "episode:c12103a1fd527798488800071ccce2405ef25ad2d31816064e680f657f65a64f";
 const EMPTYING = "episode:e929b1a99890b1e16ebf4e76bc86e26960ebc71ab2577f048441e76b2fa7b49e";
-// Current actor-state hashes for the learning-off fixture, in main and offline runs.
-const PRE_485_FINAL_STATE = "12ba48b6f9ee866aac7767c55d492b8cd3ffbe886e1be22fa6f0cd092c8790de";
-// The reference pack's seed projection before issue 525 added the rule tally object.
-const PRE_525_SEED_PROJECTION = "2f25256774021fe90b3befa0f898d5190423d2d24a26a0cdc28058440ad9cf39";
-const PRE_485_OFFLINE_FINAL_STATE =
-  "55ee5fb8aff010600a193f0c4361954a28d8fb7b8f1915c3400e88970fb295c7";
-
 let pack: LoadedPack;
 let artifact: unknown;
 const scenario = (name: string): Rec => {
@@ -41,42 +34,6 @@ beforeAll(async () => {
   if (!built.ok) throw new Error(`reference build failed: ${JSON.stringify(built.error)}`);
   artifact = built.value.artifact;
 }, 120_000);
-
-/** The reference pack as recorded before issue 525: without the rule tally object it added. */
-async function before525(): Promise<{ source: LoadedPack["source"]; recorded: unknown }> {
-  const manifest = pack.source.manifest;
-  const resources = { ...pack.source.resources };
-  const actors = [];
-  for (const actor of manifest.actors) {
-    if (actor.id === "fixture.rule-tally") continue;
-    const original = decodeResource(resources[actor.path]!, actor.path) as Rec;
-    const bytes = encodeResource({
-      ...original,
-      overrides: original.overrides.filter(
-        (component: Rec) => component.type !== "clockgrove.personality",
-      ),
-    });
-    resources[actor.path] = bytes;
-    actors.push({ ...actor, sha256: await ports.sha256(bytes) });
-  }
-  delete resources["actors/rule-tally.json"];
-  const source = {
-    ...pack.source,
-    manifest: {
-      ...manifest,
-      version: "1.6.0",
-      actors,
-      components: manifest.components.filter(
-        (component: Rec) => component.type !== "clockgrove.personality",
-      ),
-      expectedSeedProjectionHash: PRE_525_SEED_PROJECTION,
-    },
-    resources,
-  };
-  const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
-  if (!built.ok) throw new Error(`pre-525 reference build failed: ${JSON.stringify(built.error)}`);
-  return { source, recorded: built.value.artifact };
-}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -183,55 +140,40 @@ describe("experience forms a revisable belief that changes a later choice", () =
     ).toEqual([]);
   }, 120_000);
 
-  it("replays the learning-off fixture with named meters to its recorded hashes", async () => {
-    // That journal predates issue 525 too: it replays on the pack it was recorded with (without the
-    // rule tally #525 added) and with rule execution off, as every pre-525 journal does.
-    const { source, recorded } = await before525();
-    const run = (name: string, extra: Record<string, unknown> = {}) =>
-      runScenario(
-        {
-          artifact: recorded,
-          source,
-          scenario: {
-            ...scenario(name),
-            pack: { ...scenario(name).pack, version: "1.6.0" },
-            rules: "off",
-          },
-        },
-        { ...ports, ...extra },
-      );
-    const replayed = await run("rain-shelter-comfort", { recordedBeliefPolicy: null });
+  it("replays both runs under the recorded belief policy and refuses a different policy", async () => {
+    const replayed = await run("rain-shelter-comfort", {
+      recordedBeliefPolicy: "fixture.belief@1",
+    });
     if (!replayed.ok) throw new Error("rain-shelter-comfort refused");
     const runs = (replayed.value.bundle as Rec).runs as Rec[];
-    const main = runs[0] as Rec;
-    expect([main.cognition.beliefPolicy, main.cognition.learning, main.cognition.beliefs]).toEqual([
-      "none",
-      "off",
-      [],
-    ]);
-    expect([main.finalStateHash, main.replay.matches]).toEqual([PRE_485_FINAL_STATE, true]);
-    // Both runs reach their recorded hashes.
-    expect(runs.map((entry) => [entry.name, entry.finalStateHash, entry.replay.matches])).toEqual([
-      ["main", PRE_485_FINAL_STATE, true],
-      ["offline", PRE_485_OFFLINE_FINAL_STATE, true],
-    ]);
-
-    // The version that replay recorded, passed back as read, replays the same way.
-    const again = await run("rain-shelter-comfort", {
-      recordedBeliefPolicy: main.cognition.beliefPolicy,
-    });
-    if (!again.ok) throw new Error("rain-shelter-comfort refused its own recorded version");
     expect(
-      ((again.value.bundle as Rec).runs as Rec[]).map((entry) => entry.finalStateHash),
-    ).toEqual([PRE_485_FINAL_STATE, PRE_485_OFFLINE_FINAL_STATE]);
-
-    const mismatched = await run("rain-shelter-comfort", {
-      recordedBeliefPolicy: "fixture.belief@2",
-    });
-    expect(mismatched.ok ? null : [mismatched.error.code, mismatched.error.path]).toEqual([
-      "MALFORMED_INPUT",
-      "ports.recordedBeliefPolicy",
+      runs.map((entry) => [
+        entry.name,
+        entry.cognition.beliefPolicy,
+        entry.finalStateHash,
+        entry.replay.matches,
+      ]),
+    ).toEqual([
+      [
+        "main",
+        "fixture.belief@1",
+        "4d4f993477d6f83f72e2c4562d5c84342cd724114d37e6e5b25da4b031c26db8",
+        true,
+      ],
+      [
+        "offline",
+        "fixture.belief@1",
+        "274b4136c27a60d3dce4d7a8997ca5e171332f1fe099096bbb1028d833064cbb",
+        true,
+      ],
     ]);
+    for (const recordedBeliefPolicy of [null, "none", "fixture.belief@2"]) {
+      const mismatched = await run("rain-shelter-comfort", { recordedBeliefPolicy });
+      expect(mismatched.ok ? null : [mismatched.error.code, mismatched.error.path]).toEqual([
+        "MALFORMED_INPUT",
+        "ports.recordedBeliefPolicy",
+      ]);
+    }
   }, 120_000);
 });
 

@@ -336,17 +336,6 @@ function* splitRows({ header, collections }: SplitState): Generator<Row> {
     for (const [key, item] of items) yield [table, key, item];
 }
 
-/**
- * The exact row layouts of recorded simulator artifacts and older partition hashes: materials in the
- * header, and before 2737 households too.
- */
-export function recordedFingerprints(state: WorldState): readonly string[] {
-  const physical = physicalWorldState(state);
-  return [true, inlineHouseholdsOf(state)].map((households) =>
-    fingerprintOfRows(splitRows(split(physical, { households, materials: true }))),
-  );
-}
-
 /** The tables a state's rows go to. Whole-state. */
 export const rowedTables = (state: WorldState): readonly string[] => split(state).header.rowed;
 
@@ -996,7 +985,6 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "amount.made",
   "amount.settled",
   "resource.spoiled",
-  "resource.appeared",
   "resource.weather-integrated",
   "resource.boundary-exchanged",
   "resource.boundary-paid",

@@ -95,10 +95,6 @@ export function addResourceQuantityChanges(
         total(event.payload.kind, -BigInt(event.payload.quantity));
         change(event.payload.objectId, event.payload.kind, -BigInt(event.payload.quantity));
         break;
-      case "resource.appeared":
-        total(event.payload.kind, BigInt(event.payload.quantity));
-        change(event.payload.objectId, event.payload.kind, BigInt(event.payload.quantity));
-        break;
       case "resource.weather-integrated": {
         const delta = BigInt(event.payload.collected) - BigInt(event.payload.evaporated);
         total("water", delta);
@@ -180,9 +176,11 @@ export function addResourceQuantityChanges(
       }
       // A settlement by hand holds the changes of amounts it made.
       case "delivery.acted":
+        if (event.payload.moves) addResourceQuantityChanges(changes, event.payload.moves.changes);
+        break;
       case "delivery.given":
       case "trade.settled":
-        addResourceQuantityChanges(changes, event.payload.moves?.changes ?? []);
+        addResourceQuantityChanges(changes, event.payload.moves.changes);
         break;
       case "lifecycle.died": {
         const { objectId, lost } = event.payload;

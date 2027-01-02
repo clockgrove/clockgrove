@@ -7,16 +7,16 @@ PostgreSQL journal events are canonical; actors, queues, caches, indexes, snapsh
 Change [`db/schema`](../../db/schema) and add one data-preserving upgrade file:
 
 ```bash
-touch "db/migrations/$(date -u +%Y%m%d%H%M)-what-it-does.sql"
+touch "db/upgrades/$(date -u +%Y%m%d%H%M)-what-it-does.sql"
 ```
 
-`releases.json` is closed. Include policies, ownership and grants. Deploy runs upgrades in name order and handles transactions, tracking and stamping. On `db:verify` failure, rewrite against `main` and rename with the current minute.
+Include policies, ownership and grants. Deploy runs upgrades in name order and handles transactions, tracking and stamping. On `db:verify` failure, rewrite against `main` and rename with the current minute.
 
 `pnpm check` (against `origin/main` or `CONTRACT_BASE_COMMIT`) refuses a schema change without a new upgrade, edited or removed upgrades, transaction control, empty files and names over a day ahead.
 
-`pnpm run db:verify` (full history) upgrades every past `main` state directly, empty and populated. Unchanged databases replay one. Schemas and roles must match fresh installs. Each order-changing intermediate deploy checks row agreement only for the newest eligible start per fixture file. Defaults can vary across starts. Check preservation separately.
+`pnpm run db:verify` (full history) upgrades every `main` state from the initial baseline onward directly, empty and populated. Unchanged databases replay one. Schemas and roles must match fresh installs. Each order-changing intermediate deploy checks row agreement only for the newest eligible start per fixture file. Defaults can vary across starts. Check preservation separately.
 
-[Deploy](infrastructure.md#database-upgrades) applies, in one transaction, files missing from `clockgrove_release.named_upgrades`; new databases record all. Databases with a numbered release's `clockgrove baseline sha256:<digest>` comment first get missing numbers.
+[Deploy](infrastructure.md#database-upgrades) applies missing files in one transaction and records names, digests and the resulting schema stamp in `clockgrove_release.named_upgrades`. Fresh databases record all files without executing them. An empty ledger requires the exact starting schema digest pinned in `db/upgrades/baseline.sha256`. Keep that file unchanged. A kept database with an unknown stamp, name or digest is refused. Start a new database for a world from before this baseline.
 
 ## Local prerequisites and isolation
 
@@ -156,7 +156,7 @@ Ordering and crash contract: [journal runbook](journal-replay.md).
 
 | Table (schema file) | Rules |
 | --- | --- |
-| `command_receipts` (`03_journal.sql`) | `provenance` is `attributed` or `legacy-wave0`; a `legacy-wave0` receipt has no attribution, ActionId or decision. CHECKs require an attributed receipt's attribution, ActionId (= `attribution.causalRootActionId`), correlation, expected values, and a decision once not pending. `committed_at` is set exactly for `committed`/`rejected`, `failed_at` for `failed`. |
+| `command_receipts` (`03_journal.sql`) | `provenance` is `attributed`. CHECKs require the receipt’s attribution, ActionId (= `attribution.causalRootActionId`), correlation, expected values, and a decision once not pending. `committed_at` is set exactly for `committed`/`rejected`, `failed_at` for `failed`. |
 | `authority_decisions` (`02_authority.sql`) | One immutable allow or deny per `(tenant_id, command_id)`; `reason_code` exactly for deny. Forced tenant RLS. |
 | `partition_states` (`04_partitions.sql`) | One hashed document per partition (`document_version` 3): the world's header, random state and queue hash. `state_hash` covers it and every `partition_state_rows` row. `continuation`, `continuation_hash` and `continuation_command_id` are all set or all null. Revision and covered head never move back. |
 | `partition_state_rows` (`04_partitions.sql`) | One row per thing or per-thing record ([keys](../../packages/kernel/docs/live-world.md#a-worlds-rows)). A command deletes and inserts only the rows it changed. |
@@ -205,7 +205,7 @@ Actors' scripted cognition stays out of `public_scene` partition state (`db/sche
 - `clockgrove.partition_cognition` (one row per partition) and `clockgrove.snapshot_cognition` (one per snapshot) are `private_cognition` rows under forced RLS, `SELECT` and `INSERT` only.
 - A `partition_cognition` row names the session principal, command and an allowing authority decision recorded by the same transaction (check `partition_cognition_writer_recorded`). A `snapshot_cognition` row is written by its snapshot's transaction. Both policies compare the cited row's `xmin` with the current transaction.
 - A snapshot's record goes with its snapshot through a cascading foreign key.
-- A partition state that still embeds cognition is moved out at its next command and is not snapshotted (the sweep counts it `legacyHeads`; a direct call throws `SnapshotLegacyStateError`).
+- Embedded private cognition makes the public partition document invalid.
 - `clockgrove.decision_cognition_reads` holds one `private_cognition` row per committed routine decision that read a belief or memory, with the same RLS, grants and immutability. Replay reads none of it.
 - `clockgrove.decision_utility_inputs` holds each decision's captured input: whole, or as its difference from the row `prior_command_id`, `prior_draft_index` name. `readUtilityInput` rebuilds it. Retire such rows only with their whole timeline.
 - A world command's statement over 1 MiB (`MAX_STATEMENT_BYTES`) sends its text first in parts, as transaction-local `clockgrove.part_<n>` settings.

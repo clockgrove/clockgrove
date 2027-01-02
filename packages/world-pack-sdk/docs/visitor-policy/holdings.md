@@ -3,7 +3,9 @@
 An optional `holdings` list declares up to 16 sets of [private holdings](../../../domain/docs/private-holdings.md):
 pieces that only their holder and the rules know. Each is `{id, stream, pieces, deal, outside, game?, crossing?}`.
 
-- `stream`, `pieces`, `deal` and `outside` are as in the [holdings declaration](single-player-game.md#holdings).
+- `stream` names a declared random stream for shuffling. Set `deal` from 1 to the number of pieces.
+  Set `outside` to `"count"` to show others the hand size or `"nothing"` to hide it.
+- List up to 64 `pieces`, each with `id`, `name` and an optional `description`.
   No two pieces of the policy share an `id`. In a living world, a piece may declare an `article`
   (up to 64 characters) to precede its name in sentences. Without one, the name stands alone.
 - `game` names one of `games`, whose players are dealt a hand each time it is played. Without it, every

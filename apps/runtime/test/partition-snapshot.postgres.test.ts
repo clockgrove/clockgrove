@@ -12,8 +12,10 @@ import type {
 import {
   ArtifactNotFoundError,
   createPartitionSnapshot,
+  decodeCanonicalNode,
   decodePartitionState,
   encodeSnapshotState,
+  encodeStateDocument,
   executeWorldCommand,
   InMemoryRuntimeLogger,
   InMemoryRuntimeMetrics,
@@ -37,6 +39,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations } from "../../../scripts/database/lib.mjs";
+import { replaceStoredState } from "./stored-state.js";
 import {
   advanceCommand,
   commandRequest,
@@ -115,6 +118,27 @@ const coverage =
   "SELECT covered_head_sequence || '|' || (SELECT max(stream_sequence) FROM clockgrove.events) || '|' || state_hash";
 
 describe("partition snapshots", () => {
+  it("refuses private cognition in a public header even with a valid document hash", async () => {
+    const { stored } = await live();
+    const { header } = decodeCanonicalNode(stored.document) as { header: { state: object } };
+    for (const privateState of [{ scriptedCognition: {} }, { confrontationMemories: [] }]) {
+      const forged = encodeStateDocument(
+        { ...header, state: { ...header.state, ...privateState } },
+        decodePartitionState(stored),
+      );
+      await truth(replaceStoredState(scope.partitionId, { ...stored, ...forged }));
+      try {
+        await expect(createPartitionSnapshot(auth, scope, ports)).rejects.toMatchObject({
+          name: "SnapshotIntegrityError",
+          reason: "malformed-document",
+        });
+        expect(await counts()).toBe("0|0");
+      } finally {
+        await truth(replaceStoredState(scope.partitionId, stored));
+      }
+    }
+  });
+
   it("creates one snapshot per committed head idempotently, also after a crash before its row, and changes no canonical row", async () => {
     const before = await canonical();
     ref = await createPartitionSnapshot(auth, scope, ports);
@@ -159,7 +183,7 @@ describe("partition snapshots", () => {
     await truth(
       `CREATE TABLE public.original AS SELECT inline_content FROM clockgrove.artifact_references WHERE ${artifact}`,
     );
-    /** Rewrites the stored bytes, and their length and hash, which migration 0012 requires to match. */
+    /** Rewrites the stored bytes with their matching length and hash. */
     const rewrite = (from: string, to: string) =>
       truth(`UPDATE clockgrove.artifact_references AS a SET inline_content = n.bytes, byte_length = octet_length(n.bytes),
                content_hash = 'sha256:' || encode(sha256(n.bytes), 'hex')

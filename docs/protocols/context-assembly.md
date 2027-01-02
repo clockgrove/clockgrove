@@ -282,9 +282,8 @@ the cited `belief` or `episode` rows (`manifest_reader` matches `cognitive_searc
 An `operator_evidence` inspector lacking access gets `404 manifest_not_found`.
 
 `manifestHash` hashes `canonicalBytes` (`@clockgrove/kernel`) of session, input message, input revision,
-recorded `tokenBudget` and entries with SHA-256. Reassembly tries `CONTEXT_DECISION_RULES` in order:
-`shares` (reserved budgets), then `whole_budget` (every document against the full budget).
-Return the first matching hash, or the `shares` hash if neither matches.
+recorded `tokenBudget` and entries with SHA-256. Reassembly uses the same reserved budgets as
+the original turn and returns the resulting hash. A preview requires a matching hash.
 
 `POST /v1/runtime/context/inspect` accepts `runId` or `sessionId` with `turn`.
 

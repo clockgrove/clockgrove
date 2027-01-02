@@ -208,4 +208,3 @@ clockgrove_management.workspace_memberships
 clockgrove_mcp.credentials
 clockgrove_qualification.wave5_checkpoint
 clockgrove_release.named_upgrades
-clockgrove_release.schema_upgrades

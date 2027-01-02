@@ -193,7 +193,7 @@ export interface WorldProvisioningStore {
     input: CaseScope & {
       readonly requestHash: string;
       readonly artifact: ProvisioningArtifact;
-      /** Required for a Workflow-registered case; legacy unregistered cases retain their existing identity. */
+      /** Required for a Workflow-registered case; unregistered cases retain their existing identity. */
       readonly requestIdentityHash?: string;
     },
   ): Promise<BeginCaseOutcome>;

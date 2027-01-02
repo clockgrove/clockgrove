@@ -161,7 +161,7 @@ export const captureRowsJson = (
 /**
  * The node of one recorded capture, rebuilt from the row and those it goes back to, in the caller's
  * open transaction under its ceiling. `undefined` when the record does not give back exactly what
- * was captured. A row recorded before captures were written as differences holds the whole node.
+ * was captured.
  */
 export async function readUtilityInput(
   client: PostgreSqlClient,

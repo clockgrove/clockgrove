@@ -18,7 +18,7 @@ import {
   decodeFlashback,
   decodeFlashbackMarks,
   decodeOpaqueId,
-  type SceneConnectionAttachment,
+  type SceneConnectionView,
 } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
@@ -133,7 +133,7 @@ it("remembers a scratched cedar, heals it by band crossings, is repaired by its 
           privacyClass: "public_scene",
           interest: { selection: null, conversation: false, operator: false },
         },
-      } as SceneConnectionAttachment;
+      } as SceneConnectionView;
       const facts = { categories: ["public_scene"], command: false, inspect: false } as const;
       const sceneSurfaces = async () =>
         (await new PostgreSqlSceneStreamReader(client).read(attachment, null, observer, facts))

@@ -467,7 +467,6 @@ export function recordedChange(
           change[payload.kind as ResourceKind] -= BigInt(payload.quantityRemoved);
         break;
       case "resource.offered":
-      case "resource.appeared":
         throw new Error("closed world emitted unbacked material");
       case "growth.stage-changed":
         change.food += BigInt(payload.yield?.quantity ?? 0);

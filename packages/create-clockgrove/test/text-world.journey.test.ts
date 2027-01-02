@@ -143,7 +143,6 @@ it("replays a guided printworks brief, rejects a broken puzzle and checks the re
     expect(refusal.message).toContain("games[].endings");
     expect(refusal.message).toContain("games[].score.points");
   }
-  // An old text pack has neither a guest flag nor a clock mode.
   const clock = await read("resources/policies/clock.json");
   delete clock.time;
   await replace("policies/clock.json", clock);

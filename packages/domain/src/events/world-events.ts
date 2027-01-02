@@ -49,7 +49,7 @@ const CORE_EVENT_VOCABULARY: Readonly<
   "object.created": declare(1, BY_ATTRIBUTION, ["payload", "object", "objectId"], null),
   "object.retired": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
   "object.restored": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
-  /** The contained object and its container (the destination of a transfer), as before #365. */
+  /** The contained object and its container (the destination of a transfer). */
   "containment.put": declare(1, ["payload", "objectId"], ["payload", "containerId"], null),
   "containment.removed": declare(1, ["payload", "objectId"], ["payload", "containerId"], null),
   "containment.transferred": declare(
