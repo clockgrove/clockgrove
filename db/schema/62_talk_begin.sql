@@ -44,24 +44,35 @@ DECLARE
   inbound_id text := sess || ':inbound:' || msg;
   input_id text := sess || ':message:' || msg;
 BEGIN
+  -- talk_open re-enters the thread lock. Its session insert trigger already locks
+  -- partitions, so both advisory locks must precede the call.
+  IF guest IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtext(guest->>'lock'));
+  END IF;
+  -- Serialize competing deliveries before a new warning can be consumed by a replay.
+  PERFORM pg_advisory_xact_lock(hashtext('principal-sanction:'||t||':'||w||':'||clockgrove.runtime_principal_id()));
   IF guest IS NOT NULL THEN
     BEGIN
       opened := clockgrove.talk_open(t,w,tl,guest->>'space',principal,persona,sess,
         guest->>'actor',guest->>'voice',guest->>'channel',guest->>'thread',guest->>'lock');
     EXCEPTION
+      -- Undo can free the binding while the owner still has the archived ID.
+      WHEN SQLSTATE 'CG020' THEN RETURN jsonb_build_object('stale_thread',true);
+      WHEN unique_violation THEN RETURN jsonb_build_object('error','channel_thread_reused');
       WHEN SQLSTATE 'CG021' THEN RETURN jsonb_build_object('error','conversation_limit_reached');
       WHEN SQLSTATE 'CG023' THEN RETURN jsonb_build_object('error','conversation_not_active');
       WHEN SQLSTATE 'CGB01' THEN RETURN jsonb_build_object('error','branch_stopped');
       WHEN no_data_found THEN RETURN jsonb_build_object('error','conversation_not_found');
     END;
-    IF opened->>'session_id' <> sess OR opened->>'actor_id' <> guest->>'actor'
+    IF opened->>'session_id' <> sess THEN
+      RETURN jsonb_build_object('stale_thread',true);
+    END IF;
+    IF opened->>'actor_id' <> guest->>'actor'
       OR opened->>'partition_id' <> guest->>'partition' OR opened->>'state'='deleted'
       OR opened->'participants' IS DISTINCT FROM guest->'participants' THEN
       RETURN jsonb_build_object('error','channel_thread_reused');
     END IF;
   END IF;
-  -- Serialize competing deliveries before a new warning can be consumed by a replay.
-  PERFORM pg_advisory_xact_lock(hashtext('principal-sanction:'||t||':'||w||':'||clockgrove.runtime_principal_id()));
   IF EXISTS (SELECT FROM clockgrove.conversation_turn_fibers f
     WHERE (f.tenant_id,f.world_id,f.timeline_id,f.session_id,f.message_id)=(t,w,tl,sess,msg)) THEN
     RETURN jsonb_build_object('existing',true);

@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 55
-// test-claim: Warm talks check the caller, save each side once and look. A replay adds no speech or history.
+// test-claim: Warm talks check the caller, save each side once and look. A replay adds no speech or history. Undo releases a warm binding and new sessions take the sanction lock before partition locks. Deleted threads give a permanent fallback.
 // test-reason: Count actual PostgreSQL wire executions through the guest Worker and character owner.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -88,11 +88,11 @@ it("saves both sides of each warm talk in two trips", async () => {
       try {
         const { token } = (await call("play_join")).value;
         expect((await call("listen", { token })).value.outcome.status).toBe("committed");
-        const talk = async (text: string, talkId?: string) => {
+        const talk = async (text: string, talkId?: string, player = token) => {
           lookups = 0;
           executions.length = 0;
           const { value } = await call("play_act", {
-            token,
+            token: player,
             action: { kind: "talk", personId: "beacon.master", text, ...(talkId && { talkId }) },
           });
           expect(value.outcome).toMatchObject({
@@ -133,6 +133,40 @@ it("saves both sides of each warm talk in two trips", async () => {
         ]);
         expect(await talk(question, answer.talkId)).toEqual(answer);
         expect(await record()).toBe(saved);
+
+        const mine = (await call("play_start", { token, key: "warm-thread" })).value.token;
+        const sql = (statement: string) => adminSql(source.environment, statement);
+        await talk("Before undo.", undefined, mine);
+        expect((await call("play_undo", { token: mine, key: "back" })).value.outcome.status).toBe(
+          "committed",
+        );
+        const states = () =>
+          sql(`SELECT state,message_count FROM clockgrove.conversation_sessions
+          WHERE actor_id='beacon.master' ORDER BY state,message_count`);
+        expect(await states()).toBe("active|6\narchived|2");
+        await talk("After undo.", undefined, mine);
+        expect(
+          executions.filter(({ statement }) => statement.includes("clockgrove.check_caller(")),
+        ).toHaveLength(1);
+        expect(await states()).toBe("active|2\nactive|6\narchived|2");
+        await sql(
+          "UPDATE clockgrove.conversation_sessions SET state='deleted' WHERE state='active' AND message_count=2",
+        );
+        await talk("After deletion.", undefined, mine);
+        expect(await states()).toBe("active|6\narchived|2\ndeleted|2");
+        // Observe the lock before the session guard can acquire any partition.
+        await sql(`CREATE FUNCTION clockgrove.check_sanction_lock() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            IF NOT EXISTS (SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'
+              AND granted AND mode='ExclusiveLock' AND objid=hashtext('principal-sanction:'||NEW.tenant_id||':'||NEW.world_id||':'||clockgrove.runtime_principal_id())::oid)
+            THEN RAISE EXCEPTION 'missing sanction lock'; END IF;
+            RETURN NEW;
+          END $$;
+          CREATE TRIGGER a_check_lock BEFORE INSERT ON clockgrove.conversation_sessions
+          FOR EACH ROW EXECUTE FUNCTION clockgrove.check_sanction_lock()`);
+        const other = (await call("play_start", { token, key: "lock-order" })).value.token;
+        await talk("Another guest.", undefined, other);
+        expect(await states()).toBe("active|2\nactive|6\narchived|2\ndeleted|2");
       } finally {
         await close();
       }

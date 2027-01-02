@@ -1901,6 +1901,8 @@ export class RuntimeWorker {
           heardEventId: speaking && said ? ownEvent(said.events)?.eventId : undefined,
         };
         if (load && "error" in load) throw load.error;
+        // A dropped line still needs participant access for moderation. If open binds
+        // another ID, the next talk_begin tells the owner to reload before acceptance.
         session =
           load && said
             ? load.loaded

@@ -75,6 +75,7 @@ import {
   ruleCommandId,
   runtimeLogRecord,
   type ShadowDecider,
+  StaleTalkThreadError,
   type StanceAsked,
   type StoredCommandProposal,
   stanceLines,
@@ -5582,13 +5583,29 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
           );
           request = { ...request, sessionId: loadedTalk.sessionId, loadedTalk };
         }
-        const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
         const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
         const writer = writable.getWriter();
         const write = (frame: TalkStreamFrame) =>
           void writer.write(encodeTalkFrame(frame)).catch(() => undefined);
-        const done = this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined)
-          .talk(participant, request, write, admitted)
+        const dispatch = async () => {
+          const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
+          return this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined).talk(
+            participant,
+            request,
+            write,
+            admitted,
+          );
+        };
+        const initialThread = this.#thread;
+        const done = dispatch()
+          .catch(async (error: unknown) => {
+            if (!(error instanceof StaleTalkThreadError) || !request.guestThread) throw error;
+            // Session identity scopes both the activation lane and the sealed inputs.
+            if (this.#thread === initialThread) this.#thread = undefined;
+            const loadedTalk = await this.loadThread(participant, request.guestThread);
+            request = { ...request, sessionId: loadedTalk.sessionId, loadedTalk };
+            return dispatch();
+          })
           .then(async (outcome) => {
             if (outcome.refused && request.guestThread) this.#thread = undefined;
             if (outcome.refused === "conversation_busy") {

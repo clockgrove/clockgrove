@@ -9,7 +9,7 @@ never duplicates a message, run commit or turn. Routes are in
 
 ## The owner
 
-The place saves the guest line while the actor owner loads the thread with `talk_load`. This read can propose a session ID for sealing but creates nothing. The owner keeps one thread and its versioned conversation key in memory. Changing threads or losing the owner requires another load. Only a witnessed line starts a turn. The place sends the hearing event and thread to the owner, which binds the thread inside `talk_begin`. The conversation route and operator can still open a session independently with `talk_open`.
+The place saves the guest line while the actor owner loads the thread with `talk_load`. This read can propose a session ID for sealing but creates nothing. The owner keeps one thread and its versioned conversation key in memory. Changing threads or losing the owner requires another load. A dropped line can still open a session for moderation. If undo frees the binding or another opener binds a different session, the owner reloads once and reseals under the resolved session ID. Only a witnessed line starts a turn. The place sends the hearing event and thread to the owner, which binds the thread inside `talk_begin`. The conversation route and operator can still open a session independently with `talk_open`.
 
 Under the caller’s row policies, `talk_begin` checks the binding and key version, takes the sanction and physical locks before locking the session and fiber, and publishes both sealed inputs with the accepted turn. A rotated key requires a fresh seal. A duplicate returns to the authenticated envelope and text comparison before joining the turn or replaying its receipt. A new owner lease at acceptance leaves the attempt count at zero until the run starts.
 

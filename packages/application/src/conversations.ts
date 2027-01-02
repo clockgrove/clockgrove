@@ -624,3 +624,10 @@ export class ConversationRefusedError extends Error {
     this.name = "ConversationRefusedError";
   }
 }
+
+/** The guest thread changed before acceptance. Nothing was published under the proposed ID. */
+export class StaleTalkThreadError extends ConversationRefusedError {
+  constructor() {
+    super("channel_thread_reused");
+  }
+}

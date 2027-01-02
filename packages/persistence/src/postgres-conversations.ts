@@ -34,6 +34,7 @@ import {
   renderPrompt,
   type SceneReferenceUsage,
   type SkillValidationContext,
+  StaleTalkThreadError,
   type StoredCommandProposal,
   sourceHash,
   stancesOnMessage,
@@ -944,6 +945,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
     const started = (result.rows[0] as Row).started as Row;
     // A rotation needs a fresh seal. A concurrent delivery needs the authenticated replay path.
+    if (started.stale_thread) throw new StaleTalkThreadError();
     if (started.existing) return undefined;
     if (started.error === "stale_key") {
       if (request.loadedTalk) threadSnapshots.delete(request.loadedTalk);
