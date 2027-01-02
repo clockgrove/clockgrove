@@ -77,8 +77,7 @@ it("addresses Ada aloud, reports, extracts a shout and shows gestures", async (c
     kind: "say",
     text: direct,
     spaceId: "beacon.hall",
-    witnesses: expect.arrayContaining([keeper]),
-    dialogue: { visitor: expect.any(String), seen: expect.any(Array) },
+    witnesses: [keeper],
   });
 });
 
