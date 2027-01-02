@@ -11,7 +11,11 @@ import type {
   ContinuousSystem,
   ContinuousThreshold,
 } from "../../scheduler/catch-up.js";
-import { EXPOSURE_HORIZON, type NeedsIntegrator } from "../environment/systems.js";
+import {
+  EXPOSURE_HORIZON,
+  type NeedsIntegrator,
+  reuseLastIntegration,
+} from "../environment/systems.js";
 import { bigOf, first, integrateHealth, MAX_TIME, numberOf, settle } from "./arithmetic.js";
 
 export const WELLBEING_SYSTEM_KIND_PREFIX = "wellbeing:";
@@ -87,6 +91,8 @@ function harmful(meter: ResidentNeed): boolean {
 export function createWellbeingSystem(config: WellbeingSystemConfig): ContinuousSystem {
   const { environment, wellbeing, decisionIntervalMs, deathHealth } = config;
 
+  const integrateNeeds = reuseLastIntegration(config.integrate);
+
   function segment(state: ContinuousState, at: SimTimeMs, target: bigint) {
     const { rain, until } = settle(environment, state, at);
     const limit = target < until ? target : until;
@@ -99,7 +105,7 @@ export function createWellbeingSystem(config: WellbeingSystemConfig): Continuous
         remainder: bigOf(state, `remainder${index}`),
       })),
     };
-    const needsAt = (time: bigint) => config.integrate(needs, protection, rain, time as SimTimeMs);
+    const needsAt = (time: bigint) => integrateNeeds(needs, protection, rain, time as SimTimeMs);
     // Each meter is monotone in constant weather, even when some rise and others fall.
     // Stop at the first individual change, including harm hidden by an already urgent need.
     const change = first(
