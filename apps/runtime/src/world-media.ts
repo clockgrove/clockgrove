@@ -1012,7 +1012,11 @@ export async function renderTurn(
   return { parts, clip };
 }
 
-export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
+export async function worldTurn(
+  factory: WorldMedia,
+  turn: Turn,
+  asked: Form | "both",
+): Promise<{ content: MediaContent; clip?: string }> {
   if (turn.clip?.startsWith("turn-")) return collectTurn(factory, turn, turn.clip);
   if (asked === "both") return freeTurn(factory, turn, ["pictures", "sound"]);
   if (!turn.board && (asked === "pictures" || asked === "sound"))
