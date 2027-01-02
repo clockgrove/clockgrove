@@ -2052,6 +2052,22 @@
           "type": {
             "const": "public_say"
           },
+          "referral": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "text",
+              "resource"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "resource": {
+                "type": "string"
+              }
+            }
+          },
           "speech": {
             "type": "object",
             "additionalProperties": false,

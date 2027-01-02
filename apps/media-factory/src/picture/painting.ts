@@ -11,6 +11,7 @@ import {
 } from "@clockgrove/client";
 import { type PaintingScene, paintingKey, paintingScene } from "@clockgrove/contracts";
 import { closeUp, picturePieces } from "../../../../infra/media-factory.js";
+import type { Report } from "../diagnostics.js";
 import type { MakingJobs, PassHolder } from "../making.js";
 import type { MadeMedia, PaintingShelf } from "../ports.js";
 import { altText, changesIn } from "./alt.js";
@@ -100,6 +101,7 @@ export interface PaintingsDeps {
   readonly shelf: PaintingShelf;
   readonly qualification?: { model: string | undefined };
   readonly deadlineMs?: number;
+  readonly report?: Report;
   readonly captionChanges?: boolean;
 }
 
@@ -175,7 +177,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
           expected = sheet.expected;
           return readRequest(await withSamples(media, sheet.samples), facts);
         },
-        verdict: (form) => compare(expected, form),
+        verdict: (form) => compare(expected, form, deps.report),
       },
       signal,
     );

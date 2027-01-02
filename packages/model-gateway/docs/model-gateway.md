@@ -234,7 +234,10 @@ or oversize. Before one `send(signal?)`, commit primary
 Vercel AI Gateway's decisions endpoint (`AiSdkDecisionAdapter`, AI SDK `experimental_decide`) or, on
 `openrouter`, OpenRouter's Decisions API (`evaluationModel`; uncapped, so `maxOutputTokens` fails
 `request_rejected` unsent),
-with no streaming, structured output or fallback chain.
+with no streaming, structured output or fallback chain. The crisis judge explicitly opts into
+OpenRouter structured chat for capped choice calls. It uses a chat model with a token limit,
+a model-reported confidence and probabilities for named boolean questions. The same request
+byte limit, deadline and accounting apply.
 
 - **Aliases.** `decisionAlias({ alias, model, ... })` maps a name to one route. Defaults: 8 KiB of input,
   a 5 s timeout, a 1000-microdollar ceiling, credential `VERCEL_AI_GATEWAY_API_KEY` (on `openrouter`,

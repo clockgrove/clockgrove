@@ -248,6 +248,8 @@ import {
   readBoundedText,
   readMetadata,
   refusal,
+  type SpeechReferral,
+  withSpeechReferral,
   worldResultStatus,
 } from "./routes/requests.js";
 import type { VisitorReads } from "./routes/visitor-read.js";
@@ -325,6 +327,14 @@ export interface RuntimeOwnerBindings extends RouteBindings {
   readonly connectionTickets?: { readonly secret: string };
   /** Holds heard text with real personal details (issue 1889); absent, nothing is judged. */
   readonly personalDetails?: PersonalDetailsPort;
+  /** Private help returned only to the person submitting this line. */
+  readonly speechReferral?: (
+    scope: RuntimeScope,
+    context: TrustedContext,
+    commandId: CommandId,
+    message: string,
+    prepared?: PreparedJudgement,
+  ) => Promise<SpeechReferral | undefined>;
   /** The world's enabled safety rules (`SAFETY_RULES`); `invalid` refuses what a rule could cover. */
   readonly safetyRules?: readonly SafetyRuleName[] | "invalid";
   /** The installed pack's allowed media kinds, read on each Settings read; absent, the world declares none. */
@@ -936,13 +946,13 @@ export class RuntimeWorker {
           ...(attempt === undefined ? {} : { attempt }),
         };
       },
-      (result, replayed, _personaId, context, question) => {
+      (result, replayed, _personaId, context, question, referral) => {
         if (visitor?.type === VISITOR_REFEREE && !preview) {
           ruled = result;
           trusted = context;
           pending = question;
         }
-        return worldResult(note, result, replayed, visitor);
+        return worldResult(note, result, replayed, visitor, referral);
       },
       {
         // Allow the same envelope as MCP. Keep it for an act the player's words become.
@@ -1220,6 +1230,7 @@ export class RuntimeWorker {
           /** A visitor's texts others will hear; judged for personal details once authorized. */
           readonly heard?: readonly string[];
           readonly publicIds?: boolean;
+          readonly talkLine?: boolean;
           /** A visitor's texts only its sender sees; judged in the background, never held. */
           readonly seen?: readonly string[];
           /** Words others will read on a thing, kept apart from the command that names their id. */
@@ -1242,6 +1253,7 @@ export class RuntimeWorker {
       personaId?: WorldPersonaId,
       context?: TrustedContext,
       question?: WorldCommandInput["pendingClarification"],
+      referral?: SpeechReferral,
     ) => Response,
     options: {
       /** The grant the command needs instead of `worldCommandGrant`'s. */
@@ -1257,6 +1269,7 @@ export class RuntimeWorker {
       readonly preview?: true;
     } = {},
   ): Promise<Response> {
+    let check: Promise<SpeechReferral | undefined> | undefined;
     let input: WorldCommandInput | undefined;
     // What waits until the act has an answer, so that nothing but its question asks PostgreSQL
     // before its place does (issue 2051).
@@ -1426,10 +1439,25 @@ export class RuntimeWorker {
       note.authorization = "authorized";
       // These refusals leave no receipt to settle a provisional invitation.
       const { command, scope } = input;
+      const words =
+        decoded.writing?.words ??
+        (command.type === "visitor.say" || command.type === "visitor.whisper"
+          ? (command.payload as { text?: unknown }).text
+          : undefined);
+      const judge = () => {
+        if (options.preview || typeof words !== "string" || prepared.stored) return;
+        const attempt = attemptSpeech.get(request);
+        if (attempt?.check) return attempt.check;
+        const pending = this.bindings
+          .speechReferral?.(scope, context, command.commandId, words, judgement)
+          .catch(() => undefined);
+        if (attempt && pending) attempt.check = pending;
+        return pending;
+      };
       const refuseBeforeSubmit = async (response: Response) => {
         if (command.type === VISITOR_JOIN && !options.preview && prepared.stored === undefined)
           await this.bindings.privateWorlds?.cancelEntry(scope, context);
-        return response;
+        return withSpeechReferral(response, await check);
       };
       if (decoded.sensitive !== undefined) {
         const refused = await this.sensitiveText(
@@ -1471,7 +1499,16 @@ export class RuntimeWorker {
         const unsafe = this.freeTextSafety(context, note);
         if (unsafe !== undefined) return await refuseBeforeSubmit(unsafe);
       }
-      // A stored command was judged when it was first sent; its replay answers without a new call.
+      // The actor owner checks heard Talk lines. Replays never start another check.
+      if (!decoded.talkLine) check = judge();
+      // Only the sender's answer gets this copy. Neither the stored receipt nor events change.
+      const respond = async (
+        result: WorldCommandResult,
+        question?: WorldCommandInput["pendingClarification"],
+      ) => {
+        const referral = await check;
+        return answer(result, undefined, context.personaId, context, question, referral);
+      };
       const heard = decoded.heard;
       if (heard !== undefined) {
         resume = personalDetails?.defer?.();
@@ -1521,18 +1558,20 @@ export class RuntimeWorker {
                 context,
                 prepared.placed,
               );
-              return answer(result, undefined, context.personaId, context);
+              return respond(result);
             } catch (error) {
               if (!(error instanceof SpeechNeedsCheck)) throw error;
               if (!error.player && abuse?.residentHold) held = await abuse.residentHold();
               if (held.status === 503 && !error.player) note.dropped = true;
             }
           }
+          if (decoded.talkLine) check = judge();
           note.outcome = held.status === 503 ? "unavailable" : "refused";
           return await refuseBeforeSubmit(jsonResponse(held.body, held.status));
         }
       }
       if (decoded.seen !== undefined && !judgement?.branch) {
+        if (heard === undefined) resume = personalDetails?.defer?.();
         const held = await this.personalDetails(decoded.seen, input.scope, context, note, request, {
           audience: "solo",
           ...(heard === undefined && judgement && { prepared: judgement }),
@@ -1579,17 +1618,23 @@ export class RuntimeWorker {
           pendingQuestions.set(key, { commandId: result.commandId, words: decoded.attempt.words });
         }
       }
-      return answer(result, undefined, context.personaId, context, question);
+      return respond(result, question);
     } catch (error) {
       if (error instanceof WorldModeRefusedError) {
         note.code = "world_mode_refused";
-        return jsonResponse({ error: "world_mode_refused", ...error.state }, 409);
+        return withSpeechReferral(
+          jsonResponse({ error: "world_mode_refused", ...error.state }, 409),
+          await check,
+        );
       }
-      return this.worldCommandFailure(
-        note,
-        error,
-        input === undefined,
-        input !== undefined && isVisitorCommand(input.command.type),
+      return withSpeechReferral(
+        this.worldCommandFailure(
+          note,
+          error,
+          input === undefined,
+          input !== undefined && isVisitorCommand(input.command.type),
+        ),
+        await check,
       );
     } finally {
       await resume?.();
@@ -1887,9 +1932,17 @@ export class RuntimeWorker {
       const said = say instanceof Response ? undefined : say;
       note.outcome = "committed";
       let receipt: TalkReceipt | undefined;
-      const answered = (body: object) => {
+      const answered = async (body: object) => {
         // For the person who spoke alone, whatever the resident answers: nobody near hears it.
-        const referral = receipt?.message.referral;
+        const referral = receipt
+          ? receipt.message.referral
+          : said && speaking
+            ? await this.bindings
+                .speechReferral?.(scope, context, said.commandId, talk.text)
+                .catch(() => undefined)
+            : say instanceof Response
+              ? ((await say.json()) as { referral?: SpeechReferral }).referral
+              : undefined;
         return jsonResponse({
           version: 1,
           said: said === undefined ? null : { commandId: said.commandId },
@@ -2124,18 +2177,20 @@ export class RuntimeWorker {
         return {
           input: { ...prepared.input, ...built.retry, ...(built.ask && { ask: built.ask }) },
           prepared,
+          talkLine: built.talkMessage !== undefined,
           ...texts,
           ...(built.writing && { writing: built.writing }),
           ...(built.attempt && { attempt: built.attempt }),
         };
       },
-      (result, replayed) => {
+      (result, replayed, _persona, _context, _question, referral) => {
         settled(result);
         return worldResult(
           { ids: {}, outcome: "refused", authorization: "not_evaluated" },
           result,
           replayed,
           { type: built.type, payload: built.payload } as WorldCommandInput["command"],
+          referral,
         );
       },
       { recordDenial: false },
@@ -2532,6 +2587,7 @@ function worldResult(
   result: WorldCommandResult,
   replayed?: "replayed",
   visitor?: WorldCommandInput["command"],
+  referral?: SpeechReferral,
 ): Response {
   note.outcome = replayed ?? result.outcome;
   if (note.outcome === "rejected") note.rejection = rejectionCode(result);
@@ -2544,7 +2600,10 @@ function worldResult(
       .map(withoutBeliefs),
   };
   const receipt = visitor ? visitorReceipt(visible, visitor) : visible;
-  return jsonResponse(encodeCanonicalNode(receipt), worldResultStatus(result));
+  return jsonResponse(
+    encodeCanonicalNode(referral ? { ...receipt, referral } : receipt),
+    worldResultStatus(result),
+  );
 }
 
 /** A recorded condition without its lead, which may be a thing this visitor has not discovered. */

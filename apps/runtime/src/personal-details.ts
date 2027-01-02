@@ -21,6 +21,7 @@ import {
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { jwtVerify, SignJWT } from "jose";
 import { now, nowDate } from "./clock.js";
+import type { CrisisReferralWorldPolicy } from "./crisis-referral.js";
 import type { ModelPlayer } from "./model-players.js";
 import type { RuntimeScope } from "./types.js";
 import type { SpaceAdmissionGrant, SpendAdmission } from "./usage-admission.js";
@@ -33,6 +34,7 @@ export const PERSONAL_DETAILS_TICKET_SECONDS = 600;
 
 /** The world's own names and places, and whether the space is open to strangers. */
 export interface PersonalDetailsSpace {
+  readonly crisis?: CrisisReferralWorldPolicy | undefined;
   readonly names: readonly string[];
   readonly places: readonly string[];
   readonly open: boolean;

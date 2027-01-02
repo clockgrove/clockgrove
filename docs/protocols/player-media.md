@@ -266,6 +266,8 @@ On the turn route, `play_look` and `play_act`, a painting is followed by a text 
 
 When a drawing uses AI-made pieces, its image block carries `_meta: { madeBy: "ai", digitalSourceType: "compositeWithTrainedAlgorithmicMedia" }` on the turn route and in play tool results. This applies separately to each strip panel, fallback drawing and notebook board. Plain drawings omit the field. Clients choose how to display the disclosure.
 
+New living paintings, including author-generated scenes, use full-size JPEG. The factory marks the JPEG as AI-made before the reader checks it. The shelf and shipped scenes serve the verified bytes unchanged. Read the image block’s `mimeType` to display it, including existing PNGs.
+
 For living turns the world checks the author’s `picture/scenes/` paintings first, including personal finds. The picture grant still applies. A matching scene returns inline with the inventory description, without a shelf entry or a charge. Local startup verifies file pairs. The deploy plan reports outdated and unlisted scenes. Deployment publishes only current pairs and selects their immutable manifest by digest so rollback selects the previous artwork.
 
 The town shares a successful board check across its worlds for each reader model and painting recipe. A mismatch, an uncertain reading or a failed qualification requires another board check on the next painting. The paint job pays for any board read.

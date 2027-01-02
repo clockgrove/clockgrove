@@ -6058,7 +6058,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     const source = this.environment.CRISIS_REFERRAL_CONFIG;
     const policy = crisisReferralPolicy(source);
     if (policy === undefined) {
-      if (source !== undefined && !this.#crisisReferralConfigWarned) {
+      if (source && !this.#crisisReferralConfigWarned) {
         this.#crisisReferralConfigWarned = true;
         console.warn(JSON.stringify({ event: "crisis-referral-config-invalid" }));
       }

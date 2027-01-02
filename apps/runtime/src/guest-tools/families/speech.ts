@@ -79,6 +79,7 @@ const say: GuestTalk["say"] = async (
     return play.observed(token, scope, {
       status: "pending",
       code: "talk-unanswered",
+      ...(answer?.referral !== undefined && { referral: answer.referral }),
       talkId,
       reason:
         "They have not answered yet. Send the same words again with this talkId for their answer.",

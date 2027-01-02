@@ -174,7 +174,7 @@ export function crisisReferralMaxInputBytes(
  * question and each named question, as `gatewayShadowDecider` formats them): a lower bound on the
  * provider-facing request, so a message whose input alone exceeds the byte bound is never sent.
  */
-function decisionInputBytes(message: string): number {
+export function crisisReferralInputBytes(message: string): number {
   const encoder = new TextEncoder();
   return (
     encoder.encode(JSON.stringify({ message })).length +
@@ -211,7 +211,7 @@ export async function judgeCrisisReferral(input: {
   const now = input.now ?? (() => performance.now());
   if (input.decider === undefined) return { outcome: "unjudged", latencyMs: 0, costMicrousd: 0 };
   const maxInputBytes = crisisReferralMaxInputBytes(policy);
-  if (maxInputBytes === 0 || decisionInputBytes(input.message) > maxInputBytes)
+  if (maxInputBytes === 0 || crisisReferralInputBytes(input.message) > maxInputBytes)
     return { outcome: "unjudged", latencyMs: 0, costMicrousd: 0 };
   const started = now();
   const elapsed = () => Math.max(0, Math.round(now() - started));

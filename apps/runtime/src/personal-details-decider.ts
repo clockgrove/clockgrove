@@ -31,6 +31,7 @@ export function personalDetailsDecider(
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
   defer?: (write: () => Promise<void>, entry: FeatureCallEntry) => void,
+  feature: "personal-details" | "speech-crisis-referral" = "personal-details",
 ): ShadowDecider | undefined {
   const choice = worldModelGateway(environment);
   if (!adapter && !choice.key) return undefined;
@@ -42,15 +43,19 @@ export function personalDetailsDecider(
     }),
     choice.name,
   );
-  const gateway = engineGateway("personal-details", {
+  const gateway = engineGateway(feature, {
     aliases: [],
     adapters: {},
     decisionAliases: [alias],
     decisionAdapters: {
-      [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
+      [alias.route.provider]:
+        adapter ??
+        new AiSdkDecisionAdapter(choice.credentials, undefined, {
+          cappedChat: feature === "speech-crisis-referral",
+        }),
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
-    accounting: featureAccounting(connect, scope, "personal-details", defer),
+    accounting: featureAccounting(connect, scope, feature, defer),
     safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });
