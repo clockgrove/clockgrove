@@ -1164,7 +1164,14 @@ export class RuntimeWorker {
           text: sound ? sound.cue : payload.text,
         }),
       });
-      const answered = await this.guestTalk(talk, note, spaceId, sound, ask);
+      const answered = await this.guestTalk(
+        talk,
+        note,
+        spaceId,
+        sound,
+        ask,
+        act.speech === "report",
+      );
       if (answered?.ok) {
         const value = { status: "committed", visitorSpaceId: spaceId, ...(ruling && { ruling }) };
         const { actText, ...answer } = (await answered.json()) as { actText?: string };
@@ -1828,6 +1835,7 @@ export class RuntimeWorker {
     spaceId: SpaceId,
     sound: SoundTo | undefined,
     ask?: Ask,
+    reported?: boolean,
   ): Promise<Response | undefined>;
   async guestTalk(
     request: Request,
@@ -1837,6 +1845,7 @@ export class RuntimeWorker {
     /** The sound the guest makes at the resident, which has no words. */
     sound?: SoundTo,
     ask?: Ask,
+    reported = false,
   ): Promise<Response | undefined> {
     // The place session can settle the judge while the actor uses its own connection.
     // Join the write before using the place again, including when there is no turn.
@@ -2019,7 +2028,7 @@ export class RuntimeWorker {
               sessionId: session.sessionId,
               ...(load && { guestThread }),
               messageId: talkId,
-              text: talk.text,
+              text: reported ? `[Reported speech] ${talk.text}` : talk.text,
             })
             .then(lastTalkFrame);
           const write = settle;

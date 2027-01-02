@@ -87,12 +87,13 @@ it("reports a question, extracts a line and keeps a greeting through play_act", 
   await visit(context, async (call, prompts) => {
     const { token, personaId } = (await call("play_join")).value;
     const other = (await call("play_join")).value;
-    for (const [words, heard, reply] of [
+    for (const [words, prompt, reply] of [
       [hour, "[Reported speech] ask Bettany what time it is", "Hello!"],
       [indirect, report, day],
       [introduced, "the gate is open", gate],
       [greeting, greeting, morning],
     ] as const) {
+      const heard = words === introduced ? "the gate is open" : words;
       const { outcome } = (await call("play_act", { token, words })).value;
       expect(outcome).toMatchObject({
         status: "committed",
@@ -100,7 +101,7 @@ it("reports a question, extracts a line and keeps a greeting through play_act", 
         ruling: { act: { kind: "talk", to } },
         reply: { speaker: { id: to }, text: reply },
       });
-      expect(prompts.at(-1)).toContain(heard);
+      expect(prompts.at(-1)).toContain(prompt);
       expect(prompts.at(-1)).not.toContain(introduced);
       const bystander = (await call("wait", { token: other.token })).value;
       expect(bystander.speech).toEqual([

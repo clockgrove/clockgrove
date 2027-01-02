@@ -119,7 +119,7 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   expect(JSON.stringify(bystander.value)).not.toContain("Psst.");
 
   const emote = await call("emote", { token: a.token, text: "waves" });
-  expect(emote.value.outcome).toMatchObject({ status: "committed", text: "You emoted: waves" });
+  expect(emote.value.outcome).toMatchObject({ status: "committed", text: "You wave." });
   const seen = line(a.personaId, "waves", "emote");
   const [looked, waited] = await Promise.all([
     call("scene", { token: b.token }),

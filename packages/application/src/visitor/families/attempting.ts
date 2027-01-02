@@ -540,8 +540,15 @@ function chosenOf(
   const { whole, ...rest } = offer;
   if (whole) {
     const line = reply.nextAct ? action.slice(0, reply.nextAct).trimEnd() : action;
-    const text = offer.act.speech === "report" ? `[Reported speech] ${line}` : line;
-    if (!validSpeechText(text))
+    const report = offer.act.speech === "report";
+    const text =
+      report && !offer.resident && /^(ask|tell|say)\s/iu.test(line)
+        ? `I ${line[0]!.toLowerCase()}${line.slice(1)}${/[.!?]$/u.test(line) ? "" : "."}`
+        : line;
+    if (
+      !validSpeechText(text) ||
+      (report && offer.resident && !validSpeechText(`[Reported speech] ${text}`))
+    )
       return { offer, operands: { over: ["a shorter description of the speech"] } };
     return { ...rest, payload: { ...rest.payload, [whole]: text } };
   }

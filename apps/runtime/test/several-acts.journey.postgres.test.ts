@@ -199,9 +199,9 @@ it("plays each act once from the menu left by the last", async ({ onTestFinished
     action: { kind: "attempt", text: "Wave then go up then nod" },
   });
   expect(crossed.value.results, crossed.value.outcome?.code).toMatchObject([
-    { outcome: { status: "committed", text: "You emoted: Wave then" } },
+    { outcome: { status: "committed", text: "You wave then." } },
     { outcome: { status: "committed", crossing: { spaceId: "beacon.tower" } } },
-    { outcome: { status: "committed", text: "You emoted: nod" } },
+    { outcome: { status: "committed", text: "You nod." } },
   ]);
   expect(crossed.value.token).toEqual(expect.any(String));
   expect((await call("play_look", { token: crossed.value.token })).value.look.place.id).toBe(
