@@ -205,7 +205,14 @@ const speech = lenient(
 );
 const perception = lenient(
   { category: string },
-  { text: string, speech, eventIds: list(string), private: yes, doorSound },
+  {
+    text: string,
+    hearingCause: fields({ act: string, commandId: string }),
+    speech,
+    eventIds: list(string),
+    private: yes,
+    doorSound,
+  },
 );
 /** One thing the visitor perceived: speech with who spoke, or the words that tell it. */
 export type WorldPerception = ReturnType<typeof perception>;
@@ -227,7 +234,11 @@ export function worldPerceptions(
 ): readonly WorldPerception[] {
   return frames.map((frame) => {
     if (frame.resolverVersion === "visitor-hearing@1")
-      return { category: HEARING, text: frame.description };
+      return {
+        category: HEARING,
+        text: frame.description,
+        ...("hearingCause" in frame && { hearingCause: frame.hearingCause }),
+      };
     // A piece dealt, shown or passed to this visitor alone.
     if (frame.resolverVersion === "visitor-holding@1")
       return {
@@ -255,20 +266,11 @@ export function worldPerceptions(
   });
 }
 
-/**
- * Whether a hearing frame's words tell this change of the look: its text, cut short when long, then
- * why for the actor alone. The frame cites no event.
- */
-function tells(
-  description: string,
-  { text, act, cause }: NonNullable<WorldLook["soundChanges"]>[number],
-): boolean {
-  const suffixes = act === undefined ? [""] : [` Why? ${act} (${cause}).`, ` Why? ${act}.`];
-  return suffixes.some((why) => {
-    if (!description.endsWith(why)) return false;
-    const told = description.slice(0, description.length - why.length);
-    return told === text || (told.endsWith("…") && text.startsWith(told.slice(0, -1)));
-  });
+/** Scene captions can be shorter than the full words in the look. */
+function tells(description: string, text: string): boolean {
+  return (
+    description === text || (description.endsWith("…") && text.startsWith(description.slice(0, -1)))
+  );
 }
 
 /** One turn in the shared space: the look after it, and what the visitor was told and perceived. */
@@ -388,13 +390,16 @@ export function worldTurnRecord(
   const lines: Line[] = [];
   const outcome = told && spoken(told);
   if (outcome) lines.push({ text: outcome });
-  for (const { category, text, speech, doorSound, eventIds = [] } of perceived) {
+  for (const { category, text, speech, doorSound, hearingCause, eventIds = [] } of perceived) {
     const id =
       eventIds.find((eventId) => changes.has(eventId)) ??
       (category === HEARING && text !== undefined
         ? heard.find(
             (change) =>
-              !earlier.has(change.eventId) && !cited.has(change.eventId) && tells(text, change),
+              !earlier.has(change.eventId) &&
+              !cited.has(change.eventId) &&
+              change.cause === hearingCause?.commandId &&
+              tells(text, change.text),
           )?.eventId
         : undefined);
     if (id !== undefined) {

@@ -325,5 +325,7 @@ export interface ValidatedWorldPack {
   readonly elementClasses?: readonly ElementClassRecord[];
   /** The files the pack carries for its things' media, sorted by asset id; absent when none. */
   readonly mediaFiles?: readonly import("../media-files.js").PackMediaFile[];
+  /** Advisory only. Never included in the artifact. */
+  readonly nameFinding?: import("../errors.js").WorldPackIssue;
   readonly definitions: PackDefinitions;
 }

@@ -80,7 +80,12 @@ const forOnePlayer = (kind: string) =>
     : {};
 
 type Perception = { category: string; private?: true } & (
-  | { text: string; personId?: string; placeId?: string }
+  | {
+      text: string;
+      personId?: string;
+      placeId?: string;
+      hearingCause?: Extract<ScenePerception, { detailLevel: "full" }>["hearingCause"];
+    }
   | { speech: GuestSpeech }
 );
 type PerceivedEvent = Perception & { eventId: string };
@@ -426,6 +431,7 @@ export async function readGuestPerceptions(
                           : category,
                     ...(seat ? { private: true as const } : forOnePlayer(category)),
                     text: frame.description,
+                    ...("hearingCause" in frame && { hearingCause: frame.hearingCause }),
                     ...heardDoor(frame),
                     ...(source.hearing && { change: source.hearing }),
                     ...subject,

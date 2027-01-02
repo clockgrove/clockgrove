@@ -651,6 +651,7 @@ export async function readNotebook(
               sequence,
               entry: {
                 kind: "perceived",
+                ...(full?.hearingCause && { hearingCause: full.hearingCause }),
                 ...(frame.modality === "sound" && { heard: true as const }),
                 ...noted,
                 text: spoken
