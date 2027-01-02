@@ -6,7 +6,7 @@ import {
   environmentName as worldEnvironmentName,
 } from "../scripts/world/repository.mjs";
 import { deployedFactory } from "./media-factory.ts";
-import { playSettings } from "./local-environment.ts";
+import { modelGatewayCredentials, playSettings } from "./local-environment.ts";
 import { mcpAppsSetting } from "./mcp-apps-schema.ts";
 
 // `local` and `ci` are Clockgrove's no-account modes; any other name belongs to a world repository.
@@ -32,16 +32,7 @@ const safe = z
 // is refused, never truncated.
 export const nameLimit = 63;
 
-// The model gateways a world may name and the deploy secret each one's key arrives in; mirrors
-// MODEL_GATEWAYS in packages/model-gateway/src/gateways.ts (tests/infra/configuration.test.ts).
-export const modelGatewayCredentials = {
-  vercel: "VERCEL_AI_GATEWAY_API_KEY",
-  openrouter: "OPENROUTER_API_KEY",
-} as const;
-const modelGatewayNames = Object.keys(modelGatewayCredentials) as [
-  keyof typeof modelGatewayCredentials,
-  ...(keyof typeof modelGatewayCredentials)[],
-];
+export { modelGatewayCredentials };
 const name = safe.pipe(
   z
     .string()
@@ -205,12 +196,6 @@ const manifestShape = z.strictObject({
       background: z.enum(["fixture", "background-standard"]),
     }),
     // Absent keeps the Vercel AI Gateway; the key is a deploy secret, never a value here.
-    modelGateway: z
-      .enum(modelGatewayNames, {
-        error: ({ input }) =>
-          `modelGateway ${String(input).slice(0, 64)} is no model gateway: choose ${modelGatewayNames.join(" or ")}`,
-      })
-      .optional(),
     ...playSettings(safe),
     mediaFactory: deployedFactory.optional(),
     // The MCP App packages the world includes (docs/protocols/mcp/apps.md), published as MCP_APPS.

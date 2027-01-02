@@ -21,6 +21,7 @@ import {
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
 import { CONSOLIDATION_PAGE } from "@clockgrove/kernel";
+import { MODEL_GATEWAYS } from "@clockgrove/model-gateway";
 import {
   PostgreSqlWorldProvisioningStore,
   type R2BucketLike,
@@ -456,7 +457,8 @@ export async function runLocalWorld(
   options: LocalWorldOptions,
   ready: (line: LocalWorldReady) => void,
   stop: Promise<void>,
-  gatewayKey = process.env.VERCEL_AI_GATEWAY_API_KEY,
+  gatewayKey = process.env[MODEL_GATEWAYS[options.play?.modelGateway ?? "vercel"].credential],
+  mediaGatewayKey = options.play?.modelGateway === "openrouter" ? undefined : gatewayKey,
 ): Promise<void> {
   if (process.env.MEDIA_DESK_SIGNING_JWK?.trim())
     throw new Error("Remove MEDIA_DESK_SIGNING_JWK before starting a local world");
@@ -464,15 +466,19 @@ export async function runLocalWorld(
   const crisis = play?.crisisJudge && pricedJudge(play.crisisJudge);
   const moderation = play?.moderationJudge && pricedJudge(play.moderationJudge);
   const { priceUsdPerMTok: _price, ...shadow } = moderation ?? {};
-  const judges = [...(moderation ? [moderation] : []), ...(crisis ? [crisis] : [])];
+  const gateway = play?.modelGateway ?? "vercel";
+  const credential = MODEL_GATEWAYS[gateway].credential;
+  const mediaKey = mediaGatewayKey?.trim();
   const rawMedia = options.mediaFactory === true ? {} : options.mediaFactory;
   // The installed launcher validates before sending settings to this child over IPC.
   if (!standalone && (rawMedia?.look || rawMedia?.set)) await validateLocalAssets(rawMedia);
   const key = gatewayKey?.trim();
   const recorded = options.refereeScript;
   const cap = options.spendCapMicrousd;
-  if (key && (cap === undefined || !Number.isSafeInteger(cap) || cap <= 0))
-    throw new Error("VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>");
+  if ((key || mediaKey) && (cap === undefined || !Number.isSafeInteger(cap) || cap <= 0))
+    throw new Error(
+      (key ? credential : "VERCEL_AI_GATEWAY_API_KEY") + " requires --spend-cap <dollars>",
+    );
   const telemetry = Object.fromEntries(
     ["TELEMETRY_OTLP_ENDPOINT", "TELEMETRY_OTLP_HEADERS", "TELEMETRY_PSEUDONYM_KEY"].flatMap(
       (key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]]),
@@ -503,9 +509,9 @@ export async function runLocalWorld(
             ...(files.rekognitionRegion && { AWS_REGION: files.rekognitionRegion }),
             AI_GATEWAY_API_KEY: undefined,
           },
-          key
+          mediaKey
             ? {
-                key,
+                key: mediaKey,
                 reserve: () => spend?.reserveMedia(files.settings.limitMicrousd),
               }
             : undefined,
@@ -603,8 +609,12 @@ export async function runLocalWorld(
         : {}),
     };
     const spend =
-      key && cap !== undefined
-        ? localSpend(key, cap, credentials.owner, options.gatewayOrigin, judges)
+      (key || mediaKey) && cap !== undefined
+        ? localSpend(key, cap, credentials.owner, options.gatewayOrigin, {
+            gateway,
+            moderation,
+            crisis,
+          })
         : undefined;
     const provided = options.database;
     const saved = save?.database;
@@ -698,7 +708,7 @@ export async function runLocalWorld(
         const bindings = await runtimeBindings(pack);
         const media = options.mediaFactory
           ? localMedia(
-              key && spend && !options.gatewayOrigin ? { key, spend } : undefined,
+              mediaKey && spend && !options.gatewayOrigin ? { key: mediaKey, spend } : undefined,
               options.mediaCommand,
             )
           : undefined;
@@ -928,7 +938,8 @@ export async function runLocalWorld(
                 ...(!provided?.disableWakeTriage && {
                   WAKE_TRIAGE_CONFIG: JSON.stringify({ model: "scripted/wake-triage" }),
                 }),
-                ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
+                ...(play?.modelGateway && { MODEL_GATEWAY: gateway }),
+                ...(key && spend ? { [credential]: randomBytes(32).toString("hex") } : {}),
                 MANAGEMENT_DATABASE_URL: managementUrl,
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
                 ...(issuers.length && { TRUSTED_ISSUERS: JSON.stringify(issuers) }),

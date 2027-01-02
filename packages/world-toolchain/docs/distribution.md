@@ -326,8 +326,9 @@ Repeat `--client-origin` for browser origins or `--safety-rule` for additional s
 Run `clockgrove world dev --pack pack --environment staging --spend-cap 1` to try
 the deployment’s personal-details check, moderation and crisis judges, bringing limits
 and media. The command reads `deploy/environments/staging.json` in the pack or,
-for a generated project, beside `pack/`. Use your local `VERCEL_AI_GATEWAY_API_KEY`
-for model calls. The example caps the session at one dollar. A judge needs
+for a generated project, beside `pack/`. Use your local `OPENROUTER_API_KEY` when
+`modelGateway` is `openrouter`, otherwise `VERCEL_AI_GATEWAY_API_KEY`. Paid media
+uses its own Vercel key under the same cap. The example caps the session at one dollar. A judge needs
 `priceUsdPerMTok` or a known engine ceiling. Deployment secrets, issuers, domains,
 databases and buckets stay out of local play.
 

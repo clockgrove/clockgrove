@@ -20,7 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { runMedia, validateMediaAssets } from "../apps/media-factory/runner.mjs";
-import { readLocalEnvironment } from "../infra/local-environment.ts";
+import { modelGatewayCredentials, readLocalEnvironment } from "../infra/local-environment.ts";
 import { factorySettings, localFactory } from "../infra/media-factory.ts";
 import { handRecord } from "../packages/world-toolchain/src/hand-record.mjs";
 import { resolveMediaFactory } from "../packages/world-toolchain/src/media-factory.mjs";
@@ -47,7 +47,7 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
   --seed      reseeds the pack's random streams; the same pack and seed start the same world
   --port      the loopback port the world listens on (default 8787; 0 picks a free one)
   --hours     how long the server and its credentials last (default 4)
-  --spend-cap required with VERCEL_AI_GATEWAY_API_KEY, in dollars (up to six decimal places)
+  --spend-cap required with the selected model key (default VERCEL_AI_GATEWAY_API_KEY), in dollars (up to six decimal places)
   --environment read local play settings from deploy/environments/<name>.json in the pack
   --media-file
               read local media settings (look, base64 files, optional paid) from JSON instead of WORLD_MEDIA
@@ -202,7 +202,14 @@ async function launch() {
     } else if (process.env.PLAYER_MEDIA)
       playerMedia = { settings: JSON.parse(process.env.PLAYER_MEDIA) };
     const cap = values["spend-cap"];
-    if (process.env.VERCEL_AI_GATEWAY_API_KEY?.trim() && cap === undefined)
+    const credential = modelGatewayCredentials[play.modelGateway ?? "vercel"];
+    if (process.env[credential]?.trim() && cap === undefined)
+      throw new Error(credential + " requires --spend-cap <dollars>");
+    if (
+      (mediaFactory?.paid || playerMedia) &&
+      process.env.VERCEL_AI_GATEWAY_API_KEY?.trim() &&
+      cap === undefined
+    )
       throw new Error("VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>");
     let spendCapMicrousd;
     if (cap !== undefined) {
@@ -302,7 +309,10 @@ async function launch() {
   // A closed terminal fails writes; the world still stops and cleans up.
   for (const stream of [process.stdout, process.stderr]) stream.on("error", () => undefined);
   // NODE_DEBUG=child_process prints the spawn environment. Send the key only over IPC.
-  const gatewayKey = process.env.VERCEL_AI_GATEWAY_API_KEY;
+  const gatewayKey = process.env[modelGatewayCredentials[options.play?.modelGateway ?? "vercel"]];
+  const mediaKey =
+    mediaFactory?.paid || playerMedia ? process.env.VERCEL_AI_GATEWAY_API_KEY : undefined;
+  delete process.env.OPENROUTER_API_KEY;
   delete process.env.VERCEL_AI_GATEWAY_API_KEY;
   const {
     CLOCKGROVE_TEST_DATABASE_SERVER: _testServer,
@@ -318,7 +328,15 @@ async function launch() {
     // database server spawns this command: that run's server is for its own test files (issue 586).
     env: { ...environment, [CHILD]: JSON.stringify(options) },
   });
-  world.send({ gatewayKey, refereeScript, playerMedia, mediaFactory, executable, paintings });
+  world.send({
+    gatewayKey,
+    mediaKey,
+    refereeScript,
+    playerMedia,
+    mediaFactory,
+    executable,
+    paintings,
+  });
   const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
   let stopping = false;
   world.on("message", (message) => {
@@ -386,6 +404,7 @@ async function child(options) {
       (ready) => !stopping && process.send?.(ready),
       stop,
       startup.gatewayKey,
+      startup.mediaKey,
     );
   } catch (error) {
     process.stderr.write(

@@ -201,7 +201,7 @@ try {
 
 Before launch, check the wording and crisis number for your players’ country. The starter uses [988 in the United States](https://www.samhsa.gov/mental-health/988). Find brief.crisis-referral in pack/manifest.json and edit the file at its path under pack/resources/.
 
-Test the deployment settings from the project root with \`npx clockgrove world dev --pack pack --environment staging --spend-cap 1\`. This reads deploy/environments/staging.json and uses your local model key.
+Test the deployment settings from the project root with \`npx clockgrove world dev --pack pack --environment staging --spend-cap 1\`. This reads deploy/environments/staging.json and uses OPENROUTER_API_KEY for OpenRouter or VERCEL_AI_GATEWAY_API_KEY for Vercel.
 
 When setting up deployment, copy the crisisJudge field from deploy/crisis-judge.json into the top level of each deploy/environments/<name>.json. The starter uses a Vercel decision model and conservative price ceilings. For OpenRouter choose a chat model supporting structured output. Verify the model and prices with your gateway and configure its key as a deployment secret.
 

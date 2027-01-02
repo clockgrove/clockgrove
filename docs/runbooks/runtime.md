@@ -1128,7 +1128,7 @@ Under `openrouter` every runtime model call goes through OpenRouter's SDKs: Verc
 same `vendor/model` id and price and direct Anthropic routes are dropped. For
 [crisis referral](#crisis-referral) choose a chat model supporting structured output and a token cap.
 On Vercel choose a decision model that returns probabilities. Write a world's own model ids as
-its gateway names them. The `dev:world` spend host and the demo and pilot keys stay Vercel. Contract:
+its gateway names them. With `--environment`, the `dev:world` spend host follows that gateway. The default and the demo and pilot keys stay Vercel. Contract:
 [model gateway](../../packages/model-gateway/docs/model-gateway.md).
 
 ## Recoverable scene streams

@@ -6,6 +6,22 @@ import { z } from "zod";
 // Same grammar as scripts/world/repository.mjs, without bundling deployment tooling.
 const environmentName = /^(?=.{1,31}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
 
+// The model gateways a world may name and the deploy secret each one's key arrives in; mirrors
+// MODEL_GATEWAYS in packages/model-gateway/src/gateways.ts (tests/infra/configuration.test.ts).
+export const modelGatewayCredentials = {
+  vercel: "VERCEL_AI_GATEWAY_API_KEY",
+  openrouter: "OPENROUTER_API_KEY",
+} as const;
+const modelGatewayNames = Object.keys(modelGatewayCredentials) as [
+  keyof typeof modelGatewayCredentials,
+  ...(keyof typeof modelGatewayCredentials)[],
+];
+
+const price = z.strictObject({
+          input: z.number().nonnegative(),
+          output: z.number().nonnegative(),
+        });
+
 // Deployment also screens these strings for secrets before publishing them.
 export function playSettings(safe: z.ZodString) {
   const bringCount = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional();
@@ -30,6 +46,12 @@ export function playSettings(safe: z.ZodString) {
     }),
   });
   return {
+    modelGateway: z
+      .enum(modelGatewayNames, {
+        error: ({ input }) =>
+          `modelGateway ${String(input).slice(0, 64)} is no model gateway: choose ${modelGatewayNames.join(" or ")}`,
+      })
+      .optional(),
     // "opt-out" lets the confirmable personal-detail kinds through (PERSONAL_DETAILS); absent is "on".
     personalDetails: z.enum(["on", "opt-out"]).optional(),
     // The ceiling on what the world's pack lets visitors bring (visitorPolicy.bringing); it only lowers, published as BRING_MEDIA.
@@ -47,6 +69,7 @@ export function playSettings(safe: z.ZodString) {
           .pipe(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/))
           .optional(),
         modelAlias: safe,
+        priceUsdPerMTok: price.optional(),
         model: safe,
         confidenceThreshold: z.number().int().min(0).max(10000).optional(),
         maxCostMicrousd: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
@@ -57,10 +80,7 @@ export function playSettings(safe: z.ZodString) {
       .strictObject({
         modelAlias: safe.trim().min(1),
         model: safe.trim().min(1),
-        priceUsdPerMTok: z.strictObject({
-          input: z.number().nonnegative(),
-          output: z.number().nonnegative(),
-        }),
+        priceUsdPerMTok: price,
         maxOutputTokens: z.int().min(1).max(1_000_000),
         policyVersion: safe.trim().min(1).optional(),
         confidenceThreshold: z.int().min(0).max(10000).optional(),
@@ -73,13 +93,8 @@ export function playSettings(safe: z.ZodString) {
 }
 
 const fields = playSettings(z.string().min(1).max(128));
-const price = fields.crisisJudge.unwrap().shape.priceUsdPerMTok;
 const local = z.object({
   ...fields,
-  moderationJudge: fields.moderationJudge
-    .unwrap()
-    .extend({ priceUsdPerMTok: price.optional() })
-    .optional(),
   crisisJudge: fields.crisisJudge.unwrap().extend({ priceUsdPerMTok: price.optional() }).optional(),
 });
 export type LocalEnvironment = z.infer<typeof local>;

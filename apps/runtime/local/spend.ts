@@ -58,13 +58,18 @@ export const SPEND_FOR = "x-clockgrove-spend-for";
 
 /** One account in the Node host, shared even across Worker isolates and actor restarts. */
 export function localSpend(
-  key: string,
+  key: string | undefined,
   capMicrousd: number,
   owner: string,
-  gatewayOrigin = GATEWAY,
-  judges: readonly Judge[] = [],
+  gatewayOrigin?: string,
+  settings?: {
+    gateway: "vercel" | "openrouter";
+    moderation: Judge | undefined;
+    crisis: Judge | undefined;
+  },
 ) {
-  if (gatewayOrigin !== GATEWAY && !/^http:\/\/127\.0\.0\.1:\d+$/u.test(gatewayOrigin))
+  const origin = settings?.gateway === "openrouter" ? "https://openrouter.ai" : GATEWAY;
+  if (gatewayOrigin !== undefined && !/^http:\/\/127\.0\.0\.1:\d+$/u.test(gatewayOrigin))
     throw new Error("Only a loopback test gateway is supported");
   let spentMicrousd = 0;
   let refused = false;
@@ -123,21 +128,28 @@ export function localSpend(
         );
       }
       if (request.method === "POST" && url.pathname === "/reserve") {
-        const forReferee = request.headers.get(SPEND_FOR) === "referee";
+        const feature = request.headers.get(SPEND_FOR);
+        const forReferee = feature === "referee";
         const { model, input, output, decisionAlias } = (await request.json()) as {
           decisionAlias?: string;
           model: string;
           input: number;
           output: number;
         };
-        // A judge tariff belongs to its decision alias. Other uses keep their engine prices.
+        // Independent features may use identical model ids and aliases at different rates.
+        const configured =
+          feature === "speech-crisis-referral" || feature === "crisis-referral"
+            ? settings?.crisis
+            : feature === "personal-details" || feature === "moderation-shadow"
+              ? settings?.moderation
+              : undefined;
         const judge =
-          !forReferee &&
-          decisionAlias &&
-          judges.find((j) => j.model === model && j.modelAlias === decisionAlias);
+          configured && configured.model === model && configured.modelAlias === decisionAlias
+            ? configured
+            : undefined;
         const price = judge
           ? judge.priceUsdPerMTok
-          : gatewayOrigin !== GATEWAY
+          : gatewayOrigin !== undefined
             ? { input: 0, output: 50 }
             : enginePrice(model);
         const ceiling =
@@ -181,7 +193,13 @@ export function localSpend(
     }
 
     const reservation = active.get(request.headers.get("x-clockgrove-reservation") ?? "");
-    if (request.method !== "POST" || url.origin !== GATEWAY || !reservation || reservation.sent)
+    if (
+      request.method !== "POST" ||
+      !key ||
+      url.origin !== origin ||
+      !reservation ||
+      reservation.sent
+    )
       return new Response(null, { status: 403 });
     reservation.sent = true;
     try {
@@ -195,7 +213,7 @@ export function localSpend(
         )
           headers.set(name, value);
       headers.set("authorization", `Bearer ${key}`);
-      const response = await fetch(gatewayOrigin + url.pathname, {
+      const response = await fetch((gatewayOrigin ?? origin) + url.pathname, {
         method: "POST",
         redirect: "error",
         headers,
