@@ -241,9 +241,7 @@ it("tells what it knows and has no stance for, and hears all of a message", asyn
   // The fifth subject gets no line, and the truth said of it counts.
   expect(
     await says("What of the dish, the song, the rain and the bell? The gate was left open.", "bo"),
-  ).toBe(
-    "It is on the porch. It is an old one. That song is an old one, you know. It is in the tower.",
-  );
+  ).toBe("It is on the porch.");
   expect(await says("What of the gate?")).toBe("I will tell you all of it.");
   const { events } = (await host.finish()) as Rec;
   expect(events[0].payload.answers[0]).toMatchObject({
@@ -252,6 +250,9 @@ it("tells what it knows and has no stance for, and hears all of a message", asyn
     reason: { because: "undeclared" },
   });
   expect(events[2].payload.unanswered).toEqual([
+    { subjectId: "song", heard: [] },
+    { subjectId: "rain", heard: [] },
+    { subjectId: "bell", heard: [] },
     { subjectId: "gate", heard: ["gate-true"], ends: { claimId: "gate-true" } },
   ]);
 });

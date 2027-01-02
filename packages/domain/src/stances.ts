@@ -12,9 +12,6 @@ export type Stance = (typeof STANCES)[number];
 const MAX_CLOSINGS = 64;
 const MAX_PEOPLE = 256;
 const MAX_GAMES = 64;
-/** What one reply speaks to: the first subjects named, while their lines fit in what is said aloud. */
-const MAX_SUBJECTS_ANSWERED = 4;
-const MAX_REPLY = 1500;
 const MAX_SUBJECTS = 64;
 /** What is said of a closed subject where the author wrote no line for it. */
 const CLOSED = { says: "I have nothing more to say about that.", claims: [] };
@@ -148,7 +145,7 @@ const answeredSchema = z
       ])
       .optional(),
     /** What the character said. */
-    answers: z.array(answer).max(MAX_SUBJECTS_ANSWERED),
+    answers: z.array(answer).max(1),
     /** The subjects it heard of and said nothing on. */
     unanswered: z.array(heardOf).min(1).max(MAX_SUBJECTS).optional(),
   })
@@ -403,6 +400,34 @@ const covers = (one: Closing, { people, games, everyone }: StanceCompany) =>
     people.every((person) => one.people.some((other) => sameSpeaker(person, other))) &&
     games.every((game) => one.games.includes(game)));
 
+/** Match a delivered line to its subject without treating the player's own words as evidence.
+ * The world still decides what may be said if the player asks to hear it again. */
+export function stanceReplies(
+  policy: StancesPolicy,
+  state: StancesState,
+  actorId: string,
+  speaker: StanceSpeaker,
+) {
+  const character = characterOf(policy, actorId);
+  if (!character) return [];
+  return policy.subjects.flatMap((subject) => {
+    const treatment = treatmentOf(character, subject);
+    if (!treatment) return [];
+    const current = (one: { actorId: string; subjectId: string }) =>
+      one.actorId === actorId && one.subjectId === subject.id;
+    const closed = state.closed.some(
+      (one) =>
+        current(one) && (one.everyone || one.people.some((person) => sameSpeaker(person, speaker))),
+    );
+    const line = closed
+      ? treatment.closed
+      : treatment.stance === "tell" || state.ended.some(current)
+        ? treatment.tell
+        : treatment.line;
+    return [{ subject: subject.id, words: line.says }];
+  });
+}
+
 /**
  * What a character answers on each subject raised, by the rules alone: the stance the pack declares,
  * until something true ends it, and the closed line to whoever told it what it knows to be false.
@@ -521,12 +546,7 @@ export function answerSubjects(
   });
   if (unknown.size > 0 || answers.includes(undefined)) return undefined;
   const all = answers as StanceAnswer[];
-  let length = 0;
-  const over = all.findIndex(({ said }, index) => {
-    length += said.words.length + 1;
-    return index === MAX_SUBJECTS_ANSWERED || length > MAX_REPLY;
-  });
-  const spoken = silent ? 0 : over < 0 ? all.length : over;
+  const spoken = silent ? 0 : 1;
   const unanswered = all.slice(spoken).map(({ subjectId, heard, ends, closes, opens }) => ({
     subjectId,
     heard,

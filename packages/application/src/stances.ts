@@ -2,11 +2,13 @@ import {
   guardedSubjects,
   hearingReceipt,
   hearSubjects,
+  type StanceSpeaker,
   type StancesAnswered,
   type StancesHeard,
   type StancesPolicy,
   type StancesState,
   stanceReading,
+  stanceReplies,
 } from "@clockgrove/domain";
 import { type CanonicalNode, decodeCanonicalNode } from "./canonical-node.js";
 import type { WorldCommandResult } from "./world-command/types.js";
@@ -40,16 +42,66 @@ export function stancesOnMessage(
   readonly heard: StancesHeard | undefined;
   readonly reading: ReturnType<typeof stanceReading>;
   readonly guarded: ReturnType<typeof guardedSubjects>;
+  readonly replies: (speaker: StanceSpeaker) => ReturnType<typeof stanceReplies>;
 } {
   const installed = (policy ?? undefined) as StancesPolicy | undefined;
-  const ended = states.flatMap((node) => (decodeCanonicalNode(node) as StancesState).ended);
+  const decoded = states.map((node) => decodeCanonicalNode(node) as StancesState);
+  const ended = decoded.flatMap((state) => state.ended);
   return {
     get reading() {
       return stanceReading(installed, actorId);
     },
     heard: hearSubjects(installed, actorId, text),
+    replies: (speaker) =>
+      installed
+        ? stanceReplies(
+            installed,
+            {
+              ended,
+              closed: decoded.flatMap((state) => state.closed),
+            },
+            actorId,
+            speaker,
+          )
+        : [],
     guarded: guardedSubjects(installed, { ended }, actorId),
   };
+}
+
+/** A question about an already delivered answer gets ordinary Talk context. A request
+ * to repeat can name no subject at all. Never discard a claim that the world must hear. */
+export async function stanceForReply(
+  hearing: ReturnType<typeof stancesOnMessage>,
+  heard: StancesHeard | undefined,
+  speaker: StanceSpeaker,
+  input: string,
+  history: AsyncIterable<{ sequence: number; words: string }>,
+): Promise<{ raised: StancesHeard | undefined; followUp?: number }> {
+  const original = { raised: heard };
+  if (heard?.claims.length) return original;
+  const request = input
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .replace(/^(?:please )?(?:(?:can|could|would|will) you )?(?:please )?/u, "")
+    .replace(/ please$/u, "");
+  const repeat =
+    /^(?:repeat(?: (?:that|it|yourself|what you said))?|(?:say|tell me) (?:that|it) (?:again|once more)|once more|again)$/u.test(
+      request,
+    );
+  if (!repeat && (!heard || /^(?:repeat |say .* again$)/u.test(request))) return original;
+  const replies = hearing.replies(speaker);
+  if (!replies.length) return original;
+  for await (const { sequence, words } of history) {
+    const previous = replies.find(
+      (reply) => (repeat || reply.subject === heard?.subjects[0]) && reply.words === words,
+    );
+    if (previous)
+      return repeat
+        ? { raised: { subjects: [previous.subject], claims: [] } }
+        : { raised: undefined, followUp: sequence };
+  }
+  return original;
 }
 
 /** The subjects a stored prompt was marked with: rules answer that turn, and no model reads it. */
@@ -68,5 +120,5 @@ export function stanceLines({ events }: Pick<WorldCommandResult, "events">): str
     | undefined;
   if (recorded === undefined) return undefined;
   const { payload } = decodeCanonicalNode(recorded.kernelEvent) as { payload: StancesAnswered };
-  return payload.answers.map(({ said }) => said.words).join(" ");
+  return payload.answers[0]?.said.words;
 }
