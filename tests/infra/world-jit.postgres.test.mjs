@@ -16,10 +16,9 @@ import {
   withDisposableDatabase,
   withSavedDatabase,
 } from "../../scripts/database/lib.mjs";
-import {
-  installReleasedSchema,
-  isShallowCheckout,
-} from "../../scripts/database/verify-releases.mjs";
+import { branch, checkout, main, run, useRepository } from "./fixtures/upgrade-branches.mjs";
+
+useRepository();
 
 async function checkLogins({ tools, environment }) {
   expect(
@@ -69,7 +68,16 @@ it("disables JIT when the owner upgrades a released world with hosted logins", a
   await withDisposableDatabase(
     async (fixture) => {
       const { tools, environment } = fixture;
-      await installReleasedSchema(tools, environment, isShallowCheckout() ? 3 : 0);
+      await applyMigrations(tools, environment);
+      await psql(tools, environment, `ALTER DATABASE "${environment.PGDATABASE}" RESET jit`);
+      const upgraded = await branch(
+        main,
+        0,
+        "jit-probe",
+        "19_feed_cursors.sql",
+        (text) => text,
+        "SELECT 1;",
+      );
       const password =
         environment.PGPASSWORD === undefined
           ? ""
@@ -82,7 +90,10 @@ it("disables JIT when the owner upgrades a released world with hosted logins", a
       ALTER ROLE clockgrove_mcp_secrets LOGIN ${password};
       CREATE ROLE clockgrove_research_executor LOGIN ${password};`,
       );
-      await applyMigrations(tools, { ...environment, PGUSER: "clockgrove_migrator" });
+      await run(process.execPath, ["scripts/database/migrate.mjs", "--environment=development"], {
+        cwd: await checkout(upgraded),
+        env: { ...environment, PGUSER: "clockgrove_migrator" },
+      });
       await checkLogins(fixture);
     },
     { settings: ["jit=on"] },

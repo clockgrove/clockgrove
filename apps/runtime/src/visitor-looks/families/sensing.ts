@@ -85,7 +85,7 @@ function heardIn(
     new Set(burningSpaces(state, senses, policy)),
     state,
   );
-  const describe = describeHearing(policy, state);
+  const describe = describeHearing(policy);
   return {
     sounds: heard.map(({ text }) => text),
     heard,

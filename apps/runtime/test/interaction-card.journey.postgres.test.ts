@@ -17,7 +17,7 @@ import {
   decodeRecordedWhy,
   decodeSayReceipt,
   INTERACTION_DISCLOSURES,
-  type SceneConnectionAttachment,
+  type SceneConnectionView,
 } from "@clockgrove/contracts";
 import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -284,7 +284,7 @@ async function cardJourney(pack: string, principal = "principal-caretaker") {
                   privacyClass: "public_scene",
                   interest: { selection: null, conversation: false, operator: false },
                 },
-              } as SceneConnectionAttachment,
+              } as SceneConnectionView,
               null,
               context,
               { ...facts, inspect: false },

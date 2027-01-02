@@ -122,13 +122,13 @@ const reduce: SectionReducer<"plots"> = (state, event, advanced) => {
       const food = findEntity(state.entities, objectId)?.resource?.quantity;
       if ((lost?.quantity ?? 0) !== (standing === "restarts" ? (food ?? 0) : 0))
         throw new DomainValidationError("event.lost", "a restarted crop loses all its food");
-      const ended = endPlotClaim(
-        advanced,
-        plotId,
-        objectId,
-        standing as PlotStanding,
-        event.type === "claim.lapsed" && "offersStand" in event.payload,
-      );
+      if (event.type === "claim.lapsed" && event.payload.place === "plot") {
+        const plot = state.plots?.find((entry) => entry.plotId === plotId);
+        const expected = plot?.holderPersonaId === undefined ? undefined : true;
+        if (event.payload.offersStand !== expected)
+          throw new DomainValidationError("event.offersStand", "expected for a visitor's plot");
+      }
+      const ended = endPlotClaim(advanced, plotId, objectId, standing as PlotStanding);
       validatePlotState(ended.plots);
       return ended;
     }

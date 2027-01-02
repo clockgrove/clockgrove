@@ -27,10 +27,7 @@ const validate: CommandSpec = {
   run: (options) =>
     readingOption("--pack", async () => {
       const source = readableSdkSource(await readPackDirectory(optionValue(options, "--pack")));
-      const validated = await validateWorldPack(source, {
-        ...packPorts,
-        requireLivingObjectives: true,
-      });
+      const validated = await validateWorldPack(source, packPorts);
       if (!validated.ok) return failed(validated.error);
       const { id: packId, version } = validated.value;
       return succeed({ packId, version, findings: lintWorldPack(validated.value) });

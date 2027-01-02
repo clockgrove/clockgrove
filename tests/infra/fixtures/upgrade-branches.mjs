@@ -73,7 +73,7 @@ export async function branch(from, minutes, slug, file, change, sql) {
   const schema = path.join(root, "db/schema", file);
   await writeFile(schema, change(await readFile(schema, "utf8")));
   const time = new Date(started + minutes * 60_000).toISOString().slice(0, 16);
-  await writeFile(path.join(root, "db/migrations", `${time.replace(/\D/gu, "")}-${slug}.sql`), sql);
+  await writeFile(path.join(root, "db/upgrades", `${time.replace(/\D/gu, "")}-${slug}.sql`), sql);
   git(root, "add", "db");
   git(root, "commit", "--quiet", "-m", slug);
   return git(root, "rev-parse", "HEAD");

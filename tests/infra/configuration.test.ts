@@ -969,9 +969,7 @@ describe("restricted database roles", () => {
       expect(config.resources.database.roles).not.toHaveProperty("guestAdmission");
       const prior = structuredClone(config);
       prior.resources.database.roles.guestAdmission = "clockgrove_guest_admission";
-      expect(fixtureSchema.parse(prior).resources.database.roles).toEqual(
-        config.resources.database.roles,
-      );
+      expect(fixtureSchema.safeParse(prior).success).toBe(false);
       for (const key of ["guestAdmission", "worldAuthorization"]) {
         const address = `random_password.database["${key}"]`;
         const review = (stage: string, actions: string[]) =>

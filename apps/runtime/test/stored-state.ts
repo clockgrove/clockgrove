@@ -1,40 +1,13 @@
-import { readdirSync, readFileSync } from "node:fs";
 import {
   decodeCanonicalNode,
   decodeStateRows,
   type EncodedPartitionState,
-  encodePartitionRows,
   encodePartitionState,
-  encodeStateDocument,
-  type PartitionStateDocument,
   plainValue,
 } from "@clockgrove/application";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
-import {
-  recordedFingerprints,
-  WORLD_HEADER_KEY,
-  WORLD_HEADER_TABLE,
-  worldValueFromRows,
-} from "@clockgrove/kernel";
+import { WORLD_HEADER_KEY, WORLD_HEADER_TABLE, worldValueFromRows } from "@clockgrove/kernel";
 import { advanceCommand, kernelModel, type TestWorld } from "./world-fixture.js";
-
-/**
- * The database release that split stored worlds into rows (issue 1964) and its SQL, found by the table
- * it creates.
- */
-export function rowsRelease(): { version: number; sql: string } {
-  const directory = new URL("../../../db/migrations/", import.meta.url);
-  const found = readdirSync(directory)
-    .filter((name) => name.endsWith(".sql"))
-    .map((name) => ({
-      version: Number.parseInt(name, 10),
-      sql: readFileSync(new URL(name, directory), "utf8"),
-    }))
-    .filter(({ sql }) => sql.includes("CREATE TABLE clockgrove.partition_state_rows ("));
-  const [release] = found;
-  if (!release || found.length > 1) throw new Error("expected one release to create the rows");
-  return release;
-}
 
 /** SQL for a partition's whole stored state, its document and rows, given `partition_states`' name. */
 export const storedState = (states = "partition_states") =>
@@ -124,35 +97,6 @@ export function withMaterials(grown: WorldState): WorldState {
     masses: ids.map((id) => [id, 5]),
   };
   return { ...grown, elements };
-}
-
-/** A document stored as before materials and more than two households had rows of their own. */
-export function storedInHeader(document: PartitionStateDocument): EncodedPartitionState {
-  const { state } = document;
-  const { header, rows } = encodePartitionRows(state);
-  const written = header as Record<"rowed" | "ordered", string[]> & { state: WorldState };
-  const kept = (table: string) => !/^(?:fuel|reading|mass|household)(?:-rank)?$/u.test(table);
-  const { elements, lifecycle } = state;
-  const older = {
-    state: {
-      ...written.state,
-      ...(elements && { elements }),
-      ...(lifecycle && {
-        lifecycle: {
-          ...written.state.lifecycle,
-          households: lifecycle.households,
-        },
-      }),
-    },
-    rowed: written.rowed.filter(kept),
-    ordered: written.ordered.filter(kept),
-  };
-  return Object.assign(encodeStateDocument(older, document), {
-    revision: state.revision,
-    simulationTime: state.simulationTime,
-    stateHash: recordedFingerprints(state)[0]!,
-    rows: rows.filter(({ table }) => kept(table)),
-  });
 }
 
 /** `principal` settling the lamp at `x`, against the partition at `revision`. */

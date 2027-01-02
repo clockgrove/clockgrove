@@ -213,8 +213,8 @@ it.skipIf(parent)("retains the first event cutoff through an eventless continuat
       );
       return plainValue(decodeCanonicalNode(JSON.parse(raw))) as {
         nextCommandId: string;
-        cutoffPartitionSequence?: bigint;
-        journalPosition?: bigint;
+        cutoffPartitionSequence: bigint;
+        ruleCutoffPartitionSequence: bigint;
       };
     };
     const resume = async () =>
@@ -262,13 +262,13 @@ it.skipIf(parent)("retains the first event cutoff through an eventless continuat
     }
     const before = await held();
     const trigger = "trusted:continue:cutoff-advance:2";
-    const anchor = async (column: "journal_position" | "partition_sequence") =>
+    expect(before.cutoffPartitionSequence).toBe(
       BigInt(
         await owner.sql(
-          `SELECT min(${column}) FROM clockgrove.events WHERE command_id='${trigger}'`,
+          `SELECT min(partition_sequence) FROM clockgrove.events WHERE command_id='${trigger}'`,
         ),
-      );
-    expect(before.cutoffPartitionSequence).toBe(await anchor("partition_sequence"));
+      ),
+    );
     const change = async (id: string, type: string, space: string, ruleId?: string) => {
       const command = ruleControl(owner, id, type, ruleId);
       expect((await owner.submit(command, { spaceId: space })).status).toBe(200);
@@ -279,7 +279,7 @@ it.skipIf(parent)("retains the first event cutoff through an eventless continuat
     const covered = BigInt(
       await owner.sql(`SELECT covered_sequence FROM clockgrove.rule_pass_cursors ${primary}`),
     );
-    expect(covered).toBeGreaterThan(before.cutoffPartitionSequence!);
+    expect(covered).toBeGreaterThan(before.cutoffPartitionSequence);
     const empty = async (id: string) => {
       await owner.replace(true);
       await resume();
@@ -291,20 +291,24 @@ it.skipIf(parent)("retains the first event cutoff through an eventless continuat
       expect(await pass()).toEqual([[]]);
     };
     await empty(before.nextCommandId);
-    const { cutoffPartitionSequence, ...transition } = await held();
-    expect(cutoffPartitionSequence).toBe(before.cutoffPartitionSequence);
-    // A previously persisted continuation stores a global position for this same first event.
-    const journalPosition = await anchor("journal_position");
-    const legacy = encodeCanonicalNode({ ...transition, journalPosition });
-    await owner.withSqlClient((client) =>
-      client.query(
-        `UPDATE clockgrove.rule_pass_cursors
+    const transition = await held();
+    expect(transition.cutoffPartitionSequence).toBe(before.cutoffPartitionSequence);
+    const setHeld = (value: object) =>
+      owner.withSqlClient((client) =>
+        client.query(
+          `UPDATE clockgrove.rule_pass_cursors
       SET carry=jsonb_set(carry,'{held}',$1::jsonb) WHERE partition_id=$2`,
-        [JSON.stringify(legacy), partitionId],
-      ),
-    );
+          [JSON.stringify(encodeCanonicalNode(value)), partitionId],
+        ),
+      );
+    await setHeld({ ...transition, journalPosition: 1n });
+    await expect(pass()).rejects.toThrow("held.journalPosition");
+    await setHeld(transition);
     await empty(transition.nextCommandId);
-    expect(await held()).toMatchObject({ journalPosition });
+    expect(await held()).toMatchObject({
+      cutoffPartitionSequence: before.cutoffPartitionSequence,
+      ruleCutoffPartitionSequence: before.ruleCutoffPartitionSequence,
+    });
     await resume();
     const fresh = (await pass()).flat();
     expect(fresh).toContainEqual({ ruleId: rule, enabled: false });

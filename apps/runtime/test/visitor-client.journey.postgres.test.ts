@@ -79,12 +79,7 @@ it("walks and speaks in a shared lighthouse using only the packed client", async
   const work = await mkdtemp(join(tmpdir(), "visitor-client-"));
   onTestFinished(() => rm(work, { recursive: true, force: true }));
   const pack = join(work, "lighthouse");
-  const when = { kind: "moved", spaceId: "beacon.gallery" };
-  await writeLighthouseGame(
-    pack,
-    { points: [{ id: "charts", when }], win: { points: ["charts"] } },
-    "cyclic",
-  );
+  await writeLighthouseGame(pack, "cyclic");
   const build = fileURLToPath(
     new URL("../../../packages/client/release/pack.mjs", import.meta.url),
   );

@@ -53,6 +53,12 @@ it("refuses records whose status, attribution or decision do not agree", () => {
     with_(committed, { authorityDecisionId: undefined }),
     with_(committed, { actionId: "action-other" }),
     with_(committed, { provenance: "legacy-wave0" }),
+    with_(committed, {
+      provenance: "legacy-wave0",
+      attribution: undefined,
+      actionId: undefined,
+      authorityDecisionId: undefined,
+    }),
   ])
     expect(() => decodeCommandReceipt(value, binding)).toThrow(ContractDecodeError);
   const other = decodeActorTargetBinding({ ...binding, id: "space-other" });

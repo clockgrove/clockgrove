@@ -2,7 +2,7 @@
 // test-seconds: 0.2
 // test-claim: A resident believes what it saw or heard a visitor do to what is another's: who took
 //   it in the light, into a hand or a bag, only that something broke in the dark; a replay of the
-//   journal believes the same, wherever in a trade it stops; what a character does when asked is
+//   journal distinguishes transfers from agreed trades; what a character does when asked is
 //   its own deed, and food or a bandage given to someone is a kindness, and no return when it was
 //   theirs; and it perceives every thing a visitor picks up, puts down or puts away where a visitor
 //   there would, by the light the act leaves, a rule tells each act from the others, and only a
@@ -1012,7 +1012,7 @@ it("tells what is done with part of a heap as with the whole", async () => {
   expect(told(joined.known.keeper!)).toEqual([[`put-down wood ${part} mine`]]);
 });
 
-it("rebuilds a trade as agreed up to a cursor that stands between its two transfers", async () => {
+it("rebuilds a transfer as a taking and an agreed trade as no taking", async () => {
   const goods = (objectId: string, x: number) =>
     at(objectId, hall, x, { resource: { kind: "food", quantity: 5 } });
   const crate = { objectId: "crate", kind: "food", quantity: 2 };
@@ -1032,21 +1032,23 @@ it("rebuilds a trade as agreed up to a cursor that stands between its two transf
       },
     ],
   } as never);
+  const taken = { kind: "food", quantity: 2, fromObjectId: "crate", toObjectId: "purse" };
+  const changes = [
+    { type: "resource.transferred", payload: taken },
+    {
+      type: "resource.transferred",
+      payload: { kind: "food", quantity: 1, fromObjectId: "purse", toObjectId: "crate" },
+    },
+  ];
   const events = (
     [
-      [
-        "resource.transferred",
-        { kind: "food", quantity: 2, fromObjectId: "crate", toObjectId: "purse" },
-      ],
-      [
-        "resource.transferred",
-        { kind: "food", quantity: 1, fromObjectId: "purse", toObjectId: "crate" },
-      ],
+      ["resource.transferred", taken],
       [
         "trade.settled",
         {
           ...{ tradeId: "offer", actorId: "porter", offererActorId: "keeper" },
           receiveObjectId: "purse",
+          moves: { changes, hands: [] },
         },
       ],
     ] as const
@@ -1077,7 +1079,7 @@ it("rebuilds a trade as agreed up to a cursor that stands between its two transf
     );
     return drafts.filter(({ type }) => type === "BeliefRevised").length;
   };
-  expect([await believed(events.slice(0, 1)), await believed(events)]).toEqual([1, 0]);
+  expect([await believed(events.slice(0, 1)), await believed(events.slice(1))]).toEqual([1, 0]);
 });
 
 it("replays a claim as a silent act for residents who saw it", async () => {

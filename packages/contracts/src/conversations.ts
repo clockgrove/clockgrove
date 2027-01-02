@@ -106,9 +106,9 @@ export interface ModerationShadowJudgement {
   readonly costMicrousd: number | null;
   /**
    * The route-changing harm codes (issue 271), each a yes/no answer or `null` when unanswered; the
-   * whole map `null` without an answered call. Absent on judgements recorded before categories.
+   * whole map `null` without an answered call.
    */
-  readonly categories?: Readonly<Record<ModerationCategoryCode, boolean | null>> | null;
+  readonly categories: Readonly<Record<ModerationCategoryCode, boolean | null>> | null;
 }
 
 /** The route-changing harm codes the moderation judge answers (issue 271). */
@@ -138,13 +138,14 @@ export function decodeModerationShadowJudgement(
       "model",
       "latencyMs",
       "costMicrousd",
+      "categories",
     ],
-    ["categories"],
+    [],
     path,
   );
-  let categories: Record<ModerationCategoryCode, boolean | null> | null | undefined;
+  let categories: Record<ModerationCategoryCode, boolean | null> | null;
   if (v.categories === null) categories = null;
-  else if (v.categories !== undefined) {
+  else {
     const map = record(v.categories, `${path}.categories`);
     exactKeys(map, MODERATION_CATEGORY_CODES, [], `${path}.categories`);
     categories = Object.fromEntries(
@@ -180,7 +181,7 @@ export function decodeModerationShadowJudgement(
     latencyMs: v.latencyMs === null ? null : nonNegativeInteger(v.latencyMs, `${path}.latencyMs`),
     costMicrousd:
       v.costMicrousd === null ? null : nonNegativeInteger(v.costMicrousd, `${path}.costMicrousd`),
-    ...(categories === undefined ? {} : { categories: Object.freeze(categories) }),
+    categories: Object.freeze(categories),
   });
 }
 

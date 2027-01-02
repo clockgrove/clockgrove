@@ -1,9 +1,6 @@
 # Games
 
-For a play or either clock, shared guests, a living-only policy or a policy with `games`, declare wins in
-`games[].endings` and points in `games[].score.points`. A win or points supplied only
-in `game` fail validation. The author command `pack validate` checks this even on
-packs without a declared living mode (`requireLivingObjectives`). Set [fire and harm](objects.md#fire-and-harm) on the visitor policy.
+Declare wins in `games[].endings` and points in `games[].score.points`. Set [fire and harm](objects.md#fire-and-harm) on the visitor policy.
 
 An optional `games` list declares up to 16 [games](../../../domain/docs/games.md). Omit it and the world has none.
 
@@ -160,12 +157,12 @@ A condition, at most 128 in a game, is one of:
 
 ## Tests of skill in a game
 
-Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player game's
-[tests of skill](single-player-game.md#tests-of-skill), and each result is `{happens, words}`. Set optional `preview: "words"` to withhold projected scores and endings. A result is all
+Each of `tests` is `{id, act, does, good, fair, poor}`, and each result is `{happens, words}`. Set optional `preview: "words"` to withhold projected scores and endings. A result is all
 [a claim](../../../domain/docs/game-tests.md) can cause, with the points that name it as `tried`.
 
-- `act` is one of `moved`, `pickup`, `drop`, `put`, `use` and `sensed`, with the fields listed under [tests of skill](single-player-game.md#tests-of-skill), and no two
-  tests cover the same act.
+- `act` identifies a unique act by `kind` and its fields. Use `spaceId` for `moved`, `objectId` for
+  `pickup` and `drop`, both `objectId` and `containerId` for `put`, `use` and `targetId` for `use`,
+  or `sense` for `sensed`.
 - The game must start `{on: "players"}`, and its score has no `carry`. With `ranks`, a client claim is refused. Do the act directly for the automatic fair result.
 - `fair` must let the act happen, and no ending may name `tried` or wait for a score only claims reach, so a
   player whose client runs no test can finish.

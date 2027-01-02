@@ -450,7 +450,14 @@ describe("native recoverable bounded scene delivery", () => {
             subscription: "none",
           },
         };
-        expect(await attachments()).toEqual([resumed, admitted]);
+        const initial = await attachments();
+        expect(initial).toEqual([resumed, admitted]);
+        for (const field of ["callerKind", "authentication"] as const) {
+          const { [field]: _missing, ...incomplete } = initial[0]!;
+          expect(() => decodeSceneConnectionAttachment(incomplete)).toThrow(
+            `attachment.${field}: missing field`,
+          );
+        }
         ack(first.socket, base + 1n, 1);
         await first.received.recovery("revision_unavailable");
         expect(await attachments()).toEqual([resumed, admitted]);

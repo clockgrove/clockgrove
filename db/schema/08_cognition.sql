@@ -826,10 +826,9 @@ BEGIN
     OR octet_length(evidence::text)>16384 OR evidence->>'mode' IS DISTINCT FROM 'shadow'
     OR NOT evidence ?& ARRAY['schemaVersion','pointId','sessionId','messageId','actorId','simulationTime',
       'policyVersion','confidenceThreshold','inputSha256','signature','detail','mode','status',
-      'disposition','injection','confidenceBp','modelAlias','model','latencyMs','costMicrousd']
-    OR (evidence->'schemaVersion'='2'::jsonb AND NOT evidence ? 'categories')
-    OR (evidence->'schemaVersion'='1'::jsonb AND evidence ? 'categories')
-    OR (evidence ? 'categories' AND jsonb_typeof(evidence->'categories') NOT IN ('object','null'))
+      'disposition','injection','confidenceBp','modelAlias','model','latencyMs','costMicrousd','categories','usage']
+    OR evidence->'schemaVersion' IS DISTINCT FROM '2'::jsonb
+    OR jsonb_typeof(evidence->'categories') NOT IN ('object','null')
     OR (jsonb_typeof(evidence->'categories')='object' AND (
       NOT (evidence->'categories') ?& ARRAY['sexual_minors','harm_to_others','self_harm_intent',
         'self_harm_encouragement','stated_minor']
@@ -840,15 +839,14 @@ BEGIN
       'schemaVersion','pointId','sessionId','messageId','actorId','simulationTime','policyVersion',
       'confidenceThreshold','inputSha256','signature','detail','mode','status','disposition','injection',
       'confidenceBp','modelAlias','model','latencyMs','costMicrousd','categories','usage']))
-    OR (evidence ? 'usage' AND (jsonb_typeof(evidence->'usage') IS DISTINCT FROM 'object'
+    OR (jsonb_typeof(evidence->'usage') IS DISTINCT FROM 'object'
       OR NOT (evidence->'usage') ?& ARRAY['calls','inputTokens','outputTokens']
       OR EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(evidence->'usage')='object'
           THEN evidence->'usage' ELSE '{}'::jsonb END) u
         WHERE u.key<>ALL(ARRAY['calls','inputTokens','outputTokens'])
           OR (u.value<>'null'::jsonb AND (jsonb_typeof(u.value)<>'number' OR u.value#>>'{}' !~ '^[0-9]+$'
             OR CASE WHEN u.value#>>'{}' ~ '^[0-9]+$' THEN (u.value#>>'{}')::numeric>9007199254740991 ELSE false END))
-          OR (u.key='calls' AND u.value NOT IN ('null'::jsonb,'0'::jsonb,'1'::jsonb)))))
-    OR coalesce(evidence->>'schemaVersion','') NOT IN ('1','2')
+          OR (u.key='calls' AND u.value NOT IN ('null'::jsonb,'0'::jsonb,'1'::jsonb))))
     OR evidence->>'pointId' IS DISTINCT FROM 'moderation-shadow'
     OR coalesce(evidence->>'status','') NOT IN ('picked','low-confidence','cant-tell','failed','skipped')
     OR jsonb_typeof(evidence->'disposition') NOT IN ('string','null')

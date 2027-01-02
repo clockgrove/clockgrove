@@ -43,7 +43,8 @@ async function play(source: MadeSource, walkthrough: readonly { exit: string }[]
   const world = seededPlayWorld(source, seeded.value);
   if (!world.ok) throw new Error(world.error.message);
   expect(world.policy).toMatchObject({ livingOnly: true, sharedGuests: true, maximumPlayers: 1 });
-  expect(world.policy.game).toBeUndefined();
+  expect(world.policy).not.toHaveProperty("game");
+  expect(world.policy.games).toMatchObject([{ id: "journey" }]);
   let step = await world.act(world.initial, 1, "visitor.join", {});
   for (const move of walkthrough) {
     if (!step.position) throw new Error("guest could not advance");

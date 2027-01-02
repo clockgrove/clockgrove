@@ -40,10 +40,7 @@ interface StepRow {
   request_hash: string;
   id: string;
   from_revision: string;
-  revision: string;
   through: string;
-  state_hash: string;
-  sequence: string | null;
   endpoint: { revision: string; through: string; state_hash: string; sequence: string } | null;
 }
 
@@ -93,8 +90,7 @@ export async function recordedPreviewStep(
   );
   const stored = await client.query(
     `SELECT (SELECT e.result->'value' FROM clockgrove.command_receipts e WHERE e.tenant_id=r.tenant_id AND e.command_id='trusted:preview-settlement:'||r.command_id AND e.status='committed') AS endpoint, command_bytes,request_hash,command_id AS id,COALESCE(result#>>'{projectionDelta,previewFromRevision}',result#>>'{projectionDelta,fromRevision}') AS from_revision,
-       result#>>'{value,revision}' AS revision,result#>>'{value,simulationTime}' AS through,result#>>'{value,stateHash}' AS state_hash,
-       COALESCE(result#>>'{events,-1,partitionSequence}',result#>>'{projectionDelta,previewCoveredSequence}') AS sequence
+       result#>>'{value,simulationTime}' AS through
      FROM clockgrove.command_receipts r WHERE tenant_id=$1 AND command_id=ANY($2::text[])
        AND attribution->>'principalId'=$3 AND status='committed' AND routed_space_id=$4
        AND result#>>'{value,status}'='committed' AND result#>>'{value,complete}'='true'
@@ -127,7 +123,12 @@ export async function recordedPreviewStep(
       command.payload.maxInputs !== prior.maxInputs
     )
       conflict();
-    if (!step.endpoint || step.endpoint.through !== step.through) conflict();
+    if (
+      !step.endpoint ||
+      step.endpoint.through !== step.through ||
+      typeof step.endpoint.sequence !== "string"
+    )
+      conflict();
     return {
       id,
       revision: step.endpoint.revision,
@@ -146,7 +147,6 @@ export async function recordedPreviewStep(
     through: control.through,
     previousRunId: prior.previousRunId,
     declaration: prior,
-    linked: prior.previousRunId !== undefined,
   };
 }
 
@@ -158,23 +158,13 @@ export async function linkedIntervalStart(
   input: Identity,
   principal: PrincipalId,
   run: RecordedStep,
-  origin: {
-    control: { from: string; sequence: string };
-    preview: { from: string; sequence: string };
-  },
 ) {
-  if (run.previousRunId === undefined) {
-    if (run.control.from !== origin.control.from || run.preview.from !== origin.preview.from)
-      return;
-    return { control: origin.control.sequence, preview: origin.preview.sequence };
-  }
+  if (run.previousRunId === undefined) return;
   const prior = await recordedPreviewStep(client, input, principal, run.previousRunId);
   if (
     prior.control.revision !== run.control.from ||
     prior.preview.revision !== run.preview.from ||
-    BigInt(prior.through) > BigInt(run.through) ||
-    prior.control.sequence === null ||
-    prior.preview.sequence === null
+    BigInt(prior.through) > BigInt(run.through)
   )
     return;
   return { control: prior.control.sequence, preview: prior.preview.sequence };
