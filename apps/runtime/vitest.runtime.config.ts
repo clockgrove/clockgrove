@@ -59,6 +59,8 @@ const workers = Math.max(
 // before the parallel files so PostgreSQL and worker startups stay within the per-file limit.
 // The paired learning journey competes with simultaneous local world launches for its 60 s tier.
 const alone = [
+  // It holds each place to one second of wall clock, which neighbours on the same CPUs use up.
+  "test/town-advance.postgres.test.ts",
   // Concurrent local world launches and private PostgreSQL setup compete for CPU (#1840).
   "test/cave-private-game.journey.postgres.test.ts",
   // Wickerfold runs two worlds concurrently for three nights and timed out beside other tests (#2191).
