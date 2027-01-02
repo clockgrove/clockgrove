@@ -13,6 +13,7 @@ import {
   type Town,
 } from "./living-guests.js";
 import { guestLookup } from "./play-caller.js";
+import { worldIntroduction } from "./world-introduction.js";
 
 export { type GuestActionStep, openGuestActions } from "./guest-actions.js";
 export {
@@ -231,7 +232,7 @@ export function openGuestIssuer(options: {
   spaces: readonly string[];
   ledger: GuestLedger;
   now: () => number;
-  policy: {
+  policy: import("./world-introduction.js").PublicPolicy & {
     sharedFeatures?: readonly string[];
     narrator?: unknown;
     sharedGuests?: boolean;
@@ -405,6 +406,7 @@ export function openGuestIssuer(options: {
         if (path === "/internal/guest-narrator")
           return json({
             narrator: narrator ?? null,
+            ...worldIntroduction(options.policy),
             sharedFeatures: [
               ...(options.policy.sharedFeatures ?? []),
               ...(options.media?.paid && "painter" in options.media.paid.making

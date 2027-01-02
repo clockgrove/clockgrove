@@ -16,6 +16,8 @@ An offline export from a world with erasure must contain only anonymous physical
 
 ### Player key storage
 
+Deploy the sealed undo upgrade before enabling encrypted writers. Undo uses the act category and, for Talk, a command-specific digest of the addressed resident. It never opens the envelope. Recording a pending referee or character answer requires the original key and matching canonical command. Utility dispatches belong to non-visitor commands.
+
 Deploy the key table before enabling encrypted writers. Installing the table alone leaves worlds ineligible for erasure. The journal transaction must check membership and revocation before sealing, and serialize with revocation through commit. Use the player's own live command context with a category shared by their membership and caller ceiling (`public_scene` for guests or `conversation` for private contributions). Enforce the contribution's own privacy rules before opening it. Key reads and inserts lock the matching live membership for share through commit. Use a read-write transaction, even for opening a key.
 
 `worlds.encrypted_player_journal` defaults to false. Only privileged provisioning can set it at birth. Leave it off until every writer encrypts contributions.

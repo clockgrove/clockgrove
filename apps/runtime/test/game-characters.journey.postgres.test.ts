@@ -8,7 +8,7 @@ import { truthOf } from "./world-fixture.js";
 
 it("waits for the player before the pilot agrees by fallback", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
-  const { call, fixture } = await start("characters", true, undefined, {
+  const { call, fixture, client } = await start("characters", true, undefined, {
     time: "play",
     policy: {
       steppedOutBody: "out",
@@ -49,6 +49,10 @@ it("waits for the player before the pilot agrees by fallback", async ({ onTestFi
         },
       ],
     },
+  });
+  expect(client.getServerVersion()).toMatchObject({
+    title: "Table",
+    description: "Take the hammer.",
   });
   const { token, world } = (await call("play_start", { entry: "one" })).value;
   const { worldId } = world;
