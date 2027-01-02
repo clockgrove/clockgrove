@@ -1439,20 +1439,24 @@ export class RuntimeWorker {
         (command.type === "visitor.say" || command.type === "visitor.whisper"
           ? (command.payload as { text?: unknown }).text
           : undefined);
-      const judge = () =>
-        !options.preview && typeof words === "string" && !prepared.stored
-          ? this.bindings
-              .speechReferral?.(
-                scope,
-                context,
-                decoded.sensitive
-                  ? decodeOpaqueId(crypto.randomUUID(), "CommandId")
-                  : command.commandId,
-                decoded.sensitive ? withoutSensitiveText(words) : words,
-                judgement,
-              )
-              .catch(() => undefined)
-          : undefined;
+      const judge = () => {
+        if (options.preview || typeof words !== "string" || prepared.stored) return;
+        const attempt = attemptSpeech.get(request);
+        if (attempt?.check) return attempt.check;
+        const pending = this.bindings
+          .speechReferral?.(
+            scope,
+            context,
+            decoded.sensitive
+              ? decodeOpaqueId(crypto.randomUUID(), "CommandId")
+              : command.commandId,
+            decoded.sensitive ? withoutSensitiveText(words) : words,
+            judgement,
+          )
+          .catch(() => undefined);
+        if (attempt && pending) attempt.check = pending;
+        return pending;
+      };
       const refuseBeforeSubmit = async (response: Response) => {
         if (command.type === VISITOR_JOIN && !options.preview && prepared.stored === undefined)
           await this.bindings.privateWorlds?.cancelEntry(scope, context);
@@ -1924,7 +1928,7 @@ export class RuntimeWorker {
         // For the person who spoke alone, whatever the resident answers: nobody near hears it.
         const referral = receipt
           ? receipt.message.referral
-          : said
+          : said && speaking
             ? await this.bindings
                 .speechReferral?.(scope, context, said.commandId, talk.text)
                 .catch(() => undefined)
@@ -2568,7 +2572,6 @@ const HIDDEN_EVENTS: ReadonlySet<string> = new Set([
 const ownEvent = <Event extends { readonly type: string }>(events: readonly Event[]) =>
   events.find(({ type }) => type !== "visitor.standing");
 
-/** A world command's committed or rejected receipt, new or (`replayed`) stored. */
 type SpeechReferral = Readonly<{ text: string; resource: string }>;
 
 async function withSpeechReferral(
@@ -2583,6 +2586,7 @@ async function withSpeechReferral(
   });
 }
 
+/** A world command's committed or rejected receipt, new or (`replayed`) stored. */
 function worldResult(
   note: RequestNote,
   result: WorldCommandResult,

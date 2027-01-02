@@ -41,7 +41,14 @@ export const freshAttempts = new WeakMap<
 >();
 
 // Keep the selected line local to the submitting guest. Command receipts omit speech.
-export const attemptSpeech = new WeakMap<Request, { text?: string }>();
+export const attemptSpeech = new WeakMap<
+  Request,
+  {
+    text?: string;
+    // Automatic resends of the same bytes share the first attempt's deadline.
+    check?: Promise<Readonly<{ text: string; resource: string }> | undefined>;
+  }
+>();
 
 export const visitorContexts = new WeakMap<
   object,

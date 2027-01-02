@@ -22,6 +22,7 @@ import { GUEST_PATH } from "../src/guest-shared.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
 import { sharedRetry } from "../src/guest-tools/shared-retry.js";
 import "../src/guest-tools/shared-say.js";
+import { OwnerMailboxError } from "../src/mailbox.js";
 import { moderationShadowPolicy } from "../src/moderation-shadow.js";
 import type { PersonalDetailsPort } from "../src/personal-details.js";
 import type { SpendAdmission } from "../src/usage-admission.js";
@@ -828,7 +829,15 @@ describe("personal details at the runtime's doors", () => {
   it("returns private help through a hold and a retried command", async () => {
     const referral = { text: "World help", resource: "World resource" };
     const check = vi.fn(async () => referral);
-    const door = visitorDoor(vi.fn(), {}, undefined, undefined, check);
+    const door = visitorDoor(
+      async () => {
+        throw new OwnerMailboxError("owner_mailbox_timeout", 1);
+      },
+      {},
+      undefined,
+      undefined,
+      check,
+    );
     const send = (text: string) =>
       door.send("/v1/runtime/commands", visitorCommand({ kind: "say", text }), undefined, true);
     const held = await send(PHONE);
@@ -852,7 +861,12 @@ describe("personal details at the runtime's doors", () => {
         events: [],
       }),
     };
-    const attempts = [{ ...TIMEOUT, body: { ...TIMEOUT.body, referral } }, replay];
+    const timeout = await send(HELLO);
+    expect(timeout).toMatchObject({
+      status: 503,
+      body: { error: "owner_mailbox_timeout", referral },
+    });
+    const attempts = [timeout, replay];
     const { play } = guestPlay(() => attempts.shift() ?? replay);
     expect(await play.act("guest-token", "say", { text: HELLO })).toMatchObject({
       outcome: { status: "committed", referral },
