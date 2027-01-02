@@ -121,6 +121,7 @@ import {
   parseSpace,
 } from "./collections.js";
 import { checkGameNeeds } from "./game-needs.js";
+import { lintEntityNames } from "./lint.js";
 import { checkLivingRoles, type RoleActor } from "./living-roles.js";
 import {
   array,
@@ -2810,7 +2811,9 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     const own = { [visitorPolicyPath]: bytesOf.get(visitorPolicyPath)! };
     publishedPolicyHash = await ports.sha256(withholdMedia(own).resources[visitorPolicyPath]!);
   }
+  const nameFinding = visitorPolicy && lintEntityNames(visitorPolicy, visitorPolicyPath);
   const pack: ValidatedWorldPack = {
+    ...(nameFinding && { nameFinding }),
     schemaVersion: 2,
     id,
     version,

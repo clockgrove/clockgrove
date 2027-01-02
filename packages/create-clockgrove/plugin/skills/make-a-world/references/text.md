@@ -89,6 +89,7 @@ blue watercolour wash, white gulls and clean lines of sun on the pier.
       {
         "id": "post.keeper",
         "name": "Venn",
+        "proper": true,
         "description": "The keeper points east to the pier."
       }
     ],
@@ -194,6 +195,7 @@ returned handle for a discovery when playing.
       {
         "id": "play.sort",
         "name": "Brass Q",
+        "article": "the",
         "description": "A curled tail catches your thumb.",
         "discoverBy": "touch"
       }
@@ -274,12 +276,14 @@ drop, so touching the tool alone earns nothing.
       {
         "id": "play.crank",
         "name": "Oak crank",
+        "article": "the",
         "description": "A square end fits snugly in your palm.",
         "toolUses": ["open"]
       },
       {
         "id": "play.sluice",
         "name": "Sluice",
+        "article": "the",
         "description": "A gate across the millrace.",
         "targetUses": ["open"],
         "visitorUses": ["open"],
@@ -380,6 +384,7 @@ both possession and a burning lamp at the destination.
       {
         "id": "play.lamp",
         "name": "Lantern",
+        "article": "the",
         "description": "A wick waits for a spark.",
         "light": { "flame": true, "heat": true }
       }
@@ -459,10 +464,11 @@ Dropping the string at Reed’s feet cannot win.
       {
         "id": "play.reed",
         "name": "Reed",
+        "proper": true,
         "description": "The fiddler holds up a snapped string.",
         "manner": {"wants": ["play.wire"]}
       },
-      {"id": "play.wire", "name": "Silver string", "description": "Coiled and ready to fit."}
+      {"id": "play.wire", "name": "Silver string", "article": "the", "description": "Coiled and ready to fit."}
     ],
     "mobility": {
       "archetypes": [{"id": "play.wire-kind", "mobility": "world"}],
@@ -542,7 +548,7 @@ Require the log in hand back at the dock.
         "exits": [{"name": "leave", "to": "play.dock"}]
       }
     ],
-    "entities": [{"id": "play.log", "name": "Ship log", "description": "The roll of the crew."}],
+    "entities": [{"id": "play.log", "name": "Ship log", "article": "the", "description": "The roll of the crew."}],
     "mobility": {
       "archetypes": [{"id": "play.log-kind", "mobility": "world"}],
       "acceptsGifts": [],
