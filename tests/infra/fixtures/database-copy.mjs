@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createConnection, createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { prepareDatabase, withReleaseLock } from "../../../scripts/ci/database-release.mjs";
-import { recordDeploymentPhase } from "../../../scripts/ci/deploy.mjs";
+import { activateRelease, recordDeploymentPhase } from "../../../scripts/ci/deploy.mjs";
 import {
   applyMigrations,
   databaseCreateOptions,
@@ -113,6 +113,21 @@ export async function withCopy(operation, latency = 0) {
             return operation({
               copy,
               query,
+              activate: (publish, restore) =>
+                withReleaseLock(owner.href, async (lock) => {
+                  await lock.freeze(source);
+                  await activateRelease(
+                    { version: "previous" },
+                    publish,
+                    restore,
+                    lock,
+                    destination,
+                  );
+                }),
+              resume: (former) =>
+                withReleaseLock(owner.href, (lock) =>
+                  lock.resumeSource(former ? source : destination),
+                ),
               candidate: (sql) => psqlQuery(tools, migrationEnv, sql),
             });
           },

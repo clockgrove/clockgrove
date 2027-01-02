@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 2
-// test-claim: The privileged erasure request rechecks self or town ownership and an exact single-player confirmation before family revocation.
+// test-claim: The privileged erasure request rechecks self or town ownership and an exact single-player confirmation before family revocation and anonymous billing.
 // test-reason: Requires real PostgreSQL privileges, transaction-local authentication and the family retirement transaction.
 
 import { withClientTransaction } from "@clockgrove/persistence";
@@ -85,6 +85,28 @@ it("requires the signed-in player or a current town owner to confirm exactly one
     );
     await expect(request("owner", player, prompt)).rejects.toMatchObject({ code: "42501" });
     expect(await db.truth("SELECT count(*) FROM clockgrove.pending_player_erasures")).toBe("0");
+    const usage = `INSERT INTO clockgrove.usage_events
+      (tenant_id,event_id,world_id,timeline_id,space_id,category,source,resource,status,
+       principal_id,persona_id,actor_id,session_id,run_id,root_run_id,quantities,occurred_at)
+      SELECT 'tenant-j-a','run_step:'||w||p||':1',w,w,'square','model_call','run_step',
+        'model','succeeded',p,p,'resident',p,p,p,'{"calls":2}',d::timestamptz
+      FROM (VALUES ('garden','principal-j-a','2027-01-01Z'),('farm','principal-j-a','2027-01-02Z'),
+        ('school','principal-j-a','2027-01-01Z'),('garden','guest:one','2027-01-01Z'),
+        ('garden','friend','2027-01-01Z')) events(w,p,d)
+      ON CONFLICT DO NOTHING`;
+    await db.truth(usage);
+    const totals = `SELECT coalesce(world_id,'tenant')||'/'||
+      coalesce((occurred_at AT TIME ZONE 'UTC')::date::text,'all')||'/'||
+      sum((quantities->>'calls')::int) FROM clockgrove.usage_events
+      WHERE tenant_id='tenant-j-a' AND resource='model'
+      GROUP BY GROUPING SETS ((world_id),((occurred_at AT TIME ZONE 'UTC')::date),())
+      ORDER BY 1`;
+    const expected =
+      "farm/all/2\ngarden/all/6\nschool/all/2\ntenant/2027-01-01/8\ntenant/2027-01-02/2\ntenant/all/10";
+    expect(await db.truth(totals)).toBe(expected);
+    await expect(db.truth("UPDATE clockgrove.usage_events SET quantities='{}'")).rejects.toThrow(
+      /immutable/,
+    );
     const pending = await request(player, player, prompt);
     expect(pending).toEqual({ pending: expect.any(String) });
     expect(await request(player, player, prompt)).toEqual(pending);
@@ -103,6 +125,28 @@ it("requires the signed-in player or a current town owner to confirm exactly one
         "SELECT principal_id FROM clockgrove.world_memberships WHERE world_id='garden' AND revoked_at IS NOT NULL ORDER BY principal_id",
       ),
     ).toBe("guest:one\nprincipal-j-a");
+    await db.truth(usage);
+    await db.truth(`INSERT INTO clockgrove.usage_events
+      (tenant_id,event_id,world_id,timeline_id,space_id,category,source,resource,status,
+       principal_id,persona_id,actor_id,session_id,run_id,root_run_id,quantities,occurred_at)
+      VALUES ('tenant-j-a','run_step:late:2','farm','farm','square','model_call','run_step',
+        'late','succeeded','principal-j-a','personal','resident','personal','late','late','{"calls":1}',now())`);
+    expect(
+      await db.truth("SELECT principal_id FROM clockgrove.usage_events WHERE resource='late'"),
+    ).toBe("system:anonymous-visitor");
+    expect(await db.truth(totals)).toBe(expected);
+    expect(
+      await db.truth(`SELECT world_id||'/'||principal_id FROM clockgrove.usage_events
+      WHERE tenant_id='tenant-j-a' AND resource='model' ORDER BY 1`),
+    ).toBe(
+      "farm/system:anonymous-visitor\ngarden/friend\ngarden/system:anonymous-visitor\ngarden/system:anonymous-visitor\nschool/principal-j-a",
+    );
+    expect(
+      await db.truth(`SELECT count(*) FROM clockgrove.usage_events e
+      WHERE principal_id='system:anonymous-visitor' AND
+      (session_id<>principal_id OR persona_id IS NOT NULL OR run_id IS NOT NULL OR root_run_id IS NOT NULL
+      OR event_id !~ '^run_step:[a-f0-9]{64}$')`),
+    ).toBe("0");
   } finally {
     await db.close();
   }

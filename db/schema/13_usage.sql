@@ -1072,7 +1072,7 @@ CREATE TRIGGER usage_events_capture_admission AFTER INSERT ON clockgrove.usage_e
 
 CREATE TRIGGER usage_events_no_truncate BEFORE TRUNCATE ON clockgrove.usage_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER usage_events_no_update_delete BEFORE DELETE OR UPDATE ON clockgrove.usage_events FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER usage_events_no_delete BEFORE DELETE ON clockgrove.usage_events FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER usage_webhooks_no_delete BEFORE DELETE ON clockgrove.usage_webhooks FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
