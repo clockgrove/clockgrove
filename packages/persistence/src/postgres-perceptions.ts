@@ -6,9 +6,12 @@ import {
   episodeRefusal,
   formEpisode,
   JOURNAL_EVENT_REGISTRY,
+  type JournalExecuteResult,
   livePerceptionDrafts,
   type PerceivedCognition,
+  type PerceptionStorePort,
   type RecordedMaintenance,
+  silentDecayDrafts,
   verifyCognitiveEvents,
   type WorldCognitionPolicies,
   type WorldCommandPerceptions,
@@ -21,7 +24,7 @@ import type {
   EpisodeRecordedPayload,
   RelationshipRevisedPayload,
 } from "@clockgrove/contracts";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, RELATIONSHIP_TYPES } from "@clockgrove/contracts";
 
 import { COGNITIVE_OVERLAY_CTE, namedCognitiveEventsCte } from "./postgres-cognitive-overlay.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
@@ -62,6 +65,18 @@ export interface EpisodeProposalResult {
   readonly episodeId: string;
 }
 
+export function decayCandidates(declared: WorldCommandPerceptions) {
+  const policy = declared.relationships;
+  if (!policy?.relationships || !declared.end) return;
+  const cutoff = declared.end.simulationTime - policy.decayIntervalMs;
+  if (cutoff < 0) return;
+  return {
+    cutoff,
+    actors: declared.policy.actors.filter((actor) => !policy.optOutActors.includes(actor)),
+    types: RELATIONSHIP_TYPES.filter((type) => policy.types[type].decay > 0),
+  };
+}
+
 /**
  * The perception write path over `clockgrove.cognitive_events` and `clockgrove.perception_cursors`
  * (migration 0091). The caller is the world's system principal; the database admits each row only for
@@ -79,11 +94,12 @@ export class PostgreSqlPerceptionStore {
     to: bigint,
     declared: WorldCommandPerceptions,
     cognition: WorldCognitionPolicies,
-    decayBefore?: number,
+    live?: readonly JournalExecuteResult[],
   ) {
     const end = declared.end;
     if (!end || to <= from || !declared.perceptions)
       throw new Error("incomplete live perception range");
+    const decay = live && live.length > 1 ? decayCandidates(live.at(-1)!.perceptions!) : undefined;
     return withClientTransaction(
       this.client,
       {
@@ -101,7 +117,6 @@ export class PostgreSqlPerceptionStore {
           WHERE owner.current_line AND c.tenant_id=$1 AND c.world_id=$2 AND c.timeline_id=$3 AND c.partition_id=$4
             AND c.covered_sequence=$5
             AND NOT EXISTS (SELECT FROM clockgrove.field_guide_readings($1,$2,$3,$4,$6))
-            AND NOT EXISTS (SELECT FROM clockgrove.due_relationships($1,$2,$3,$8::bigint))
           RETURNING EXISTS(SELECT FROM clockgrove.activation_perception_subscribers($1,$2,$3)) AS subscribers`,
           [
             scope.tenantId,
@@ -110,22 +125,80 @@ export class PostgreSqlPerceptionStore {
             scope.partitionId,
             from.toString(),
             to.toString(),
-            [end.commandId],
-            decayBefore !== undefined && decayBefore >= 0 ? decayBefore : null,
+            live?.map((step) => step.perceptions!.end!.commandId) ?? [end.commandId],
           ],
         );
-        if (!moved.rows.length) return;
-        const batch = await livePerceptionDrafts(authorization, scope, declared, cognition, {
+        const row = moved.rows[0] as { subscribers: boolean } | undefined;
+        if (!row) return;
+        const history: Pick<PerceptionStorePort, "beliefHistory" | "relationshipHistory"> = {
           beliefHistory: (_, at, beliefs) => this.beliefHistoryInTransaction(at, beliefs),
           relationshipHistory: (_, at, request) =>
             this.relationshipHistoryInTransaction(at, request),
+        };
+        const save = async (drafts: readonly RecordedPerceptionRow[]) => {
+          verifyCognitiveEvents(
+            drafts.map((row) => row.draft),
+            JOURNAL_EVENT_REGISTRY,
+          );
+          await this.writeDrafts(authorization, scope, drafts);
+        };
+        let edges: Awaited<ReturnType<PerceptionStorePort["relationshipHistory"]>> = [];
+        let capped = false;
+        const batch = await livePerceptionDrafts(authorization, scope, declared, cognition, {
+          ...history,
+          relationshipHistory: async (auth, at, request) => {
+            if (!decay) return history.relationshipHistory(auth, at, request);
+            edges = await history.relationshipHistory(auth, at, {
+              ...request,
+              decayBefore: decay.cutoff,
+            });
+            // A later edge could displace an earlier one at the per-actor
+            // ceiling. Keep the original read window when it might bind.
+            if (edges.length + request.touched.length < ACTOR_RELATIONSHIP_READ_LIMIT) return edges;
+            capped = true;
+            return history.relationshipHistory(auth, at, request);
+          },
         });
-        verifyCognitiveEvents(
-          batch.drafts.map((row) => row.draft),
-          JOURNAL_EVENT_REGISTRY,
-        );
-        await this.writeDrafts(authorization, scope, batch.drafts);
-        return { ...batch, subscribers: (moved.rows[0] as { subscribers: boolean }).subscribers };
+        const tail = decay ? live!.slice(1).map((step) => step.perceptions!.end!) : [];
+        const drafts = [...batch.drafts];
+        if (!capped) drafts.push(...silentDecayDrafts(scope, declared, edges, drafts, tail));
+        await save(drafts);
+        if (capped) {
+          // Re-check only at real deadlines, after the previous write has
+          // refreshed the due index. Every iteration consumes at least one end.
+          let after: number | undefined;
+          for (let i = 0; i < tail.length; ) {
+            const due = await this.client.query(
+              "SELECT clockgrove.first_decay($1,$2,$3,$4::jsonb)::text AS oldest",
+              [
+                scope.tenantId,
+                scope.worldId,
+                scope.timelineId,
+                JSON.stringify({ ...decay, after }),
+              ],
+            );
+            const oldest = (due.rows[0] as { oldest: string | null }).oldest;
+            if (oldest === null) break;
+            const time = Number(oldest) + declared.relationships!.decayIntervalMs;
+            while (i < tail.length && tail[i]!.simulationTime < time) i++;
+            if (i === tail.length) break;
+            const step = await livePerceptionDrafts(
+              authorization,
+              scope,
+              { ...declared, perceptions: [], end: tail[i++]! },
+              cognition,
+              history,
+            );
+            // A full read of permanent edges can hide a candidate. Until
+            // another edge comes due the same read would return no change.
+            after = step.drafts.length
+              ? undefined
+              : tail[i - 1]!.simulationTime - declared.relationships!.decayIntervalMs;
+            await save(step.drafts);
+            drafts.push(...step.drafts);
+          }
+        }
+        return { ...batch, drafts, covered: to, subscribers: row.subscribers };
       },
     );
   }

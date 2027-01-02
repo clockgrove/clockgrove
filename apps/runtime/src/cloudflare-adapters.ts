@@ -3109,9 +3109,8 @@ export class SpaceDO extends OwnerAdapter {
         void this.schedulePerceptionPass(first);
         continue;
       }
-      // Keep every nonempty fold at its command boundary. A following silent
-      // minute can share a nonempty command's write only before possible decay.
-      // For an empty range the store checks for due edges through the last step.
+      // A witnessed command can share its transaction with a silent tail.
+      // Death still needs its own complete history read.
       const start = i - 1;
       while (i < steps.length) {
         const next = steps[i]!;
@@ -3122,9 +3121,7 @@ export class SpaceDO extends OwnerAdapter {
           p.hearingRange ||
           p.perceptions?.length !== 0 ||
           p.end.ownerDeaths?.size ||
-          (declared.perceptions.length > 0 &&
-            p.relationships?.relationships &&
-            p.end.simulationTime >= p.relationships.decayIntervalMs) ||
+          declared.end.ownerDeaths?.size ||
           next.events[0]?.partitionSequence !== steps[i - 1]!.events.at(-1)!.partitionSequence + 1n
         )
           break;
@@ -3156,18 +3153,13 @@ export class SpaceDO extends OwnerAdapter {
         let index = 0;
         const tail = live?.at(-1);
         const through = tail?.events.at(-1)?.partitionSequence;
-        const policy = tail?.perceptions?.relationships;
-        const decayBefore =
-          policy?.relationships && tail?.perceptions?.end
-            ? tail.perceptions.end.simulationTime - policy.decayIntervalMs
-            : undefined;
         for (;;) {
           await this.perceptionPass();
           const done = await recordPerceptionPass(
             this.environment,
             live?.[index] ?? result,
             through,
-            live && index + 1 < live.length ? decayBefore : undefined,
+            live?.slice(index),
           );
           recorded ||= done.recorded && done.subscribers !== false;
           if (!branch && done.learned) this.place?.journal.learnedChanged(done.learned);
@@ -3215,12 +3207,14 @@ export class SpaceDO extends OwnerAdapter {
           // A guide reading can force a single-command pass. Resume at the
           // first uncovered command, including after recovery read past it.
           if (live && done.covered !== undefined) {
+            const previous = index;
             while (
               index < live.length &&
               live[index]!.events.at(-1)!.partitionSequence <= done.covered
             )
               index++;
             if (index === live.length) break;
+            if (index > previous) continue;
           }
           if (!done.continue) break;
         }

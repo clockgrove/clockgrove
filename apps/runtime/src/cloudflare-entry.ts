@@ -6645,7 +6645,7 @@ export async function recordPerceptionPass(
   env: RuntimeEnvironment,
   result: JournalExecuteResult,
   through?: bigint,
-  decayBefore?: number,
+  live?: readonly JournalExecuteResult[],
 ): Promise<{
   readonly covered?: bigint;
   readonly subscribers?: boolean;
@@ -6664,7 +6664,7 @@ export async function recordPerceptionPass(
         env.BELIEF_CHECK_SHADOW_CONFIG !== undefined,
         env.SALIENCE_SCORING_CONFIG !== undefined,
         through,
-        decayBefore,
+        live,
       ),
     ),
   );

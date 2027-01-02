@@ -8,6 +8,26 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $
         WHERE c->>'enabled'='true' AND c->>'kind' IN ('subscription','threshold')))
 $$;
 
+-- Match the fold's installed owners and decaying types. A pinned parent
+-- revision can have moved to the fork archive after an undo.
+CREATE FUNCTION clockgrove.first_decay(t text,w text,tl text,policy jsonb)
+RETURNS bigint LANGUAGE sql STABLE STRICT AS $$
+  SELECT min((edge.payload->>'simulationTime')::bigint)
+    FROM clockgrove.due_relationships(t,w,tl,(policy->>'cutoff')::bigint) due(id)
+    CROSS JOIN LATERAL (
+      SELECT payload FROM clockgrove.cognitive_events
+       WHERE tenant_id=t AND event_id=due.id
+      UNION ALL
+      SELECT payload FROM clockgrove.fork_archived_cognition(t,w,tl)
+       WHERE event_id=due.id
+    ) edge
+   WHERE policy->'actors' ? (edge.payload->>'fromActorId')
+     AND policy->'types' ? (edge.payload->>'type')
+     AND (edge.payload->>'simulationTime')::bigint > coalesce((policy->>'after')::bigint,-1)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.first_decay(text,text,text,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.first_decay(text,text,text,jsonb) TO clockgrove_runtime;
+
 -- Evaluate after the batch, while its partition and undo line are still locked.
 CREATE FUNCTION clockgrove.place_pass_facts(place jsonb, written jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
@@ -86,7 +106,7 @@ BEGIN
             AND covered_sequence=(place->>'headSequence')::bigint
           FOR UPDATE SKIP LOCKED)
          AND NOT EXISTS (SELECT FROM clockgrove.field_guide_readings(t,w,tl,part,(place->>'perceivedThrough')::bigint))
-         AND NOT EXISTS (SELECT FROM clockgrove.due_relationships(t,w,tl,(place->>'decayBefore')::bigint))
+         AND clockgrove.first_decay(t,w,tl,place->'decay') IS NULL
        RETURNING covered_sequence INTO perceived;
       PERFORM set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene"]}',true),
               set_config('app.world_step','',true), set_config('app.world_step_timeline','',true);

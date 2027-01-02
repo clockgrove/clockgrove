@@ -90,7 +90,7 @@ export async function recordCommittedPerceptions(
   observeBeliefChecks = false,
   observeSalience = false,
   through?: bigint,
-  decayBefore?: number,
+  live?: readonly JournalExecuteResult[],
 ): Promise<{
   readonly covered?: bigint;
   readonly subscribers?: boolean;
@@ -128,7 +128,7 @@ export async function recordCommittedPerceptions(
       through,
       declared,
       cognition,
-      decayBefore,
+      live,
     );
     if (batch) {
       const { drafts, subscribers, ...details } = batch;
@@ -136,7 +136,6 @@ export async function recordCommittedPerceptions(
         continue: false,
         recorded: drafts.length > 0,
         subscribers,
-        covered: through,
         ...details,
       };
     }

@@ -84,6 +84,7 @@ import {
   packDeclaresGames,
 } from "./postgres-pack-content.js";
 import { asWorldOwner, decodePartitionCognitionRow } from "./postgres-partition-cognition.js";
+import { decayCandidates } from "./postgres-perceptions.js";
 import { readSharedWorld } from "./postgres-place-elsewhere.js";
 import {
   type GlancedPlace,
@@ -3160,7 +3161,7 @@ function storedAnswers(
  * also checks for work not in the fold (guide readings and relationship decay). */
 function quietPerceptionPrefix(live: readonly QueuedAct[]) {
   let perceivedThrough: string | undefined;
-  let decayBefore: number | undefined;
+  let tail: WorldCommandAppend["perceptions"];
   for (const { append, after, request } of live) {
     const declared = append.perceptions;
     if (append.outcome !== "committed" || !append.events.length) break;
@@ -3182,13 +3183,10 @@ function quietPerceptionPrefix(live: readonly QueuedAct[]) {
       declared.end.ownerDeaths?.size
     )
       break;
-    if (declared.relationships?.relationships) {
-      const cutoff = declared.end.simulationTime - declared.relationships.decayIntervalMs;
-      if (cutoff >= 0) decayBefore = Math.max(decayBefore ?? cutoff, cutoff);
-    }
+    tail = declared;
     perceivedThrough = after.headSequence.toString();
   }
-  return { perceivedThrough, decayBefore };
+  return { perceivedThrough, decay: tail && decayCandidates(tail) };
 }
 
 function answerOf(act: QueuedAct, stored: JournalExecuteResult): JournalExecuteResult {

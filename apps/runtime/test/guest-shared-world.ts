@@ -158,6 +158,8 @@ export async function startWorld(
     ignoreFoodAndWater?: true;
     tellDeeds?: boolean;
     perceive?: boolean;
+    /** Put the pilot in sight of the keeper and install their relationship policy. */
+    pilotInHallRelationships?: object;
     dog?: boolean;
     bell?: boolean;
     soundOnly?: true;
@@ -213,6 +215,17 @@ export async function startWorld(
       const entry = entries.find((item: { path: string }) => item.path === path);
       entry.sha256 = await sha256Hex(resources[path]);
     };
+    if (extra.pilotInHallRelationships) {
+      const path = "policies/relationships.json";
+      manifest.policies.push({ id: "beacon.relationships", path, version: 1 });
+      await rewrite(path, extra.pilotInHallRelationships);
+      const pilotPath = "actors/pilot.json";
+      const pilot = decodeResource(resources[pilotPath]!, pilotPath) as {
+        placement: { space: { id: string } };
+      };
+      pilot.placement.space.id = "beacon.hall";
+      await rewrite(pilotPath, pilot, manifest.actors);
+    }
     if (extra.tellDeeds) {
       const path = "policies/deeds.json";
       manifest.policies.push({ id: "beacon.deeds", path, version: 1 });

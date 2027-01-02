@@ -294,6 +294,40 @@ export async function livePerceptionDrafts(
   };
 }
 
+/** Only decay can produce drafts in the silent tail. The kernel computes each
+ * revision once, in edge order. Group by the first command reaching its time
+ * to restore the per-command stream order and authority decisions. */
+export function silentDecayDrafts(
+  scope: WorldPartitionScope,
+  declared: WorldCommandPerceptions,
+  history: readonly RelationshipHistoryRevision[],
+  first: readonly RecordedPerception[],
+  ends: readonly PerceptionBatchEnd[],
+): RecordedPerception[] {
+  const policy = declared.relationships;
+  const last = ends.at(-1);
+  if (!policy?.relationships || !last) return [];
+  const actors = declaredActors(declared.policy);
+  const revisions = relationshipDraftHistory(
+    first.filter((row) => row.draft.type === "RelationshipRevised"),
+    scope.timelineId,
+  );
+  const decay = reviseWorldRelationships([], {
+    scope,
+    policy,
+    history: [...history.filter((row) => actors.has(row.payload.fromActorId)), ...revisions],
+    decayUntil: last.simulationTime,
+    decayCommandId: last.commandId,
+  });
+  const byStep = ends.map((): RecordedPerception[] => []);
+  for (const { draft } of decay) {
+    const time = cognitionTime(draft.simulationTime);
+    const index = ends.findIndex((end) => end.simulationTime >= time);
+    byStep[index]!.push({ draft, commandId: ends[index]!.commandId });
+  }
+  return byStep.flat();
+}
+
 async function withRevisions(
   authorization: RuntimeAuthorizationContext,
   scope: WorldPartitionScope,
