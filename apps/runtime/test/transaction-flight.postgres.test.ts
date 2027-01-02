@@ -2,13 +2,26 @@
 // test-reason: Holds real PostgreSQL replies at a loopback proxy.
 // test-seconds: 2
 // test-claim: Transaction setup arrives with the first query, only writes wait for commit, and setup failures cannot commit.
+//  A shared call carries the read commit with a competing refusal save.
+import { NO_METRICS } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
-// @ts-expect-error -- repository-local database helper has no declarations.
-import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import {
+  applyMigrations,
+  applySqlFile,
+  withDisposableDatabase,
+  // @ts-expect-error -- repository-local database helper has no declarations.
+} from "../../../scripts/database/lib.mjs";
 import type { LocalDatabaseFixture } from "../local/world.js";
-import { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
+import {
+  HyperdrivePostgreSqlClient,
+  withHyperdrivePostgreSqlClient,
+  withPlaceSession,
+  withPlayConnection,
+} from "../src/hyperdrive-postgres.js";
+import { OwnerActivation } from "../src/owner-activation.js";
+import { saveRefusal } from "../src/player-history.js";
 import { connectionString } from "./world-fixture.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
@@ -25,9 +38,15 @@ async function observe(
     flights: string[][],
     reconnect: () => HyperdrivePostgreSqlClient,
     hold: (gate: (send: () => void) => void) => void,
+    runtime: string,
   ) => Promise<void>,
+  history = false,
 ) {
   await withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    if (history) {
+      await applyMigrations(fixture.tools, fixture.environment);
+      await applySqlFile(fixture.tools, fixture.environment, "tests/database/journal-fixture.sql");
+    }
     await fixture.withLoopbackTransport(async (port) => {
       const statements: RoundTrip[] = [];
       const flights: string[][] = [];
@@ -47,25 +66,28 @@ async function observe(
           gate(send);
         },
       });
+      const environment = {
+        ...fixture.environment,
+        PGPORT: String(proxy.port),
+        PGPASSWORD: fixture.environment.PGPASSWORD ?? ["local", "fixture"].join("-"),
+      };
       const reconnect = () =>
         new HyperdrivePostgreSqlClient(
-          connectionString(
-            {
-              ...fixture.environment,
-              PGPORT: String(proxy.port),
-              PGPASSWORD: fixture.environment.PGPASSWORD ?? ["local", "fixture"].join("-"),
-            },
-            undefined,
-            "clockgrove_admin",
-          ),
+          connectionString(environment, undefined, "clockgrove_admin"),
         );
       const client = reconnect();
       try {
         await client.query("CREATE TABLE flight (n integer)");
         flights.length = 0;
-        await run(client, flights, reconnect, (g) => {
-          gate = g;
-        });
+        await run(
+          client,
+          flights,
+          reconnect,
+          (g) => {
+            gate = g;
+          },
+          connectionString(environment),
+        );
       } finally {
         await client.close().catch(() => undefined);
         await proxy.close();
@@ -159,4 +181,88 @@ it("reports the first opening or setting error and a lost session", async () => 
       await independent.close();
     }
   });
+});
+
+it("isolates a refusal from an owner read awaiting its first reply", async () => {
+  await observe(async (admin, flights, _reconnect, hold, url) => {
+    await admin.query(`INSERT INTO clockgrove.world_memberships
+      (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+      VALUES ('tenant-j-a','world-j-a','timeline-j-a','space-j-a','principal-j-a','member','persona',
+        ARRAY['visitor'],ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene"]}',now())`);
+    flights.length = 0;
+    const caller = {
+      ...authorization,
+      tenantId: decodeOpaqueId("tenant-j-a", "TenantId"),
+      principalId: decodeOpaqueId("principal-j-a", "PrincipalId"),
+    };
+    const scope = {
+      tenantId: caller.tenantId,
+      worldId: decodeOpaqueId("world-j-a", "WorldId"),
+      timelineId: decodeOpaqueId("timeline-j-a", "TimelineId"),
+      spaceId: decodeOpaqueId("space-j-a", "SpaceId"),
+    };
+    const mode = "SHOW transaction_read_only";
+    await withPlayConnection(url, () =>
+      withPlaceSession(url, async () => {
+        const held = Promise.withResolvers<() => void>();
+        hold((send) => {
+          if (flights.at(-1)?.at(-1) === mode) held.resolve(send);
+          else send();
+        });
+        const read = withHyperdrivePostgreSqlClient(url, (client) => {
+          const counted = new OwnerActivation(NO_METRICS, scope).counted(client);
+          return withClientTransaction(
+            counted,
+            { authorization: caller, begin: "BEGIN READ ONLY" },
+            () => counted.query(mode),
+          );
+        });
+        const release = await Promise.race([
+          held.promise,
+          read.then(() => {
+            throw new Error("missed read reply");
+          }),
+        ]);
+        hold((send) => send());
+        const save = withHyperdrivePostgreSqlClient(url, (client) =>
+          saveRefusal(
+            client,
+            caller,
+            scope,
+            {
+              id: "bye",
+              kind: "say",
+              operands: { text: "Goodbye." },
+              outcome: { code: "not-joined" },
+            },
+            "partition-j-a",
+            "persona",
+            "member",
+          ),
+        );
+        const probe = withHyperdrivePostgreSqlClient(url, (client) => client.query(mode));
+        release();
+        const [reading, saved, independent] = await Promise.all([read, save, probe]);
+        expect(reading.rows).toEqual([{ transaction_read_only: "on" }]);
+        expect(saved).toEqual({ recorded: true });
+        expect(independent.rows).toEqual([{ transaction_read_only: "off" }]);
+      }),
+    );
+    expect(flights).toEqual([
+      ["BEGIN READ ONLY", "settings", mode],
+      ["COMMIT", expect.stringContaining("INSERT INTO clockgrove.player_history"), mode],
+    ]);
+    expect(
+      (
+        await admin.query(
+          `SELECT principal_id,summary FROM clockgrove.player_history WHERE act_id='bye'`,
+        )
+      ).rows,
+    ).toEqual([
+      {
+        principal_id: "principal-j-a",
+        summary: { kind: "say", operands: { text: "Goodbye." }, outcome: { code: "not-joined" } },
+      },
+    ]);
+  }, true);
 });

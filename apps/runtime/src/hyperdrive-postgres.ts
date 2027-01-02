@@ -94,6 +94,43 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
   private opening: Promise<unknown> | undefined;
   private readCommit = false;
 
+  private transactionEnd = Promise.resolve();
+
+  /** A call can lend the same socket to independent owners, each with its own
+   * counting wrapper. Reserve it from BEGIN through finish, including the gap
+   * between the first reply and the decision to carry a read commit forward.
+   * Standalone statements keep their same-turn batching. */
+  borrow(): PostgreSqlClient {
+    let turn: Promise<void> | undefined;
+    const send = <T>(submit: () => Promise<T>) => (turn ?? this.transactionEnd).then(submit);
+    return {
+      query: (text, values) => send(() => this.query(text, values)),
+      queryWithParts: (parts, text, values) => send(() => this.queryWithParts(parts, text, values)),
+      releaseRead: () => send(() => this.releaseRead()),
+      beginFlight: (begin, settings) => {
+        turn = this.transactionEnd;
+        const end = Promise.withResolvers<void>();
+        this.transactionEnd = end.promise;
+        // Register setup before the owner's statements on the same promise.
+        const ready = turn.then(() => this.beginFlight(begin, settings));
+        return async (commit) => {
+          // On a failed commit the guard calls finish(false) before we can lend again.
+          let finished = false;
+          try {
+            const finish = await ready;
+            await finish(commit);
+            finished = true;
+          } finally {
+            if (finished || !commit) {
+              turn = undefined;
+              end.resolve();
+            }
+          }
+        };
+      },
+    };
+  }
+
   beginFlight(begin: string, settings: SetupStatement[]) {
     this.setup = [{ text: begin, values: [] }, ...settings];
     return async (commit: boolean) => {
@@ -299,15 +336,15 @@ function sqlState(error: unknown): string | undefined {
     : undefined;
 }
 
-// Only sequential answer work may borrow the turn's client. Background work can
-// overlap that work or continue after the caller stops waiting.
+// A place turn may itself be part of a play call. Keep the physical client
+// here so both scopes order their borrowers on the same connection.
 const turn = new AsyncLocalStorage<
-  { connectionString: string; client?: PostgreSqlClient } | undefined
+  { connectionString: string; client?: HyperdrivePostgreSqlClient } | undefined
 >();
 export const inPlaceSession = () => !!turn.getStore()?.client;
 export function withPlaceSession<T>(connectionString: string, work: () => Promise<T>) {
-  return withHyperdrivePostgreSqlClient(connectionString, async (client) => {
-    const session: { connectionString: string; client?: PostgreSqlClient } = {
+  const serve = async (client: HyperdrivePostgreSqlClient) => {
+    const session: { connectionString: string; client?: HyperdrivePostgreSqlClient } = {
       connectionString,
       client,
     };
@@ -316,7 +353,9 @@ export function withPlaceSession<T>(connectionString: string, work: () => Promis
     } finally {
       delete session.client;
     }
-  });
+  };
+  const shared = sharedConnection(connectionString);
+  return shared ? serve(shared) : openClient(connectionString, serve);
 }
 
 /**
@@ -376,22 +415,27 @@ export async function withHyperdrivePostgreSqlClient<T>(
   operation: (client: PostgreSqlClient) => Promise<T>,
   lifetime?: "dedicated" | { readonly readOnly: true; readonly timeoutMs: number },
 ): Promise<T> {
-  const session = lifetime ? undefined : turn.getStore();
-  if (session?.client && session.connectionString === connectionString)
-    return operation(session.client);
-  const call = lifetime ? undefined : playing.getStore();
-  if (
-    call?.client &&
-    (call.active === "media" || call.active()) &&
-    call.connectionString === connectionString
-  ) {
-    return operation(call.client);
-  }
+  const shared = lifetime ? undefined : sharedConnection(connectionString);
+  if (shared) return operation(shared.borrow());
   return openClient(
     connectionString,
     operation,
     typeof lifetime === "object" ? lifetime : undefined,
   );
+}
+
+function sharedConnection(connectionString: string) {
+  const session = turn.getStore();
+  if (session?.client && session.connectionString === connectionString) return session.client;
+  const call = playing.getStore();
+  if (
+    call?.client &&
+    (call.active === "media" || call.active()) &&
+    call.connectionString === connectionString
+  ) {
+    return call.client;
+  }
+  return undefined;
 }
 
 async function openClient<T>(
