@@ -145,10 +145,10 @@ export async function savePainting(folder, key, metadata, bytes, previous) {
  * @param {string} directory
  * @param {{look?: Record<string,unknown>,files?: Record<string,string>,paid?:{making:{sound:object,painter?:{model:string}}}}} [media]
  */
-export async function sceneInputs(directory, media) {
+export async function sceneInputs(directory, media, inventory = false) {
   const folder = join(directory, "picture/scenes");
   const paintings = await readPaintings(folder);
-  if (!paintings.size) return;
+  if (!paintings.size && !inventory) return;
   const art = media ?? factorySettings.parse(await style(undefined, true, directory, ""));
   const picture = pictureSettings(art.look, art.files);
   const painter = art.paid?.making.painter?.model ?? defaultPainter;

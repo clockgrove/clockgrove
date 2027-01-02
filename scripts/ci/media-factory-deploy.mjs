@@ -126,23 +126,32 @@ export async function planFactory(config, declarations, env, root, directory) {
   const { sceneInputs, sceneAssets, reportPaintings } = await import(
     "../../packages/world-toolchain/src/shipped-scenes.mjs"
   );
-  const inputs = await sceneInputs(directory, config.mediaFactory);
+  const inventory = !!config.mediaFactory?.paid?.making.painter;
+  const inputs = await sceneInputs(directory, config.mediaFactory, inventory);
   if (!inputs) return factory;
   await import("../../packages/simulator/cli/typescript-hooks.mjs");
   const { collectScenes } = await import("../../packages/world-toolchain/src/scenes.mjs");
   const { picture, painter, paintings } = inputs;
-  const scenes = await collectScenes(
-    directory,
-    picture,
-    painter,
-    undefined,
-    path.join(root, "scripts/dev-world.mjs"),
-    () => {},
-  );
+  const scenes = await collectScenes(directory, picture, painter, undefined, {
+    launcher: path.join(root, "scripts/dev-world.mjs"),
+    log: () => {},
+    allowNoVisitors: !paintings.size,
+  });
   const reports = [];
   reportPaintings(paintings, scenes, picture.pictureLookDigest, painter, (...words) =>
     reports.push(words.join(" ")),
   );
+  if (inventory) {
+    // Verified keys include the scene, recipe, picture look and configured painter.
+    const before = reports.length;
+    for (const [key, { scene }] of scenes) {
+      if (!paintings.has(key)) reports.push(scene.place + " " + key + " missing painting");
+    }
+    if (reports.length > before)
+      reports.push(
+        "Paint missing scenes with the deployed WORLD_MEDIA settings: npx clockgrove media scenes --limit-microusd 360000",
+      );
+  }
   const assets = await sceneAssets(inputs, scenes);
   return {
     ...factory,
