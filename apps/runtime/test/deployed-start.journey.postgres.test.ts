@@ -302,11 +302,13 @@ it("starts deployed private worlds within five database flights", async () => {
                   : {
                       type,
                       choice:
+                        (name.startsWith("next") ? "none" : undefined) ??
                         Object.keys(criteria ?? {}).find((key) =>
                           String((criteria as Record<string, string>)[key]).includes(
                             "way called north",
                           ),
-                        ) ?? Object.keys(criteria ?? {})[0],
+                        ) ??
+                        Object.keys(criteria ?? {})[0],
                     },
               ]),
             ),

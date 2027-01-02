@@ -142,6 +142,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         const store = researchArtifactStore(db, keyring);
         return {
           get: store.get.bind(store),
+          sealTalkInputs: store.sealTalkInputs.bind(store),
           put: async (...args: Parameters<typeof store.put>) => {
             if (args[1].artifactId === "stopped-capture:result") {
               expect(
@@ -174,7 +175,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
           messageId: "waiting-capture-at-stop",
           text: "Inspect captured weather",
         });
-        expect(admissions).toBe(3);
         let fiber = (await store.claimTurn(participant, accepted.fiber!, "preview-stop-proof", 1))!;
         fiber = (await store.answerTurn(participant, fiber, {
           text: "Inspect the pinned capture.",

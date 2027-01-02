@@ -11,6 +11,10 @@
         "q": {
           "type": "choice",
           "choice": "none"
+        },
+        "next": {
+          "type": "choice",
+          "choice": "none"
         }
       },
       "usage": {
@@ -25,6 +29,10 @@
     "answer": {
       "answers": {
         "q": {
+          "type": "choice",
+          "choice": "none"
+        },
+        "next": {
           "type": "choice",
           "choice": "none"
         }
