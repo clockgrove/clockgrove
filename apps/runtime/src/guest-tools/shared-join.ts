@@ -62,7 +62,7 @@ export async function join(
       identity.town &&
       sharedScope(identity.town).worldId !== scope.worldId
     ) {
-      const look = await lookAt(token, scope);
+      const look = await lookAt(token, scope, { joining: true });
       if (look.watching)
         return {
           token,
@@ -104,9 +104,13 @@ export async function join(
         }),
       });
     // Keep the joining look's physical cut, but consume news only after goals succeed.
-    const look = entered
-      ? await lookForPlay(shared, token, scope, undefined, true)
-      : await lookForPlay(shared, token, scope);
+    const look = await lookForPlay(
+      shared,
+      token,
+      scope,
+      { joining: true },
+      entered ? true : undefined,
+    );
     const games = entered && playChecks()?.joinGames;
     const playing = games ? goalsOf(games) : await gameGoals(shared.observe, token, scope);
     const question = message(look.condition)?.harmQuestion;

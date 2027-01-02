@@ -50,6 +50,7 @@ export interface NewsRequest {
   placeId?: string;
 }
 export interface PrivateRead {
+  joining?: true;
   targets?: true;
   news?: NewsRequest & { value?: LookNews };
   onWorld?: (world: Record<string, unknown>) => void;

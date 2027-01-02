@@ -18,6 +18,7 @@ function factoryContainer(class_name, max_instances) {
 // Cloudflare refuses in a container's name ("has two consecutive dashes"). `_` keeps the pair of
 // world and environment as unique as it is in the Worker's name.
 function bindContainer(wrangler, container, image) {
+  wrangler.version_metadata ??= { binding: "QUALIFICATION_VERSION" };
   assert(image, "Media container needs a published image");
   const name = `${wrangler.name}-${container.class_name}`.toLowerCase().replaceAll("--", "_");
   wrangler.containers = [...(wrangler.containers ?? []), { ...container, name, image }];
