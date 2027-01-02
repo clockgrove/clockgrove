@@ -29,7 +29,7 @@ it("chooses through a crowded menu", async ({ onTestFinished }) => {
     const { call, close } = await startWorld(work, worker, true, undefined, {
       database: { fixture, mode: "provision", manualReactions: true },
       time: "play",
-      // Each of 301 extra ways offers both going and asking the keeper to go.
+      // Each of 301 extra ways offers going, looking along it and asking the keeper to go.
       policy: (policy) => ({
         entities: policy.entities.map((item) =>
           item.id === "beacon.master" ? { ...item, manner: { heeds: ["go"] } } : item,
@@ -94,7 +94,7 @@ it("chooses through a crowded menu", async ({ onTestFinished }) => {
           fixture.environment,
           "SELECT count(*) FROM clockgrove.feature_model_calls WHERE evidence->>'feature'='visitor-words'",
         ),
-      ).toBe("28");
+      ).toBe("36");
       expect(
         await adminSql(
           fixture.environment,

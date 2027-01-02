@@ -1,10 +1,4 @@
-import {
-  DurableObject,
-  waitUntil as platformWaitUntil,
-  WorkerEntrypoint,
-  WorkflowEntrypoint,
-  env as workerEnv,
-} from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint, waitUntil, env as workerEnv } from "cloudflare:workers";
 import type {
   BeliefCheckSubject,
   IngestionWorkflowEnvelope,
@@ -759,7 +753,7 @@ export class MediaFactoryDO extends DurableObject<RuntimeEnvironment> {
         container: state.container,
         storage: state.storage,
         deployment: env.QUALIFICATION_VERSION?.id,
-        retain: (work) => state.waitUntil(retainWork(work)),
+        retain: (work) => state.waitUntil(work),
       },
       settings.paid ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
       mediaStore(env, settings),
@@ -1248,11 +1242,9 @@ export function durableObject<T>(
     DURABLE_OBJECT_LOCATION_HINT: env.DURABLE_OBJECT_LOCATION_HINT,
     OWNER_CREATION: creation,
   });
-  return countedStub(
-    namespace.get(
-      namespace.idFromName(name),
-      locationHint === undefined ? undefined : { locationHint },
-    ),
+  return namespace.get(
+    namespace.idFromName(name),
+    locationHint === undefined ? undefined : { locationHint },
   );
 }
 
@@ -6151,9 +6143,7 @@ export default {
     else for (const message of batch.messages) await deliver(message);
   },
   scheduled(controller: { readonly cron: string }, env: RuntimeEnvironment) {
-    return withTrace({ traceId: databaseWork()?.traceId ?? freshTraceId() }, () =>
-      scheduledWork(controller, env),
-    );
+    return withTrace({ traceId: freshTraceId() }, () => scheduledWork(controller, env));
   },
 };
 
@@ -6725,15 +6715,13 @@ export async function recordRulePass(
   });
   try {
     return await Promise.race([
-      retainWork(
-        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-          recordCommittedRuleFirings(
-            client,
-            composeArtifactStore(env, client),
-            target,
-            owner,
-            ruleExecutionEnabled(env),
-          ),
+      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+        recordCommittedRuleFirings(
+          client,
+          composeArtifactStore(env, client),
+          target,
+          owner,
+          ruleExecutionEnabled(env),
         ),
       ),
       deadline,
@@ -6787,7 +6775,7 @@ export async function hintPerceivers(
     );
   };
   try {
-    await Promise.race([retainWork(hint()), deadline]);
+    await Promise.race([hint(), deadline]);
   } finally {
     clearTimeout(timer);
   }
@@ -6801,17 +6789,8 @@ interface ActivationHints {
   types: Set<string>;
   passStartedAt: number;
   wake?: () => void;
-  queued?: ReturnType<typeof hintPass>;
+  run: ReturnType<typeof capturePlayMetrics>;
 }
-
-// A connection can serve many callers. Reserve the leading caller's work as
-// soon as a pass is queued, and release it before the connection goes idle.
-function hintPass() {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  retainWork(promise);
-  return { run: capturePlayMetrics(), finish: resolve };
-}
-
 const activationHints = new Map<string, ActivationHints>();
 /**
  * How long a hint's connection waits for the next commit. Decision (issue 1968): 1 s, as a place's
@@ -6843,13 +6822,13 @@ export function activationHintNotifier(
       const running = activationHints.get(key);
       if (running !== undefined && now() - running.passStartedAt < HINT_PASS_DEADLINE_MS) {
         // The first commit in each coalesced pass owns the work, even on a lingering connection.
-        running.queued ??= hintPass();
+        if (!running.types.size) running.run = capturePlayMetrics();
         for (const type of types) running.types.add(type);
         running.wake?.();
         return;
       }
       const entry: ActivationHints = {
-        queued: hintPass(),
+        run: capturePlayMetrics(),
         types: new Set(types),
         passStartedAt: now(),
       };
@@ -6887,8 +6866,6 @@ export function activationHintNotifier(
             const overdue = Promise.withResolvers<never>();
             /** Starts a pass over the types asked for so far, with its own deadline. */
             const start = () => {
-              const current = entry.queued!;
-              delete entry.queued;
               eventTypes = [...entry.types];
               entry.types.clear();
               entry.passStartedAt = now();
@@ -6898,22 +6875,19 @@ export function activationHintNotifier(
                   overdue.reject(Object.assign(new Error("hint deadline"), { code: "ETIMEDOUT" })),
                 HINT_PASS_DEADLINE_MS,
               );
-              return current;
             };
-            let current = start();
+            start();
             try {
               await Promise.race([
                 withHyperdrivePostgreSqlClient(
                   env.HYPERDRIVE?.connectionString ?? "",
                   async (client) => {
                     for (;;) {
-                      // A deadline can abandon the loop while the pass itself is still running.
-                      await current.run(() => retainWork(pass(client, eventTypes)));
-                      current.finish();
+                      await entry.run(() => pass(client, eventTypes));
                       clearTimeout(timer);
                       if (!pending()) await nextHint(entry);
                       if (!pending()) return;
-                      current = start();
+                      start();
                     }
                   },
                 ),
@@ -6931,12 +6905,10 @@ export function activationHintNotifier(
               // A commit during the failed pass asked for one more: it retries these types too.
               if (entry.types.size > 0) for (const type of eventTypes) entry.types.add(type);
             } finally {
-              current.finish();
               clearTimeout(timer);
             }
           }
         } finally {
-          entry.queued?.finish();
           if (activationHints.get(key) === entry) activationHints.delete(key);
         }
       };
@@ -7170,21 +7142,3 @@ export async function reconcileCognitiveEmbeddings(env: RuntimeEnvironment): Pro
     return published;
   });
 }
-
-import { Agent } from "agents";
-import * as runtimeEntries from "./cloudflare-entry.js";
-import { countEntries, countedStub, databaseWork, retainWork } from "./database-work.js";
-
-function waitUntil(work: Promise<unknown>) {
-  platformWaitUntil(retainWork(work));
-}
-
-export function countRuntimeEntries(entries: Record<string, unknown>) {
-  countEntries(
-    entries,
-    [DurableObject.prototype, WorkerEntrypoint.prototype, WorkflowEntrypoint.prototype],
-    WorkflowEntrypoint.prototype,
-    Agent.prototype,
-  );
-}
-countRuntimeEntries(runtimeEntries);
