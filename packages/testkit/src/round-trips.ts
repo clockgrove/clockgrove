@@ -27,19 +27,22 @@ export function wire(
       const end = typed + bytes.readInt32BE(typed);
       if (bytes.length < end) break;
       const type = typed === 0 ? "startup" : String.fromCharCode(bytes[0] ?? 0);
-      const [first = "", second = ""] = bytes.toString("utf8", typed + 4, end).split("\0");
       if (type === "startup" && onLogin) {
         const fields = bytes.toString("utf8", 8, end).split("\0");
         const user = fields.findIndex((key, index) => index % 2 === 0 && key === "user");
         onLogin(connection, user < 0 ? "" : (fields[user + 1] ?? ""));
       }
-      if (type === "P") statement.set(connection, second);
-      if (type === "Q") statement.set(connection, first);
+      // Counting command trips needs only message types. Never decode COPY payloads.
+      if ((trips || executions) && (type === "P" || type === "Q")) {
+        const fields = bytes.toString("utf8", typed + 4, end).split("\0");
+        const sql = fields[type === "P" ? 1 : 0] ?? "";
+        if (executions) statement.set(connection, sql);
+        trips?.push({ connection, statement: sql });
+      }
       // A portal can execute twice before Sync. Count statements independently of trips.
       if (type === "Q" || type === "E")
         executions?.push({ connection, statement: statement.get(connection) ?? "" });
-      if (type === "P" || type === "Q")
-        trips?.push({ connection, statement: type === "P" ? second : first });
+      // COPY FROM waits for the copy-in response, then for completion after CopyDone.
       if (type === "Q" || type === "S" || type === "c") onSync?.();
       started.add(connection);
       bytes = bytes.subarray(end);

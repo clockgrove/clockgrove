@@ -37,11 +37,17 @@ export default class TestTimingReporter {
     }
   }
   record(module) {
-    const work = [module, ...module.children.allTests()].flatMap((task) =>
-      (task.meta().databaseWork ?? []).map((row) => ({
-        ...row,
-        test: task === module ? "setup" : task.fullName,
-      })),
+    const work = [module, ...module.children.allSuites(), ...module.children.allTests()].flatMap(
+      (task) =>
+        (task.meta().databaseWork ?? []).map((row) => ({
+          ...row,
+          test:
+            task === module
+              ? "setup"
+              : task.type === "suite"
+                ? task.fullName + " > setup"
+                : task.fullName,
+        })),
     );
     this.projectFiles(module.project).set(module.moduleId, {
       file: path.relative(root, module.moduleId).replaceAll("\\", "/"),

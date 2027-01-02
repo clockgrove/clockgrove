@@ -22,7 +22,6 @@ export default defineConfig({
     projects: [
       "packages/*",
       {
-        plugins: testTimingPlugins(),
         test: {
           name: "infra",
           testTimeout: 30_000,
@@ -35,7 +34,6 @@ export default defineConfig({
         },
       },
       {
-        plugins: testTimingPlugins(),
         test: {
           name: "cloud",
           // One file at a time: three `world:deploy --plan` runs (world-deploy's fixture, world-zone's
@@ -53,7 +51,6 @@ export default defineConfig({
         },
       },
       {
-        plugins: testTimingPlugins(),
         test: {
           name: "ci-controls",
           testTimeout: 30_000,

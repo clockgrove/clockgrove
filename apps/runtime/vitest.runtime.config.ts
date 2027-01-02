@@ -121,7 +121,6 @@ const project = (
       agents: `${import.meta.dirname}/test/cloudflare-native-fake.ts`,
     },
   },
-  plugins: testTimingPlugins(),
   test: {
     name,
     testTimeout: 30_000,

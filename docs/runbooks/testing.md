@@ -57,6 +57,14 @@ pnpm test:timings before/timings.json after/timings.json
 
 Output ranks per-file increases and lists changed toolchain versions. Partial runs can omit files.
 
+### Database trips
+
+The test log lists the ten longest serial runs, worst first. Multiply trips by 40 ms for the displayed seconds of network waiting. The relay injects no delay. Find every figure under `files[].work` in `timings.json`, with standalone setup under `setup`. A Worker line counts its own [database work](runtime.md), and a player line includes awaited owners. Never add them. Each local `psql` or `pg_dump` process counts separately, including the completion exchange for COPY FROM.
+
+Compare the maximum for each file, full test name, work kind and name across repetitions and shares. This handles different call counts and overlapping operations without averaging away the slowest invocation. Even one extra trip fails. Removed work passes. A new player call fails only above the previous maximum across all player calls. The timing command above compares the supplied pair. Nightly qualification compares all shares together against `passing-database-trips` from the last scheduled main run to pass that comparison. The first night seeds it. A regression leaves the reference unchanged.
+
+Run `node scripts/ci/prove-trips.mjs` for the comparison cases or add `--repeat` to run the PostgreSQL journeys twice. On local PostgreSQL 18 all 36 maxima matched across both runs, including 231 for the resident talk's `play_act`, 291 for applying the schema, 8 for the upgrade and 916, 278 and 459 for the populated copy's schema dump, snapshot and restore. These are observations, never budgets.
+
 ### Tier 1's time
 
 Quality deals affected packages by measured wall time, falling back to file estimates for unmeasured packages. The 26 ten-minute shares take all tier 1 files longest first, assigning each to the lightest share. Zero estimates get the median positive time. Review drift in timing artifacts and replay a complete run with `node scripts/ci/tier1-balance.mjs share-*/timings.json` or one unsharded artifact.

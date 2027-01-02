@@ -66,7 +66,7 @@ export async function assembleTimings(directory) {
           ? {
               file: observation.file,
               ...((prior.work || observation.work) && {
-                work: maxima([...(prior.work ?? []), ...(observation.work ?? [])]),
+                work: [...(prior.work ?? []), ...(observation.work ?? [])],
               }),
               ...((prior.failures || observation.failures) && {
                 failures: [...(prior.failures ?? []), ...(observation.failures ?? [])],
@@ -81,9 +81,19 @@ export async function assembleTimings(directory) {
       );
     }
   }
+  // A migration can run in a child checkout. Join its measurements to the
+  // calling case even when that process finished before the test reporter.
+  const standalone = [];
+  for (const { file, ...row } of maxima(setup.flat())) {
+    const observation = files.get(file);
+    if (observation) (observation.work ??= []).push(row);
+    else standalone.push({ file, ...row });
+  }
+  for (const observation of files.values())
+    if (observation.work) observation.work = maxima(observation.work);
   const artifact = {
     ...facts,
-    setup: maxima(setup.flat()),
+    setup: standalone,
     complete: complete && reports.length > 0,
     errors,
     files: [...files.values()].sort((a, b) => a.file.localeCompare(b.file)),
