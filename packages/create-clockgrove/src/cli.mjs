@@ -200,8 +200,8 @@ try {
 ## Before you deploy
 
 1. Finish changes to the look, picture assets and recorded plays.
-2. If your world uses a paid painter, set WORLD_MEDIA to a JSON object with the same paid, look and files settings as your deployment and run \`npx clockgrove media scenes --limit-microusd 0\` for a free inventory. To paint missing scenes, supply AI_GATEWAY_API_KEY and run \`npx clockgrove media scenes --limit-microusd 360000\` ($0.36 example cap per run). Review the results and commit the image and JSON pairs in picture/scenes/.
-3. Check the deploy plan for remaining gaps, then deploy the world.
+2. If your world uses a paid painter, run \`cd pack\` from the project root. Run both commands here, alongside manifest.json. Set WORLD_MEDIA to a JSON object with the same paid, look and files settings as your deployment and run \`npx clockgrove media scenes --limit-microusd 0\` for a free inventory. To paint missing scenes, supply AI_GATEWAY_API_KEY and run \`npx clockgrove media scenes --limit-microusd 360000\` ($0.36 example cap per run). Review the results and commit the image and JSON pairs in pack/picture/scenes/ relative to the project root.
+3. From the project root, check the deploy plan for remaining gaps, then deploy the world.
 
 Created by create-clockgrove ${creator.version} with clockgrove ${pinned.version} (scene protocol ${pinned.clockgroveProtocolVersion}, revision ${pinned.clockgroveRevision}). The npm lock pins the registry release. For offline installs, run npm cache add .clockgrove/toolchain.tgz before npm ci (archive SHA-256 ${digest}). No globally installed Clockgrove is used. Assetgrove initialized the style bible and target profile.\n`,
     );

@@ -46,7 +46,7 @@ it("plans offline without painting", async () => {
   expect(await readdir(join(lighthouse, "picture/scenes")).catch((e) => e.code)).toBe("ENOENT");
 });
 
-it("reports missing newcomer and recorded paintings only for a paid painter", async () => {
+async function recordedPack(place) {
   const pack = await mkdtemp(join(tmpdir(), "scene-plan-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));
   const source = await readPackDirectory(lighthouse);
@@ -69,7 +69,6 @@ it("reports missing newcomer and recorded paintings only for a paid painter", as
       }),
     ),
   );
-  expect((await plan(pack, { sound })).plan.reports).toBeUndefined();
   const goldens = join(pack, "playtest-goldens");
   await mkdir(goldens);
   await writeFile(
@@ -82,7 +81,7 @@ it("reports missing newcomer and recorded paintings only for a paid painter", as
           town: true,
           action: { kind: "touch" },
           outcome: "playing",
-          state: { place: "Lighthouse hall", carried: [], score: null },
+          state: { place, carried: [], score: null },
         },
       ],
     }),
@@ -90,8 +89,26 @@ it("reports missing newcomer and recorded paintings only for a paid painter", as
   const postgres = execFileSync("pg_config", ["--bindir"], { encoding: "utf8" }).trim();
   vi.stubEnv("PATH", postgres + ":" + process.env.PATH);
   onTestFinished(() => vi.unstubAllEnvs());
+  return { pack, goldens };
+}
+
+it("keeps the plan usable when a recorded play no longer matches", async () => {
+  const { pack } = await recordedPack("Old hall");
+  const result = await plan(pack);
+  expect(result.objects).toBeUndefined();
+  expect(result.plan.reports).toContain(
+    "Recorded looks may be incomplete. Check local replay, playtest goldens and playtest-rulings.json before painting.",
+  );
+  expect(result.plan.reports).toContainEqual(
+    expect.stringMatching(/^Chart gallery [a-f0-9]{64} missing painting$/u),
+  );
+});
+
+it("reports missing newcomer and recorded paintings only for a paid painter", async () => {
+  const { pack, goldens } = await recordedPack("Lighthouse hall");
+  expect((await plan(pack, { sound })).plan.reports).toBeUndefined();
   const command =
-    "Paint missing scenes with the deployed WORLD_MEDIA settings: npx clockgrove media scenes --limit-microusd 360000";
+    "From the pack directory containing manifest.json, paint missing scenes with the deployed WORLD_MEDIA settings: npx clockgrove media scenes --limit-microusd 360000";
   const missing = (place) =>
     expect.stringMatching(new RegExp("^" + place + " [a-f0-9]{64} missing painting$", "u"));
   const reports = (await plan(pack)).plan.reports;

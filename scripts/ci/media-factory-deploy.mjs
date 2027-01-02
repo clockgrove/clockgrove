@@ -132,12 +132,20 @@ export async function planFactory(config, declarations, env, root, directory) {
   await import("../../packages/simulator/cli/typescript-hooks.mjs");
   const { collectScenes } = await import("../../packages/world-toolchain/src/scenes.mjs");
   const { picture, painter, paintings } = inputs;
+  const reports = [];
   const scenes = await collectScenes(directory, picture, painter, undefined, {
     launcher: path.join(root, "scripts/dev-world.mjs"),
     log: () => {},
     allowNoVisitors: !paintings.size,
+    // Replay is advisory only when there are no shipped files to validate.
+    onReplayFailure: paintings.size
+      ? undefined
+      : () => {
+          reports.push(
+            "Recorded looks may be incomplete. Check local replay, playtest goldens and playtest-rulings.json before painting.",
+          );
+        },
   });
-  const reports = [];
   reportPaintings(paintings, scenes, picture.pictureLookDigest, painter, (...words) =>
     reports.push(words.join(" ")),
   );
@@ -149,7 +157,7 @@ export async function planFactory(config, declarations, env, root, directory) {
     }
     if (reports.length > before)
       reports.push(
-        "Paint missing scenes with the deployed WORLD_MEDIA settings: npx clockgrove media scenes --limit-microusd 360000",
+        "From the pack directory containing manifest.json, paint missing scenes with the deployed WORLD_MEDIA settings: npx clockgrove media scenes --limit-microusd 360000",
       );
   }
   const assets = await sceneAssets(inputs, scenes);

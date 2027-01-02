@@ -19,13 +19,13 @@ import { findVisitorPack, visitorPack } from "./visitor-pack.ts";
 /** @typedef {{answer:ReturnType<typeof decodeAnswer>,scene:Scene,spaceId?:string}} Candidate */
 
 /** @param {string} pack @param {ReturnType<typeof pictureSettings>} settings @param {string} painter @param {string} [script]
- * @param {{launcher?:string, log?:typeof console.log, allowNoVisitors?:boolean}} [options] */
+ * @param {{launcher?:string, log?:typeof console.log, allowNoVisitors?:boolean, onReplayFailure?:()=>void}} [options] */
 export async function collectScenes(
   pack,
   settings,
   painter,
   script,
-  { launcher, log = console.log, allowNoVisitors } = {},
+  { launcher, log = console.log, allowNoVisitors, onReplayFailure } = {},
 ) {
   /** @type {Map<string,Candidate>} */
   const scenes = new Map();
@@ -70,7 +70,7 @@ export async function collectScenes(
     },
     script,
     launcher,
-  );
+  ).catch(onReplayFailure);
   return scenes;
 }
 
