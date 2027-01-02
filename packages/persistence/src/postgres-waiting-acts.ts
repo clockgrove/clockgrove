@@ -1,9 +1,11 @@
 import type {
+  KeyEncryptionKeys,
   RuntimeAuthorizationContext,
   RuntimeAuthorizationScope,
 } from "@clockgrove/application";
 import { type CommandId, decodeOpaqueId, type PrincipalId } from "@clockgrove/contracts";
 import { decodeStoredOutcome } from "./postgres-journal.js";
+import { PostgreSqlPlayerJournalKeys } from "./postgres-player-journal-keys.js";
 import {
   authorizedRead,
   type PostgreSqlClient,
@@ -180,9 +182,9 @@ export const waitedActsSql = (
   tenant: string,
   persona: string,
   bytes: string,
-) => `SELECT command_id, act, takes, refusal, status, result, attribution, ${bytes} FROM (
+) => `SELECT command_id, act, takes, refusal, status, result, attribution, sealed_hash, ${bytes} FROM (
          SELECT waited.command_id, waited.act, waited.takes::text AS takes, waited.refusal,
-                waited.place, receipt.command_bytes, receipt.status, receipt.result, receipt.attribution,
+                waited.place, CASE WHEN receipt.command_sealed THEN receipt.request_hash END AS sealed_hash, receipt.command_bytes, receipt.status, receipt.result, receipt.attribution,
                 row_number() OVER (PARTITION BY receipt.status = 'committed'
                                    ORDER BY waited.place DESC) AS nth
            FROM clockgrove.waiting_acts AS waited
@@ -206,6 +208,7 @@ export async function readWaitedActs(
   scope: Pick<RuntimeAuthorizationScope, "tenantId" | "worldId" | "timelineId"> & {
     readonly personaId: string;
   },
+  keys?: () => Promise<KeyEncryptionKeys>,
 ): Promise<readonly WaitedAct[]> {
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query(waitedActsSql("$1", "$4", "command_bytes"), [
@@ -215,12 +218,53 @@ export async function readWaitedActs(
       scope.personaId,
     ]),
   );
-  return decodeWaitedActs(rows);
+  return openWaitedActs(client, authorization, scope.worldId, rows, keys);
+}
+
+export async function openWaitedActs(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  worldId: RuntimeAuthorizationScope["worldId"],
+  rows: readonly unknown[],
+  keys?: () => Promise<KeyEncryptionKeys>,
+) {
+  const sealed = rows
+    .map((value) => record(value, "waited act"))
+    .filter((row) => row.sealed_hash != null);
+  if (!sealed.length) return decodeWaitedActs(rows);
+  if (!keys) throw new Error("Missing player journal keys for settled acts");
+  const opened = await withClientTransaction(client, { authorization }, async () =>
+    new PostgreSqlPlayerJournalKeys(client, await keys()).authenticatedCommands(
+      { ...authorization, worldId },
+      sealed.map((row) => {
+        const envelope =
+          typeof row.encoded_bytes === "string"
+            ? Buffer.from(row.encoded_bytes, "base64")
+            : row.command_bytes;
+        if (!(envelope instanceof Uint8Array)) throw new TypeError("Missing sealed act");
+        return {
+          command: decodeOpaqueId(text(row, "command_id"), "CommandId"),
+          envelope,
+          digest: row.sealed_hash,
+        };
+      }),
+    ),
+  );
+  let index = 0;
+  return decodeWaitedActs(
+    rows.map((value) => {
+      const row = record(value, "waited act");
+      return row.sealed_hash == null
+        ? row
+        : { ...row, sealed_hash: null, encoded_bytes: null, command_bytes: opened[index++] };
+    }),
+  );
 }
 
 export function decodeWaitedActs(rows: readonly unknown[]): readonly WaitedAct[] {
   return rows.map((value) => {
     const row = record(value, "waited act");
+    if (row.sealed_hash != null) throw new TypeError("Unauthenticated sealed act");
     const bytes =
       typeof row.encoded_bytes === "string"
         ? Buffer.from(row.encoded_bytes, "base64")

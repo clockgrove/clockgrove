@@ -2803,7 +2803,7 @@ export class SpaceDO extends OwnerAdapter {
     pacing?: OwnerActivation,
   ): Promise<T> {
     return withCommandOwner(
-      this.environment.HYPERDRIVE?.connectionString ?? "",
+      this.environment,
       operation,
       pacing ?? (journal ? (this.activation ?? this.metrics) : undefined),
       journal ? this.committed(typeof journal === "boolean" ? undefined : journal) : undefined,

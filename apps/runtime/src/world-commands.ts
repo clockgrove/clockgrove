@@ -1072,7 +1072,12 @@ export class PostgreSqlCommandOwner {
           client,
           this.metrics,
           this.notifier,
-          new PostgreSqlWorldOwnerReader(client, undefined, this.historyArtifacts?.(client)),
+          new PostgreSqlWorldOwnerReader(
+            client,
+            undefined,
+            this.historyArtifacts?.(client),
+            this.reader.playerKeys,
+          ),
           this.model,
           this.utility,
           this.historyArtifacts,

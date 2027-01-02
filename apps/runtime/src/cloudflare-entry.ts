@@ -504,7 +504,7 @@ export function statementRefused(error: unknown): boolean {
  * activation, the connection's statements count toward it.
  */
 export function withCommandOwner<T>(
-  connectionString: string,
+  connection: string | Pick<RuntimeEnvironment, "HYPERDRIVE" | "ARTIFACT_KEYRING">,
   operation: (owner: PostgreSqlCommandOwner) => Promise<T>,
   metrics: RuntimeMetrics = NO_METRICS,
   notifier?: JournalPostCommitNotifier,
@@ -513,6 +513,9 @@ export function withCommandOwner<T>(
   utility?: UtilityDriver,
   historyArtifacts?: (client: PostgreSqlClient) => PostgreSqlArtifactStore,
 ): Promise<T> {
+  const connectionString =
+    typeof connection === "string" ? connection : (connection.HYPERDRIVE?.connectionString ?? "");
+  const playerKeys = typeof connection === "string" ? undefined : artifactKeys(connection);
   return withHyperdrivePostgreSqlClient(connectionString, (client) => {
     const scoped = activation?.counted(client) ?? client;
     return operation(
@@ -520,7 +523,7 @@ export function withCommandOwner<T>(
         scoped,
         metrics,
         notifier,
-        new PostgreSqlWorldOwnerReader(scoped, undefined, historyArtifacts?.(scoped)),
+        new PostgreSqlWorldOwnerReader(scoped, undefined, historyArtifacts?.(scoped), playerKeys),
         model,
         utility,
         historyArtifacts,
@@ -1577,13 +1580,14 @@ function composeBranchTimelines(
 }
 
 export function composeWorldOwnerReader(
-  env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET" | "METRICS">,
+  env: Pick<RuntimeEnvironment, "ARTIFACTS_BUCKET" | "METRICS" | "ARTIFACT_KEYRING">,
   client: PostgreSqlClient,
 ) {
   return new PostgreSqlWorldOwnerReader(
     client,
     composeBranchTimelines(env, client),
     composeArtifactStore(env, client),
+    artifactKeys(env),
   );
 }
 
@@ -1606,9 +1610,11 @@ function keyringOf(secret: string): Promise<WebCryptoKeyring> {
   return keyring;
 }
 
-/** What seals the addresses storytellers register for news; without a keyring none can. */
-export const newsKeys = ({ ARTIFACT_KEYRING }: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING">) =>
+const artifactKeys = ({ ARTIFACT_KEYRING }: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING">) =>
   ARTIFACT_KEYRING === undefined ? undefined : () => keyringOf(ARTIFACT_KEYRING);
+
+/** What seals the addresses storytellers register for news; without a keyring none can. */
+export const newsKeys = artifactKeys;
 
 function playerJournalAccess(env: RuntimeEnvironment, authorize?: () => Promise<TrustedContext>) {
   const secret = env.ARTIFACT_KEYRING;
@@ -5284,7 +5290,7 @@ function runtimeWorker(
             return reply.look;
           }
           await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) =>
+          return withCommandOwner(env, async (owner) =>
             owner.look(
               scope,
               context,

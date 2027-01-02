@@ -74,6 +74,7 @@ import {
   WaitingActTakenBackError,
 } from "@clockgrove/application";
 import {
+  CommandIdempotencyInvariantError,
   ContractDecodeError,
   decodeBeliefRevised,
   decodeEpisodeRecorded,
@@ -489,16 +490,17 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
       const { authorization, command, commandBytes } = request;
       // Check the original envelope before locking the receipt for update. Keep
       // the membership lock through commit, just as begin_command does on retry.
-      const sealed =
+      const keys =
         this.playerKeys && isVisitorCommand(command.type)
-          ? await new PostgreSqlPlayerJournalKeys(this.client, this.playerKeys).prepareCommand(
-              { ...authorization, worldId: command.target.worldId },
-              command.commandId,
-              commandBytes,
-              false,
-              "answer",
-            )
+          ? new PostgreSqlPlayerJournalKeys(this.client, this.playerKeys)
           : undefined;
+      const sealed = await keys?.prepareCommand(
+        { ...authorization, worldId: command.target.worldId },
+        command.commandId,
+        commandBytes,
+        false,
+        "answer",
+      );
       const saved = await this.client.query(
         `UPDATE clockgrove.command_receipts SET ${kind}_answer=$4::jsonb
           WHERE tenant_id=$1 AND command_id=$2 AND command_sealed=$5 AND command_bytes=$3 AND status='pending'
@@ -508,7 +510,16 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           authorization.tenantId,
           command.commandId,
           sealed ? Buffer.from(sealed, "hex") : commandBytes,
-          JSON.stringify(answer),
+          JSON.stringify(
+            sealed && keys
+              ? await keys.sealDispatch(
+                  { ...authorization, worldId: command.target.worldId },
+                  command.commandId,
+                  kind,
+                  answer,
+                )
+              : answer,
+          ),
           sealed !== undefined,
         ],
       );
@@ -621,15 +632,18 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         const removing = this.removePlayer ? await removal(null) : undefined;
         if (previewStep) await assertPreviewRunActive(this.client, request, previewStep);
         const visitor = isVisitorCommand(request.command.type);
-        const sealedCommand =
+        const player = { ...request.authorization, worldId: request.command.target.worldId };
+        const playerKeys =
           visitor && this.playerKeys
-            ? await new PostgreSqlPlayerJournalKeys(this.client, this.playerKeys).prepareCommand(
-                { ...request.authorization, worldId: request.command.target.worldId },
-                request.command.commandId,
-                request.commandBytes,
-                request.authorityDecision.outcome === "deny",
-              )
+            ? new PostgreSqlPlayerJournalKeys(this.client, this.playerKeys)
             : undefined;
+        const sealedCommand = await playerKeys?.prepareCommand(
+          player,
+          request.command.commandId,
+          request.commandBytes,
+          request.authorityDecision.outcome === "deny",
+        );
+        const dispatchKeys = sealedCommand ? playerKeys : undefined;
         // begin_command takes the receipt, head and state row locks; its round trip is the wait.
         const lockStarted = Date.now();
         const begun = await this.client.query(
@@ -1234,6 +1248,18 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             (await readSharedWorld(this.client, place));
           const stepStarted = Date.now();
           let saved = opened.referee ? record(opened.referee, "referee decision") : undefined;
+          let characterAnswer = opened.characterAnswer;
+          if (dispatchKeys) {
+            if (saved)
+              saved = await dispatchKeys.openReferee(player, request.command.commandId, saved);
+            if (characterAnswer != null)
+              characterAnswer = await dispatchKeys.openDispatch(
+                player,
+                request.command.commandId,
+                "character",
+                characterAnswer,
+              );
+          }
           let warningActHash: string | undefined;
           let inheritedFatalScene: string | undefined;
           if (
@@ -1254,16 +1280,29 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           ) {
             const warning = await this.client.query(
               `SELECT result#>>'{value,refusal,actHash}' AS hash,
-                      referee_dispatch->'prepared' AS prepared, referee_answer AS answer
+                      referee_dispatch->'prepared' AS prepared, referee_answer AS answer,
+                      CASE WHEN command_sealed THEN command_bytes END AS sealed, request_hash
                  FROM clockgrove.command_receipts
                 WHERE tenant_id=$1 AND command_id=$2 AND status='rejected'
-                  AND target_address->>'timelineId'=$3
+                  AND target_address->>'timelineId'=$3 AND target_address->>'worldId'=$4
                   AND attribution->>'principalId'=clockgrove.runtime_principal_id()
                   AND result#>>'{value,refusal,code}'='confirmation-required'`,
-              [request.authorization.tenantId, fields.confirmCommandId, key.timelineId],
+              [
+                request.authorization.tenantId,
+                fields.confirmCommandId,
+                key.timelineId,
+                place.worldId,
+              ],
             );
             if (warning.rows.length) {
               const row = record(warning.rows[0], "visitor warning");
+              if (row.sealed != null) {
+                const id = decodeOpaqueId(fields.confirmCommandId, "CommandId");
+                if (!dispatchKeys || !(row.sealed instanceof Uint8Array))
+                  throw new CommandIdempotencyInvariantError(id);
+                await dispatchKeys.authenticatedCommand(player, id, row.sealed, row.request_hash);
+                Object.assign(row, await dispatchKeys.openReferee(player, id, row));
+              }
               if (typeof row.hash === "string") warningActHash = row.hash;
               if (row.prepared && row.answer) saved = row;
             }
@@ -1325,8 +1364,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ...(opened.utilityAnswer != null ? { utilityAnswer: opened.utilityAnswer } : {}),
                 ...(warningActHash ? { warningActHash } : {}),
                 ...(inheritedFatalScene && { inheritedFatalScene }),
-                ...(opened.characterAnswer != null && {
-                  characterAnswers: opened.characterAnswer as NonNullable<
+                ...(characterAnswer != null && {
+                  characterAnswers: characterAnswer as NonNullable<
                     LockedPartitionState["characterAnswers"]
                   >,
                 }),
@@ -1490,6 +1529,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         }
         if (append instanceof CharactersPrepared || append instanceof RefereePrepared) {
           const kind = append instanceof CharactersPrepared ? "character" : "referee";
+          const prepared = encodeCanonicalNode(append.recorded);
           const claim = await this.client.query(
             `UPDATE clockgrove.command_receipts SET ${kind}_dispatch=$3::jsonb
               WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND ${kind}_dispatch IS NULL
@@ -1501,7 +1541,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 route: request.route,
                 principalId: request.authorization.principalId,
                 authorityDecisionId: request.authorityDecision.authorityDecisionId,
-                prepared: encodeCanonicalNode(append.recorded),
+                prepared: dispatchKeys
+                  ? await dispatchKeys.sealDispatch(
+                      player,
+                      request.command.commandId,
+                      `${kind}-prepared`,
+                      prepared,
+                    )
+                  : prepared,
               }),
             ],
           );

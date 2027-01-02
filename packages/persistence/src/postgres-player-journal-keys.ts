@@ -7,6 +7,7 @@ import {
 } from "@clockgrove/contracts";
 import { generateDataKey, openArtifact, sealArtifact } from "./artifact-crypto.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
+import { sha256Hex } from "./r2-bucket.js";
 
 type Player = Pick<RuntimeAuthorizationContext, "tenantId" | "principalId"> & {
   readonly worldId: WorldId;
@@ -26,6 +27,12 @@ function keyContext(player: Player, kek: string) {
 
 function commandContext(command: CommandId) {
   return new TextEncoder().encode(JSON.stringify(["player-journal-command", command]));
+}
+
+type DispatchField = "referee" | "character" | "referee-prepared" | "character-prepared";
+
+function dispatchContext(command: CommandId, field: DispatchField) {
+  return new TextEncoder().encode(JSON.stringify(["player-journal-dispatch", command, field]));
 }
 
 function eventContext(event: EventId) {
@@ -91,6 +98,84 @@ export class PostgreSqlPlayerJournalKeys {
   async openCommand(player: Player, command: CommandId, sealed: Uint8Array) {
     const key = await this.lookup(player);
     return key && openArtifact(key, commandContext(command), sealed);
+  }
+
+  async authenticatedCommand(
+    player: Player,
+    command: CommandId,
+    envelope: Uint8Array,
+    digest: unknown,
+    expected?: Uint8Array,
+  ) {
+    const [original] = await this.authenticatedCommands(player, [
+      { command, envelope, digest, expected },
+    ]);
+    if (!original) throw new CommandIdempotencyInvariantError(command);
+    return original;
+  }
+
+  /** Authenticate a bounded projection with a single membership lock and key unwrap. */
+  async authenticatedCommands(
+    player: Player,
+    entries: readonly {
+      command: CommandId;
+      envelope: Uint8Array;
+      digest: unknown;
+      expected?: Uint8Array | undefined;
+    }[],
+  ) {
+    const key = await this.lookup(player);
+    return Promise.all(
+      entries.map(async ({ command, envelope, digest, expected }) => {
+        const original =
+          key && envelope.length
+            ? await openArtifact(key, commandContext(command), envelope)
+            : undefined;
+        if (
+          !original ||
+          digest !== "sha256:" + (await sha256Hex(original)) ||
+          (expected && !Buffer.from(original).equals(expected))
+        ) {
+          throw new CommandIdempotencyInvariantError(command);
+        }
+        return original;
+      }),
+    );
+  }
+
+  /** Dispatches belong to an existing command. A late answer cannot mint a replacement key. */
+  async sealDispatch(player: Player, command: CommandId, field: DispatchField, value: unknown) {
+    const key = await this.lookup(player);
+    if (!key) throw new CommandIdempotencyInvariantError(command);
+    const bytes = new TextEncoder().encode(JSON.stringify(value));
+    const sealed = await sealArtifact(key, dispatchContext(command, field), bytes);
+    return { sealed: Buffer.from(sealed).toString("base64") };
+  }
+
+  async openDispatch(
+    player: Player,
+    command: CommandId,
+    field: DispatchField,
+    value: unknown,
+  ): Promise<unknown> {
+    if (value == null) return value;
+    if (typeof value !== "object" || !("sealed" in value) || typeof value.sealed !== "string")
+      throw new CommandIdempotencyInvariantError(command);
+    const key = await this.lookup(player);
+    if (!key) throw new CommandIdempotencyInvariantError(command);
+    const bytes = await openArtifact(
+      key,
+      dispatchContext(command, field),
+      Buffer.from(value.sealed, "base64"),
+    );
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+
+  async openReferee(player: Player, command: CommandId, decision: Record<string, unknown>) {
+    return {
+      prepared: await this.openDispatch(player, command, "referee-prepared", decision.prepared),
+      answer: await this.openDispatch(player, command, "referee", decision.answer),
+    };
   }
 
   private async writingKey(player: Player) {
