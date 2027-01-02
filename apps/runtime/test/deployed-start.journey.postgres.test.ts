@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished } from "vitest";
 
@@ -538,6 +539,44 @@ it("starts deployed private worlds within five database flights", async () => {
         ).toBe("2");
         const fresh = await start("cold");
         expect(await measure(fresh, walk, true)).toBeLessThanOrEqual(warm + 1);
+        // The first authored rule arrives on another partition after this owner loaded.
+        const island = await start("island");
+        const world = literal(island.world.worldId);
+        const rulePath = heldPack.manifest.rules[0]!.path;
+        const ruleId = "harbour.held";
+        const rule = {
+          ...(decodeResource(heldPack.resources[rulePath]!, rulePath) as object),
+          id: ruleId,
+        };
+        const kernelEvent = encodeCanonicalNode({
+          type: "rule.authored",
+          payload: { ruleId, rule },
+        });
+        await sql(`INSERT INTO clockgrove.timeline_partitions
+          (tenant_id,world_id,timeline_id,partition_id,space_id,head_sequence)
+          SELECT tenant_id,world_id,timeline_id,'harbour','harbour',1
+          FROM clockgrove.partition_states WHERE world_id=${world};
+          INSERT INTO clockgrove.streams
+          (tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,current_sequence)
+          SELECT tenant_id,world_id,timeline_id,partition_id,space_id,'rules',1
+          FROM clockgrove.timeline_partitions WHERE world_id=${world} AND partition_id='harbour';
+          INSERT INTO clockgrove.journal_events
+          (tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,event_id,stream_sequence,
+           partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,
+           privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
+          SELECT tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,'put',1,1,
+            'rule.authored',2,0,'put','put','public_scene','hash','{}','{}',
+            ${literal(JSON.stringify({ ruleId, kernelEvent }))},''
+          FROM clockgrove.streams WHERE world_id=${world} AND partition_id='harbour'`);
+        const walked = await play({ token: island.token, ...walk }, "play_act");
+        expect(walked.outcome?.status, walked.error).toBe("committed");
+        expect(calls).toHaveLength(1);
+        expect(
+          await sql(`SELECT count(DISTINCT xmin::text) FROM clockgrove.journal_events
+          WHERE world_id=${world} AND event_type IN ('ClockPolicyChanged','time.advanced')
+          AND journal_position > (SELECT journal_position FROM clockgrove.journal_events
+            WHERE world_id=${world} AND event_type='rule.authored')`),
+        ).toBe("2");
         const id = third.world.worldId;
         const began = await clock(id);
         const pickup = await play(

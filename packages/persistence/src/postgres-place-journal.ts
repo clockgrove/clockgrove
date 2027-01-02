@@ -281,6 +281,7 @@ interface QueuedAct {
   /** Where the place stands once this act is written: the next batch's expected head. */
   readonly after: WrittenPlace;
   readonly incarnation: number;
+  readonly idleAdvance: boolean;
   /** Waits for the act that follows it: no write takes it while nothing is queued behind it. */
   awaited: boolean;
   /** The trace the act arrived in, which its rows and what follows its commit carry as a lone command's
@@ -1156,6 +1157,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           basisRevision: locked.revision,
           after,
           incarnation: memory.incarnation,
+          idleAdvance: settlePlayed !== undefined,
           awaited: settlePlayed !== undefined || (act.followed === true && group !== undefined),
           trace: currentTrace(),
           unshown: unshownCommit(request, append, locked),
@@ -2196,6 +2198,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const { rows } = await connect((client) =>
         statementInParts(meter?.(client) ?? client, statement, [
           JSON.stringify({
+            idleAdvance: live.some((act) => act.idleAdvance),
             hasRules: memory.locked.packContentHash
               ? heldContent(memory.locked.packContentHash)?.resources.some(
                   (r) => r.kind === "rules",
