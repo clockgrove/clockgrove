@@ -87,6 +87,12 @@ const say: GuestTalk["say"] = async (
   return play.observed(token, scope, refusal());
 };
 
+function gesture(text: string) {
+  const verb = /^(wave|nod|smile|laugh|shrug|bow|point|grin|wink|frown)s?\b/iu.exec(text);
+  if (!verb) return text;
+  return `You ${verb[1]!.toLowerCase()}${text.slice(verb[0].length)}${/[.!?]$/u.test(text) ? "" : "."}`;
+}
+
 export const speechGuestFamily: GuestFamily<"speech"> = {
   id: "speech",
   look: {
@@ -126,12 +132,16 @@ export const speechGuestFamily: GuestFamily<"speech"> = {
   commands: {
     "visitor.say": {
       refuse,
-      seen: ({ payload }) =>
-        payload?.resident
-          ? `You said to ${payload.resident}: ${payload.text}`
-          : `You said: ${payload?.text}`,
+      seen({ payload }, _outcome, look) {
+        const listener =
+          payload?.resident ??
+          (payload?.to && look.people.find(({ id }) => id === payload.to)?.name);
+        return listener
+          ? `You said to ${listener}: ${payload?.text}`
+          : `You said: ${payload?.text}`;
+      },
     },
-    "visitor.emote": { refuse, seen: ({ payload }) => `You emoted: ${payload?.text}` },
+    "visitor.emote": { refuse, seen: ({ payload }) => gesture(String(payload?.text)) },
     "visitor.whisper": {
       refuse,
       unlisted: "That is not someone the current look lists. Look again and use one of its ids.",

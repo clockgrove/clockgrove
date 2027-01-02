@@ -223,7 +223,7 @@ export const speechFamily: VisitorFamily<"speech"> = {
           {
             ...listed,
             act: { ...listed.act, speech: "excerpt" },
-            says: `speak only the quoted or introduced line ${audience}`,
+            says: `speak only the quoted words or the words after an introduction such as “shout” ${audience}`,
             asks: { text: { kind: "words", symbols: true, says: "the exact line to speak" } },
           },
         );
@@ -255,6 +255,20 @@ export const speechFamily: VisitorFamily<"speech"> = {
         whole: "text",
       },
       ...people.map((person) => whisper(person, { kind: "persona", personaId: person.id })),
+      // The ruling names the listener. The public command still speaks to the room.
+      ...(words
+        ? people.map(({ id, name }) =>
+            spoken(
+              offer(
+                { kind: "say", to: id },
+                `say these very words aloud to ${name}`,
+                "visitor.say",
+                {},
+              ),
+              `aloud to ${name}`,
+            ),
+          )
+        : []),
       ...residents.flatMap((resident): VisitorOffer[] => [
         whisper(resident, { kind: "character", characterId: resident.id }),
         {

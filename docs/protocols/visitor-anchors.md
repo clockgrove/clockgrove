@@ -595,10 +595,12 @@ sees only the named act and asks no model. An act the world asks to confirm answ
 with its warning, to be confirmed by naming it.
 
 For speech the referee can choose a direct line unchanged, a passage by first and last
-segment (including punctuation and symbols), or an indirect report. A report keeps the player's words with the fixed prefix
-`[Reported speech] ` under the usual speech limit. The speaker stays on the line.
-The same screened text reaches listeners and the addressed resident, who answers the
-reported question. Named Say, Talk and Whisper always use the supplied text.
+segment (including punctuation and symbols), or an indirect report. A public Say
+can name another visitor in the ruling. Everyone in earshot hears the usual Say
+and no resident takes a Talk turn. A passage can omit an introduction like “shout”.
+English reports to visitors can read as a first-person account. Only the addressed
+resident's conversation gets the `[Reported speech] ` prefix, within the speech limit.
+Named Say, Talk and Whisper always use the supplied text.
 
 An act that needs a name, a description, an amount or a set, such as building or a trade, asks a
 second closed question about the same words. A text is a run of the player's own words, picked by
