@@ -30,7 +30,14 @@ it("keeps a private world's pictures, sound and brought things through a restart
       photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 3 },
     },
   });
-  const { mediaFactory, mediaCommand } = recordedFactory({ clips: true }).factory;
+  const recorded = recordedFactory({ clips: true }).factory;
+  const { mediaFactory } = recorded;
+  // Holds a clip back until the look it belongs to was answered without it.
+  let late: PromiseWithResolvers<void> | undefined;
+  const mediaCommand: typeof recorded.mediaCommand = async (verb, ...rest) => {
+    if (verb === "sound") await late?.promise;
+    return recorded.mediaCommand(verb, ...rest);
+  };
   const { playerMedia } = standInMedia(() => "A harbour wall.");
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const free = { look: mediaFactory.look, files: mediaFactory.files };
@@ -49,14 +56,15 @@ it("keeps a private world's pictures, sound and brought things through a restart
     let scope = {};
     const look = async (call: Run[1]) => {
       const { value, content } = await call("play_look", { token, presents: "both" });
+      late?.resolve();
       // A slow machine delivers a kind late. Ask for it until it is there, pictures first.
       for (let { clip } = value; clip; ) {
         await new Promise((resolve) => setTimeout(resolve, 50));
-        const late = await call("play_look", { token, clip, presents: "both" });
-        clip = late.value.clip;
+        const more = await call("play_look", { token, clip, presents: "both" });
+        clip = more.value.clip;
         if (clip) continue;
         content.pop();
-        content.splice(content[0]?.startsWith("Clip") ? 0 : content.length, 0, ...late.content);
+        content.splice(content[0]?.startsWith("Clip") ? 0 : content.length, 0, ...more.content);
       }
       // Each kind comes with its words first.
       expect(content).toEqual([
@@ -106,6 +114,8 @@ it("keeps a private world's pictures, sound and brought things through a restart
       await act({ kind: "play", target: first });
       const erased = await call("play_media_delete", { token, thingId: first });
       expect(erased.value).toMatchObject({ erased: true });
+      // The erased print was there a moment ago. A late clip must still come, without it.
+      late = Promise.withResolvers();
       const seen = await look(call);
       expect(seen.carried.map(({ id }: { id: string }) => id)).toEqual([second]);
       return { seen, head: await replay(world), gone: first };
