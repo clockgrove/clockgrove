@@ -1,4 +1,10 @@
-import { DurableObject, WorkerEntrypoint, waitUntil, env as workerEnv } from "cloudflare:workers";
+import {
+  DurableObject,
+  waitUntil as platformWaitUntil,
+  WorkerEntrypoint,
+  WorkflowEntrypoint,
+  env as workerEnv,
+} from "cloudflare:workers";
 import type {
   BeliefCheckSubject,
   IngestionWorkflowEnvelope,
@@ -331,7 +337,6 @@ import {
 } from "./play-caller.js";
 import {
   actorModelProgress,
-  capturePlayMetrics,
   collectingPlayMetrics,
   countPlay,
   includeOwnerMetrics,
@@ -339,6 +344,7 @@ import {
   measuringPlay,
   playStep,
   playWorld,
+  queuedPass,
   recordDoor,
 } from "./play-metrics.js";
 import {
@@ -753,7 +759,7 @@ export class MediaFactoryDO extends DurableObject<RuntimeEnvironment> {
         container: state.container,
         storage: state.storage,
         deployment: env.QUALIFICATION_VERSION?.id,
-        retain: (work) => state.waitUntil(work),
+        retain: (work) => state.waitUntil(retainWork(work)),
       },
       settings.paid ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
       mediaStore(env, settings),
@@ -1242,9 +1248,11 @@ export function durableObject<T>(
     DURABLE_OBJECT_LOCATION_HINT: env.DURABLE_OBJECT_LOCATION_HINT,
     OWNER_CREATION: creation,
   });
-  return namespace.get(
-    namespace.idFromName(name),
-    locationHint === undefined ? undefined : { locationHint },
+  return countedStub(
+    namespace.get(
+      namespace.idFromName(name),
+      locationHint === undefined ? undefined : { locationHint },
+    ),
   );
 }
 
@@ -3721,18 +3729,19 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
       const dependencies = composeRuntime(env);
       const admission = mcpAdmission(env, dependencies.authentication);
       const application = {
-        async fetch(input: Request) {
-          // A changed identity link cannot transfer an existing lease to a new principal.
-          try {
-            if ((await admission.begin(webhookCredential())) !== principalId)
-              return new Response(null, { status: 403 });
-          } catch (error) {
-            return new Response(null, {
-              status: error instanceof WorldMcpAdmissionRefusedError ? 429 : 401,
-            });
-          }
-          return withTrace({ traceId: freshTraceId() }, () => runtimeFetch(input, env));
-        },
+        fetch: (input: Request) =>
+          webhookRead(async () => {
+            // A changed identity link cannot transfer an existing lease to a new principal.
+            try {
+              if ((await admission.begin(webhookCredential())) !== principalId)
+                return new Response(null, { status: 403 });
+            } catch (error) {
+              return new Response(null, {
+                status: error instanceof WorldMcpAdmissionRefusedError ? 429 : 401,
+              });
+            }
+            return runtimeFetch(input, env);
+          }),
       };
       this.events = worldMcpEvents(application, webhookCredential, {
         principal: principalId,
@@ -6143,7 +6152,9 @@ export default {
     else for (const message of batch.messages) await deliver(message);
   },
   scheduled(controller: { readonly cron: string }, env: RuntimeEnvironment) {
-    return withTrace({ traceId: freshTraceId() }, () => scheduledWork(controller, env));
+    return withTrace({ traceId: databaseWork()?.traceId ?? freshTraceId() }, () =>
+      scheduledWork(controller, env),
+    );
   },
 };
 
@@ -6721,13 +6732,15 @@ export async function recordRulePass(
   });
   try {
     return await Promise.race([
-      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-        recordCommittedRuleFirings(
-          client,
-          composeArtifactStore(env, client),
-          target,
-          owner,
-          ruleExecutionEnabled(env),
+      retainWork(
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          recordCommittedRuleFirings(
+            client,
+            composeArtifactStore(env, client),
+            target,
+            owner,
+            ruleExecutionEnabled(env),
+          ),
         ),
       ),
       deadline,
@@ -6781,7 +6794,7 @@ export async function hintPerceivers(
     );
   };
   try {
-    await Promise.race([hint(), deadline]);
+    await Promise.race([retainWork(hint()), deadline]);
   } finally {
     clearTimeout(timer);
   }
@@ -6795,8 +6808,9 @@ interface ActivationHints {
   types: Set<string>;
   passStartedAt: number;
   wake?: () => void;
-  run: ReturnType<typeof capturePlayMetrics>;
+  queued?: ReturnType<typeof queuedPass>;
 }
+
 const activationHints = new Map<string, ActivationHints>();
 /**
  * How long a hint's connection waits for the next commit. Decision (issue 1968): 1 s, as a place's
@@ -6828,13 +6842,13 @@ export function activationHintNotifier(
       const running = activationHints.get(key);
       if (running !== undefined && now() - running.passStartedAt < HINT_PASS_DEADLINE_MS) {
         // The first commit in each coalesced pass owns the work, even on a lingering connection.
-        if (!running.types.size) running.run = capturePlayMetrics();
+        running.queued ??= queuedPass();
         for (const type of types) running.types.add(type);
         running.wake?.();
         return;
       }
       const entry: ActivationHints = {
-        run: capturePlayMetrics(),
+        queued: queuedPass(),
         types: new Set(types),
         passStartedAt: now(),
       };
@@ -6872,6 +6886,8 @@ export function activationHintNotifier(
             const overdue = Promise.withResolvers<never>();
             /** Starts a pass over the types asked for so far, with its own deadline. */
             const start = () => {
+              const current = entry.queued!;
+              delete entry.queued;
               eventTypes = [...entry.types];
               entry.types.clear();
               entry.passStartedAt = now();
@@ -6881,19 +6897,22 @@ export function activationHintNotifier(
                   overdue.reject(Object.assign(new Error("hint deadline"), { code: "ETIMEDOUT" })),
                 HINT_PASS_DEADLINE_MS,
               );
+              return current;
             };
-            start();
+            let current = start();
             try {
               await Promise.race([
                 withHyperdrivePostgreSqlClient(
                   env.HYPERDRIVE?.connectionString ?? "",
                   async (client) => {
                     for (;;) {
-                      await entry.run(() => pass(client, eventTypes));
+                      // A deadline can abandon the loop while the pass itself is still running.
+                      await current.run(() => retainWork(pass(client, eventTypes)));
+                      current.finish();
                       clearTimeout(timer);
                       if (!pending()) await nextHint(entry);
                       if (!pending()) return;
-                      start();
+                      current = start();
                     }
                   },
                 ),
@@ -6911,10 +6930,12 @@ export function activationHintNotifier(
               // A commit during the failed pass asked for one more: it retries these types too.
               if (entry.types.size > 0) for (const type of eventTypes) entry.types.add(type);
             } finally {
+              current.finish();
               clearTimeout(timer);
             }
           }
         } finally {
+          entry.queued?.finish();
           if (activationHints.get(key) === entry) activationHints.delete(key);
         }
       };
@@ -7148,3 +7169,27 @@ export async function reconcileCognitiveEmbeddings(env: RuntimeEnvironment): Pro
     return published;
   });
 }
+
+import { Agent } from "agents";
+import * as runtimeEntries from "./cloudflare-entry.js";
+import {
+  countEntries,
+  countedStub,
+  databaseWork,
+  retainWork,
+  webhookRead,
+} from "./database-work.js";
+
+function waitUntil(work: Promise<unknown>) {
+  platformWaitUntil(retainWork(work));
+}
+
+export function countRuntimeEntries(entries: Record<string, unknown>) {
+  countEntries(
+    entries,
+    [DurableObject.prototype, WorkerEntrypoint.prototype, WorkflowEntrypoint.prototype],
+    WorkflowEntrypoint.prototype,
+    Agent.prototype,
+  );
+}
+countRuntimeEntries(runtimeEntries);

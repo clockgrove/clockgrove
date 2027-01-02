@@ -18,7 +18,7 @@ import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { actThing, dialogue } from "../handling.js";
 import { isLightSeen, perceiveLight } from "../lights.js";
-import { offer, offersFrom } from "../offers.js";
+import { already, offer, offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { residentHearing } from "../senses.js";
@@ -78,7 +78,7 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
   perceived: true,
   decode: ({ payload }) =>
     holdsOnly(payload, "action") ? joined({ sense: decodeSense(payload.action) }) : undefined,
-  offers: offersFrom(({ perceived: things, act }) => [
+  offers: offersFrom(({ perceived: things, act, words }) => [
     offer({ kind: "listen" }, "listen here for something hidden", VISITOR_SENSE, {
       action: { kind: "listen" },
     }),
@@ -102,15 +102,29 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
       }),
     ...things
       .filter(({ item }) => usableProperty(act.state, item, "light"))
-      .map(({ id, name, objectId }) => {
+      .flatMap(({ id, name, objectId, loose }) => {
+        // A visible light inside a container cannot be operated. Neither
+        // direction, nor their order in the question, should tell its state.
+        const light = (kind: "light" | "extinguish", reason?: string) => {
+          const action = { kind, target: id };
+          const says = `${kind === "light" ? "light" : "put out"} ${name}`;
+          return reason
+            ? already(action, says, VISITOR_SENSE, reason)
+            : offer(action, says, VISITOR_SENSE, { action });
+        };
+        if (words && !loose) {
+          const reason = "That is out of reach.";
+          return [light("light", reason), light("extinguish", reason)];
+        }
         const burning = act.senses.burning.includes(objectId);
-        const kind = burning ? "extinguish" : "light";
-        return offer(
-          { kind, target: id },
-          `${burning ? "put out" : "light"} ${name}`,
-          VISITOR_SENSE,
-          { action: { kind, target: id } },
-        );
+        const choices = [light(burning ? "extinguish" : "light")];
+        if (words)
+          choices.push(
+            burning
+              ? light("light", "It is already burning.")
+              : light("extinguish", "It is not lit."),
+          );
+        return choices;
       }),
   ]),
   reads: ({ payload }) => ({ named: textsIn(payload) }),

@@ -19,6 +19,15 @@ import { containerFactory, type FactoryState } from "../src/media-container.js";
 import { type WorldMedia, warmMedia, worldTurn } from "../src/world-media.js";
 import { holdMediaTime } from "./media-time.js";
 
+function mediaLogs() {
+  const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+  const events = () =>
+    logs.mock.calls
+      .map(([line]) => JSON.parse(line))
+      .filter((line) => line.event !== "database_work");
+  return { logs, events };
+}
+
 // Supply Cloudflare's lifecycle, storage and port bridge around the real owners and HTTP host.
 function bridge(check = false) {
   const worker = { name: "world", migrations: [], durable_objects: { bindings: [] }, vars: {} };
@@ -92,7 +101,7 @@ function bridge(check = false) {
 
 it("draws after eviction, reuses live art and replaces stale launches", async () => {
   const { state, counts, saved, loseArt } = bridge();
-  const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+  const { logs, events } = mediaLogs();
   onTestFinished(() => logs.mockRestore());
   const art = new Map<string, Uint8Array<ArrayBuffer>>();
   function install(style: string) {
@@ -149,9 +158,9 @@ it("draws after eviction, reuses live art and replaces stale launches", async ()
   saved.clear();
   await draw(owner("next", "changed"));
   expect(counts()).toEqual([4, 3, 6]);
-  expect(logs.mock.calls).toHaveLength(4);
-  for (const [line] of logs.mock.calls)
-    expect(JSON.parse(line)).toEqual({
+  expect(events()).toHaveLength(4);
+  for (const event of events())
+    expect(event).toEqual({
       event: "media_cold_start",
       role: "media",
       totalMs: expect.any(Number),
@@ -160,7 +169,7 @@ it("draws after eviction, reuses live art and replaces stale launches", async ()
 
 it("logs interrupted cold starts once across retries and eviction", async () => {
   const { state, counts } = bridge();
-  const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+  const { logs, events } = mediaLogs();
   const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
   onTestFinished(() => {
     clock.mockRestore();
@@ -176,13 +185,11 @@ it("logs interrupted cold starts once across retries and eviction", async () => 
       new Error("interrupted"),
     );
     await expect(warm(owner)).rejects.toThrow("interrupted");
-    expect(logs.mock.calls).toHaveLength(0);
+    expect(events()).toHaveLength(0);
     clock.mockReturnValue(Date.now() + 35000);
     expect((await warm(id === "retry" ? owner : rebuild())).status).toBe(204);
     expect((await warm(rebuild())).status).toBe(204);
-    expect(logs.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
-      { event: "media_cold_start", role: "media", totalMs: 35000 },
-    ]);
+    expect(events()).toEqual([{ event: "media_cold_start", role: "media", totalMs: 35000 }]);
     logs.mockClear();
   }
   expect(counts()).toEqual([2, 1, 0]);

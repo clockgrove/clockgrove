@@ -22,6 +22,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { retainWork } from "./database-work.js";
 import { HINT_PASS_DEADLINE_MS, PostgreSqlCommandOwner } from "./world-commands.js";
 
 /**
@@ -167,16 +168,19 @@ export async function recordCommittedPerceptions(
 }
 
 /** Rejects with `ETIMEDOUT` once a post-commit pass has run `HINT_PASS_DEADLINE_MS`. */
-export async function hintPassDeadline<T>(operation: () => Promise<T>): Promise<T> {
+export async function hintPassDeadline<T>(
+  operation: () => Promise<T>,
+  deadlineMs = HINT_PASS_DEADLINE_MS,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(
       () => reject(Object.assign(new Error("hint pass deadline"), { code: "ETIMEDOUT" })),
-      HINT_PASS_DEADLINE_MS,
+      deadlineMs,
     );
   });
   try {
-    return await Promise.race([operation(), deadline]);
+    return await Promise.race([retainWork(operation()), deadline]);
   } finally {
     clearTimeout(timer);
   }

@@ -42,6 +42,7 @@ import {
   StaleTalkThreadError,
   type StoredCommandProposal,
   sourceHash,
+  stanceForReply,
   stancesOnMessage,
   storedHearing,
   type TurnAcceptance,
@@ -128,7 +129,7 @@ import {
 } from "./postgres-transaction.js";
 import { conversationTakenBack, holdConversationInPlay, holdLine } from "./postgres-undo.js";
 import { worldOfferOf } from "./postgres-usage-admission.js";
-import { readyRuntimeSql } from "./postgres-world-owner.js";
+import { PostgreSqlWorldOwnerReader, readyRuntimeSql } from "./postgres-world-owner.js";
 import { talkHistory } from "./talk-history.js";
 import { clearTalkCalls, flushTalkCalls, pendingTalkCalls } from "./talk-settlement.js";
 
@@ -3030,17 +3031,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
     const prepare = async () => {
       const messages =
-        guest?.messages ??
-        (await this.historyRows(tenantId, request.sessionId, count, this.historyWindow));
-      // The chat keeps what the actor said from a memory of something since deleted; no prompt
-      // quotes it again.
-      const { rows: unsaid } = guest
-        ? { rows: [] }
-        : await this.client.query("SELECT clockgrove.media_forgotten_replies($1,$2) AS id", [
-            tenantId,
-            request.sessionId,
-          ]);
-      const forgotten = new Set((unsaid as { id: string }[]).map(({ id }) => id));
+        guest?.messages ?? (await this.visibleHistory(tenantId, request.sessionId, count));
       const actorId = String(stored.row.actor_id);
       const declared =
         stored.row.voice_mode === "cognitive"
@@ -3062,13 +3053,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
           documents: guest
             ? await this.documents.projectCandidates(guest.documents, guest.guides)
             : await this.documents.candidates(tenantId, request.sessionId),
-          messages: messages
-            .filter((row) => !forgotten.has(String(row.message_id)))
-            .map((row) => ({
-              messageId: String(row.message_id),
-              sequence: Number(row.sequence),
-              role: row.role as "caretaker" | "actor",
-            })),
+          messages: messages.map((row) => ({
+            messageId: String(row.message_id),
+            sequence: Number(row.sequence),
+            role: row.role as "caretaker" | "actor",
+          })),
         },
         declared,
       );
@@ -3498,6 +3487,17 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
   }
 
+  // The chat keeps replies drawn from deleted memories. No later turn may use them.
+  private async visibleHistory(tenantId: string, sessionId: string, count: number) {
+    const messages = await this.historyRows(tenantId, sessionId, count, this.historyWindow);
+    const { rows } = await this.client.query(
+      "SELECT clockgrove.media_forgotten_replies($1,$2) AS id",
+      [tenantId, sessionId],
+    );
+    const forgotten = new Set((rows as { id: string }[]).map(({ id }) => id));
+    return messages.filter((row) => !forgotten.has(String(row.message_id)));
+  }
+
   /** The newest `window` messages at or before a revision. */
   private async historyRows(tenantId: string, sessionId: string, revision: number, window: number) {
     const found = await this.client.query(
@@ -3508,6 +3508,43 @@ export class PostgreSqlConversationStore implements ConversationStore {
       [tenantId, sessionId, revision, window],
     );
     return found.rows as Row[];
+  }
+
+  private async messageText(
+    participant: ConversationParticipant,
+    stored: StoredSession,
+    row: Row,
+    guest?: GuestContext,
+  ) {
+    if (guest?.openHistory && row.artifact)
+      return decoder.decode(await guest.openHistory(row.artifact as Row));
+    return this.text(participant, stored, String(row.content_artifact_id));
+  }
+
+  /** Read newest first and stop as soon as the player’s previous answer is found. */
+  private async *actorReplies(
+    participant: ConversationParticipant,
+    stored: StoredSession,
+    fiber: TurnFiber,
+    count: number,
+    guest?: GuestContext,
+  ) {
+    const { tenantId, worldId } = fiber.scope;
+    const visible = async () => {
+      if (stored.row.voice_mode === "cognitive") {
+        const policy = await this.disclosure(tenantId, worldId, fiber.actorId, guest);
+        if (policy?.retrievalScopes?.includes("session") === false) return [];
+      }
+      return guest?.messages ?? this.visibleHistory(tenantId, fiber.sessionId, count);
+    };
+    const rows = guest ? await visible() : await this.transaction(participant, visible);
+    for (const row of rows.toReversed()) {
+      if (row.role === "actor")
+        yield {
+          sequence: Number(row.sequence),
+          words: await this.messageText(participant, stored, row, guest),
+        };
+    }
   }
 
   /** One admitted source's text. A source the caller cannot read fails the assembly. */
@@ -3524,9 +3561,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     if (source.source === "message") {
       const row = messages.find((message) => Number(message.sequence) === source.sequence);
       if (row === undefined) throw new Error("context message unreadable");
-      if (guest?.openHistory && row.artifact)
-        return decoder.decode(await guest.openHistory(row.artifact as Row));
-      return this.text(participant, stored, String(row.content_artifact_id));
+      return this.messageText(participant, stored, row, guest);
     }
     const text = documents.get(`${source.documentId}@${source.version}`);
     if (text === undefined) throw new Error("context document unreadable");
@@ -3570,7 +3605,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const saved = (result.rows[0] as Row).hearing;
     if (saved !== true) {
       const picked = storedHearing(saved);
-      return picked ? (picked.subjects.length ? picked : undefined) : stances.heard;
+      return picked
+        ? picked.subjects.length || picked.repeat
+          ? picked
+          : undefined
+        : stances.heard;
     }
     let picked: Hearing["heard"];
     let usage: Awaited<ReturnType<typeof plan.send>>["usage"] = {
@@ -3593,7 +3632,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       "SELECT clockgrove.settle_stance_hearing(caller.tenant,$1,$2,$3,$4::jsonb,$5::jsonb)",
       [...key, picked ? JSON.stringify(picked) : null, JSON.stringify(usage)],
     );
-    return picked ? (picked.subjects.length ? picked : undefined) : stances.heard;
+    return picked ? (picked.subjects.length || picked.repeat ? picked : undefined) : stances.heard;
   }
 
   /**
@@ -3679,10 +3718,25 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const caretakerMessages = (count + 2) / 2;
     const runId = `run-${crypto.randomUUID()}`;
     const promptArtifactId = `${fiber.sessionId}:prompt:${runId}`;
-    const scriptedLines = answers?.line ? [answers.line] : fields.get("scriptedConversationLines");
     const stances = answers?.hearing;
-    const raised =
+    const heard =
       stances && (await this.hearTurn(participant, fiber, input, stances, guest?.players));
+    const { raised, followUp } = stances
+      ? await stanceForReply(
+          stances,
+          heard,
+          fiber,
+          input,
+          count ? this.actorReplies(participant, stored, fiber, count, guest) : undefined,
+          () => new PostgreSqlWorldOwnerReader(this.client).openGames(participant, fiber.scope),
+        )
+      : { raised: heard };
+    const scriptedLines =
+      followUp !== undefined
+        ? undefined
+        : answers?.line
+          ? [answers.line]
+          : fields.get("scriptedConversationLines");
     const authored =
       raised !== undefined || (Array.isArray(scriptedLines) && scriptedLines.length > 0);
     const model = fiber.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model;
@@ -3732,6 +3786,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         caretakerMessages,
         ...(authoredAnswer === undefined ? {} : { authoredAnswer }),
         ...(raised === undefined ? {} : { stances: raised }),
+        ...(followUp === undefined ? {} : { followUp }),
       },
       context,
     );

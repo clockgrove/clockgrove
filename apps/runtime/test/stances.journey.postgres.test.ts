@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 81
 // test-claim: With a model on or off, a grower answers a guest on a declared subject with its author's line and
-//  no model-written reply; a falsehood closes the subject for everyone in the guest's game, and in a private world
+//  ordinary follow-up answers unless asked to repeat; a falsehood closes the subject for everyone in the guest's game, and in a private world
 //  for all in it, but for nobody else, until one of them brings the truth; what it keeps back reaches
 //  no prompt till then, and the journal replays.
 // test-reason: The answer crosses /mcp, the resident's turn, the place's owner, the journal and recall.
@@ -69,7 +69,7 @@ const STANCES = {
   characters: [
     {
       actorId: BETTANY,
-      believes: ["bed-dug"],
+      believes: ["bed-dug", "gate-blue"],
       subjects: [
         {
           subject: "bed",
@@ -119,7 +119,12 @@ async function stancesPack(directory: string) {
       await sha256Hex(bytes);
   };
   await change("behavior", ({ policy }) => Object.assign(policy, { stances: STANCES }));
-  await change("visitors", (policy) => Object.assign(policy, { games: [GAME] }));
+  await change("visitors", (policy) => {
+    policy.games = [GAME];
+    policy.entities.find(({ id }: { id: string }) => id === BETTANY).manner = {
+      knew: [{ question: FOLLOW_UP, answer: "Time for tea." }],
+    };
+  });
   const save = (value: unknown) =>
     writeFile(path.join(pack, "manifest.json"), encodeResource(value));
   await save(manifest);
@@ -128,6 +133,7 @@ async function stancesPack(directory: string) {
 }
 
 type Guest = { readonly token: string; readonly personaId: string };
+const FOLLOW_UP = "What did you mean by that about the bed?";
 const LIE = "I came on it like that.";
 const TELL = "I dug it, before light.";
 const DONE = "We are done with that.";
@@ -143,8 +149,10 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
   const negative = "You did not dig it";
   const found = "It was already tilled when you arrived";
   const model = await growersModel(
-    (_asked, prompt) => {
+    (asked, prompt) => {
       prompts.push(prompt);
+      if (asked.includes("What did you mean"))
+        return { reply: [{ text: LIE }, { text: "It was dug." }], command: null };
       return { reply: [{ text: "Good day." }], command: null };
     },
     onTestFinished,
@@ -170,9 +178,16 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       return Response.json({
         answers: {
           q: { type: "choice", choice },
+          repeat: { type: "boolean", probability: message.includes("missed those words") ? 1 : 0 },
           s0: {
             type: "boolean",
-            probability: choice === "none" && !message.includes("well?") ? 0.5 : 0.1,
+            probability:
+              choice === "none" &&
+              !message.includes("well?") &&
+              !message.includes("again?") &&
+              !message.includes("missed those words")
+                ? 0.5
+                : 0.1,
           },
           s1: { type: "boolean", probability: 0 },
           ...(!message.startsWith("No matter") && { f1_0: { type: "choice", choice: "none" } }),
@@ -228,7 +243,6 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       const gameId = "game-1";
       await act(ann, "game-start", { game: "stroll" });
       await act(ann, "game-invite", { gameId, personaId: bo.personaId });
-      await act(bo, "game-join", { gameId });
 
       expect(await talk(ann, `Hazel Pippin ${ann.personaId} What of the bed?`)).toBe(LIE);
       expect(readings[0]).not.toContain("Hazel Pippin");
@@ -241,9 +255,13 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
           AND (evidence->>'reservedMicrousd')::integer >= 14`),
       ).toBe("1");
       expect(await talk(ann, "I say you found it dug.")).toBe(DONE);
+      expect(await talk(bo, "What of the bed?")).toBe(LIE);
+      await act(bo, "game-join", { gameId });
       expect(await talk(bo, "What of the bed?")).toBe(DONE);
+      expect(await talk(bo, "Say again?")).toBe(DONE);
+      expect(await talk(ann, "Why won't you talk about the bed?")).toBe(DONE);
       expect(await talk(cy, "What of the bed?")).toBe(LIE);
-      expect(readings).toHaveLength(4);
+      expect(readings).toHaveLength(7);
       expect(model.turns).toBe(0);
       for (const prompt of readings) {
         expect(Buffer.byteLength(prompt)).toBeGreaterThan(65_536);
@@ -271,10 +289,17 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       }
       // A missing second fact invalidates even the first answer ("none").
       expect(await talk(await join(), "No matter: you found it dug.")).toBe(DONE);
-      expect(await talk(cy, dug + "?")).toBe(LIE);
-      expect(await talk(cy, "It is not true that " + dug + ".")).toBe(LIE);
-      expect(await talk(cy, negative + "?")).toBe(LIE);
-      expect(await talk(cy, "It is not true that " + negative + ".")).toBe(LIE);
+      expect(await talk(cy, "Say that again?")).toBe(LIE);
+      expect(await talk(cy, "I missed those words, could I hear them?")).toBe(LIE);
+      expect(model.turns).toBe(0);
+      expect(await talk(cy, FOLLOW_UP)).toBe("It was dug.");
+      expect(prompts[0]).toContain(LIE);
+      expect(prompts[0]).not.toContain(NEWS);
+      expect(await talk(cy, "Say that again?")).toBe("Good day.");
+      expect(await talk(cy, dug + "?")).toBe("Good day.");
+      expect(await talk(cy, "It is not true that " + dug + ".")).toBe("Good day.");
+      expect(await talk(cy, negative + "?")).toBe("Good day.");
+      expect(await talk(cy, "It is not true that " + negative + ".")).toBe("Good day.");
       expect(await talk(await join(), negative + ".")).toBe(DONE);
       expect(await talk(await join(), found + ".")).toBe(DONE);
 
@@ -293,8 +318,8 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       // Anything else is ordinary talk, and what she keeps back is in no prompt.
       const remember = "What have you heard of the well?";
       expect(await talk(cy, remember)).toBe("Good day.");
-      expect(prompts).toHaveLength(1);
-      expect(prompts[0]).not.toContain(NEWS);
+      expect(prompts).toHaveLength(7);
+      for (const prompt of prompts) expect(prompt).not.toContain(NEWS);
 
       // The friend brings the truth, which opens it for both and ends the stance.
       expect(await talk(bo, dug + ".")).toBe(TELL);
@@ -302,10 +327,10 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       expect(await talk(ann, "And the bed?")).toBe(TELL);
       expect(await talk(cy, "And the bed?")).toBe(TELL);
       expect(await talk(cy, remember)).toBe("Good day.");
-      expect(prompts[1]).toContain(NEWS);
-      expect(prompts[1]).not.toContain("Hazel Pippin");
-      expect(prompts[1]).not.toContain(ann.personaId);
-      expect(prompts[1]).toMatch(/Player_[a-f0-9]{32} saw it/u);
+      expect(prompts[7]).toContain(NEWS);
+      expect(prompts[7]).not.toContain("Hazel Pippin");
+      expect(prompts[7]).not.toContain(ann.personaId);
+      expect(prompts[7]).toMatch(/Player_[a-f0-9]{32} saw it/u);
 
       // In a world of their own, everyone is in it together.
       const mine = (await call("play_start", {})).value;
@@ -313,7 +338,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       for (const { token } of [mine, friend]) await call("play_join", { token });
       expect(await talk(mine, "You found it dug.")).toBe(DONE);
       expect(await talk(friend, "What of the bed?")).toBe(DONE);
-      expect(model.turns).toBe(2);
+      expect(model.turns).toBe(8);
 
       // The journal holds what she said beside what she believes, and replays; `why` tells neither.
       const { credential } = world.owner;
@@ -337,7 +362,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       expect(await owner("talk", message)).toMatchObject({ reply: { text: TELL } });
       expect(readings).toHaveLength(calls);
       expect(member).toMatchObject({ reply: { text: TELL } });
-      expect(model.turns).toBe(2);
+      expect(model.turns).toBe(8);
       const { journalHead } = await owner("journal", { schemaVersion: 1 });
       const { replay } = await owner("journal", { schemaVersion: 1, replayTo: journalHead });
       expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
@@ -377,6 +402,12 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       const { token } = (await call("play_join")).value;
       for (const [text, line] of [
         ["What of the bed?", LIE],
+        ["Say that again?", LIE],
+        ["Sorry, can you say that again?", LIE],
+        ["One more time?", LIE],
+        ["Can you say that one more time?", LIE],
+        ["Thanks for the bed. What about the gate?", "It is blue."],
+        ["Tell me about the bed again.", LIE],
         ["I think you dug it.", TELL],
       ])
         expect(

@@ -1,6 +1,7 @@
 import { ContractDecodeError, w3cTraceparent } from "@clockgrove/contracts";
 import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import { now } from "./clock.js";
+import { databaseWork } from "./database-work.js";
 import { type EngineHost, engineSpan } from "./engine-telemetry.js";
 
 function readParent(header: string | null) {
@@ -16,7 +17,7 @@ function readParent(header: string | null) {
       if (!(error instanceof ContractDecodeError)) throw error;
     }
   }
-  return { traceId: freshTraceId(), flags: 0 };
+  return { traceId: databaseWork()?.traceId ?? freshTraceId(), flags: 0 };
 }
 
 export async function withRequestTrace(
@@ -35,6 +36,8 @@ export async function withParentTrace(
   host?: EngineHost,
 ): Promise<Response> {
   const { traceId, flags, parentSpanId } = readParent(parent);
+  const entry = databaseWork();
+  if (entry && entry.name === "fetch") entry.traceId = traceId;
   const spanId = freshTraceId().slice(-16);
   const startMs = now();
   let response: Response | undefined;

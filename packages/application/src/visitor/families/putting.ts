@@ -8,7 +8,7 @@ import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { actorHolding, type MobilityPayload, moveThing, replayMobility } from "../mobility.js";
-import { type Named, offer, offersFrom } from "../offers.js";
+import { already, type Named, offer, offersFrom } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
@@ -50,7 +50,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
     const action = decodePutting(payload.action);
     return action && joined({ action });
   },
-  offers: offersFrom(({ things, policy: { mobility }, act }) => {
+  offers: offersFrom(({ things, policy: { mobility }, act, words }) => {
     if (!mobility || !act.installed.spaceDefinitions) return [];
     const put = (kind: PuttingAction["kind"], thing: Named, container: Named) =>
       offer(
@@ -70,10 +70,28 @@ export const puttingFamily: VisitorFamily<"putting"> = {
       )
         ? things.flatMap((thing) => {
             if (thing === container) return [];
-            if (thing.held) return [put("placeInContainer", thing, container)];
-            return thing.entity.containment?.containerId === container.objectId
-              ? [put("removeFromContainer", thing, container)]
-              : [];
+            if (!thing.held && thing.entity.containment?.containerId !== container.objectId)
+              return [];
+            const choice = put(
+              thing.held ? "placeInContainer" : "removeFromContainer",
+              thing,
+              container,
+            );
+            if (!words) return [choice];
+            const other = put(
+              thing.held ? "removeFromContainer" : "placeInContainer",
+              thing,
+              container,
+            );
+            return [
+              choice,
+              already(
+                other.act,
+                other.says,
+                other.type,
+                thing.held ? "It is not in there." : "It is already in there.",
+              ),
+            ];
           })
         : [],
     );

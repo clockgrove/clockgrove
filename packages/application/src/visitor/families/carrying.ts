@@ -1,5 +1,6 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import {
+  borneBy,
   characterHolder,
   compareUtf16,
   deliverObject,
@@ -24,9 +25,9 @@ import { VISITOR_COMMONS, VISITOR_MOBILITY } from "../events.js";
 import { replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { answerGift, applyGift, offerGift, type Reply, replies } from "../gifts.js";
+import { answerGift, applyGift, offerGift, outgoingGifts, type Reply, replies } from "../gifts.js";
 import { actorHolding, type MobilityPayload, moveThing, replayMobility } from "../mobility.js";
-import { giftTakers, movable, offer, offersFrom } from "../offers.js";
+import { already, giftTakers, movable, offer, offersFrom } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
@@ -88,6 +89,8 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     const { mobility } = policy;
     if (!mobility || !act.installed.spaceDefinitions) return [];
     const takers = giftTakers(scene);
+    const shared = scene.words ? borneBy(act.state, actingHolder(act), act.spaceId) : undefined;
+    const sent = scene.words ? outgoingGifts(scene) : undefined;
     return [
       ...replies(scene),
       ...things.flatMap(({ id, name, held, loose, entity }) => {
@@ -95,18 +98,44 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           offer({ kind, objectId: id }, `${says} ${name}`, VISITOR_MOBILITY, {
             action: { kind, objectId: id },
           });
-        if (held && heldForSomeone(act.state, entity.objectId)) return [carry("drop", "put down")];
+        const pickup =
+          scene.words && held
+            ? [
+                already(
+                  { kind: "pickup", objectId: id },
+                  `pick up ${name}`,
+                  VISITOR_MOBILITY,
+                  "You are already carrying that.",
+                ),
+              ]
+            : [];
+        if (held && heldForSomeone(act.state, entity.objectId))
+          return [carry("drop", "put down"), ...pickup];
         if (held)
           return [
             carry("drop", "put down"),
-            ...takers.map((taker) =>
-              offer(
-                { kind: "give", objectId: id, to: taker.id },
-                `give ${name} to ${taker.name}`,
-                VISITOR_MOBILITY,
-                { action: { kind: "give", objectId: id, recipient: taker.recipient } },
-              ),
-            ),
+            ...pickup,
+            ...takers.flatMap(({ id: to, name: who, recipient }) => {
+              const give = { kind: "give", objectId: id, to };
+              const says = `give ${name} to ${who}`;
+              const listed = offer(give, says, VISITOR_MOBILITY, {
+                action: { kind: "give", objectId: id, recipient },
+              });
+              if (!sent || recipient.kind !== "persona") return [listed];
+              if (sent.get(to) === entity.objectId)
+                return [
+                  already(give, says, VISITOR_MOBILITY, "You have already offered them that gift."),
+                ];
+              return [
+                listed,
+                already(
+                  { kind: "withdraw-gift", personId: to, objectId: id },
+                  `withdraw the offer of ${name} to ${who}`,
+                  VISITOR_MOBILITY,
+                  "You have not offered them that gift.",
+                ),
+              ];
+            }),
           ];
         return loose && movable(policy, entity)
           ? [
@@ -115,6 +144,16 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
                 suggestion: true as const,
                 hint: "take the thing so it is carried with you",
               },
+              ...(scene.words && shared?.objectId !== entity.objectId
+                ? [
+                    already(
+                      { kind: "drop", objectId: id },
+                      `put down ${name}`,
+                      VISITOR_MOBILITY,
+                      "You are not carrying that.",
+                    ),
+                  ]
+                : []),
             ]
           : [];
       }),
