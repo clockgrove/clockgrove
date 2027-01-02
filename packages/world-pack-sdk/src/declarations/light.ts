@@ -9,7 +9,7 @@ declare module "../declaration.js" {
     light: {
       policy: "phaseLightWords";
       space: "dark" | "darkWhen" | "lights" | "lightWords";
-      exit: "lit" | "showsDestination" | "destinationLesson";
+      exit: "description" | "lit" | "showsDestination" | "destinationLesson";
       entity: "light";
     };
   }
@@ -32,6 +32,7 @@ declare module "../visitor-policy.js" {
     readonly lights?: readonly string[];
   }
   interface VisitorExit {
+    readonly description?: string;
     readonly lit?: boolean;
     readonly showsDestination?: boolean;
     readonly destinationLesson?: string;
@@ -104,6 +105,7 @@ export const lightDeclaration: VisitorDeclaration<"light"> = {
   },
   exit: {
     lit: { order: 10, read: flag },
+    description: { read: (value, at) => text(value, at, "INVALID_POLICY") },
     showsDestination: { read: flag },
     destinationLesson: { read: (value, at) => text(value, at, "INVALID_POLICY") },
   },
