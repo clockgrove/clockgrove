@@ -184,7 +184,7 @@ export function pictureSettings(look?: Record<string, unknown>, files?: Record<s
     kind: z.string(),
     cell: z.int().optional(),
     slots: z.object({ you: point, things: z.array(point), people: z.array(point) }),
-    places: z.record(z.string(), z.object({ sign: z.string(), at: point.optional() })),
+    places: z.record(z.string(), z.object({ sign: z.string(), at: point.optional(), brief: z.string().optional() })),
   }).parse(look);
   return {
     pictureLookDigest: pictureDigest(look, pieces),

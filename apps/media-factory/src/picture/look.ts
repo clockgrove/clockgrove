@@ -24,6 +24,8 @@ export interface LookPlace {
   readonly short: string;
   /** The key of the piece that is this place's sign. */
   readonly sign: string;
+  /** What the painter must know of this place: the viewpoint, the backdrop, the light, what is never shown. */
+  readonly brief?: string;
 }
 
 export interface Piece {
@@ -331,7 +333,7 @@ export async function parseLook(
   for (const [name, entry] of Object.entries(placeSource)) {
     const path = `places[${places.size}]`;
     const place = object(entry, path);
-    exact(place, path, ["at", "short", "sign"]);
+    exact(place, path, ["at", "short", "sign", "brief"]);
     const signKey = text(place.sign, `${path}.sign`, 128);
     if (!pieces.has(signKey)) fail(`${path}.sign`, "names no piece");
     const max = cell === undefined ? MAX_SIDE : Math.floor(MAX_SIDE / cell);
@@ -340,6 +342,7 @@ export async function parseLook(
       ...(place.at === undefined ? {} : { at: pair(place.at, `${path}.at`, 0, max) }),
       short: text(place.short, `${path}.short`, 24),
       sign: signKey,
+      ...(place.brief === undefined ? {} : { brief: text(place.brief, `${path}.brief`, 1500) }),
     });
   }
   if (places.size === 0) fail("places", "must name at least one place");
