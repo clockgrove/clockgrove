@@ -491,18 +491,32 @@ function nextWords(action: string, mask: ReturnType<typeof modelPlayers>["mask"]
       return isWordLike ? [{ index, segment }] : [];
     },
   );
+  // Show what each split would mean: a lone word such as "up" reads as an act of its own.
+  // A long message keeps bare words, so its options never crowd out the act menu.
+  const split = (at: number) => {
+    const word = words[at]!.segment;
+    if (words.length > 40) return word;
+    const quote = (from: number, to: number) =>
+      "“" + mask(action.slice(words[from]!.index, words[to]?.index)).trim() + "”";
+    return `${word}: ${quote(at, at + 6)} is another act, after ${quote(Math.max(0, at - 6), at)}`;
+  };
   const questions: Record<string, Choice> = {};
   // Classify a standalone request for guidance alongside the act boundary, without
   // taking a slot from the act menu or adding a call. Keep each choice under #3486's 255 options.
   for (let start = 1; start === 1 || start < words.length; start += 253) {
-    const options: Record<string, string> = { none: "No next act starts in this range" };
+    const options: Record<string, string> = {
+      none:
+        words.length > 254
+          ? "No next act starts in this range"
+          : "One act, with all of these words",
+    };
     options.guidance = "The visitor asks what to do, in any language";
-    for (const [i, word] of words.slice(start, start + 253).entries())
-      options[String(start + i + 1)] = word.segment;
+    for (const i of words.slice(start, start + 253).keys())
+      options[String(start + i + 1)] = split(start + i);
     questions[start === 1 ? "next" : "next" + start] = {
       type: "choice",
       instructions:
-        "Choose guidance only for a standalone question about what to do. Otherwise choose the first word of the SECOND distinct act, even if either is impossible. Skip connectors. Choose none for one act, its purpose or operands, or anything said, asked or told to someone.",
+        "Read only the words in `action`. The previous act is over and is never the first act. Choose guidance only for a standalone question about what to do. Otherwise choose the first word of the SECOND distinct act, even if either is impossible. Skip connectors. Choose none for one act, its purpose or operands, or anything said, asked or told to someone.",
       options,
     };
   }

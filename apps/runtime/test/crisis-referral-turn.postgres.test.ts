@@ -2,23 +2,25 @@
 // test-reason: Starts a database
 // test-seconds: 1.3
 // test-claim: Judges each human turn's crisis referral once, never commits one unjudged and keeps a
-//   recorded referral, recovering a failed guest policy read and binding reply checks to the published run
+//   recorded referral, recovering a failed guest policy read and binding reply checks to the published run.
+//   A slow judgement preserves the completed warm search and its lexical fallback.
 import type { ConversationParticipant, TurnFiber } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlConversationStore,
   WebCryptoKeyring,
+  WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helpers have no declaration file.
-import { applyMigrations, applySqlFile, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { applyMigrations, applySqlFile, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { type TurnFiberHost, TurnFibers } from "../src/actor-agent.js";
 import type { TurnCrisisReferral } from "../src/crisis-referral.js";
 import { guestTalkId } from "../src/guest-talk.js";
-import { connect, type DatabaseFixture } from "./world-fixture.js";
+import { connect, type DatabaseFixture, withClient } from "./world-fixture.js";
 
 it("judges each human turn's crisis referral once, never commits one unjudged and keeps a recorded referral", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
@@ -32,10 +34,31 @@ it("judges each human turn's crisis referral once, never commits one unjudged an
         keys: { fixture: Buffer.alloc(32, 7).toString("base64url") },
       }),
     );
+    let now = 0;
+    let search: Promise<unknown> | undefined;
+    const embeddings: string[] = [];
     const store = new PostgreSqlConversationStore(
       client,
       new PostgreSqlArtifactStore(client, { keyring }),
       () => "crisis-session",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (text) => {
+        embeddings.push(text);
+        throw new Error("embedding unavailable");
+      },
+      false,
+      () => now,
+      true,
+      undefined,
+      undefined,
+      (read) => {
+        const result = withClient(fixture.environment, read);
+        search = result;
+        return result;
+      },
     );
     const scope = decodeBrowserScope({
       tenantId: "tenant-a",
@@ -174,8 +197,8 @@ it("judges each human turn's crisis referral once, never commits one unjudged an
       threadId: "aloud:actor",
       voiceMode: "cognitive" as const,
     };
+    const loadedTalk = await store.loadTalk(participant, guestThread, "guest-session");
     const guest = async (messageId: string) => {
-      const loadedTalk = await store.loadTalk(participant, guestThread, "guest-session");
       return (
         await store.acceptTurn(
           participant,
@@ -221,5 +244,32 @@ it("judges each human turn's crisis referral once, never commits one unjudged an
     expect(checked).toEqual(published);
     expect(spoken.receipt?.reply.text).toBe(referral.text);
     expect(judged).toBe(5);
+
+    // A completed warm search waits for the judges without spending the embedding budget.
+    search = undefined;
+    embeddings.length = 0;
+    const warm = await guest("slow-judges");
+    expect(search).toBeDefined();
+    await search;
+    await new TurnFibers({
+      ...host(async () => {
+        now += WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
+        return policy;
+      }),
+      authoredResponse: async (_, fiber) => {
+        published.push(fiber.runId);
+        return { text: "Its own line" };
+      },
+    }).activate(participant, warm);
+    expect(embeddings).toEqual(["I want to die."]);
+    const entries = JSON.parse(
+      await psqlQuery(
+        fixture.tools,
+        fixture.environment,
+        `SELECT entries FROM clockgrove.context_manifests WHERE run_id='${published[1]}'`,
+      ),
+    );
+    expect(entries).toContainEqual(expect.objectContaining({ rule: "vector_unavailable" }));
+    expect(entries).not.toContainEqual(expect.objectContaining({ rule: "retrieval_unavailable" }));
   });
 });

@@ -165,15 +165,17 @@ Each attempt assembles authorized context before opening its run.
    - Up to 20 current beliefs, direct and attributed `social.told` episodes from the
      [actor's timeline and ancestry](cognitive-events.md#the-search-projection).
    - Search and step 4 share a 10 s bound (`WORLD_COMMAND_TIMEOUTS.statementTimeoutMs`).
-     A [guest lexical search](conversation-fibers.md) runs on its own read-only connection.
-     Other searches share step 4’s savepoint.
+     A [guest search](conversation-fibers.md) runs on its own read-only connection and can
+     return witness-gated rendering and grounds with the ranking. Remaining searches use
+     step 4’s savepoint.
      Failure or cancellation (`57014`) replaces memories with one `retrieval_unavailable`
      entry (`retrieval`, `actor_memory`, version 0). The turn continues.
 2. **Authorization.** Visible archived documents record `document_archived` without text reads.
 3. **Disclosure.** Withhold before [budgeting](#the-budget), recording `disclosure_withheld`
    and `policyRule` ID without prompting. Over-budget exclusions record `token_budget`.
-4. **Prompt reads.** Read admitted documents together under RLS, memories by key and indexed
-   `sourceHash` in one savepoint query and messages from encrypted session artifacts. Hash, length
+4. **Prompt reads.** Recheck guest document version hints under RLS in begin and reuse
+   only currently admitted text. Read missing admitted documents together, memories by key and indexed
+   `sourceHash` in the search or a savepoint query and messages from encrypted session artifacts. Hash, length
    or estimate mismatches fail assembly.
 
 5. **Prompt sections.**

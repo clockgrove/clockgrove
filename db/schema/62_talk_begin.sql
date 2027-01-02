@@ -216,7 +216,19 @@ BEGIN
     END IF;
 
     SELECT ARRAY(SELECT clockgrove.media_forgotten_replies(t,sess)) INTO forgotten;
+    -- Prior admissions are hints only. Check today's head and version policy
+    -- under this session's timeline before returning any text.
     context := jsonb_build_object(
+      'players',CASE WHEN (guest->>'embeddings')::boolean OR EXISTS (SELECT FROM jsonb_array_elements(declarations) d
+          WHERE d->>'policy' IS NOT NULL OR d->'manner'->>'promise' IS NOT NULL)
+        THEN ARRAY(SELECT DISTINCT (
+          SELECT jsonb_object_agg(field->>0,field#>>'{1,1}')
+          FROM jsonb_array_elements(body.value->1) field
+          WHERE field->>0 IN ('principalId','personaId','worldMembershipId','playerName'))
+          FROM clockgrove.partition_state_rows body
+          JOIN clockgrove.timeline_partitions home USING (tenant_id,timeline_id,partition_id)
+          WHERE body.tenant_id=t AND home.world_id=w AND body.timeline_id=tl
+            AND body.collection='visitor') END,
       'configurations',coalesce((SELECT p.configurations FROM clockgrove.actor_activation_policies p
         WHERE (p.tenant_id,p.world_id,p.timeline_id,p.actor_id)=(t,w,tl,session_row.actor_id)), '[]'),
       'results',coalesce((SELECT jsonb_agg(to_jsonb(recent)) FROM (
@@ -246,7 +258,11 @@ BEGIN
           AND e.collection='thing' AND e.row_key=session_row.actor_id
           AND component->>0 IN ('personality','scriptedConversationLines')
           AND scene AND clockgrove.runtime_personality_scene_authorized(t,w,tl,session_row.space_id)), '{}'),
-      'documents',ARRAY(SELECT to_jsonb(c) FROM clockgrove.actor_context_candidates(t,sess) c),
+      'documents',ARRAY(SELECT to_jsonb(c)||jsonb_build_object('content',v.content)
+        FROM clockgrove.actor_context_candidates(t,sess) c
+        LEFT JOIN clockgrove.actor_document_versions v
+          ON (v.tenant_id,v.document_id,v.version)=(t,c.document_id,c.version)
+          AND c.state='active' AND guest->'admitted' @> jsonb_build_array(jsonb_build_array(c.document_id,c.version))),
       'guides',ARRAY(SELECT to_jsonb(g) FROM clockgrove.shared_guide_context(t,sess) g),
       'messages',ARRAY(
         SELECT jsonb_build_object('sequence',m.sequence,'message_id',m.message_id,'role',m.role,
