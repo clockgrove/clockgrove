@@ -1,5 +1,5 @@
 import { AuthorizationRefusedError, resolveInboundSourceIdentity } from "@clockgrove/application";
-import type { BrowserScope, VoiceMode } from "@clockgrove/contracts";
+import { type BrowserScope, decodeOpaqueId, type VoiceMode } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import {
   BRANCH_SESSION_ROUTES,
@@ -22,6 +22,7 @@ import {
   type RequestNote,
   readBoundedJson,
   readMetadata,
+  withSpeechReferral,
 } from "../requests.js";
 
 declare module "../group.js" {
@@ -135,17 +136,28 @@ async function conversation(
     };
     // A retry of a Talk message already accepted joins or resumes its turn: it was judged when
     // first sent, so it is not judged again (docs/protocols/conversations.md).
+    const heard = conversationHeard(route, body);
     const held = (await acceptedTalk(server, route, body, call.scope, participant))
       ? undefined
-      : await server.personalDetails(
-          conversationHeard(route, body),
-          call.scope,
-          context,
-          note,
-          request,
-          { audience: "private" },
-        );
-    if (held !== undefined) return held;
+      : await server.personalDetails(heard, call.scope, context, note, request, {
+          audience: "private",
+        });
+    if (held !== undefined) {
+      // No actor turn will run the normal Talk check for a held message.
+      const text = heard[0];
+      if (!text) return held;
+      return withSpeechReferral(
+        held,
+        await server.bindings
+          .speechReferral?.(
+            call.scope,
+            context,
+            decodeOpaqueId(crypto.randomUUID(), "CommandId"),
+            text,
+          )
+          .catch(() => undefined),
+      );
+    }
     const titleHeld = await server.personalDetails(
       conversationTitle(route, body),
       call.scope,
