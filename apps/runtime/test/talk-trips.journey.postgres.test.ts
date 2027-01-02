@@ -14,41 +14,30 @@ import { startWorld } from "./guest-shared-world.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
-function placeTrips(executions: readonly RoundTrip[]) {
-  // The cold owner's load overlaps the place save. Its readiness read follows
-  // the save. The independent ranking statement can arrive before a warm begin.
+/** The place checks the caller, saves each side once and looks. The character needs one trip each to begin, load and answer. */
+const TRIPS = ["check", "save", "begin", "ready", "answer", "save", "look"];
+
+function trips(executions: readonly RoundTrip[]) {
+  // The cold owner's load overlaps the place save.
   const sql = executions
-    .map(({ statement }) => statement.trim().replaceAll(/\s+/gu, " "))
+    .map(({ statement }) => statement)
     .filter((statement) => !statement.includes("clockgrove.talk_load("));
-  const ranks = sql.filter((statement) =>
-    statement.includes("clockgrove.turn_retrieval_candidates("),
-  );
-  expect(ranks).toHaveLength(1);
-  sql.splice(sql.indexOf(ranks[0]!), 1);
-  // The single talk_begin resolves the binding under the channel lock.
-  const begins = sql.flatMap((statement, index) =>
-    statement.includes("clockgrove.talk_begin(") ? [index] : [],
-  );
-  expect(begins).toHaveLength(1);
-  const [begin = -1] = begins;
-  const ready = sql.findIndex(
+  const names = {
+    "clockgrove.turn_retrieval_candidates(": "rank",
+    "clockgrove.talk_begin(": "begin",
+    "clockgrove.talk_ready(": "ready",
+    "clockgrove.talk_commit(": "answer",
+    "clockgrove.check_caller(": "check",
+    "clockgrove.commit_place_batch(": "save",
+    "clockgrove.look_hearing(": "look",
+  };
+  const named = sql.map(
     (statement) =>
-      statement.includes("clockgrove.worlds") && statement.includes("clockgrove.streams"),
+      Object.entries(names).find(([name]) => statement.includes(name))?.[1] ?? statement,
   );
-  const open = ready >= 0 && ready < begin ? ready - 2 : begin;
-  expect(begin).toBeGreaterThan(0);
-  if (open !== begin) expect(sql[open]).toBe("BEGIN READ ONLY");
-  const lastRead = sql.findLastIndex((statement) =>
-    statement.includes("FROM clockgrove.artifact_references AS artifact"),
-  );
-  expect(lastRead).toBeGreaterThan(begin);
-  expect(sql[lastRead + 1]).toBe("COMMIT");
-  return [...sql.slice(0, open), ...sql.slice(lastRead + 2)].map((statement) => {
-    if (statement.includes("clockgrove.check_caller(")) return "check";
-    if (statement.includes("clockgrove.commit_place_batch(")) return "save";
-    if (statement.includes("clockgrove.look_hearing(")) return "look";
-    return statement;
-  });
+  // The ranking is sent beside the character's own statements and may arrive before or after them.
+  expect(named.filter((name) => name === "rank")).toHaveLength(1);
+  return named.filter((name) => name !== "rank");
 }
 
 it("saves both sides of each warm talk in two trips", async () => {
@@ -105,7 +94,7 @@ it("saves both sides of each warm talk in two trips", async () => {
             reply: { text: "I can't talk just now." },
           });
           if (measuring) expect(lookups).toBe(2);
-          if (measuring) expect(placeTrips(executions)).toEqual(["check", "save", "save", "look"]);
+          if (measuring) expect(trips(executions)).toEqual(TRIPS);
           return value.outcome;
         };
         measuring = true;
