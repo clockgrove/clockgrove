@@ -457,12 +457,13 @@ function chosenOf(
   { request }: Prepared,
   reply: Reply,
   original?: string | null,
-): VisitorOffer | Unfit | "none" | { alternatives: string[] } | undefined {
+): VisitorOffer | Unfit | "none" | "guidance" | { alternatives: string[] } | undefined {
   const { menu } = request;
   if (!menu || reply.status !== "completed") return undefined;
   const { proposal } = reply.value;
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
-  if (asksForDirection(request.action)) return directionTo(menu, request.action) ?? "none";
+  if (proposal.kind === "guidance" || asksForDirection(request.action))
+    return directionTo(menu, request.action) ?? "guidance";
   if (proposal.kind === "none") return placeEnquiry(menu, request.action) ?? "none";
   if (proposal.kind === "which" && "offers" in proposal && Array.isArray(proposal.offers)) {
     const names = new Set<string>();
@@ -1180,10 +1181,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       verifyReply(context, prepared, reply);
       const { menu } = prepared.request;
       const evidence: RefereeEvidence = askedOf(prepared, reply);
-      if (chosen === "none" || "alternatives" in chosen)
+      if (typeof chosen === "string" || "alternatives" in chosen)
         return {
-          ...(chosen === "none"
-            ? fitsNone(menu!, asksForDirection(action) ? act : undefined)
+          ...(typeof chosen === "string"
+            ? fitsNone(menu!, chosen === "guidance" ? act : undefined)
             : refused({
                 code: "no-effect",
                 reason: `Which do you mean: ${inWords(chosen.alternatives, "or")}?`,
@@ -1191,8 +1192,8 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           visitorDenial: "policy-denied",
           referee: {
             ...evidence,
-            ...(chosen !== "none" && { clarification: chosen.alternatives }),
-            interpreted: { kind: chosen === "none" ? "none" : "undecided" },
+            ...(typeof chosen !== "string" && { clarification: chosen.alternatives }),
+            interpreted: { kind: typeof chosen === "string" ? "none" : "undecided" },
           },
         };
       if ("operands" in chosen)

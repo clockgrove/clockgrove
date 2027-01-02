@@ -105,8 +105,9 @@ export function placeWords(
         });
         if (result.append) {
           const { append } = result;
-          const chosen = (append.stableResult as { chosen?: unknown })?.chosen;
-          if (!chosen) await playChecks()?.settlement?.finish();
+          const chosen = (append.stableResult as { chosen?: { resident?: unknown } })?.chosen;
+          // Resident replies can save the ask outside the ordinary chosen-act batch.
+          if (!chosen || chosen.resident) await playChecks()?.settlement?.finish();
           if (append.outcome === "committed" && !chosen)
             return journal.executeWorldCommand(request, step, ...rest);
           const ask = pendingAsk(

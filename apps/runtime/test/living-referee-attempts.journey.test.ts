@@ -107,7 +107,9 @@ it("requires a matching act even with brace, put and use on offer", async () => 
   expect(instructions).toContain(
     "Aiming a light or looking somewhere is not moving, wedging or putting a thing.",
   );
-  expect(instructions).toContain("Prefer a matching look or light act");
+  expect(instructions).toContain(
+    "Prefer a matching look or light act, but choose found if the action would reveal the specified thing.",
+  );
   expect(asked.proposal("none")).toEqual({ kind: "none" });
 });
 
