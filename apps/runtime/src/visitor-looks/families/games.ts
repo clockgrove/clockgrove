@@ -36,6 +36,7 @@ import { assistsOff, playerAssists } from "../../player-assists.js";
 import { readScenePerceptions } from "../../scene-perceptions.js";
 import type { WordsModel } from "../../visitor-referee.js";
 import { walkthroughHint } from "../../walkthrough-hints.js";
+import { worldIntroduction } from "../../world-introduction.js";
 import type { LookFamily, SightedRead } from "../family.js";
 import { wayBack } from "../way-back.js";
 
@@ -124,6 +125,7 @@ declare module "../family.js" {
     readonly description: string;
     /** Only an ending player may still write for later worlds. */
     readonly writingActs: Awaited<ReturnType<typeof writingOffers>>;
+    readonly introduction: ReturnType<typeof worldIntroduction>;
     readonly over: string;
   }
   interface LookReads {
@@ -250,7 +252,10 @@ export const gamesLookFamily: LookFamily<"games"> = {
             { ...visitor, principalId: authorization.principalId },
             (id) => person(id).name,
           );
-        return state.games?.over === undefined ? {} : { over: state.games.over };
+        return {
+          introduction: worldIntroduction(sight.policy),
+          ...(state.games?.over !== undefined && { over: state.games.over }),
+        };
       },
     },
   ],
