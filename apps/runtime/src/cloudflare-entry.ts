@@ -4280,11 +4280,9 @@ export function answerPlaceTurn(
         if (!games || !retrySecret) throw new WorldOwnerUnavailableError();
         const action = args.action as { kind?: unknown; confirm?: unknown } | undefined;
         const attempt = action?.kind === "attempt";
-        const confirm = attempt
-          ? action.confirm
-          : typeof args.confirm === "string"
-            ? await wordWarning(args.confirm, retrySecret)
-            : undefined;
+        const supplied = attempt ? action.confirm : args.confirm;
+        const confirm =
+          typeof supplied === "string" ? await wordWarning(supplied, retrySecret) : undefined;
         const worker = runtimeWorker(env, composeRuntime(env), {
           place,
           looks,

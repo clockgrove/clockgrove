@@ -167,7 +167,13 @@ it("plays each act once from the menu left by the last", async ({ onTestFinished
   });
   expect((await play(danger, "break")).results).toEqual(warned.results);
   const yes = () => play(danger, "break", warned.outcome.confirm);
-  const accepted = await yes();
+  const accepted = (
+    await call("play_act", {
+      token,
+      action: { kind: "attempt", text: danger, confirm: warned.outcome.confirm },
+      key: "break",
+    })
+  ).value;
   expect(accepted.results).toMatchObject([
     { position: 2, outcome: { status: "committed" } },
     { position: 3, outcome: { status: "committed", ruling: { act: moveNorth } } },

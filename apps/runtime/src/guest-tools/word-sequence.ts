@@ -3,6 +3,7 @@ import { sha256Hex, TENDING_USES } from "@clockgrove/kernel";
 import { decodeJwt, jwtVerify, SignJWT } from "jose";
 import { visitorContexts } from "../attempt-envelope.js";
 import { turnHints } from "../play-caller.js";
+import { findSensitiveText } from "../sensitive-text.js";
 import { requestRefused, SharedRefusal } from "./accepted.js";
 import { withPassage } from "./passage.js";
 import type { GuestToolContext } from "./registry.js";
@@ -24,6 +25,7 @@ type Resume = {
   act?: Fields;
   ticket?: string;
   retry?: string;
+  direct?: { action: string; toolId?: unknown; targetId?: unknown };
   sentence?: string;
   seed?: string;
 };
@@ -109,7 +111,7 @@ export async function playWords(
       const saved = await continuation(supplied, secret, retry ? identity() : subject());
       if (retry) {
         if (!saved.retry) throw new Error();
-        const payload = retryWords(saved.retry);
+        const payload = saved.direct ?? retryWords(saved.retry);
         words = payload?.action;
         toolId = payload?.toolId;
         targetId = payload?.targetId;
@@ -197,14 +199,37 @@ export async function playWords(
         : base + words.length);
     delete outcome.nextAct;
     const more = end < base + words.length;
-    if (secret && typeof outcome.retry === "string" && retryWords(outcome.retry)) {
-      // A pending first pick may not yet know whether there is another act.
-      seed ??= digest(outcome.retry);
-      outcome.retry = await sign(
-        { position, start, seed, sentence: sentence(), retry: outcome.retry },
-        identity(),
-        secret,
-      );
+    if (secret && typeof outcome.retry === "string") {
+      // A referee retry already carries the suffix. A confirmed direct command
+      // carries only its operands, so preserve the known boundary and words here.
+      const direct = retryWords(outcome.retry)
+        ? undefined
+        : { action: remaining, toolId, targetId };
+      if (direct && position === 1 && !more && !current?.end) return step;
+      if (
+        direct &&
+        [remaining, toolId, targetId].some(
+          (value) => typeof value === "string" && findSensitiveText(value).length > 0,
+        )
+      ) {
+        delete outcome.retry;
+        outcome.reason =
+          "This text cannot be kept for a retry. Look before trying again. This act may have happened.";
+      } else {
+        seed ??= digest(outcome.retry);
+        outcome.retry = await sign(
+          {
+            position,
+            start,
+            seed,
+            sentence: sentence(),
+            retry: outcome.retry,
+            ...(direct && { direct, end }),
+          },
+          identity(),
+          secret,
+        );
+      }
     }
     if (position === 1 && !more && !current?.end) return step;
     const part = words.slice(start - base, end - base).trim();
