@@ -13,6 +13,8 @@ The place saves the guest line while the actor owner loads the thread with `talk
 
 Under the caller’s row policies, `talk_begin` checks the binding and key version, takes the sanction and physical locks before locking the session and fiber, and publishes both sealed inputs with the accepted turn. A rotated key requires a fresh seal. A duplicate returns to the authenticated envelope and text comparison before joining the turn or replaying its receipt. A new owner lease at acceptance leaves the attempt count at zero until the run starts.
 
+For a new leased guest turn, begin reads revocations, scene-authorized fields, stance and disclosure declarations, run capacity, recall availability and document candidates under the same caller. It excludes forgotten replies from the history window and counts heard claims from committed line receipts. The owner opens admitted inline history with the version that sealed the inputs. Other versions and external bytes use the scoped artifact reader. Only the original activation consumes this snapshot. Recovery and stale retries read again. The claim still checks the prompt epoch under lock before recording a dependency on a heard reply. Capability execution checks current grants and model calls require separate admission.
+
 `ActorAgentDO` (`apps/runtime/src/cloudflare-adapters.ts`) extends `Agent` from the Agents SDK
 (`agents`, pinned in `apps/runtime/package.json`). It is addressed by
 `runtimeRouteName("actor-agent", scope, actorId)`: one owner per actor of a world timeline. The

@@ -129,8 +129,10 @@ import {
   type ClockOwnerState,
   currentTrace,
   freshTraceId,
+  guestClaimRevocations,
   type OwnerMeasurement,
   OwnerSeatTakenError,
+  PostgreSqlActivations,
   PostgreSqlActorDocuments,
   PostgreSqlActorReplyShadow,
   PostgreSqlAuthoringWorkflowStore,
@@ -6118,23 +6120,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     actorId: string,
     sessionId: string,
     aloud: boolean,
+    revoked?: readonly string[],
   ): Promise<CapabilityGrants | undefined> {
     const context = this.#talkContexts.get(participant);
     if (context === undefined) return undefined;
     // The world's own declaration of what its actors may propose (issue 359).
     const actorCommands = await this.actorCommands(context, scope);
     if (aloud || context.roles.some((role) => role === "world-guest"))
-      return withActorCapabilityClient(this.environment, (client) =>
-        guestActorCapabilities(
-          client,
-          {
-            scope: scope as ActivationAddress["scope"],
-            participant: { ...worldAuthorization(context), personaId: participant.personaId },
-            actorId,
-          },
-          context.grants.map(String),
-          actorCommands,
-        ),
+      return guestActorCapabilities(
+        revoked ??
+          (await withActorCapabilityClient(this.environment, (client) =>
+            new PostgreSqlActivations(client).revokedCapabilities({
+              scope: scope as ActivationAddress["scope"],
+              participant: { ...worldAuthorization(context), personaId: participant.personaId },
+              actorId,
+            }),
+          )),
+        actorId,
+        context.grants.map(String),
+        actorCommands,
       );
     return withActorCapabilityClient(this.environment, (client) =>
       scopedActorCapabilities(
@@ -7139,7 +7143,14 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         );
       },
       grants: (participant, fiber) =>
-        this.grants(participant, fiber.scope, fiber.actorId, fiber.sessionId, spokenTurn(fiber)),
+        this.grants(
+          participant,
+          fiber.scope,
+          fiber.actorId,
+          fiber.sessionId,
+          spokenTurn(fiber),
+          guestClaimRevocations(participant, fiber),
+        ),
       submitCommand: (participant, fiber, proposal, call) =>
         this.submitCommand(participant, fiber, proposal, call),
       executeSelf: (participant, fiber, proposal, definition, input) =>
