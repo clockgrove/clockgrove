@@ -102,7 +102,9 @@ it("checks local pairs and serves only matching scenes from the selected release
           mimeType: "image/png",
           data: bytes.toString("base64"),
         });
-        const before = await counts();
+        // The join notes what the player saw for a later picture, after its answer.
+        const before = "0|0|1|0";
+        await expect.poll(counts).toBe(before);
         const first = await ask();
         expect(first.content).toContainEqual(image(version === "new" ? replacement : original));
         expect((await ask("pictures")).content).toEqual(first.content);

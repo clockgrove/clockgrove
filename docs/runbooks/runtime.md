@@ -884,7 +884,7 @@ Below, **response** means authorization, outcome, code, status and failure class
 | `world_command_answered` | Worker | scope, correlation, request and command IDs once decoded; response, routing epoch, revision |
 | `noop_command_answered` | Worker | as above, without revision |
 | `causal_chain_inspection_answered` | Worker | scope, inspected command ID, correlation once authorized; response |
-| `world_owner_failed` | catching `WorldDO` or `SpaceDO` | scope, correlation and request IDs, command ID (none for alarms); failure class, error |
+| `world_owner_failed` | catching `WorldDO` or `SpaceDO`, or a caller that could not reach one (`owner_unavailable`) | scope, correlation and request IDs, command ID (none for alarms); failure class, error |
 | `world_command_failed`, `noop_command_failed`, `causal_chain_inspection_failed` | Worker outside owners | answered fields plus error |
 | `runtime_state_inspection_answered` / `_failed` | Worker | scope, correlation once authorized; response (and error) |
 | `runtime_action_answered` / `_failed` | Worker, per operator action, actor-document change, actor mute, ingestion request or deletion | scope, `messageId` for an operator action; response (and error) |

@@ -168,7 +168,13 @@ import {
   PostgreSqlCanonicalRuntimeStateSource,
 } from "./canonical-state.js";
 import { now, nowDate } from "./clock.js";
-import type { ActorAgentDO, DurableObjectState, SpaceDO, WorldDO } from "./cloudflare-adapters.js";
+import {
+  type ActorAgentDO,
+  type DurableObjectState,
+  PLAYED_TIME_WAIT_MS,
+  type SpaceDO,
+  type WorldDO,
+} from "./cloudflare-adapters.js";
 import {
   consoleRuntimeLogger,
   logActivationHintFailure,
@@ -4429,16 +4435,16 @@ function runtimeWorker(
     try {
       const route = await runtimeRouteName("space", scope);
       if (place && route === observedPlace) return;
-      const rested = await callWorldOwner(() =>
+      const rest = await callWorldOwner(() =>
         (place ?? ownerObject(env, env.SPACE_DO, route)).mayRest!(scope, measuringPlay()),
       );
-      if (typeof rested !== "boolean") includeOwnerMetrics(rested);
-      if (typeof rested === "boolean" ? rested : rested.rested) {
+      includeOwnerMetrics(rest);
+      if (rest.rested) {
         await privateWorlds.arrive(scope, context);
         return;
       }
       const question = visitorQuestion.getStore();
-      if (question) question.current = true;
+      if (question && rest.revision !== undefined) question.current = BigInt(rest.revision);
       return "current" as const;
     } catch (error) {
       if (place || !(error instanceof WorldOwnerUnavailableError)) throw error;
@@ -5009,11 +5015,13 @@ function runtimeWorker(
                     .then(unwrapWorldCommandRpc)
                 : lookFromOwner(env, scope, context, remember, !!onWorld, news);
             const look = () => (news && consume ? consume(read) : read());
+            // Another player's act or join can leave the place more time to live through meanwhile.
+            const until = performance.now() + PLAYED_TIME_WAIT_MS;
             let reply = await look();
-            if (reply.rested) {
+            while (reply.rested) {
+              if (performance.now() >= until) throw new WorldCatchingUpError();
               await privateWorlds.arrive(scope, context);
               reply = await look();
-              if (reply.rested) throw new WorldOwnerUnavailableError();
             }
             if (place) observedPlace = await runtimeRouteName("space", scope);
             if (news && reply.news) news.value = reply.news;

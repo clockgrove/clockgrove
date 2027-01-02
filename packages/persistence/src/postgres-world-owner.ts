@@ -415,7 +415,8 @@ function snapshotSql(
 export class VisitorQuestion {
   constructor(readonly name: "visitorMap" | "visitorGames" | "visitorPlot" | "visitorHint") {}
   private row?: Record<string, unknown>;
-  current = false;
+  /** The revision the place stood at once its due work was done, asked after the row was read. */
+  current?: bigint;
   played = false;
 
   statement(check: string) {
@@ -493,7 +494,13 @@ export class VisitorQuestion {
   take(scope: RuntimeAuthorizationScope, player: string) {
     const row = this.row;
     delete this.row;
-    if (!this.current || !row || row.body_key !== player || row.space_id !== scope.spaceId) return;
+    if (
+      this.current === undefined ||
+      row?.revision !== this.current.toString() ||
+      row.body_key !== player ||
+      row.space_id !== scope.spaceId
+    )
+      return;
     const { membership } = row.facts as { membership: Record<string, string> };
     if (
       membership.tenant_id === scope.tenantId &&
