@@ -996,7 +996,7 @@ export async function renderTurn(
   // Container readiness, art installation and final frame allowances (media-container.ts).
   const limit = setTimeout(() => controller.abort(), 30_000 + 10_000 + 40_000);
   const ready = new Map<FreeForm, TurnPart>();
-  const tasks = forms.map((form) =>
+  const tasks: Promise<TurnPart>[] = forms.map((form) =>
     factory.retain(async () => {
       const failed = [notice(labels[form], "unavailable")];
       const content = await Promise.race([
