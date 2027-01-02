@@ -15,6 +15,7 @@ export interface GuestToolContext {
         way: { invitation: string } | { worldId: string },
       ) => Promise<{ tenantId: string; worldId: string } | undefined>);
   /** Discovery is scoped to the published pack. Calls use the full validator and authorize per token. */
+  readonly guestEntry?: "private" | "shared" | "both" | undefined;
   readonly sharedFeatures?: ReadonlySet<string> | undefined;
   readonly fail: (text: string) => void;
   /** One `/v1/guests` request on this world, as the guest `token`. */

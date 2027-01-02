@@ -407,6 +407,8 @@ export function openGuestIssuer(options: {
           return json({
             narrator: narrator ?? null,
             ...worldIntroduction(options.policy),
+            sharedGuests: !!sharedGuests,
+            privateGuests: !!privateGuests,
             sharedFeatures: [
               ...(options.policy.sharedFeatures ?? []),
               ...(options.media?.paid && "painter" in options.media.paid.making
