@@ -157,8 +157,7 @@ export async function playWords(
       if (arriving) {
         // The departure's world reaction normally waits for this turn's answer.
         // Release it now or arrival and the next act wait for each other.
-        const hints = turnHints.getStore()?.pending;
-        if (hints) await Promise.allSettled(hints.splice(0).map((send) => send()));
+        await turnHints.getStore()?.flush();
         // Ask for the world as well as the scene so the bounded read waits for delivery.
         await context.shared.lookAt(
           token,
