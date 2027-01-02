@@ -158,7 +158,7 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
           how: { way: "saw" },
         },
       ]);
-      expect(long.text.startsWith(`${long.sources[0].claim} I can see it now.`)).toBe(true);
+      expect(long.text.startsWith(`${long.sources[0].claim} Well,`)).toBe(true);
       expect(long.text.endsWith("so it goes.")).toBe(true);
       expect(
         await sql(`SELECT string_agg(coalesce(spoken_sentences::text, '-'), ' ' ORDER BY created_at)

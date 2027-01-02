@@ -136,7 +136,7 @@ export interface KnownRecord {
 export interface ReplySource extends KnownFrom {
   /** What is said, as the reply says it. */
   readonly claim: string;
-  /** The source in the speaker's words, as the reply says it. */
+  /** The source in the speaker's words, available when asked. */
   readonly words: string;
   readonly record: KnownRecord;
 }

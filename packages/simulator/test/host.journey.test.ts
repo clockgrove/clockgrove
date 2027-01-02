@@ -507,10 +507,10 @@ it("answers scripted disclosure questions from the addressed actor's admitted me
   const before = await host.snapshot();
   expect(await host.talk(question)).toEqual({ text: "I don't know." });
   expect(await host.talk({ ...question, actorId: "fixture.keeper" })).toMatchObject({
-    text: "I remember: fixture.keeper used some of fixture.snack-dish in fixture.neighborhood (I saw it). I am withholding something I remember.",
+    text: "I remember: I used some of it in that place. I am withholding something I remember.",
   });
   expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toMatchObject({
-    text: "I remember: fixture.keeper used some of fixture.snack-dish in fixture.neighborhood (I saw it). I am withholding something I remember.",
+    text: "I remember: I used some of it in that place. I am withholding something I remember.",
   });
   expect(await host.talk({ actorId: "fixture.keeper", text: "fixture:snack?" })).toEqual({
     text: "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
@@ -539,7 +539,7 @@ it("answers scripted Talk from direct memories when Personality actor learning i
   await host.step({ kind: "restart", key: "disclosure-restart" });
   const before = await host.snapshot();
   expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toMatchObject({
-    text: "I remember: fixture.keeper used some of fixture.snack-dish in fixture.neighborhood (I saw it).",
+    text: "I remember: I used some of it in that place.",
   });
   expect(await host.snapshot()).toEqual(before);
 });

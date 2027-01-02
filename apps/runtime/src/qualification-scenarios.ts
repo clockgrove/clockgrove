@@ -29,7 +29,7 @@ export const QUALIFICATION_INPUTS: ReadonlySet<string> = new Set([
   // fixture/neutral-conformance
   "c0195f7633c5301d4d2a7474cef807c18ae09e0203d14ee8f4067d5234728634",
   // mirror-room/mirror-room-traces
-  "407b02054d153a4369f0ff8d4d689761c2978f896055208b31b904174ca28f0d",
+  "6895a9bbeac7632a86601bc44417185ea667d0928635c14eaeea4396551044b8",
   // playground/weathered-rock
   "6b569bcdd17b632fd412cac3c83b7eec1dbadf9ce4a453db0b307c6b0da6fb37",
 ]);
