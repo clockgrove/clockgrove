@@ -97,4 +97,12 @@ it("keeps private guest reports reviewable without a trusted issuer", async ({
   expect(
     await sql("SELECT reopened_by FROM clockgrove.visitor_reviews WHERE reopens IS NOT NULL"),
   ).toBe(actor);
+
+  await operator("SELECT * FROM clockgrove.operator_reports('Bob',1,true)");
+  expect(
+    await sql("SELECT review_id FROM clockgrove.visitor_report_reads WHERE reader LIKE '%:Bob'"),
+  ).toBe(await sql("SELECT review_id FROM clockgrove.visitor_reviews WHERE reopens IS NOT NULL"));
+  await sql(`UPDATE clockgrove_birth.kept_worlds SET surrendered=true WHERE world_id='${worldId}'`);
+  expect(await sql("SELECT clockgrove.expire_idle_worlds(1)")).toBe("1");
+  expect(await sql("SELECT count(*) FROM clockgrove.visitor_report_reads")).toBe("0");
 });

@@ -294,7 +294,7 @@ CREATE TABLE clockgrove.visitor_report_reads (
   review_id bigint NOT NULL,
   reader text NOT NULL,
   read_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-  FOREIGN KEY (tenant_id,world_id,review_id) REFERENCES clockgrove.visitor_reviews ON DELETE CASCADE
+  FOREIGN KEY (tenant_id,world_id,review_id) REFERENCES clockgrove.visitor_reviews
 );
 CREATE INDEX visitor_report_reads_by_review ON clockgrove.visitor_report_reads (tenant_id,world_id,review_id);
 ALTER TABLE clockgrove.visitor_report_reads ENABLE ROW LEVEL SECURITY;
@@ -338,11 +338,14 @@ DECLARE
   actor text := clockgrove.report_operator(who);
 BEGIN
   RETURN QUERY
-    SELECT jsonb_build_object('tenantId',r.tenant_id,'worldId',r.world_id)
-      || clockgrove.read_visitor_report(r,a,actor)
-    FROM clockgrove.visitor_reviews r LEFT JOIN clockgrove.visitor_moderator_actions a USING (tenant_id,world_id,review_id)
-    WHERE r.reporter IS NOT NULL AND (history OR a.action IS NULL)
-    ORDER BY r.reported_at,r.tenant_id,r.world_id,r.review_id LIMIT 50 OFFSET skip;
+    SELECT jsonb_build_object('tenantId',(page.r).tenant_id,'worldId',(page.r).world_id)
+      || clockgrove.read_visitor_report(page.r,page.a,actor)
+    FROM (
+      SELECT r,a FROM clockgrove.visitor_reviews r
+      LEFT JOIN clockgrove.visitor_moderator_actions a USING (tenant_id,world_id,review_id)
+      WHERE r.reporter IS NOT NULL AND (history OR a.action IS NULL)
+      ORDER BY r.reported_at,r.tenant_id,r.world_id,r.review_id LIMIT 50 OFFSET skip
+    ) page ORDER BY (page.r).reported_at,(page.r).tenant_id,(page.r).world_id,(page.r).review_id;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.operator_reports(text,bigint,boolean) FROM PUBLIC;
 
@@ -369,8 +372,9 @@ GRANT EXECUTE ON FUNCTION clockgrove.latest_visitor_report(text,text) TO clockgr
 
 CREATE FUNCTION clockgrove.visitor_moderation_queue(t text,w text,after_id bigint)
 RETURNS SETOF jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT item FROM (
-  (SELECT jsonb_build_object(
+  SELECT CASE WHEN r.reporter IS NOT NULL THEN
+    clockgrove.read_visitor_report(r::clockgrove.visitor_reviews,a,clockgrove.runtime_principal_id())
+  ELSE jsonb_build_object(
     'id',r.review_id::text,'eventId',r.event_id,'speaker',r.speaker,'targets',r.targets,
     -- Empty once the thing it was written on is erased. Words an undo took back are set aside.
     'text',CASE WHEN e.event_type='visitor.commons' THEN coalesce((SELECT words FROM clockgrove.game_writings
@@ -389,16 +393,19 @@ RETURNS SETOF jsonb LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog 
         AND c.partition_sequence<e.partition_sequence
         AND c.event_type='VisitorSpeech' AND c.payload->>'kind' IN ('say','emote')
       ORDER BY c.partition_sequence DESC LIMIT 3
-    ) prior ORDER BY prior.partition_sequence)) AS item
-  FROM clockgrove.visitor_reviews r JOIN clockgrove.journal_events e USING (tenant_id,event_id)
+    ) prior ORDER BY prior.partition_sequence)) END
+  FROM (
+    SELECT v.* FROM clockgrove.visitor_reviews v
+    WHERE v.tenant_id=t AND v.world_id=w AND v.review_id>after_id
+      AND clockgrove.visitor_reviewer(t,w)
+      AND CASE WHEN v.reporter IS NULL THEN v.event_id IS NOT NULL
+        ELSE v.speaker<>ALL(clockgrove.visitor_principals(t,w,clockgrove.runtime_principal_id())) END
+    ORDER BY v.review_id LIMIT 50
+  ) r
+  LEFT JOIN clockgrove.journal_events e ON r.reporter IS NULL AND (e.tenant_id,e.event_id)=(t,r.event_id)
   LEFT JOIN clockgrove.visitor_moderator_actions a ON
-    (a.tenant_id,a.world_id,a.review_id)=(r.tenant_id,r.world_id,r.review_id)
-  WHERE r.tenant_id=t AND r.world_id=w AND r.review_id>after_id
-    AND r.reporter IS NULL AND clockgrove.visitor_reviewer(t,w)
-  ORDER BY r.review_id LIMIT 50)
-  UNION ALL
-  SELECT * FROM clockgrove.visitor_reports(t,w,after_id,false)
-  ) reviews ORDER BY (item->>'id')::bigint LIMIT 50
+    (a.tenant_id,a.world_id,a.review_id)=(t,w,r.review_id)
+  ORDER BY r.review_id
 $$;
 REVOKE ALL ON FUNCTION clockgrove.visitor_moderation_queue(text,text,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.visitor_moderation_queue(text,text,bigint) TO clockgrove_runtime;
