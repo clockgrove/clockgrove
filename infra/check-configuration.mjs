@@ -241,7 +241,7 @@ export function verifyWrangler(config, manifest, surface, root, configPath, visi
   // The deploy adds the Worker's rate-limiting bindings at publication, with namespaces derived
   // from the (world, environment) pair (requestLimits, scripts/ci/deployment-authority.mjs),
   // as it adds Hyperdrive's id; a committed file declares none.
-  assert.deepEqual(surface.manifest.rateLimits, ["REQUEST_LIMIT", "RELAY_REQUEST_LIMIT"]);
+  assert.deepEqual(surface.manifest.rateLimits, ["REQUEST_LIMIT", "RELAY_REQUEST_LIMIT", "ADDRESS_REQUEST_LIMIT"]);
   assert.equal(
     config.ratelimits,
     undefined,

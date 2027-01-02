@@ -400,6 +400,7 @@ import {
   admitGuestRequest,
   admitRequest,
   type CallerVerifier,
+  guestMcpAdmission,
   type RequestAdmissionEnvironment,
   refusePlainHttp,
 } from "./request-admission.js";
@@ -2978,7 +2979,7 @@ function safetyRules(setting: string | undefined): readonly SafetyRuleName[] | "
 export const runtimeBindingManifest = {
   hyperdrive: ["HYPERDRIVE"],
   analyticsEngine: ["METRICS"],
-  rateLimits: ["REQUEST_LIMIT", "RELAY_REQUEST_LIMIT"],
+  rateLimits: ["REQUEST_LIMIT", "RELAY_REQUEST_LIMIT", "ADDRESS_REQUEST_LIMIT"],
   /** Binding to its `resources.buckets` key in `infra/environments/<env>.json`. */
   r2Buckets: { ARTIFACTS_BUCKET: "artifacts", ASSETS_BUCKET: "assets" },
   secrets: ["RUNTIME_SIGNING_SECRET", "MANAGEMENT_DATABASE_URL", "ARTIFACT_KEYRING"],
@@ -5928,10 +5929,15 @@ export default {
             });
             return guest instanceof Response ? guest : runtimeFetch(guest, env);
           }
-          // Charged here once for the whole exchange, an owner tool's fallback included.
-          const admitted = await admitGuestRequest(request, env, verifyCaller(env), program);
-          if (admitted instanceof Response) return admitted;
-          const guest = await handleGuestMcpRequest(admitted, {
+          const issuer = guestIssuer(env);
+          const guest = await handleGuestMcpRequest(request, {
+            admit: guestMcpAdmission(
+              request,
+              env,
+              verifyCaller(env),
+              issuer?.verify.bind(issuer),
+              program,
+            ),
             games: guestGames,
             visit: visitPlace(env),
             // Shared play's runtime calls, admitted above with the rest of the exchange; each

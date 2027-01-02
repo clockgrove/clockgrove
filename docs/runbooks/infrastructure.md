@@ -22,7 +22,7 @@
 
 OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, R2 buckets (artifacts, assets, backups; new ones made beside the database, existing ones never moved; expiry under `ephemeral/`), Hyperdrive, AI Gateway, Turnstile, an Access service token, the runtime hostname's DNS record and Worker route (no zone setting or ruleset), the Neon project, branch, database and migration role, and other roles' generated passwords.
 
-A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per verified token subject, else client IP, per Cloudflare location. Optional [`budgets.relay`](runtime.md) raises the limit for one verified issuer and subject pair.
+A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per verified token subject, else client IP, per Cloudflare location. Optional [`budgets.addressRequestsPerMinute`](runtime.md) sets a separate limit per client IP. Optional [`budgets.relay`](runtime.md) raises the limit for one verified issuer and subject pair.
 
 The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stays unbound. Keep queue names, DLQ targets and `_QUEUE_NAME` values identical. Grants, pgvector and schema belong to the [database runbook](database.md#schema-ownership-and-roles).
 

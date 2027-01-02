@@ -79,6 +79,9 @@ export async function worldCloudCheck(world, environment) {
     limits: {
       requestLimit: ratelimits[0],
       ...(budgets.relay && { relayRequestLimit: ratelimits[1] }),
+      ...(budgets.addressRequestsPerMinute && {
+        addressRequestLimit: ratelimits.find(({ name }) => name === "ADDRESS_REQUEST_LIMIT"),
+      }),
       requestsPerMinute: budgets.requestsPerMinute,
       modelMonthlyUsd: budgets.modelMonthlyUsd,
     },

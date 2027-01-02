@@ -8,6 +8,7 @@ import { guestFileTools } from "./guest-tools/send-file.js";
 import { listedFeatures } from "./guest-tools/shared-features.js";
 import { NOT_SHARED, type SharedGuest, sharedPlay } from "./guest-tools/shared-play.js";
 import { type McpExchange, readMcpExchange } from "./mcp-file.js";
+import { isGuestHandle } from "./trusted-issuers.js";
 import { guestEvents } from "./visitor-events.js";
 import type { NewsCall } from "./visitor-news.js";
 import {
@@ -32,6 +33,7 @@ export interface GuestMcp extends Pick<SharedGuest, "visit"> {
    * The world’s guest issuer, when guest entry is enabled.
    */
   readonly games?: (request: Request) => Promise<Response>;
+  readonly admit?: (token: string | undefined) => Promise<Response | undefined>;
   /** Serves one `/v1/runtime/*` request on this world, for shared play; absent, shared play is off. */
   readonly runtime?: (request: Request) => Promise<Response>;
   readonly entryHome?: GuestToolContext["entryHome"];
@@ -69,7 +71,16 @@ export async function handleGuestMcpRequest(
   request: Request,
   guest: GuestMcp,
 ): Promise<Response | Request> {
+  // File tools can dispatch while the body is still arriving. Charge before that first
+  // side effect, or after the bounded read for ordinary calls, including malformed ones.
+  let admission: Promise<Response | undefined> | undefined;
+  const admit = (token?: unknown) =>
+    (admission ??= guest.admit?.(
+      typeof token === "string" && isGuestHandle(token) ? token : undefined,
+    ));
   if (guest.games === undefined) {
+    const refused = await admit();
+    if (refused) return refused;
     // No guest issuer here: hand back everything but a play_* call, for today's path.
     if (request.method !== "POST") return request;
     let named: unknown;
@@ -81,9 +92,9 @@ export async function handleGuestMcpRequest(
   }
   const origin = request.headers.get("origin");
   if (origin !== null && origin !== guest.ownOrigin && !guest.clientOrigins?.has(origin))
-    return Response.json({ error: "origin_refused" }, { status: 403 });
+    return (await admit()) ?? Response.json({ error: "origin_refused" }, { status: 403 });
   // No GET stream, and no 401: a challenge would make the client begin OAuth.
-  if (request.method !== "POST") return new Response(null, { status: 405 });
+  if (request.method !== "POST") return (await admit()) ?? new Response(null, { status: 405 });
   const { origin: world } = new URL(request.url);
   const base = `${world}/v1/guests`;
   const call = (path: string, token: string | undefined, init: RequestInit = {}) => {
@@ -95,22 +106,28 @@ export async function handleGuestMcpRequest(
       return Promise.resolve(Response.json(NOT_SHARED, { status: 403 }));
     return guest.games(new Request(`${base}${path}`, { ...init, headers }));
   };
+  const files = guestFileTools(() => sharedPlay(guest, world, WORLD_MCP_MAX_REQUEST_BYTES));
   let exchange: McpExchange | Response;
   try {
     exchange = await readMcpExchange(request, WORLD_MCP_MAX_REQUEST_BYTES, {
-      ...guestFileTools(() => sharedPlay(guest, world, WORLD_MCP_MAX_REQUEST_BYTES)),
+      schemas: files.schemas,
+      send: async (call, file) => (await admit(call.args.token)) ?? files.send(call, file),
       runs: (...tried) => runsTool(request, ...tried),
     });
   } catch (error) {
-    return mcpBodyRefusal(error);
+    return (await admit()) ?? mcpBodyRefusal(error);
   }
-  if (exchange instanceof Response) return exchange;
+  if (exchange instanceof Response) return (await admit()) ?? exchange;
   const { text: body, byteLength: bodyBytes, sent } = exchange;
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
   } catch {}
   const input = message(parsed);
+  const args =
+    input?.method === "tools/call" ? message(message(input.params)?.arguments) : undefined;
+  const refused = await admit(args?.token);
+  if (refused) return refused;
   // A stateless call needs only its own module. Discovery still registers the full catalog.
   let tools = guestTools;
   if (input?.method === "tools/call") {
