@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 47
-// test-claim: Both walks win after a live swap and speakers recall only personal transfers.
+// test-claim: Both walks win after a live swap and speakers recall only personal transfers. A missed act keeps the lantern and direction questions reach the hermit or show the goal.
 // test-reason: Private guest actions, possessions and game settlement cross the Worker and PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,7 +20,14 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
   const pack = join(import.meta.dirname, "../../../examples/world-packs/bellwater");
   const worker = bundleLocalWorker(work);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-    const serve = serving(fixture, worker, pack, join(work, "games"));
+    const questions = ["what do I do now", "what should I do?", "What am I supposed to do?"];
+    const spanish = "¿Qué hago ahora?";
+    const shine = "Shine the lantern into the crack.";
+    const serve = serving(fixture, worker, pack, join(work, "games"), undefined, {
+      [shine]: { kind: "none" },
+      [spanish]: { kind: "none", next: "guidance" },
+      "What am I supposed to do?": { kind: "none", next: "guidance" },
+    });
     await serve("provision", async (world, call) => {
       const { command } = undoing(world, call, truthOf(fixture));
       const replay = async (together: boolean) => {
@@ -184,7 +191,15 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
         }
         await walk("well");
         if (!together) await refused("vault");
+        const guidance = async () =>
+          (await call("play_act", { token, words: "what do I do now" })).value.outcome.reason;
+        if (!together) {
+          const before = await guidance();
+          expect(before).toContain("use a tool");
+          expect(before).not.toMatch(/open wax latch|with lantern/u);
+        }
         await act({ kind: "use", toolId: target, targetId: "bellwater.latch", use: "open" });
+        if (!together) expect(await guidance()).not.toMatch(/open wax latch|use a tool/u);
         const vault = await act({ kind: "go", exit: "vault" });
         if (!together)
           expect(vault.things).toEqual(
@@ -213,6 +228,45 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
         ]);
       };
       await Promise.all([replay(false), replay(true)]);
+      const { token } = (await call("play_start")).value;
+      const play = async (input: object) => (await call("play_act", { token, ...input })).value;
+      const lantern = "bellwater.lantern";
+      const taken = await play({ action: { kind: "carry", act: "pickup", thingId: lantern } });
+      expect(taken.outcome.status).toBe("committed");
+      const none = await play({ words: shine });
+      expect(none.outcome).toMatchObject({ status: "refused", code: "no-effect" });
+      expect(none.look.things).toEqual(taken.look.things);
+      expect(none.outcome.reason).not.toMatch(/brace the way|as your own/u);
+      // The tinker leaves on his round, leaving only the hermit to ask.
+      expect((await play({ action: { kind: "go", exit: "mouth" } })).outcome.status).toBe(
+        "committed",
+      );
+      const alone = await play({ words: "what do I do now" });
+      expect(alone.outcome.reason).toMatch(
+        /^Bellwater: Bring the tide bell and pearl stone home\. Put each on the hooks for one point\. You could /u,
+      );
+      expect((await play({ words: spanish })).outcome.reason).toBe(alone.outcome.reason);
+      expect(alone.outcome.reason).not.toMatch(/brace the way|as your own|hint/iu);
+      expect((await play({ action: { kind: "go", exit: "hut" } })).outcome.status).toBe(
+        "committed",
+      );
+      for (const words of questions) {
+        const { outcome } = await play({ words });
+        expect(outcome).toMatchObject({
+          status: "committed",
+          reply: { speaker: { id: "bellwater.hermit" } },
+        });
+      }
+      expect(
+        await truthOf(fixture)(
+          `SELECT string_agg(payload->>'text', ',' ORDER BY payload->>'text') FROM clockgrove.events WHERE event_type='VisitorSpeech' AND payload->>'text' IN ('what do I do now','what should I do?')`,
+        ),
+      ).toBe("what do I do now,what should I do?");
+      expect(
+        await truthOf(fixture)(
+          `SELECT count(*) FROM clockgrove.feature_model_calls WHERE evidence->>'feature'='visitor-words'`,
+        ),
+      ).toBe("3");
     });
   });
 });

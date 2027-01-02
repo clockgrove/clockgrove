@@ -61,6 +61,8 @@ export interface VisitorOffer {
   readonly unseen?: true;
   /** It is open wherever anyone stands, so it is no answer to someone looking for what to do here. */
   readonly everywhere?: true;
+  /** Suggest this local act after unmatched words. Use its own wording or a shorter invitation. */
+  readonly suggestion?: true | string;
   /** What ending play this way means. Only an inferred choice needs confirmation. */
   readonly ending?: string;
   /** A words-only choice settled by the referee without sending a command. */

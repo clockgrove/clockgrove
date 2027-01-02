@@ -257,19 +257,22 @@ export const speechFamily: VisitorFamily<"speech"> = {
       ...people.map((person) => whisper(person, { kind: "persona", personaId: person.id })),
       ...residents.flatMap((resident): VisitorOffer[] => [
         whisper(resident, { kind: "character", characterId: resident.id }),
-        spoken(
-          {
-            ...offer(
-              { kind: "talk", to: resident.id },
-              `say these very words to ${resident.name}, who answers`,
-              "visitor.say",
-              {},
-            ),
-            resident,
-            hint: "Choose this resident for speech or a question addressed to them.",
-          },
-          `to ${resident.name}, who answers`,
-        ),
+        {
+          ...spoken(
+            {
+              ...offer(
+                { kind: "talk", to: resident.id },
+                `say these very words to ${resident.name}, who answers`,
+                "visitor.say",
+                {},
+              ),
+              resident,
+              hint: "Choose this resident for speech or a question addressed to them.",
+            },
+            `to ${resident.name}, who answers`,
+          ),
+          suggestion: `talk to ${resident.name}`,
+        },
       ]),
       ...alternatives,
     ];

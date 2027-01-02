@@ -572,6 +572,48 @@
         "kind": "none"
       },
       "orders": true
+    },
+    {
+      "scene": "well",
+      "lang": "en",
+      "text": "Shine the lantern into the crack.",
+      "living": [
+        {
+          "kind": "none"
+        },
+        {
+          "kind": "examine",
+          "target": "here"
+        }
+      ]
+    },
+    {
+      "scene": "well",
+      "lang": "en",
+      "text": "Brace the way to the vault with the lantern.",
+      "living": {
+        "kind": "brace",
+        "exit": "vault",
+        "objectId": "bellwater.lantern"
+      }
+    },
+    {
+      "scene": "hut",
+      "lang": "en",
+      "text": "what do I do now",
+      "living": {
+        "kind": "talk",
+        "to": "bellwater.hermit"
+      }
+    },
+    {
+      "scene": "hut",
+      "lang": "en",
+      "text": "what should I do?",
+      "living": {
+        "kind": "talk",
+        "to": "bellwater.hermit"
+      }
     }
   ]
 }
