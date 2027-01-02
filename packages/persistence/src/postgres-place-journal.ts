@@ -1764,7 +1764,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     return this.#open(async (client) => {
       const { rows } = await withClientStatement(
         client,
-        "SELECT clockgrove.load_first_place($1,$2,$3,$4,$5,$6,$7,$8) AS place",
+        `WITH loaded AS MATERIALIZED (
+          SELECT clockgrove.load_first_place($1,$2,$3,$4,$5,$6,$7,$8) AS place
+        ) SELECT place, clockgrove.world_unattended($1,$2) IS NOT NULL AS kept FROM loaded`,
         [
           scope.tenantId,
           scope.worldId,
@@ -1776,7 +1778,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           [...packs.keys()],
         ],
       );
-      const place = record(rows[0], "first place").place;
+      const { place, kept } = record(rows[0], "first place");
       if (!place) throw new JournalRouteNotFoundError(scope.spaceId);
       const row = record(place, "first place");
       if ("seat" in row && route !== undefined)
@@ -1805,12 +1807,21 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       );
       this.#memory.visitors.loadedRights(new Set(row.admitted as string[]));
       this.loads++;
+      this.remember(`kept:${scope.worldId}`, async () => kept === true);
       this.remember<RuntimeAuthorizationContext>("clock-authorization", async () => ({
         tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
         principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
         privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       }));
-      return { waiting: row.waiting === true };
+      return {
+        waiting: row.waiting === true,
+        cut: {
+          partitionId: decodeOpaqueId(full.partitionId, "PartitionId"),
+          coveredHeadSequence: this.#memory.headSequence,
+          packContentHash: this.#memory.locked.packContentHash,
+          document: this.#memory.locked.document,
+        },
+      };
     });
   }
 

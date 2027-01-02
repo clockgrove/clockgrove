@@ -298,13 +298,15 @@ async function judged<Caller extends PersonalDetailsCaller>(
     settle(door, judge.port, attempt, answer.usage, answer.costMicrousd);
     return { ...answer, open: world.open };
   };
+  const pending = judgement().catch(() => undefined);
   try {
     return await Promise.race([
-      // A world that cannot be read leaves the text unjudged, as a failed call does.
-      judgement().catch(() => undefined),
+      pending,
       new Promise<undefined>((resolve) => {
         timer = setTimeout(() => {
           attempt.late = true;
+          // A late admission or model answer still has a reservation to settle.
+          judge.port.retain?.(() => pending);
           // An admission still outstanding at the deadline is counted as unavailable, once.
           if (attempt.asking)
             countUnadmitted(door, judge.port, attempt, "usage_admission_unavailable");

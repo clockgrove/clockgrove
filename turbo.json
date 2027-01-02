@@ -157,6 +157,7 @@
         "$TURBO_ROOT$/tests/e2e/north-star/policy.ts",
         "$TURBO_ROOT$/tests/e2e/north-star/record.ts",
         "$TURBO_ROOT$/tests/e2e/north-star/research.ts",
+        "$TURBO_ROOT$/worlds/fixture/deploy/environments/staging.json",
         "$TURBO_ROOT$/worlds/mirror-room/scenarios/mirror-room-traces.json"
       ],
       "outputs": []

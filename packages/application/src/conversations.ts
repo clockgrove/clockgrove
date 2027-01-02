@@ -300,6 +300,8 @@ export interface ConversationStore {
     fiber: TurnFiber,
     holder: string,
     capabilityRevision: number,
+    /** Owner-local handoff after commit, only when this claim enters the model. */
+    onModelInput?: (input: ClaimedTurnInput) => void,
   ): Promise<TurnFiber | undefined>;
   /** The actor a session addresses: the owner its turns route to. */
   actorOf(
@@ -516,6 +518,9 @@ export interface TurnInput {
   /** What the character last said about the world in this session, with its sources; none at first. */
   readonly said: readonly ReplySource[];
 }
+
+/** A failed post-commit read travels with the claim so the owner can close its run. */
+export type ClaimedTurnInput = TurnInput | { readonly error: unknown };
 
 /** Explicit scripted input and model identity for paired branch runs. */
 export const PAIRED_FIXTURE_MODEL = "scripted.paired-greeting-v1";

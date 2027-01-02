@@ -300,6 +300,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   ): Promise<Response> {
     const read =
       path === PERCEPTIONS || path === "sceneView" || path === "commandContext" ? path : undefined;
+    const entry = admissionChecks();
+    if (path === GUEST_JOIN_ROUTE && entry?.entering && entry.town && !entry.door)
+      entry.guestBytes = bodyBytes;
     const file = body instanceof ReadableStream;
     const headers = new Headers({
       "content-type": file ? "application/octet-stream" : "application/json",

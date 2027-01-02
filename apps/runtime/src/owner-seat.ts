@@ -71,7 +71,7 @@ export interface OwnerSeatHost {
   readonly measures: () => boolean;
   /** The data center this object runs in, and its median round trip to PostgreSQL. */
   readonly colo: () => Promise<string>;
-  readonly roundTrip: () => Promise<number>;
+  readonly roundTrip: (client?: PostgreSqlClient) => Promise<number>;
   /** Passes what this object still holds on to the owner in `seat`; it may run again. */
   readonly passOn: (scope: OwnedScope, seat: string) => Promise<void>;
 }
@@ -314,11 +314,14 @@ export class OwnerSeat {
    * Measures this owner once a day, beside whatever it is doing, on a connection of its own: never
    * waited for, never thrown.
    */
-  watch(scope: RuntimeScope | OwnedScope, subjectId: string | null): void {
+  watch(scope: RuntimeScope | OwnedScope, subjectId: string | null, after?: Promise<void>): void {
     if (clockNow() < this.#measureAt || !this.host.measures()) return;
     this.#measureAt = clockNow() + MEASURE_EVERY_MS;
-    this.host.beside(() =>
-      this.record(identity(scope), subjectId).catch((error: unknown) => {
+    this.host.beside(async () => {
+      try {
+        await after;
+        await this.record(identity(scope), subjectId);
+      } catch (error) {
         if (OwnerMovedError.read(error)) return;
         this.#measureAt = clockNow() + MEASURE_AGAIN_MS;
         this.log(
@@ -330,8 +333,8 @@ export class OwnerSeat {
           },
           error,
         );
-      }),
-    );
+      }
+    });
   }
 
   private async record(scope: OwnedScope, subjectId: string | null): Promise<void> {
@@ -340,10 +343,16 @@ export class OwnerSeat {
       this.#measureAt = last + MEASURE_EVERY_MS;
       return;
     }
-    const measurement = await this.measure();
+    const colo = await this.measureColo();
+    let roundTripMs: number;
     try {
-      await this.placements((placements) =>
-        placements.measured(ownerAuthorization(scope), this.owner(scope, subjectId), measurement),
+      roundTripMs = await this.placements((placements) =>
+        placements.measured(
+          ownerAuthorization(scope),
+          this.owner(scope, subjectId),
+          colo,
+          this.host.roundTrip,
+        ),
       );
     } catch (error) {
       if (error instanceof OwnerSeatTakenError) await this.lost(scope, error);
@@ -354,17 +363,17 @@ export class OwnerSeat {
       tenantId: scope.tenantId,
       worldId: scope.worldId,
       label: this.host.kind,
-      value: measurement.roundTripMs,
+      value: roundTripMs,
     });
-    const near = databaseDistance(measurement.roundTripMs) === "near";
+    const near = databaseDistance(roundTripMs) === "near";
     if (near) runsBesideDatabase();
     // The distance is recorded, but a report without the data center isn't one: measured again soon.
-    if (measurement.colo === null) throw new Error("the owner's data center is unknown");
+    if (colo === null) throw new Error("the owner's data center is unknown");
     await this.host.storage.put(MEASURED_KEY, clockNow());
     if (!near)
       this.log("warn", "owner_far_from_database", scope, {
-        colo: measurement.colo,
-        roundTripMs: measurement.roundTripMs,
+        colo,
+        roundTripMs,
       });
   }
 

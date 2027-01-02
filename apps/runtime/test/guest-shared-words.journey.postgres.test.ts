@@ -385,7 +385,10 @@ it("turns a guest's own words into one act of every family, or none", {
   await sayEach(watched, (await watched.call("play_join")).value.token, casesOf("witnesses"));
 
   const unhurried = await slow;
-  await sayEach(unhurried, (await unhurried.call("play_join")).value.token, casesOf("paced"));
+  const pacer = (await unhurried.call("play_join")).value.token;
+  // Where time moves with play, a join's own rules run after its answer.
+  await expect.poll(journalOf(unhurried).ruled).toBe(true);
+  await sayEach(unhurried, pacer, casesOf("paced"));
 
   const lane = await green;
   const farmer = (await lane.call("play_join")).value;

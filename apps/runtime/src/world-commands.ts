@@ -190,6 +190,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { type AnswerLine, answerFields } from "./answer-lines.js";
 import { now, nowDate } from "./clock.js";
+import { consoleRuntimeLogger } from "./cloudflare-logs.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
@@ -5051,9 +5052,13 @@ export class PostgreSqlCommandOwner {
       },
       // A game's ending may stop a private world, never a town.
       mayStop: async () => {
-        const kept = () =>
-          new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId, []);
-        return (await (place?.remember(`kept:${scope.worldId}`, kept) ?? kept())) !== null;
+        const kept = async () =>
+          (await new PostgreSqlKeptWorldStore(this.client).unattended(
+            authorization,
+            scope.worldId,
+            [],
+          )) !== null;
+        return place?.remember(`kept:${scope.worldId}`, kept) ?? kept();
       },
       wallTime: () => BigInt(now()),
     };
@@ -5528,7 +5533,11 @@ export class WorldOwnerUnavailableError extends Error {
 export async function callWorldOwner<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await playWait("placeMs", call);
-  } catch {
+  } catch (error) {
+    // The caller learns only that the owner was out of reach. Nothing else records why.
+    consoleRuntimeLogger.log(
+      runtimeLogRecord("error", "world_owner_failed", { failureClass: "owner_unavailable" }, error),
+    );
     throw new WorldOwnerUnavailableError();
   }
 }
