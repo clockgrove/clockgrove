@@ -10,7 +10,7 @@ import { type VisitorBindings, visitorRequests } from "../src/visitor-requests.j
 export function localGuests(
   directory: string,
   now: () => number,
-  options: Omit<Parameters<typeof openGuestIssuer>[0], "ledger" | "environment" | "guest"> &
+  options: Omit<Parameters<typeof openGuestIssuer>[0], "ledger" | "now" | "environment" | "guest"> &
     VisitorBindings,
 ) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -28,6 +28,7 @@ export function localGuests(
   };
   recordHome(query, { ...options.scope, spaceId: options.spaces[0]! });
   const authority = openGuestIssuer({
+    now,
     ...options,
     ledger,
     guest: { issuer: "urn:clockgrove:private-games", audience: "clockgrove-local" },
