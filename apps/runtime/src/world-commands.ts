@@ -1373,11 +1373,13 @@ export class PostgreSqlCommandOwner {
       },
     };
     const acts = watching ? [] : await openActs(world);
+    const seen =
+      assists && !watching && present && !body?.needs?.diedBy ? await getSight() : undefined;
     const sight =
-      assists && !watching && present && !steppedOut && !body?.needs?.diedBy
-        ? await getSight()
-        : undefined;
-    const judged = !sight
+      steppedOut && seen
+        ? sightOf(installed, current, visitorView(current, self, seen.brought), self, seen.brought)
+        : seen;
+    const projected = !sight
       ? undefined
       : await choices(
           {
@@ -1407,13 +1409,16 @@ export class PostgreSqlCommandOwner {
                     deals: requests.shopDeeds,
                   }
                 : state,
-            state: stored,
+            state: current,
             sight,
-            person: (id) => publicVisitor(stored, id),
+            person: (id) => publicVisitor(current, id),
           },
           acts,
           restore && targets ? [...targets.keys()] : [],
+          steppedOut,
         );
+    // A returning player sees only unbound forms until their next act.
+    const judged = steppedOut ? undefined : projected;
     return {
       version: 1,
       ...scope,
@@ -1431,7 +1436,7 @@ export class PostgreSqlCommandOwner {
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
       acts: watching
         ? []
-        : [...acts, ...(judged?.forms ?? []), ...(restore ? [{ kind: "restore" }] : [])],
+        : [...acts, ...(projected?.forms ?? []), ...(restore ? [{ kind: "restore" }] : [])],
     };
   }
 

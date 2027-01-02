@@ -8,6 +8,7 @@ import { guestWorlds } from "./guest-shared-world.js";
 it("fits amount forms to the things here and in hand", async ({ onTestFinished }) => {
   const { call } = await (await guestWorlds(onTestFinished))("amount-forms", true, undefined, {
     time: "play",
+    policy: { steppedOutBody: "out" },
     stacks: { "axe-01": ["log", 10], hammer: ["board", 1] },
     recipes: [
       {
@@ -36,6 +37,13 @@ it("fits amount forms to the things here and in hand", async ({ onTestFinished }
   await act({ kind: "go", exit: "north" });
   expect(await forms()).toEqual([]);
   await act({ kind: "go", exit: "south" });
+  const out = (await call("play_leave", { token, stepOut: true })).value;
+  expect(out.outcome.status).toBe("committed");
+  expect(out.may.inputs).toContainEqual({ kind: "own-claim" });
+  expect(out.may.inputs.filter(({ kind }: { kind: string }) => kind.startsWith("amount-"))).toEqual(
+    [{ kind: "amount-divide" }, { kind: "amount-single" }],
+  );
+  expect(out.may.act).not.toContainEqual(expect.objectContaining({ kind: "own-claim" }));
   await act({ kind: "carry", act: "pickup", thingId: objectId });
   await call("play_join");
   expect(await forms()).toEqual(["amount-divide", "amount-single", "amount-give", "amount-make"]);

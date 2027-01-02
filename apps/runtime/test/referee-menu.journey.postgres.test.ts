@@ -107,9 +107,14 @@ it("chooses through a crowded menu", async ({ onTestFinished }) => {
   });
 });
 it("uses one call for a small menu", async ({ onTestFinished }) => {
+  const claim = { kind: "own-claim", objectId: "beacon.desk" };
   const { call, fixture } = await (await guestWorlds(onTestFinished))("small", true, undefined, {
     time: "play",
-    refereeScript: { [unrelated]: { kind: "none" }, "Go north": { kind: "act", act: moveNorth } },
+    refereeScript: {
+      "I'll claim the desk.": { kind: "act", act: claim },
+      [unrelated]: { kind: "none" },
+      "Go north": { kind: "act", act: moveNorth },
+    },
   });
   const { token, may } = (await call("play_join")).value;
   expect([...may.inputs, ...may.act].map(({ kind }) => kind)).not.toContain("own-claim");
@@ -118,11 +123,15 @@ it("uses one call for a small menu", async ({ onTestFinished }) => {
   expect(refusal).toMatchObject({ status: "refused", code: "no-effect" });
   expect(refusal.reason).toContain("You could");
   expect(refusal.reason).not.toContain("as your own");
+  expect(await play("I'll claim the desk.")).toMatchObject({
+    status: "committed",
+    ruling: { act: claim },
+  });
   expect(await play("Go north")).toMatchObject({ status: "committed", ruling: { act: moveNorth } });
   expect(
     await adminSql(
       fixture!.environment,
       "SELECT count(*) FROM clockgrove.feature_model_calls WHERE evidence->>'feature'='visitor-words'",
     ),
-  ).toBe("2");
+  ).toBe("3");
 });

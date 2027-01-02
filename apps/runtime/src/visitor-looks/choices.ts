@@ -3,7 +3,7 @@ import { holdingView, lookAsVisitor } from "@clockgrove/kernel";
 import { livingLook } from "../visitor-look.js";
 
 import { harmActs } from "./care-acts.js";
-import type { Look, OpenAct, SightedRead } from "./family.js";
+import type { Look, MapSight, OpenAct, SightedRead } from "./family.js";
 import { peopleHere, recognisedLook } from "./people.js";
 import { lookFamilies } from "./registered.js";
 import { withVisitorSnapshot } from "./way-back.js";
@@ -73,9 +73,10 @@ export async function choices(
     | "resources"
     | "person"
   > &
-    Pick<Look, "requests">,
+    Pick<Look, "requests"> & { sight: SightedRead["sight"] & Pick<MapSight, "brought"> },
   acts: readonly OpenAct[],
   restore: readonly string[],
+  formsOnly = false,
 ) {
   const { sight, state, visitor, authorization } = read;
   const view = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
@@ -204,23 +205,46 @@ export async function choices(
       "visitor.force",
     ].includes(type);
   };
-  const judged = await withVisitorSnapshot(
-    read,
-    ways[0]?.name ?? "here",
-    (request, locked, installed, behavior) =>
-      visitorChoices(
-        [request, { ...locked, canRestore: restore.length > 0 }, installed, behavior],
-        {
-          people,
-          shown,
-          extra,
-          available,
-          offered,
-          refusedSense: (act) => refusedSenses.push(act),
+  const judged = formsOnly
+    ? undefined
+    : await withVisitorSnapshot(
+        read,
+        ways[0]?.name ?? "here",
+        (request, locked, installed, behavior) =>
+          visitorChoices(
+            [request, { ...locked, canRestore: restore.length > 0 }, installed, behavior],
+            {
+              people,
+              shown,
+              extra,
+              available,
+              offered,
+              refusedSense: (act) => refusedSenses.push(act),
+            },
+          ),
+        "own",
+      );
+  if (!judged) {
+    // A step out or a newer head precludes bound choices. Collect only the kinds
+    // offered by the original look, without judging commands against a different head.
+    await withVisitorSnapshot(
+      {
+        ...read,
+        stored: {
+          ...read.stored,
+          document: { ...read.stored.document, state },
+          visitorAnchor: sight.anchor,
+          visitorSenses: sight.observer.senses,
+          holdings: { possessions: sight.possessions, presentPersonas: [] },
+          brought: sight.brought,
         },
-      ),
-    "own",
-  );
+      },
+      ways[0]?.name ?? "here",
+      (...args) =>
+        visitorChoices(args, { people, shown, offered, extra: [], available: () => false }),
+      "forms",
+    );
+  }
   const { ready = [], refused = [] } = judged ?? {};
   // The first allowed tool supplies the phrase. Every alternative remains in may.act.
   const unbound = new Set<string>(sight.policy.uses?.map(({ name }) => name));

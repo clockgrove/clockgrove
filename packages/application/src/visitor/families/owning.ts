@@ -91,6 +91,7 @@ export const owningFamily: VisitorFamily<"owning"> = {
                   action: { kind, objectId: id },
                 }),
                 ...(kind === "own-claim" && {
+                  ...(!claims && { unseen: true as const }),
                   hint: "claim ownership only, the thing stays where it is",
                 }),
               },
@@ -107,7 +108,9 @@ export const owningFamily: VisitorFamily<"owning"> = {
             : [],
         );
       return [
-        ...(claims ? open("own-claim", `claim ${name}, which is nobody's, as your own`) : []),
+        ...(claims || words
+          ? open("own-claim", `claim ${name}, which is nobody's, as your own`)
+          : []),
         ...open("own-keep", `tend your claim on ${name}, so it goes on`),
         ...open("own-release", `give up ${name}, so it is nobody's`),
         ...say("own-allow", (to) => `let ${to} do as they like with ${name}, which is yours`),
