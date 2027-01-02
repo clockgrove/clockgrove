@@ -1710,6 +1710,11 @@ export function composeConversations(
               : stanceReader(modelBindings, selectionAdmission, (operation) =>
                   withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation),
                 ),
+            (operation) =>
+              withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation, {
+                readOnly: true,
+                timeoutMs: WORLD_COMMAND_TIMEOUTS.statementTimeoutMs,
+              }),
           ),
         );
       },

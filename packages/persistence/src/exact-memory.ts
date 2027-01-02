@@ -1,10 +1,10 @@
-import { planQuestion } from "@clockgrove/application";
+import { type ConversationParticipant, planQuestion } from "@clockgrove/application";
 import {
   ACTOR_MEMORY_CANDIDATE_LIMIT,
   type ActorDisclosure,
   GUEST_TALK_ID_PREFIX,
 } from "@clockgrove/contracts";
-import type { PostgreSqlClient } from "./postgres-transaction.js";
+import { authorizedRead, type PostgreSqlClient } from "./postgres-transaction.js";
 
 export async function exactMemoryRows(
   client: PostgreSqlClient,
@@ -41,7 +41,7 @@ export async function exactMemoryRows(
     );
     if (result.rows.length || !outcomeOf) return result.rows as Record<string, unknown>[];
   }
-  const tokens = query.split(/\s+/u).filter(Boolean);
+  const { tokens, stripped } = lookupTokens(query);
   if (!tokens.length) return [];
   const lookup = async (words: string[]) => {
     const result = await client.query(
@@ -52,10 +52,83 @@ export async function exactMemoryRows(
   };
   // Punctuation may belong to an identifier or label. Only retry a complete miss.
   let candidates = await lookup(tokens);
-  if (!candidates.length) {
-    const stripped = tokens.map((token) => token.replace(/^[\p{P}]+|[\p{P}]+$/gu, ""));
-    if (stripped.some((token, index) => token && token !== tokens[index]))
-      candidates = await lookup(stripped.filter(Boolean));
-  }
+  if (!candidates.length && stripped) candidates = await lookup(stripped);
   return candidates.some((row) => row.withheld_by == null) ? candidates : [];
+}
+
+function lookupTokens(query: string) {
+  const tokens = query.split(/\s+/u).filter(Boolean);
+  const stripped = tokens.map((token) => token.replace(/^[\p{P}]+|[\p{P}]+$/gu, ""));
+  return {
+    tokens,
+    stripped: stripped.some((token, index) => token && token !== tokens[index])
+      ? stripped.filter(Boolean)
+      : undefined,
+  };
+}
+
+type Row = Record<string, unknown>;
+export interface GuestRanking {
+  epoch: string;
+  access: string | null;
+  deadline: number;
+  exact: Row[];
+  lexical: Row[];
+}
+
+/** A bounded read-only snapshot. The fiber and its recall allowance belong to begin. */
+export async function guestRanking(
+  client: PostgreSqlClient,
+  participant: ConversationParticipant,
+  worldId: string,
+  sessionId: string,
+  query: string,
+  deadline: number,
+  disclosure?: ActorDisclosure,
+): Promise<GuestRanking> {
+  const { tokens, stripped } = lookupTokens(query);
+  const scopes = (["actor", "space", "world"] as const).filter(
+    (scope) => !disclosure?.retrievalScopes || disclosure.retrievalScopes.includes(scope),
+  );
+  const { rows } = await authorizedRead(
+    client,
+    participant,
+    `
+    WITH access AS MATERIALIZED (
+      SELECT clockgrove.prompt_epoch(caller.tenant,$1)::text AS epoch,
+             clockgrove.actor_memory_access(caller.tenant,$2) AS allowed
+    ), literal AS MATERIALIZED (
+      SELECT CASE WHEN allowed='readable' AND 'actor'=ANY($3::text[]) AND cardinality($4::text[])>0
+        THEN clockgrove.turn_exact_candidates(caller.tenant,$2,$4,$6::jsonb) ELSE '[]'::jsonb END AS hits
+      FROM access
+    ), matches AS MATERIALIZED (
+      SELECT CASE WHEN hits='[]' AND $5::text[] IS NOT NULL AND allowed='readable' AND 'actor'=ANY($3)
+        THEN clockgrove.turn_exact_candidates(caller.tenant,$2,$5,$6) ELSE hits END AS hits
+      FROM literal,access
+    ), preferred AS MATERIALIZED (
+      SELECT CASE WHEN EXISTS (SELECT FROM jsonb_array_elements(hits) h WHERE h->>'withheld_by' IS NULL)
+        THEN hits ELSE '[]'::jsonb END AS exact FROM matches
+    )
+    SELECT epoch,allowed AS access,exact,
+      CASE WHEN allowed='readable' AND exact='[]' THEN (
+        SELECT coalesce(jsonb_agg(item ORDER BY scope_order,item_order),'[]'::jsonb)
+        FROM unnest($3::text[]) WITH ORDINALITY AS scopes(scope,scope_order)
+        CROSS JOIN LATERAL jsonb_array_elements(
+          CASE WHEN scope='actor' AND $6::jsonb<>'[]'
+            THEN clockgrove.turn_vector_candidates(caller.tenant,$2,scope,$7,NULL,NULL,NULL,$6)
+            ELSE clockgrove.turn_retrieval_candidates(caller.tenant,$2,scope,$7) END
+        ) WITH ORDINALITY AS candidates(item,item_order)
+      ) ELSE '[]'::jsonb END AS lexical
+    FROM access,preferred`,
+    [
+      worldId,
+      sessionId,
+      scopes,
+      tokens,
+      stripped ?? null,
+      JSON.stringify(disclosure?.withhold ?? []),
+      query,
+    ],
+  );
+  return { ...(rows[0] as Omit<GuestRanking, "deadline">), deadline };
 }

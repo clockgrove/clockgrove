@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, open the thread in one statement, accept sealed inputs and lease in one statement, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and the recorded referral decision, publish the sealed prompt and run in one statement, reserve and admit the first step together, and reserve wake evidence after model admission.
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, open the thread in one statement, accept sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and the recorded referral decision, publish the sealed prompt and run in one statement, reserve and admit the first step together, and reserve wake evidence after model admission.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { adminSql } from "./admin-sql.js";
 import { startWorld } from "./guest-shared-world.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { quietWire, type RoundTrip, wire } from "./world-owner/round-trips.js";
@@ -21,6 +22,8 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
   const executions: RoundTrip[] = [];
   let roundTrips = 0;
   let measuring = false;
+  let beginReplied = false;
+  const startedBeforeReply = new Set<number>();
   const logs: string[] = [];
   await database.withDisposableDatabase(async (source: LocalDatabaseFixture) => {
     const fixture: LocalDatabaseFixture = {
@@ -30,7 +33,25 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
           const proxy = await distantDatabase(port, {
             delayMs: 20,
             distant: () => measuring,
-            sent: wire(trips, () => roundTrips++, executions),
+            sent: wire(
+              trips,
+              () => roundTrips++,
+              executions,
+              (connection) => {
+                if (!beginReplied) startedBeforeReply.add(connection);
+              },
+            ),
+            beforeReply(send, connection) {
+              if (
+                executions.some(
+                  (trip) =>
+                    trip.connection === connection &&
+                    trip.statement.includes("clockgrove.talk_begin("),
+                )
+              )
+                beginReplied = true;
+              send();
+            },
           });
           try {
             return await operation(proxy.port);
@@ -52,6 +73,8 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
       for (const key of ["first", "later"]) {
         await quietWire(trips);
         trips.length = executions.length = logs.length = roundTrips = 0;
+        startedBeforeReply.clear();
+        beginReplied = false;
         measuring = true;
         const { error, value } = await call("play_act", {
           token,
@@ -98,7 +121,35 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
           ),
         ).toBe(false);
         expect(position("principal_turn_sanction")).toBe(-1);
+        // A broken read also saves trips. Check that the manifest records a successful
+        // lexical search with only the disabled vector route unavailable.
+        expect(
+          await adminSql(
+            source.environment,
+            `SELECT count(*) FROM clockgrove.context_manifests WHERE entries @> '[{"source":"retrieval","rule":"vector_unavailable"}]'`,
+          ),
+        ).toBe(key === "first" ? "1" : "2");
         const claim = position("talk_publish");
+        const rankings = executions.filter(({ statement }) =>
+          statement.includes("clockgrove.turn_retrieval_candidates("),
+        );
+        expect(rankings).toHaveLength(1);
+        const ranking = rankings[0]!;
+        expect(ranking.statement).toContain("clockgrove.turn_exact_candidates(");
+        expect(ranking.statement).toContain("clockgrove.actor_memory_access(");
+        expect(executions.indexOf(ranking)).toBeLessThan(claim);
+        expect(
+          executions.some(({ statement }) =>
+            statement.includes("SAVEPOINT actor_memory_retrieval"),
+          ),
+        ).toBe(false);
+        if (cold) expect(executions.indexOf(ranking)).toBeGreaterThan(insert);
+        else {
+          // Startup also crosses the proxy. The independent connection must already be
+          // opening before the proxy releases the first byte of the begin response.
+          expect(ranking.connection).not.toBe(executions[insert]!.connection);
+          expect(startedBeforeReply.has(ranking.connection)).toBe(true);
+        }
         expect(
           executions.filter(({ statement }) => statement.includes("clockgrove.talk_publish(")),
         ).toHaveLength(1);
