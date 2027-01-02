@@ -105,8 +105,8 @@ export function guestMcpAdmission(
   verify: CallerVerifier,
   guest: CallerVerifier | undefined,
   program: string | null,
-) {
-  return async (token: string | undefined) => {
+): (token: string | undefined) => Promise<Response | undefined> {
+  return async (token) => {
     if (!env.REQUEST_LIMIT) return undefined;
     const relay = await relayCaller(program, env, verify);
     return charge(request, env, relay ?? (await callerOf(token, guest)));
