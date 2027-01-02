@@ -403,7 +403,10 @@ export type World = Awaited<ReturnType<typeof startWorld>>;
  * A test's own temp dir and worker bundle; each world it starts lives in a subdirectory and is
  * closed, then the dir removed, when the test finishes.
  */
-export async function guestWorlds(onTestFinished: (handler: OnTestFinishedHandler) => void) {
+export async function guestWorlds(
+  onTestFinished: (handler: OnTestFinishedHandler) => void,
+  workerBuild: (work: string) => Promise<string> = buildWorker,
+) {
   const work = await mkdtemp(join(tmpdir(), "guest-shared-"));
   const started: Promise<World>[] = [];
   onTestFinished(async () => {
@@ -423,7 +426,7 @@ export async function guestWorlds(onTestFinished: (handler: OnTestFinishedHandle
   ) => {
     const worker = extra?.holdMediaTime
       ? (mediaWorker ??= buildWorker(work, {}))
-      : (workerScript ??= buildWorker(work));
+      : (workerScript ??= workerBuild(work));
     const world = startWorld(join(work, name), worker, sharedGuests, plain, extra);
     started.push(world);
     return world;

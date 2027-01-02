@@ -1,7 +1,8 @@
 // test-tier: 1
 // test-seconds: 35
-// test-claim: Typed waits save each minute of an hour and a day within the play call trip budgets and wake at nightfall. Observers remember each source once even after an interrupted pass.
+// test-claim: Typed waits save each minute of an hour and a day within the play call trip budgets and wake at nightfall. A late memory never costs a repeated batch. Observers remember each source once even after an interrupted or stalled pass.
 // test-reason: The trip count and replay require the guest Worker and the PostgreSQL journal.
+import { join } from "node:path";
 import {
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
@@ -22,6 +23,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { bundleLocalWorker } from "../local/world.js";
 import { hammer as lamp } from "./living-play.js";
 import { startWait } from "./played-wait-world.js";
 import { truthOf } from "./world-fixture.js";
@@ -125,7 +127,13 @@ it("finishes a final range after recovery covered its first command", async (ctx
 });
 
 it("saves each minute within the wait trip budgets", { timeout: 90000 }, async (ctx) => {
-  const { call, fixture, world, trips } = await startWait(ctx);
+  const log: string[] = [];
+  const { call, fixture, world, trips } = await startWait(ctx, undefined, undefined, {
+    build: (work) => bundleLocalWorker(work, join(import.meta.dirname, "played-memory.worker.ts")),
+    log(line) {
+      if (line.startsWith("memory ")) log.push(line);
+    },
+  });
   const { token, world: scope } = (await call("play_start", { entry: "one" })).value;
   const sql = truthOf(fixture! as never);
   const where = "where world_id='" + scope.worldId + "'";
@@ -146,6 +154,13 @@ it("saves each minute within the wait trip budgets", { timeout: 90000 }, async (
     expect(value.speech).toEqual([]);
     await remembered(sql, scope.worldId, minutes === 1440);
   }
+  const commands = (prefix: string) =>
+    log.filter((line) => line.startsWith(prefix)).map((line) => line.slice(prefix.length));
+  expect(commands("memory attempt ")).toEqual(commands("memory saved "));
+  expect(log.filter((line) => line === "memory held" || line === "memory read")).toEqual([
+    "memory held",
+    "memory read",
+  ]);
   // The tide and its reaction must land before the process takes another minute.
   expect(
     JSON.parse(
@@ -286,4 +301,31 @@ it("groups silent minutes around eligible decay and ignores permanent trust", as
     ["beacon.pilot", "familiarity", "decay", 2800206, 2820000],
     ["beacon.pilot", "familiarity", "decay", 5500206, 5520000],
   ]);
+});
+
+it("finishes a wait while the keeper's memory write is stalled", async (ctx) => {
+  const { call, fixture } = await startWait(ctx);
+  const sql = truthOf(fixture! as never);
+  await sql(`create function stall_memory() returns trigger language plpgsql as $$
+    begin
+      perform pg_advisory_xact_lock_shared(3790);
+      return new;
+    end $$;
+    create trigger stall_memory before insert on clockgrove.cognitive_events for each row
+    when (new.event_type='EpisodeRecorded' and new.simulation_time=100000)
+    execute function stall_memory();`);
+  const gate = fixture!.runtime;
+  await gate.query("select pg_advisory_lock(3790)");
+  try {
+    const { token } = (await call("play_start", { entry: "one" })).value;
+    const { value } = await call("play_act", { token, action: { kind: "sleep", minutes: 60 } });
+    expect(value.outcome.status).toBe("committed");
+    expect(
+      await sql(
+        "select count(*) from pg_locks where locktype='advisory' and objid=3790 and not granted and database=(select oid from pg_database where datname=current_database())",
+      ),
+    ).toBe("1");
+  } finally {
+    await gate.query("select pg_advisory_unlock(3790)");
+  }
 });
