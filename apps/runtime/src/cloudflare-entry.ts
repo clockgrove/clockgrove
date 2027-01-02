@@ -4111,7 +4111,7 @@ export function visitPlace(
         route = await runtimeRouteName("space", scope);
         const checks = admissionChecks();
         const answered =
-          call.name === "private_join" && checks
+          (call.name === "private_join" || call.name === "play_act") && checks
             ? (checks.answered = Promise.withResolvers<void>())
             : undefined;
         if (answered)
@@ -4204,6 +4204,7 @@ export function answerPlaceTurn(
   consume: <T>(read: () => Promise<T>) => Promise<T>,
   currentRevision: (scope: RuntimeScope) => bigint | undefined,
   answered: Promise<void> | undefined,
+  loadAct: () => Promise<void>,
   loadJoin: (input: WorldCommandInput, context: TrustedContext) => Promise<void>,
 ) {
   // The serving address builds play URLs. Only the configured origin identifies the guest issuer.
@@ -4221,6 +4222,7 @@ export function answerPlaceTurn(
           place,
           looks,
           home: turn.home,
+          ...(turn.name === "play_act" && answered && { afterTurn: answered }),
           consume,
           currentRevision,
           loadJoin,
@@ -4270,6 +4272,7 @@ export function answerPlaceTurn(
             };
           }
         }
+        if (turn.name === "play_act") await loadAct();
         const answer = await answerPlay(
           turn.name,
           {
@@ -4305,6 +4308,7 @@ function runtimeWorker(
   visit?: {
     place: SpaceDO;
     looks: import("./kept-looks.js").KeptLooks;
+    afterTurn?: Promise<void>;
     words: boolean;
     currentRevision: (scope: RuntimeScope) => bigint | undefined;
     loadJoin: (input: WorldCommandInput, context: TrustedContext) => Promise<void>;
@@ -4315,6 +4319,9 @@ function runtimeWorker(
 ) {
   const { place, consume } = visit ?? {};
   let preflight = !!visit;
+  const afterTurn = visit?.afterTurn;
+  const pendingLooks = visit?.looks.pendingLooks;
+  let comparisonPending = false;
   let words: import("@clockgrove/persistence").WordContext | undefined;
   const connection = env.HYPERDRIVE?.connectionString ?? "";
   const rules = safetyRules(env.SAFETY_RULES);
@@ -4538,10 +4545,33 @@ function runtimeWorker(
         if (ports) await finishDue(ports, thing);
       },
       ...(worldMedia && { worldMedia }),
-      rememberLook: (scope, context, look, audio) =>
-        withHyperdrivePostgreSqlClient(connection, (client) =>
+      ...(afterTurn &&
+        pendingLooks && {
+          deferTextLook(scope, context, look) {
+            const player = context.principalId;
+            const previous = pendingLooks.get(player);
+
+            const work: Promise<void> = afterAnswer(async () => {
+              try {
+                await afterTurn;
+                await previous;
+                await withHyperdrivePostgreSqlClient(connection, (client) =>
+                  rememberLook(client, scope, context, look, undefined),
+                );
+              } finally {
+                if (pendingLooks.get(player) === work) pendingLooks.delete(player);
+              }
+            }).catch(() => undefined);
+            pendingLooks.set(player, work);
+          },
+        }),
+      comparisonPending: () => comparisonPending,
+      rememberLook: async (scope, context, look, audio) => {
+        await pendingLooks?.get(context.principalId);
+        return withHyperdrivePostgreSqlClient(connection, (client) =>
           rememberLook(client, scope, context, look, audio),
-        ),
+        );
+      },
       turnChoices: (scope, context, choices) =>
         withHyperdrivePostgreSqlClient(connection, (client) =>
           turnChoices(client, scope, context, choices),
@@ -5014,6 +5044,9 @@ function runtimeWorker(
           ),
         look: async (asked, caller, remember, onWorld, onLeader, news, targets, stored) => {
           const { scope, context } = await atHome(env, asked, caller);
+          // A joined snapshot taken during a deferred write may be stale even if
+          // that write finishes before rendering. Compare on the locked row then.
+          comparisonPending ||= !!pendingLooks?.has(context.principalId);
           // A crossing keeps the turn at its departure place. Read the destination
           // from PostgreSQL without asking the departure owner or visiting a second owner.
           const crossing = visit && visit.home.spaceId !== scope.spaceId;

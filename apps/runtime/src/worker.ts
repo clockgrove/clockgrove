@@ -157,6 +157,7 @@ import {
   currentTrace,
   freshTraceId,
   type ResidentLines,
+  WorldModeRefusedError,
   withTrace,
 } from "@clockgrove/persistence";
 import type { ActivationOwners } from "./activation-routes.js";
@@ -1569,6 +1570,10 @@ export class RuntimeWorker {
       }
       return answer(result, undefined, context.personaId, context, question);
     } catch (error) {
+      if (error instanceof WorldModeRefusedError) {
+        note.code = "world_mode_refused";
+        return jsonResponse({ error: "world_mode_refused", ...error.state }, 409);
+      }
       return this.worldCommandFailure(
         note,
         error,

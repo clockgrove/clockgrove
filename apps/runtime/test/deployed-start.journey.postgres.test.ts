@@ -1,6 +1,6 @@
 // test-tier: 1
-// test-seconds: 34
-// test-claim: A deployed private start spends five flights on two sessions and screens only names.
+// test-seconds: 60
+// test-claim: A deployed private start spends five flights on two sessions and screens only names. Typed and listed acts spend four and two flights, plus one after eviction.
 // test-reason: Observe the hosted Worker, real PostgreSQL protocol and durable accounting.
 
 import { randomBytes } from "node:crypto";
@@ -9,12 +9,16 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished } from "vitest";
 
 import { visitorRequest } from "../../../packages/client/src/index.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
-import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
+import {
+  buildHeldWorldSource,
+  buildVisitorWorldSource,
+} from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import {
   editVisitorPolicy,
   writePack,
@@ -112,13 +116,31 @@ it("starts deployed private worlds within five database flights", async () => {
       admin.searchParams.set("options", "-c role=clockgrove_migrator");
       const pack = join(root, "pack");
       const source = await buildVisitorWorldSource();
+      // Keep the walks between decisions, with the installed rules. The play-clock journey
+      // exercises the lighthouse rules and separate saves across two deadlines.
+      const heldPack = await buildHeldWorldSource();
+      for (const rule of heldPack.manifest.rules) {
+        source.manifest.rules.push(rule);
+        source.resources[rule.path] = heldPack.resources[rule.path]!;
+      }
+      const decisionIntervalMs = 600_000n;
       const path = "policies/clock.json";
       source.resources[path] = encodeResource({
         ...(decodeResource(source.resources[path]!, path) as object),
         time: "play",
+        decisionIntervalMs,
       });
       source.manifest.policies.find((item: { path: string }) => item.path === path)!.sha256 =
         await sha256Hex(source.resources[path]!);
+      const behaviorPath = "policies/behavior.json";
+      const behavior = decodeResource(source.resources[behaviorPath]!, behaviorPath) as {
+        policy: { decisionIntervalMs: bigint };
+      };
+      behavior.policy.decisionIntervalMs = decisionIntervalMs;
+      source.resources[behaviorPath] = encodeResource(behavior);
+      source.manifest.policies.find(
+        (item: { path: string }) => item.path === behaviorPath,
+      )!.sha256 = await sha256Hex(source.resources[behaviorPath]!);
       await editVisitorPolicy(source, (policy) => ({
         ...policy,
         livingOnly: true,
@@ -130,7 +152,7 @@ it("starts deployed private worlds within five database flights", async () => {
             {
               spaceId: "beacon.hall",
               warnings: [{ afterMs: 0, text: "Smoke!" }],
-              fatalAfterMs: 60000,
+              fatalAfterMs: 600000,
             },
           ],
           setback: { wakeSpaceId: "beacon.gallery", healthCost: 1700, drop: [], extinguish: false },
@@ -210,9 +232,8 @@ it("starts deployed private worlds within five database flights", async () => {
       expect(
         missingSettings(environmentSchema.toJSONSchema({ io: "input" }), settings).sort(),
       ).toEqual([
-        // Paid media shares one allowance. Guest admission no longer has its own role.
+        // Paid media shares the factory allowance.
         "playerMedia.allowanceMicrousd",
-        "resources.database.roles.guestAdmission",
       ]);
       const { ratelimits, vars } = requestLimits(settings, scope);
       await provisionHostedWorld(pack, admin.toString(), settings.authentication.testOwner);
@@ -225,116 +246,131 @@ it("starts deployed private worlds within five database flights", async () => {
       const html = new TextEncoder().encode("<title>Map</title>");
       const htmlDigest = await sha256Hex(html);
       const logs: string[] = [];
+      let stopWorld: string | undefined;
+      let failRead = false;
       let hold = false;
       const unexpected: string[] = [];
       const calls: string[] = [];
       const messages: string[] = [];
       const held = () =>
         sql("SELECT count(*) FROM clockgrove.usage_reservations WHERE source='personal_details'");
-      const worker = new Miniflare(
-        convertV4MiniflareOptions({
-          name: "deployed-start",
-          host: "127.0.0.1",
-          port: 0,
-          rootPath: root,
-          modulesRoot: dirname(script),
-          modules: true,
-          scriptPath: script,
-          compatibilityDate: settings.compatibilityDate,
-          compatibilityFlags: ["nodejs_compat"],
-          cf: false,
-          handleStructuredLogs: ({ message }: { message: string }) => logs.push(message),
-          outboundService: async (request: Request) => {
-            if (
-              request.method === "GET" &&
-              request.url === "https://www.cloudflare.com/cdn-cgi/trace"
-            )
-              return new Response("colo=SJC");
-            if (
-              request.url !== "https://ai-gateway.vercel.sh/v4/ai/decision-model" ||
-              request.method !== "POST"
-            ) {
-              unexpected.push(new URL(request.url).origin);
-              return new Response(null, { status: 502 });
-            }
-            judging = false;
-            for (const send of delays.splice(0)) send();
-            calls.push(await held());
-            const body = (await request.json()) as {
-              questions: Record<string, { type: string; criteria?: object }>;
-            };
-            messages.push(JSON.stringify(body));
-            const { questions } = body;
-            return Response.json({
-              answers: Object.fromEntries(
-                Object.entries(questions).map(([name, { type, criteria }]) => [
-                  name,
-                  type === "boolean"
-                    ? { type, probability: name === "password" && hold ? 1 : 0 }
-                    : { type, choice: Object.keys(criteria ?? {})[0] },
-                ]),
-              ),
-            });
+      const options = convertV4MiniflareOptions({
+        name: "deployed-start",
+        host: "127.0.0.1",
+        port: 0,
+        rootPath: root,
+        modulesRoot: dirname(script),
+        modules: true,
+        scriptPath: script,
+        compatibilityDate: settings.compatibilityDate,
+        compatibilityFlags: ["nodejs_compat"],
+        cf: false,
+        handleStructuredLogs: ({ message }: { message: string }) => logs.push(message),
+        outboundService: async (request: Request) => {
+          if (
+            request.method === "GET" &&
+            request.url === "https://www.cloudflare.com/cdn-cgi/trace"
+          )
+            return new Response("colo=SJC");
+          if (
+            request.url !== "https://ai-gateway.vercel.sh/v4/ai/decision-model" ||
+            request.method !== "POST"
+          ) {
+            unexpected.push(new URL(request.url).origin);
+            return new Response(null, { status: 502 });
+          }
+          judging = false;
+          for (const send of delays.splice(0)) send();
+          calls.push(await held());
+          if (failRead) return new Response(null, { status: 400 });
+          if (stopWorld)
+            await sql(`INSERT INTO clockgrove.world_modes
+              (tenant_id,world_id,timeline_id,space_id,mode,principal_id)
+              SELECT tenant_id,world_id,timeline_id,space_id,'read_only','system:world:'||world_id
+              FROM clockgrove.partition_states WHERE world_id=${literal(stopWorld)}`);
+          const body = (await request.json()) as {
+            questions: Record<string, { type: string; criteria?: object }>;
+          };
+          messages.push(JSON.stringify(body));
+          const { questions } = body;
+          return Response.json({
+            answers: Object.fromEntries(
+              Object.entries(questions).map(([name, { type, criteria }]) => [
+                name,
+                type === "boolean"
+                  ? { type, probability: name === "password" && hold ? 1 : 0 }
+                  : {
+                      type,
+                      choice:
+                        Object.keys(criteria ?? {}).find((key) =>
+                          String((criteria as Record<string, string>)[key]).includes(
+                            "way called north",
+                          ),
+                        ) ?? Object.keys(criteria ?? {})[0],
+                    },
+              ]),
+            ),
+          });
+        },
+        durableObjects: Object.fromEntries(
+          ["Guest", "World", "Space", "ActorAgent"].map((n) => [
+            n === "ActorAgent" ? "ACTOR_AGENT_DO" : n.toUpperCase() + "_DO",
+            { className: n + "DO", useSQLite: true },
+          ]),
+        ),
+        hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime") },
+        r2Buckets: ["ASSETS_BUCKET", "ARTIFACTS_BUCKET"],
+        serviceBindings: {
+          MEDIA_FACTORY: () => {
+            unexpected.push("MEDIA_FACTORY");
+            return new Response(null, { status: 502 });
           },
-          durableObjects: Object.fromEntries(
-            ["Guest", "World", "Space", "ActorAgent"].map((n) => [
-              n === "ActorAgent" ? "ACTOR_AGENT_DO" : n.toUpperCase() + "_DO",
-              { className: n + "DO", useSQLite: true },
-            ]),
-          ),
-          hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime") },
-          r2Buckets: ["ASSETS_BUCKET", "ARTIFACTS_BUCKET"],
-          serviceBindings: {
-            MEDIA_FACTORY: () => {
-              unexpected.push("MEDIA_FACTORY");
-              return new Response(null, { status: 502 });
-            },
-          },
-          ratelimits: Object.fromEntries(
-            ratelimits.map(({ name, ...limit }: { name: string }) => [name, limit]),
-          ),
-          bindings: deploy.guestVariables(
-            {
-              ...deploy.workerVariables(settings, vars),
-              TRUSTED_ISSUER_KEYS: JSON.stringify({
-                [issuer]: randomBytes(32).toString("base64url"),
-              }),
-              MODEL_GATEWAY: settings.modelGateway,
-              WORLD_MEDIA: JSON.stringify(settings.mediaFactory),
-              PLAYER_MEDIA: JSON.stringify(settings.playerMedia),
-              MEDIA_SEARCH: JSON.stringify({
-                url: settings.mediaSearch,
-                tenantId,
-                worldId,
-              }),
-              MEDIA_SEARCH_KEY: randomBytes(32).toString("hex"),
-              MCP_APPS: JSON.stringify(
-                settings.mcpApps.map((app) => ({
-                  ...app,
-                  tools: ["play_start"],
-                  title: "Map",
-                  uri: "ui://example/where-am-i/1.2.0/app.html",
-                  html: htmlDigest,
-                  ui: app.allow,
-                })),
-              ),
+        },
+        ratelimits: Object.fromEntries(
+          ratelimits.map(({ name, ...limit }: { name: string }) => [name, limit]),
+        ),
+        bindings: deploy.guestVariables(
+          {
+            ...deploy.workerVariables(settings, vars),
+            TRUSTED_ISSUER_KEYS: JSON.stringify({
+              [issuer]: randomBytes(32).toString("base64url"),
+            }),
+            MODEL_GATEWAY: settings.modelGateway,
+            WORLD_MEDIA: JSON.stringify(settings.mediaFactory),
+            PLAYER_MEDIA: JSON.stringify(settings.playerMedia),
+            MEDIA_SEARCH: JSON.stringify({
+              url: settings.mediaSearch,
+              tenantId,
+              worldId,
+            }),
+            MEDIA_SEARCH_KEY: randomBytes(32).toString("hex"),
+            MCP_APPS: JSON.stringify(
+              settings.mcpApps.map((app) => ({
+                ...app,
+                tools: ["play_start"],
+                title: "Map",
+                uri: "ui://example/where-am-i/1.2.0/app.html",
+                html: htmlDigest,
+                ui: app.allow,
+              })),
+            ),
 
-              RUNTIME_SIGNING_SECRET: randomBytes(32).toString("hex"),
-              MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader").replace(
-                "disable",
-                "verify-full",
-              ),
-              VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex"),
-            },
-            digest,
-          ),
-        }),
-      );
+            RUNTIME_SIGNING_SECRET: randomBytes(32).toString("hex"),
+            MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader").replace(
+              "disable",
+              "verify-full",
+            ),
+            VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex"),
+          },
+          digest,
+        ),
+      });
+      const worker = new Miniflare(options);
       try {
         const assets = await worker.getR2Bucket("ASSETS_BUCKET");
         await assets.put(`mcp-apps/${htmlDigest}.html`, html);
         await assets.put(deploy.guestDefinitionKey(digest), bytes);
-        const play = async (args: object) => {
+        const play = async (args: object, tool = "play_start") => {
           const response = await worker.dispatchFetch("https://start.example/mcp", {
             method: "POST",
             headers: {
@@ -345,7 +381,7 @@ it("starts deployed private worlds within five database flights", async () => {
               jsonrpc: "2.0",
               id: 1,
               method: "tools/call",
-              params: { name: "play_start", arguments: args },
+              params: { name: tool, arguments: args },
             }),
           });
           expect(response.status).toBe(200);
@@ -418,7 +454,7 @@ it("starts deployed private worlds within five database flights", async () => {
           sql(
             "SELECT count(*) FROM clockgrove.feature_model_calls WHERE evidence->>'feature'='personal-details'",
           );
-        await start("third", "River");
+        const third = await start("third", "River");
         await quiet();
         expect(await held()).toBe("0");
         expect(await billed()).toBe("1");
@@ -450,6 +486,136 @@ it("starts deployed private worlds within five database flights", async () => {
         expect(rejected.status, (await rejected.json()).error).toBe(422);
         expect(messages.at(-1)?.includes("hidden caller words")).toBe(true);
         expect(messages.at(-1)?.includes("schemaVersion")).toBe(true);
+        const clock = (id: string) =>
+          sql(
+            `SELECT simulation_time FROM clockgrove.partition_states WHERE world_id=${literal(id)}`,
+          );
+        const walk = { words: "go north" };
+        const wait = { action: { kind: "wait" } };
+        expect(second.may.act).toContainEqual(wait.action);
+        const measure = async (
+          player: typeof second,
+          input: typeof walk | typeof wait,
+          cold = false,
+        ) => {
+          await quiet();
+          const before = await clock(player.world.worldId);
+          if (cold) await worker.setOptions(options);
+          flights = executions.length = calls.length = logs.length = 0;
+          connections.clear();
+          const value = await play({ token: player.token, ...input }, "play_act");
+          const typed = "words" in input;
+          const count = {
+            connections: connections.size,
+            statements: executions.length,
+            roundTrips: flights,
+            modelCalls: calls.length,
+          };
+          expect(value.outcome?.status, value.error).toBe(typed ? "committed" : "waited");
+          const log = logs.find((message) => message.startsWith('{"event":"play_call"'));
+          expect(JSON.parse(log ?? "{}")).toMatchObject({
+            ...count,
+            placeLoaded: cold,
+            tool: "play_act",
+          });
+          expect(count.connections).toBeLessThanOrEqual(2);
+          expect(count.modelCalls).toBe(Number(typed));
+          expect(count.roundTrips).toBeLessThanOrEqual((typed ? 4 : 2) + Number(cold));
+          if (typed) {
+            expect(
+              executions.filter((x) => x.statement.includes("commit_place_batch")),
+            ).toHaveLength(1);
+            expect(BigInt(await clock(player.world.worldId)) - BigInt(before)).toBe(60000n);
+          }
+          return count.roundTrips;
+        };
+        const warm = await measure(second, walk);
+        const listed = await measure(second, wait);
+        expect(await measure(second, wait, true)).toBeLessThanOrEqual(listed + 1);
+        expect(
+          await sql(`SELECT count(*) FROM clockgrove.player_history WHERE world_id=${literal(second.world.worldId)}
+            AND summary->>'kind'='wait' AND summary#>>'{outcome,status}'='waited'`),
+        ).toBe("2");
+        const fresh = await start("cold");
+        expect(await measure(fresh, walk, true)).toBeLessThanOrEqual(warm + 1);
+        // The first authored rule arrives on another partition after this owner loaded.
+        const island = await start("island");
+        const world = literal(island.world.worldId);
+        const rulePath = heldPack.manifest.rules[0]!.path;
+        const ruleId = "harbour.held";
+        const rule = {
+          ...(decodeResource(heldPack.resources[rulePath]!, rulePath) as object),
+          id: ruleId,
+        };
+        const kernelEvent = encodeCanonicalNode({
+          type: "rule.authored",
+          payload: { ruleId, rule },
+        });
+        await sql(`INSERT INTO clockgrove.timeline_partitions
+          (tenant_id,world_id,timeline_id,partition_id,space_id,head_sequence)
+          SELECT tenant_id,world_id,timeline_id,'harbour','harbour',1
+          FROM clockgrove.partition_states WHERE world_id=${world};
+          INSERT INTO clockgrove.streams
+          (tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,current_sequence)
+          SELECT tenant_id,world_id,timeline_id,partition_id,space_id,'rules',1
+          FROM clockgrove.timeline_partitions WHERE world_id=${world} AND partition_id='harbour';
+          INSERT INTO clockgrove.journal_events
+          (tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,event_id,stream_sequence,
+           partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,
+           privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
+          SELECT tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,'put',1,1,
+            'rule.authored',2,0,'put','put','public_scene','hash','{}','{}',
+            ${literal(JSON.stringify({ ruleId, kernelEvent }))},''
+          FROM clockgrove.streams WHERE world_id=${world} AND partition_id='harbour'`);
+        const walked = await play({ token: island.token, ...walk }, "play_act");
+        expect(walked.outcome?.status, walked.error).toBe("committed");
+        expect(calls).toHaveLength(1);
+        expect(
+          await sql(`SELECT count(DISTINCT xmin::text) FROM clockgrove.journal_events
+          WHERE world_id=${world} AND event_type IN ('ClockPolicyChanged','time.advanced')
+          AND journal_position > (SELECT journal_position FROM clockgrove.journal_events
+            WHERE world_id=${world} AND event_type='rule.authored')`),
+        ).toBe("2");
+        const id = third.world.worldId;
+        const began = await clock(id);
+        const pickup = await play(
+          {
+            token: third.token,
+            action: { kind: "carry", act: "pickup", thingId: "beacon.hammer" },
+          },
+          "play_act",
+        );
+        expect(pickup.outcome?.status, pickup.error).toBe("committed");
+        expect(BigInt(await clock(id))).toBeGreaterThan(BigInt(began));
+        expect(
+          await sql(`SELECT e.simulation_time FROM clockgrove.events e
+          JOIN clockgrove.rule_firings f USING (tenant_id,world_id,timeline_id,command_id)
+          WHERE world_id=${literal(id)} AND f.rule_id='beacon.held-rising'
+            AND e.event_type='weather.changed'`),
+        ).toBe(began);
+        const state = () =>
+          sql(
+            `SELECT revision,simulation_time FROM clockgrove.partition_states WHERE world_id=${literal(id)}`,
+          );
+        const reserved = () =>
+          sql("SELECT count(*) FROM clockgrove.usage_reservations WHERE source='private_referee'");
+        const spent = () => sql("SELECT sum(spent_microusd) FROM clockgrove.referee_budgets");
+        const before = await state();
+        const cost = await spent();
+        failRead = true;
+        const failed = await play({ token: third.token, ...walk }, "play_act");
+        failRead = false;
+        expect(await reserved()).toBe("0");
+        expect(await spent()).toBe(cost);
+        expect(await state()).toBe(before);
+        stopWorld = id;
+        const refused = await play({ token: third.token, ...walk }, "play_act");
+        stopWorld = undefined;
+        expect(failed.outcome.status).toBe("refused");
+        expect(refused.outcome.status).toBe("refused");
+        expect(BigInt(await spent())).toBeGreaterThan(BigInt(cost));
+        expect(await reserved()).toBe("0");
+        expect(await state()).toBe(before);
         // A credential bound to the last world must see a removal there on the next start.
         await sql(`UPDATE clockgrove.world_memberships SET banned_at=now(), revoked_at=now()
           WHERE world_id=${literal(second.world.worldId)} AND persona_id=${literal(second.personaId)}`);
