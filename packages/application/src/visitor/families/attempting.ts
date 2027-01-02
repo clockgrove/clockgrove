@@ -442,6 +442,16 @@ function asksForDirection(action: string) {
   );
 }
 
+/** Only direct speech reaches the listener. Reported speech repeats the same resident. */
+function directionTo(menu: VisitorWordsMenu, text: string) {
+  const listeners = menu.acts.filter(
+    ({ resident, whole, act }) => resident && whole && !act.speech,
+  );
+  if (listeners.length !== 1) return undefined;
+  const { whole: _, ...talk } = listeners[0]!;
+  return { ...talk, payload: { ...talk.payload, text } };
+}
+
 /** What the model chose of a words menu: an act of the list, or none. A strike or find is neither. */
 function chosenOf(
   { request }: Prepared,
@@ -452,13 +462,7 @@ function chosenOf(
   if (!menu || reply.status !== "completed") return undefined;
   const { proposal } = reply.value;
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
-  // A standalone request for direction is a direct line, even after a previous act.
-  if (asksForDirection(request.action)) {
-    const listeners = menu.acts.filter(({ resident, whole }) => resident && whole);
-    if (listeners.length !== 1) return "none";
-    const { whole: _, ...talk } = listeners[0]!;
-    return { ...talk, payload: { ...talk.payload, text: request.action } };
-  }
+  if (asksForDirection(request.action)) return directionTo(menu, request.action) ?? "none";
   if (proposal.kind === "none") return placeEnquiry(menu, request.action) ?? "none";
   if (proposal.kind === "which" && "offers" in proposal && Array.isArray(proposal.offers)) {
     const names = new Set<string>();
@@ -531,9 +535,9 @@ const SUGGESTED = 4;
 /** The refusal of words that fit no act, naming a few of different kinds that are open now. */
 function fitsNone({ acts }: VisitorWordsMenu, guidance?: VisitorAct) {
   const kinds = new Map<string, string>();
-  for (const { act, suggestion, unseen, everywhere, ending, refusal } of acts)
+  for (const { act, says, suggestion, unseen, everywhere, ending, refusal } of acts)
     if (suggestion && !unseen && !everywhere && !ending && !refusal && !kinds.has(act.kind))
-      kinds.set(act.kind, suggestion);
+      kinds.set(act.kind, suggestion === true ? says : suggestion);
   const open = inWords([...kinds.values()].slice(0, SUGGESTED), "or");
   const goals = guidance
     ? (guidance.state.games?.open ?? []).flatMap(({ game, players }) => {
@@ -972,7 +976,13 @@ function ask(
       visitorDenial: "policy-denied",
     };
   const { offers, menu } = prepared.request;
-  const chosen = menu && act.referee?.words?.direct?.(named.action, menu.acts, act, confirm);
+  const direct = act.referee?.words?.direct;
+  const guidance = menu && direct && confirm === undefined && asksForDirection(named.action);
+  const chosen = guidance
+    ? directionTo(menu, named.action)
+    : menu && direct?.(named.action, menu.acts, act, confirm);
+  if (guidance && !chosen)
+    return { ...fitsNone(menu, act), visitorDenial: "policy-denied" as const };
   if (chosen)
     return {
       ...act.append(VISITOR_REFEREE, null, { receipt: { chosen, directPhrase: true } }),

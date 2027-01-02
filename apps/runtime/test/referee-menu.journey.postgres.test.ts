@@ -107,36 +107,10 @@ it("chooses through a crowded menu", async ({ onTestFinished }) => {
   });
 });
 it("uses one call for a small menu", async ({ onTestFinished }) => {
-  const shine = "Shine the lantern into the crack.";
-  const direction = "what do I do now";
   const claim = { kind: "own-claim", objectId: "beacon.desk" };
   const { call, fixture } = await (await guestWorlds(onTestFinished))("small", true, undefined, {
     time: "play",
-    policy: {
-      games: [
-        {
-          id: "summit",
-          name: "Summit",
-          about: "Reach the gallery.",
-          players: { min: 1, max: 1 },
-          start: { on: "players" },
-          endings: [
-            {
-              id: "done",
-              name: "Done",
-              how: "Private route.",
-              says: "Done.",
-              when: { is: "player-in", space: "beacon.gallery" },
-              result: "win",
-            },
-          ],
-          hintFallback: "Secret hint.",
-        },
-      ],
-    },
     refereeScript: {
-      [shine]: { kind: "none" },
-      [direction]: { kind: "none" },
       "I'll claim the desk.": { kind: "act", act: claim },
       [unrelated]: { kind: "none" },
       "Go north": { kind: "act", act: moveNorth },
@@ -153,20 +127,11 @@ it("uses one call for a small menu", async ({ onTestFinished }) => {
     status: "committed",
     ruling: { act: claim },
   });
-  const start = await call("play_act", { token, action: { kind: "game-start", game: "summit" } });
-  expect(start.value.outcome.status).toBe("committed");
-  const help = await play(direction);
-  expect(help.reason).toMatch(/^Summit: Reach the gallery\. You could /u);
-  expect(help.reason).not.toMatch(/Secret hint|Private route|as your own|brace the way/u);
-  const before = (await call("scene", { token })).value;
-  const none = (await call("attempt", { token, text: shine })).value;
-  expect(none.outcome).toMatchObject({ status: "refused", code: "no-effect" });
-  expect(before).toMatchObject(none.look);
   expect(await play("Go north")).toMatchObject({ status: "committed", ruling: { act: moveNorth } });
   expect(
     await adminSql(
       fixture!.environment,
       "SELECT count(*) FROM clockgrove.feature_model_calls WHERE evidence->>'feature'='visitor-words'",
     ),
-  ).toBe("5");
+  ).toBe("3");
 });

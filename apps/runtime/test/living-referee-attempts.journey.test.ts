@@ -60,7 +60,7 @@ async function run(questions: Question[], adapter: DecisionAdapter, limit = allo
     Array.from({ length: 16 }, async () => {
       while (next < questions.length) {
         const index = next++;
-        const { asked, act } = questions[index]!;
+        const { asked, act, accepted } = questions[index]!;
         const { lang, text, living } = attempts[index]!;
         const call = model.plan(asked);
         if (!call || "code" in call) throw new Error("No priced call for " + text);
@@ -72,7 +72,7 @@ async function run(questions: Question[], adapter: DecisionAdapter, limit = allo
         const reply = await call.send();
         budget.settle(reservation, reply.record.costMicrousd ?? call.ceilingMicrousd);
         const picked = reply.status === "completed" ? act(reply.labels.q!) : undefined;
-        const hit = questions[index]!.accepted.some((choice) => isDeepStrictEqual(picked, choice));
+        const hit = accepted.some((choice) => isDeepStrictEqual(picked, choice));
         results[index] = {
           lang,
           hit,
@@ -97,9 +97,11 @@ async function run(questions: Question[], adapter: DecisionAdapter, limit = allo
 it("requires a matching act even with brace, put and use on offer", async () => {
   const request = await prepare("well", "Shine the lantern into the crack.", 0, true);
   const asked = listQuestion(request)!;
-  expect(request.menu.acts.map(({ act }) => act.kind)).toEqual(
-    expect.arrayContaining(["brace", "put", "use"]),
-  );
+  const kinds = Object.keys(asked.questions.q.options).map((label) => {
+    const choice = asked.proposal(label);
+    return choice?.kind === "act" ? choice.act.kind : choice?.kind;
+  });
+  expect(kinds).toEqual(expect.arrayContaining(["brace", "put", "use"]));
   const { instructions } = asked.questions.q;
   expect(instructions).toContain("Choose an act only if the words describe that act.");
   expect(instructions).toContain(

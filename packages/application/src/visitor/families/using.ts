@@ -217,7 +217,7 @@ export const usingFamily: VisitorFamily<"using"> = {
         const action = { use: rule.name, targetId, ...(tool && { toolId: tool.id }) };
         return {
           ...offer({ kind: "use", ...action }, rule.before, VISITOR_USE, action),
-          suggestion: rule.before,
+          suggestion: true as const,
         };
       });
     }),
@@ -234,7 +234,7 @@ export const usingFamily: VisitorFamily<"using"> = {
                     VISITOR_USE,
                     { toolId: tool.id, targetId: target.id, use },
                   ),
-                  suggestion: `${use} ${target.name} with ${tool.name}`,
+                  suggestion: true as const,
                 },
               ],
         ),

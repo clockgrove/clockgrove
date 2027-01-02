@@ -112,7 +112,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           ? [
               {
                 ...carry("pickup", "pick up"),
-                suggestion: `pick up ${name}`,
+                suggestion: true as const,
                 hint: "take the thing so it is carried with you",
               },
             ]

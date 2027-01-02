@@ -123,7 +123,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
             VISITOR_EXAMINE,
             { target, sense },
           );
-          return sense === "look" ? { ...listed, suggestion: listed.says } : listed;
+          return sense === "look" ? { ...listed, suggestion: true as const } : listed;
         });
       });
       return [

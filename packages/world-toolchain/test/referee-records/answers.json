@@ -8,6 +8,7 @@
     "status": 200,
     "answer": {
       "answers": {
+        "next": { "type": "choice", "choice": "none" },
         "q": {
           "type": "choice",
           "choice": "none"
@@ -24,6 +25,7 @@
     "status": 200,
     "answer": {
       "answers": {
+        "next": { "type": "choice", "choice": "none" },
         "q": {
           "type": "choice",
           "choice": "none"

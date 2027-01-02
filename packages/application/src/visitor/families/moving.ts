@@ -280,7 +280,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
           const says = `take the way called ${name}, ${description}`;
           return {
             ...offer({ kind: "move", exit: name }, says, VISITOR_MOVE, { exit: name }),
-            suggestion: says,
+            suggestion: true as const,
           };
         }),
       ...(words && visitorDark(policy, spaceId, state, act.senses)
