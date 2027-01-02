@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 23
-// test-claim: Prompt invalidation between claim and admission replaces an attempt without spending twice. Reclaims omit forgotten replies, repeated invalidation allows resend and undo closes an archived turn. Physical activity alone keeps the attempt.
+// test-claim: Prompt invalidation between claim and admission replaces an attempt without spending twice. Reclaims omit forgotten replies, repeated invalidation allows resend and undo closes an archived turn. Physical activity alone keeps the attempt. Session deletion and canonical death finish during a pending talk and prevent model spending.
 // test-reason: The native actor must hold its lease across a real PostgreSQL undo and world command.
 
 import { decodeConversationSession } from "@clockgrove/contracts";
@@ -43,14 +43,26 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(
           (await post("/actor-agent", { scope: owner.scope, actorId, ...fields })).status,
         ).toBe(200);
-      const { sessionId } = decodeConversationSession(
+      let { sessionId } = decodeConversationSession(
         (await post("/v1/runtime/conversations/create", { actorId })).body,
       );
       const { tenantId, worldId, timelineId } = owner.scope;
       await owner.sql(
         `INSERT INTO clockgrove.undo_lines(tenant_id,world_id,timeline_id) VALUES ('${tenantId}','${worldId}','${timelineId}') ON CONFLICT DO NOTHING`,
       );
-      for (const messageId of ["activity", "invalidation", "twice", "archived"]) {
+      for (const messageId of [
+        "activity",
+        "invalidation",
+        "twice",
+        "archived",
+        "deleted",
+        "death",
+      ]) {
+        if (messageId === "deleted" || messageId === "death") {
+          sessionId = decodeConversationSession(
+            (await post("/v1/runtime/conversations/create", { actorId })).body,
+          ).sessionId;
+        }
         const row = `FROM clockgrove.conversation_turn_fibers WHERE session_id='${sessionId}' AND message_id='${messageId}'`;
         const prior = messageId === "twice" ? "invalidation" : "activity";
         const runStatus = () =>
@@ -88,6 +100,29 @@ it.skipIf(!isNativeWorldOwnerChild())(
               (await owner.submit(advanceCommand(owner.world, "busy", time + 60000n, null))).status,
             ).toBe(200);
             expect(await revision()).not.toBe(before);
+          } else if (messageId === "deleted") {
+            expect((await post("/v1/runtime/conversations/delete", { sessionId })).status).toBe(
+              200,
+            );
+            expect(
+              await owner.sql(
+                `SELECT state FROM clockgrove.conversation_sessions WHERE session_id='${sessionId}'`,
+              ),
+            ).toBe("deleted");
+          } else if (messageId === "death") {
+            // Same keeper lifetime and advance budget as lifecycle-sessions.postgres.test.ts.
+            const death = await owner.submit(
+              advanceCommand(owner.world, "keeper-death", 10800000000n, null, {
+                maxInputs: 1024,
+                maxEvents: 4096,
+              }),
+            );
+            expect(death.status, JSON.stringify(death.body)).toBe(200);
+            expect(
+              await owner.sql(
+                `SELECT count(*) FROM clockgrove.events WHERE event_type='lifecycle.died' AND payload->>'lifecycleActorId'='${actorId}'`,
+              ),
+            ).toBe("1");
           } else {
             // An unrelated undo point made after claim leaves the talk in flight.
             const partitionId = await owner.sql(
@@ -133,7 +168,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           ).toBe("completed/3/1");
           continue;
         }
-        if (messageId === "archived") {
+        if (messageId === "archived" || messageId === "deleted" || messageId === "death") {
           expect((await pending).status).toBe(409);
           expect(await owner.sql(`SELECT phase||'/'||research_model_steps ${row}`)).toBe(
             "failed/0",

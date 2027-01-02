@@ -3,9 +3,9 @@ import { linkSync, lstatSync, readFileSync, renameSync, unlinkSync } from "node:
 import { open, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
-  buildWorldPack,
   decodeResource,
   lintWorldPack,
+  validateAndBuildWorldPack,
   validateWorldPack,
   type WorldPackBuild,
   type WorldPackPorts,
@@ -151,10 +151,11 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
       return readingOption("--pack", async () => {
         const directory = optionValue(options, "--pack");
         const read = await readPackDirectory(directory);
-        const built = await buildWorldPack(readableSdkSource(read), resolved);
+        const built = await validateAndBuildWorldPack(readableSdkSource(read), resolved);
         if (!built.ok) return failed(built.error);
+        const { pack, build } = built.value;
         const { originalManifest, ...original } = read;
-        const files = { ...original, manifest: builtManifest(built.value) };
+        const files = { ...original, manifest: builtManifest(build) };
         // The built pack's seed world passes every state check over the whole of it (#1964), so a
         // pack a world could not be born from is not written.
         const { seedGenesis } = await import("../../src/genesis.js");
@@ -164,7 +165,7 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
           ...(resolved.limits === undefined ? {} : { packLimits: resolved.limits }),
         };
         let opening: Uint8Array | undefined;
-        const seeded = await seedGenesis({ source, artifact: built.value.artifact }, ports);
+        const seeded = await seedGenesis({ source, artifact: build.artifact }, ports);
         if (!seeded.ok) return failed(seeded.error);
         if (declaresOpening(source)) {
           if (
@@ -177,7 +178,7 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
           opening = recorded.value;
         }
         const file = encodePackArtifact(
-          built.value.artifact,
+          build.artifact,
           opening ? { ...files, openingRunHash: await ports.sha256(opening) } : files,
         );
         const refusal = await saveBuild(
@@ -185,14 +186,15 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
           out,
           file.bytes,
           originalManifest ?? read.manifest,
-          recordedManifest(originalManifest ?? read.manifest, built.value),
+          recordedManifest(originalManifest ?? read.manifest, build),
           opening,
         );
         if (refusal) return refusal;
-        const { artifact, unsortedMaterials, missingFacts } = built.value;
+        const { artifact, unsortedMaterials, missingFacts } = build;
         return succeed({
           artifact,
           bundleHash: file.bundleHash,
+          ...(pack.nameFinding && { findings: [pack.nameFinding] }),
           ...(missingFacts && { missingFacts }),
           // Fire, water, heat and cold leave these alone until a class sorts them.
           ...(unsortedMaterials.length && { unsortedMaterials }),

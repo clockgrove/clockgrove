@@ -21,8 +21,12 @@ Add a `manifest.policies` entry whose resource has `type: "clockgrove.world-gene
 | `attach` | `previous`: each new place joins the one made before it, a chain such as a tower; `any`: any earlier place, a tree |
 | `joins` | `[{ exit, back }]`: the exit from the earlier place to the new one, and the way back |
 | `rooms` | room parts: `{ id, name, description, facts, at?, denyEntry? }` |
-| `items` | optional thing parts: `{ id, name, description, archetype, facts }` |
+| `items` | optional thing parts: `{ id, name, description, article?, proper?, archetype, facts }` |
 | `requires` | optional `{ walkthrough: { min, max } }`: the [turns](../../../docs/world-and-play.md#words-with-no-special-meaning) the shortest win must take |
+
+Items follow [names in sentences](visitor-policy/names.md). Give a candle `"article": "the"`
+or mark Excalibur with `"proper": true`. The maker copies the reading to every instance.
+With neither field the name stays bare and the pack check lists it once under `MISSING_ARTICLE`.
 
 Part ids are lowercase words (`[a-z][a-z0-9-]*`), unique within rooms and within items. A room's `at`
 is `first`, `middle` or `last`. Without it, the room may stand anywhere. The first place made is the
