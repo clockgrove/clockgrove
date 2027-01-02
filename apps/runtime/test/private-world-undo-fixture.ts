@@ -68,8 +68,13 @@ export function undoing(
   sql: (query: string) => Promise<string>,
 ) {
   const post = poster(world.origin);
-  const outcome = async (tool: string, { token }: Player, args: object) =>
-    (await call(tool, { token, ...args })).value.outcome;
+  /** What an act came to. A slow machine may answer later: the retry asks again and never does it twice. */
+  const outcome = async (tool: string, { token }: Player, args: object) => {
+    let { outcome } = (await call(tool, { token, ...args })).value;
+    while (outcome.status === "pending" && outcome.retry)
+      outcome = (await call("play_act", { token, retry: outcome.retry })).value.outcome;
+    return outcome;
+  };
   const act = (who: Player, kind: string, args: object = {}) =>
     outcome("action", who, { kind, ...args });
   const owner = async (route: string, body: object): Promise<any> =>
