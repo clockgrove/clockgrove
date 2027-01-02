@@ -69,7 +69,12 @@ async function privateWorld(
     );
     note.authorization = "authorized";
     if (action === "start" && typeof body.fields.key === "string") {
-      const refused = await server.sensitiveText([body.fields.key], body.scope, context, note);
+      const refused = await server.sensitiveText(
+        { callKey: body.fields.key },
+        body.scope,
+        context,
+        note,
+      );
       if (refused) return refused;
     }
     if (action === "carryover") {

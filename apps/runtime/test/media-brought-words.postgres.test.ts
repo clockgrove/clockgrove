@@ -7,7 +7,7 @@
 //  quoted in the feed and over `/mcp`, no event, memory, kept `/mcp` answer or other table holds
 //  them, and once their row is erased nobody gets them. Recall keeps a long recording whole while
 //  it fits the context, and the database gives the words only to who was in the room for the play.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -400,7 +400,9 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   // The kept answer is in the installation's visitor store: it holds the events, never the words.
   const [directory] = await readdir(join(open.state, "visitors"));
   using db = new DatabaseSync(join(open.state, "visitors", directory!, "visitors.sqlite"));
-  const kept = db.prepare("SELECT answer FROM guest_actions WHERE key = 'show-1'").get();
+  const kept = db
+    .prepare("SELECT answer FROM guest_actions WHERE key = ?")
+    .get(createHash("sha256").update(JSON.stringify("show-1")).digest("hex"));
   expect(kept!.answer).toMatch(/"eventIds":\["[^"]+"\]/u);
   expect(kept!.answer).not.toContain("PLANTED-SIGN");
   expect((await call("play", play)).value).toEqual(shown.value);

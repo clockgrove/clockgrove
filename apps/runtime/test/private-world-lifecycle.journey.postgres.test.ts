@@ -4,6 +4,7 @@
 //   Expiry clears owner storage, alarms, keyed answers and unused passes, preserving another world’s pass.
 //   The local Worker expires idle guests' worlds and startup refuses a retired media desk key.
 // test-reason: Guest identities and confirmations cross MCP, the Worker and real PostgreSQL admission and deletion.
+import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -129,9 +130,9 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   const retained = () =>
     db
       .prepare(`SELECT
-    (SELECT count(*) FROM guest_actions WHERE key='old-act' AND answer IS NOT NULL) AS answers,
+    (SELECT count(*) FROM guest_actions WHERE key = ? AND answer IS NOT NULL) AS answers,
     (SELECT count(*) FROM guest_passes) AS passes`)
-      .get();
+      .get(createHash("sha256").update(JSON.stringify("old-act")).digest("hex"));
   const routes = await sql(`SELECT json_agg(ARRAY[tenant_id,world_id,timeline_id,space_id])
     FROM clockgrove.timeline_partitions WHERE world_id='${privateWorldId}'`);
   const spaces = JSON.parse(routes) as string[][];

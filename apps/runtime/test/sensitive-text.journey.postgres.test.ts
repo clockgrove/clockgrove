@@ -4,7 +4,7 @@
 // test-claim: A card number, IBAN, private key or API key sent through any private-world,
 //   shared-space or member door with models off is refused with its category, spends no turn and is
 //   found in no answer, log, exported trace, game file or database row, while the pack's own code
-//   passes
+//   passes. Card-shaped call keys replay without leaking, and other secrets remain barred.
 import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -14,7 +14,13 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
 import { worldDatabase } from "./admin-sql.js";
-import { eventClient, guestScope, guestWorlds, narrator } from "./guest-shared-world.js";
+import {
+  eventClient,
+  guestScope,
+  guestWorlds,
+  narrator,
+  sharedOnce,
+} from "./guest-shared-world.js";
 
 // Every key- or armour-shaped string is assembled at run time; cards are published issuer test numbers.
 const dashes = "-".repeat(5);
@@ -151,7 +157,13 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
     ).command;
 
   // A private world over both doors. A refused act leaves the player's revision and look intact.
-  const started = (await tool("play_start", { time: "play" })).value;
+  const startKey = cardDigits.join("-");
+  const guest = (await tool("play_start", { key: startKey })).value.token;
+  const begin = () => tool("play_start", { token: guest, key: startKey, time: "play" });
+  const first = await begin();
+  expect(first.error).toBe(false);
+  const started = (await begin()).value;
+  expect(started.world).toEqual(first.value.world);
   const { token } = started;
   expect(started.narrator.voices[0].style).toContain(authored);
   const own = await guestScope(world.origin, token);
@@ -356,6 +368,18 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
     }),
   ).toMatchObject({ status: 200 });
 
+  const act = () =>
+    tool("play_act", { token: a.token, words: sharedOnce, key: cardDigits.join("") });
+  const acted = await act();
+  expect(acted.value.outcome.status).toBe("committed");
+  expect((await act()).value).toEqual(acted.value);
+  const mixed = await tool("play_act", {
+    token: a.token,
+    words: sharedOnce,
+    key: `${card} ${aws}`,
+  });
+  expect(mixed.value).toMatchObject({ error: "sensitive-text", category: "api-key" });
+
   // The detail is nowhere: not in any answer, anything printed, the private game files or the database.
   const files = await filesUnder(state);
   expect(files.length).toBeGreaterThan(0);
@@ -402,4 +426,30 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
     database: await inDatabase(secrets),
   };
   expect(leaks).toEqual({ traces: [], answered: [], printed: [], files: [], database: [] });
+});
+
+it("keeps secret checks on call keys and card checks on player words and names", async ({
+  onTestFinished,
+}) => {
+  const { call } = await (await guestWorlds(onTestFinished))("open", true);
+  const { token } = (await call("play_join")).value;
+  for (const [key, category] of [
+    [aws, "api-key"],
+    [keyHeader, "private-key"],
+    [iban.join(""), "bank-account"],
+  ] as const) {
+    for (const result of [
+      await call("play_act", { token, key, words: "Wave." }),
+      await call("play_start", { token, key }),
+    ])
+      expect(result.value).toMatchObject({ error: "sensitive-text", category });
+  }
+  const act = await call("play_act", { token, key: "wave", words: `Write ${card}.` });
+  expect(act.value.outcome).toMatchObject({
+    status: "refused",
+    code: "sensitive-text",
+    category: "payment-card",
+  });
+  const start = await call("play_start", { token, key: "home", name: card });
+  expect(start.value).toMatchObject({ error: "sensitive-text", category: "payment-card" });
 });

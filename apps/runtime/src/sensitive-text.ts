@@ -182,10 +182,13 @@ function findApiKeys(text: string, hits: PositionedHit[]): void {
   }
 }
 
-export function findSensitiveText(text: string): SensitiveHit[] {
+export function findSensitiveText(
+  text: string,
+  field: "text" | "callKey" = "text",
+): SensitiveHit[] {
   const normalised = text.normalize("NFKC");
   const hits: PositionedHit[] = [];
-  findPaymentCards(normalised, hits);
+  if (field === "text") findPaymentCards(normalised, hits);
   findIbans(normalised, hits);
   findPrivateKeys(normalised, hits);
   findApiKeys(normalised, hits);
@@ -235,10 +238,13 @@ export function authoredSensitiveValues(content: unknown): ReadonlySet<string> {
 
 /** The first category among texts' hits whose value the authored set lacks; undefined when clean. `authored` is called only when there is a hit. */
 export async function screenSensitiveText(
-  texts: readonly string[],
+  texts: readonly string[] | { callKey: string },
   authored: () => ReadonlySet<string> | Promise<ReadonlySet<string>>,
 ): Promise<SensitiveCategory | undefined> {
-  const hits = texts.flatMap((text) => findSensitiveText(text));
+  const hits =
+    "callKey" in texts
+      ? findSensitiveText(texts.callKey, "callKey")
+      : texts.flatMap((text) => findSensitiveText(text));
   if (hits.length === 0) return undefined;
   const exempt = await authored();
   return hits.find((hit) => !exempt.has(hit.value))?.category;

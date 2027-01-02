@@ -138,13 +138,14 @@ export function visitorRequests(
           )
         )
           return json({ error: "invalid-body" }, 400);
-        const sensitive = await screenSensitiveText([key], authoredValues);
+        const sensitive = await screenSensitiveText({ callKey: key }, authoredValues);
         if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
+        const keyDigest = fingerprint(JSON.stringify(key));
         const asked = actionDigest(sent);
         const digest = playDigest(destination, tenant);
         const at = (step: GuestActionStep) =>
-          visitorLedger.guestAction(`${digest}:${owner}`, key, asked, step);
-        const wake = `guest-action\n${owner}\n${key}`;
+          visitorLedger.guestAction(`${digest}:${owner}`, keyDigest, asked, step);
+        const wake = `guest-action\n${owner}\n${keyDigest}`;
         const hook = options.onGuestAction ?? (() => undefined);
         if (step === "claim") {
           await options.registerPlay?.(destination, tenant);
