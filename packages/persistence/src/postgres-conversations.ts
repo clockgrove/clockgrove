@@ -129,7 +129,7 @@ import {
 } from "./postgres-transaction.js";
 import { conversationTakenBack, holdConversationInPlay, holdLine } from "./postgres-undo.js";
 import { worldOfferOf } from "./postgres-usage-admission.js";
-import { readyRuntimeSql } from "./postgres-world-owner.js";
+import { PostgreSqlWorldOwnerReader, readyRuntimeSql } from "./postgres-world-owner.js";
 import { talkHistory } from "./talk-history.js";
 import { clearTalkCalls, flushTalkCalls, pendingTalkCalls } from "./talk-settlement.js";
 
@@ -3605,7 +3605,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const saved = (result.rows[0] as Row).hearing;
     if (saved !== true) {
       const picked = storedHearing(saved);
-      return picked ? (picked.subjects.length ? picked : undefined) : stances.heard;
+      return picked
+        ? picked.subjects.length || picked.repeat
+          ? picked
+          : undefined
+        : stances.heard;
     }
     let picked: Hearing["heard"];
     let usage: Awaited<ReturnType<typeof plan.send>>["usage"] = {
@@ -3628,7 +3632,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       "SELECT clockgrove.settle_stance_hearing(caller.tenant,$1,$2,$3,$4::jsonb,$5::jsonb)",
       [...key, picked ? JSON.stringify(picked) : null, JSON.stringify(usage)],
     );
-    return picked ? (picked.subjects.length ? picked : undefined) : stances.heard;
+    return picked ? (picked.subjects.length || picked.repeat ? picked : undefined) : stances.heard;
   }
 
   /**
@@ -3714,20 +3718,25 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const caretakerMessages = (count + 2) / 2;
     const runId = `run-${crypto.randomUUID()}`;
     const promptArtifactId = `${fiber.sessionId}:prompt:${runId}`;
-    const scriptedLines = answers?.line ? [answers.line] : fields.get("scriptedConversationLines");
     const stances = answers?.hearing;
     const heard =
       stances && (await this.hearTurn(participant, fiber, input, stances, guest?.players));
-    const { raised, followUp } =
-      stances && count > 0
-        ? await stanceForReply(
-            stances,
-            heard,
-            fiber,
-            input,
-            this.actorReplies(participant, stored, fiber, count, guest),
-          )
-        : { raised: heard };
+    const { raised, followUp } = stances
+      ? await stanceForReply(
+          stances,
+          heard,
+          fiber,
+          input,
+          count ? this.actorReplies(participant, stored, fiber, count, guest) : undefined,
+          () => new PostgreSqlWorldOwnerReader(this.client).openGames(participant, fiber.scope),
+        )
+      : { raised: heard };
+    const scriptedLines =
+      followUp !== undefined
+        ? undefined
+        : answers?.line
+          ? [answers.line]
+          : fields.get("scriptedConversationLines");
     const authored =
       raised !== undefined || (Array.isArray(scriptedLines) && scriptedLines.length > 0);
     const model = fiber.previewFixtureRunKey ? PAIRED_FIXTURE_MODEL : this.model;

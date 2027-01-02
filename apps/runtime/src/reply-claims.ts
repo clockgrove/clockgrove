@@ -429,17 +429,24 @@ export async function sourcedReply(
   const finish = (sent: Sent[]) => {
     const previous = context.previous;
     if (previous) {
-      for (let end = sent.length; end > 0; end--) {
-        let start = end - 1;
-        let words = sent[start]!.text;
-        while (start > 0 && words.length < previous.length) {
-          words = sent[--start]!.text + " " + words;
+      const words = sent.map((sentence) => sentence.text).join(" ");
+      let match = words.indexOf(previous);
+      let offset = 0;
+      sent = sent.flatMap((sentence) => {
+        const start = offset;
+        const end = start + sentence.text.length;
+        offset = end + 1;
+        let cursor = start;
+        let text = "";
+        while (match !== -1 && match < end) {
+          text += words.slice(cursor, match);
+          cursor = match + previous.length;
+          if (cursor > end) break;
+          match = words.indexOf(previous, cursor);
         }
-        if (words.includes(previous)) {
-          sent.splice(start, end - start);
-          end = start + 1;
-        }
-      }
+        text = (text + words.slice(cursor, end)).trim();
+        return text ? [{ ...sentence, text }] : [];
+      });
     }
     return { ...cuttable(sent, phrasedReply), ...base };
   };

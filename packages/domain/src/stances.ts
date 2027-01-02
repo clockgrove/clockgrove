@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import { type Attempt, keyPath, note, refuse, refusedBy, together } from "./faults.js";
+import type { GamesState } from "./games.js";
 
 /** What a character does with a subject it knows about ([stances](../../kernel/docs/stances.md)). */
 export const STANCES = ["tell", "keep", "dodge", "lie"] as const;
@@ -144,8 +145,8 @@ const answeredSchema = z
         z.strictObject({ source: z.literal("model"), model: objectId }),
       ])
       .optional(),
-    /** What the character said. */
-    answers: z.array(answer).max(1),
+    /** The journal admits four answers. New speech selects one in answerSubjects. */
+    answers: z.array(answer).max(4),
     /** The subjects it heard of and said nothing on. */
     unanswered: z.array(heardOf).min(1).max(MAX_SUBJECTS).optional(),
   })
@@ -295,6 +296,7 @@ export const hearingReceipt = z.strictObject({
   subjects: z.array(id).max(MAX_SUBJECTS),
   claims: z.array(id).max(MAX_SUBJECTS * 16),
   hearingModel: objectId,
+  repeat: z.boolean().optional(),
 });
 
 /** Only vocabulary goes to the reader. Eligibility and the mapping to IDs stay here. */
@@ -400,6 +402,21 @@ const covers = (one: Closing, { people, games, everyone }: StanceCompany) =>
     people.every((person) => one.people.some((other) => sameSpeaker(person, other))) &&
     games.every((game) => one.games.includes(game)));
 
+/** The games whose closings apply to this speaker, including games joined later. */
+export function stanceGames(open: GamesState["open"], speaker: StanceSpeaker) {
+  return open.filter(({ players }) =>
+    players.some((person) => person.status === "playing" && sameSpeaker(person, speaker)),
+  );
+}
+
+function closedTo(one: Closing, speaker: StanceSpeaker, games: readonly string[]) {
+  return (
+    one.everyone ||
+    one.people.some((person) => sameSpeaker(person, speaker)) ||
+    one.games.some((game) => games.includes(game))
+  );
+}
+
 /** Match a delivered line to its subject without treating the player's own words as evidence.
  * The world still decides what may be said if the player asks to hear it again. */
 export function stanceReplies(
@@ -407,6 +424,7 @@ export function stanceReplies(
   state: StancesState,
   actorId: string,
   speaker: StanceSpeaker,
+  games: readonly string[],
 ) {
   const character = characterOf(policy, actorId);
   if (!character) return [];
@@ -415,16 +433,13 @@ export function stanceReplies(
     if (!treatment) return [];
     const current = (one: { actorId: string; subjectId: string }) =>
       one.actorId === actorId && one.subjectId === subject.id;
-    const closed = state.closed.some(
-      (one) =>
-        current(one) && (one.everyone || one.people.some((person) => sameSpeaker(person, speaker))),
-    );
+    const closed = state.closed.some((one) => current(one) && closedTo(one, speaker, games));
     const line = closed
       ? treatment.closed
       : treatment.stance === "tell" || state.ended.some(current)
         ? treatment.tell
         : treatment.line;
-    return [{ subject: subject.id, words: line.says }];
+    return [{ subject: subject.id, words: line.says, closed }];
   });
 }
 
@@ -474,9 +489,7 @@ export function answerSubjects(
       (one) =>
         one.actorId === actorId &&
         one.subjectId === subjectId &&
-        (one.everyone ||
-          one.people.some((person) => sameSpeaker(person, speaker)) ||
-          one.games.some((game) => company.games.includes(game))),
+        closedTo(one, speaker, company.games),
     );
     const people = [
       speaker,

@@ -1,4 +1,5 @@
 import {
+  type GamesState,
   guardedSubjects,
   hearingReceipt,
   hearSubjects,
@@ -7,13 +8,16 @@ import {
   type StancesHeard,
   type StancesPolicy,
   type StancesState,
+  stanceGames,
   stanceReading,
   stanceReplies,
 } from "@clockgrove/domain";
 import { type CanonicalNode, decodeCanonicalNode } from "./canonical-node.js";
 import type { WorldCommandResult } from "./world-command/types.js";
 
-export function storedHearing(value: unknown): StancesHeard | undefined {
+type HeardTurn = StancesHeard & { readonly repeat?: boolean | undefined };
+
+export function storedHearing(value: unknown): HeardTurn | undefined {
   return hearingReceipt.safeParse(value).data;
 }
 
@@ -39,29 +43,36 @@ export function stancesOnMessage(
   actorId: string,
   text: string,
 ): {
-  readonly heard: StancesHeard | undefined;
+  readonly heard: HeardTurn | undefined;
   readonly reading: ReturnType<typeof stanceReading>;
   readonly guarded: ReturnType<typeof guardedSubjects>;
-  readonly replies: (speaker: StanceSpeaker) => ReturnType<typeof stanceReplies>;
+  readonly gameClosings: boolean;
+  readonly replies: (
+    speaker: StanceSpeaker,
+    open: GamesState["open"],
+  ) => ReturnType<typeof stanceReplies>;
 } {
   const installed = (policy ?? undefined) as StancesPolicy | undefined;
   const decoded = states.map((node) => decodeCanonicalNode(node) as StancesState);
   const ended = decoded.flatMap((state) => state.ended);
+  const closed = decoded.flatMap((state) => state.closed).filter((one) => one.actorId === actorId);
   return {
+    gameClosings: closed.some((one) => one.games.length > 0),
     get reading() {
       return stanceReading(installed, actorId);
     },
     heard: hearSubjects(installed, actorId, text),
-    replies: (speaker) =>
+    replies: (speaker, open) =>
       installed
         ? stanceReplies(
             installed,
             {
               ended,
-              closed: decoded.flatMap((state) => state.closed),
+              closed,
             },
             actorId,
             speaker,
+            stanceGames(open, speaker).map((game) => game.gameId),
           )
         : [],
     guarded: guardedSubjects(installed, { ended }, actorId),
@@ -72,36 +83,60 @@ export function stancesOnMessage(
  * to repeat can name no subject at all. Never discard a claim that the world must hear. */
 export async function stanceForReply(
   hearing: ReturnType<typeof stancesOnMessage>,
-  heard: StancesHeard | undefined,
+  turn: HeardTurn | undefined,
   speaker: StanceSpeaker,
   input: string,
-  history: AsyncIterable<{ sequence: number; words: string }>,
+  history: AsyncIterable<{ sequence: number; words: string }> | undefined,
+  openGames: () => Promise<GamesState["open"]>,
 ): Promise<{ raised: StancesHeard | undefined; followUp?: number }> {
-  const original = { raised: heard };
-  if (heard?.claims.length) return original;
+  const { repeat, ...heard } = turn ?? { subjects: [], claims: [] };
+  const raised = heard.subjects.length ? heard : undefined;
+  const original = { raised };
+  if (!history || raised?.claims.length) return original;
   const request = input
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
-    .replace(/^(?:please )?(?:(?:can|could|would|will) you )?(?:please )?/u, "")
+    .replace(/^(?:(?:sorry|please|pardon|hey|(?:can|could|would|will) you) )+/u, "")
     .replace(/ please$/u, "");
-  const repeat =
-    /^(?:repeat(?: (?:that|it|yourself|what you said))?|(?:say|tell me) (?:that|it) (?:again|once more)|once more|again)$/u.test(
+  const again =
+    repeat ||
+    /^repeat(?: |$)/u.test(request) ||
+    /^(?:(?:say|tell me|read|give me|go over)(?: .*)? )?(?:again|once more|one more time)$/u.test(
       request,
     );
-  if (!repeat && (!heard || /^(?:repeat |say .* again$)/u.test(request))) return original;
-  const replies = hearing.replies(speaker);
+  if (again && raised) return original;
+  if (!again && !raised) return original;
+  const replies = hearing.replies(speaker, hearing.gameClosings ? await openGames() : []);
   if (!replies.length) return original;
-  for await (const { sequence, words } of history) {
-    const previous = replies.find(
-      (reply) => (repeat || reply.subject === heard?.subjects[0]) && reply.words === words,
-    );
-    if (previous)
-      return repeat
-        ? { raised: { subjects: [previous.subject], claims: [] } }
-        : { raised: undefined, followUp: sequence };
+  if (!raised) {
+    for await (const { words } of history) {
+      const previous = replies.find((reply) => reply.words === words);
+      return previous ? { raised: { subjects: [previous.subject], claims: [] } } : original;
+    }
+    return original;
   }
-  return original;
+  const subjects = raised.subjects;
+  const pending = new Map(
+    replies
+      .filter((reply) => subjects.includes(reply.subject))
+      .map((reply) => [reply.subject, reply]),
+  );
+  if (pending.get(subjects[0]!)?.closed) return original;
+  let followUp: number | undefined;
+  for await (const { sequence, words } of history) {
+    for (const [subject, reply] of pending) {
+      if (!reply.closed && reply.words === words) {
+        pending.delete(subject);
+        followUp ??= sequence;
+      }
+    }
+    if (!pending.size && followUp !== undefined) return { raised: undefined, followUp };
+  }
+  const first = subjects.find((subject) => pending.has(subject));
+  return first
+    ? { raised: { ...raised, subjects: [first, ...subjects.filter((id) => id !== first)] } }
+    : original;
 }
 
 /** The subjects a stored prompt was marked with: rules answer that turn, and no model reads it. */

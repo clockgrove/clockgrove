@@ -93,7 +93,9 @@ keeps the event whole.
 
 Talk gives one prepared line, with or without a model. If the character already gave that line
 in the player's visible conversation window, a follow-up question takes the ordinary Talk path.
-An explicit request to repeat raises the previous subject again. Claims still go to the world. While
+A closed subject still gets its closed line. A subject whose current line is new takes
+precedence over a follow-up. A repeat request names a subject or refers to the immediately
+preceding reply. The same hearing call reads repeat intent when available. Claims still go to the world. While
 a character keeps, dodges or lies, its memories about the subject's `about` reach no prompt, and it
 does not say that it holds something back. When a crisis referral is the reply, the character hears the
 message and says nothing, and the record says so. The simulator's questions follow the same rules.
