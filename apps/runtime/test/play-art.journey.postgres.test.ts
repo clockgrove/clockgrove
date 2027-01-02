@@ -74,9 +74,7 @@ it("paints the visitor's look and only their recent perceptions through the budg
             .toBe("0");
           const jobs = inputs.length;
           await tool("play_look", ask);
-          expect(inputs.slice(jobs).map((job) => job.layout)).toEqual(
-            ask.turnMedia === "painting" ? ["band"] : [],
-          );
+          expect(inputs).toHaveLength(jobs);
         }
       };
       await madeArt(painting);
@@ -87,6 +85,10 @@ it("paints the visitor's look and only their recent perceptions through the budg
         true,
       );
       expect(last.caching).toContain("no-store");
+      const paintedJobs = inputs.length;
+      await tool("play_look", painting);
+      expect(inputs).toHaveLength(paintedJobs);
+      expect(content().at(-1)._meta.facts.carried).toEqual([]);
       const di = await tool("play_join", { name: "Di" });
       const cy = await tool("play_join", { name: "Cy" });
       const bo = await tool("play_join", { name: "Bo" });

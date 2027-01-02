@@ -84,16 +84,11 @@ async function picture(
   const drawings = await import("./picture/draw.js");
   if (!factory) {
     // The local work deadline starts at READY. Load the drawing modules on cold-start time.
-    const [boardModule, bandModule] = await Promise.all([
+    const [boardModule] = await Promise.all([
       body.notebook === undefined ? undefined : import("./picture/board.js"),
-      body.layout === "band" ? import("./picture/band.js") : undefined,
       import("./picture/disclosure.js"),
     ]);
     ready?.();
-    if (bandModule) {
-      const band = bandModule.drawBand(body.answer, body.before, body.seen, look);
-      return typeof band === "string" ? { error: band } : render([band], "png");
-    }
     if (boardModule) {
       const { notebookBoard } = boardModule;
       const board = notebookBoard({ notebook: body.notebook, revealed: body.revealed }, look);

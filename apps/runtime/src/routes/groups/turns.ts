@@ -24,6 +24,7 @@ import type { RuntimeScope } from "../../types.js";
 import { assertWorldCommandContext, type PostgreSqlCommandOwner } from "../../world-commands.js";
 import {
   availableMedia,
+  paintingFacts,
   shippedPainting,
   type WorldMedia,
   warmMedia,
@@ -166,7 +167,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             // painting and its privacy classification on the same world read.
             const answer =
               saved && asked !== "painting" ? { ...turn.answer, ...saved.view } : turn.answer;
-            // A shipped hit requires neither a look-history write nor a paid job.
+            // A shipped image still uses this viewer’s comparison below.
             const painting =
               factory?.settings.shipped &&
               !textOnly &&
@@ -176,8 +177,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     notice("Painting", "unavailable"),
                   ])
                 : undefined;
-            if (painting && asked !== "both")
-              return { answer: { version: 1, answer, content: painting }, ok: true };
+            const shipped = painting?.some((block) => block.type === "image");
             let audio: TurnAudio;
             if (!textOnly && (asked === "sound" || asked === "both")) audio = "clip";
             if (asked === "radio" && (shows === "both" || shows === "sound")) audio = "radio";
@@ -238,11 +238,12 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     context,
                     {
                       ...look,
-                      picture:
-                        !textOnly &&
-                        (asked === "pictures" ||
-                          asked === "both" ||
-                          (asked === "painting" && (shows === "both" || shows === "pictures"))),
+                      picture: shipped
+                        ? "shown"
+                        : !textOnly &&
+                          (asked === "pictures" ||
+                            asked === "both" ||
+                            (asked === "painting" && (shows === "both" || shows === "pictures"))),
                     },
                     audio,
                   )
@@ -257,6 +258,11 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 ok: true,
               };
             if (textOnly) return { answer: { content: [] }, ok: true };
+            if (painting && factory) {
+              if (shipped) painting.push(paintingFacts(factory, { answer, ...prior }));
+              if (asked !== "both")
+                return { answer: { version: 1, answer, content: painting }, ok: true };
+            }
             const rendering = factory
               ? worldTurn(
                   factory,
