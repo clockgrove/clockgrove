@@ -2,6 +2,7 @@ import {
   asksHowKnown,
   type BrowserScope,
   isScriptedQuestion,
+  isSpeech,
   MAX_CONVERSATION_TEXT_OCTETS,
   type ReplySource,
   scriptedConversationText,
@@ -206,9 +207,10 @@ export async function createInMemoryWorldHost(
         const stance = await execution.stanceAnswer(actor.objectId, input.text, input.from);
         if (stance !== undefined) {
           latest = await execution.snapshot();
-          return stance;
+          return isSpeech(stance.text) ? stance : { text: "I don't know." };
         }
         const scripted = scriptedConversationAnswer(actor.scriptedConversationLines, input.text);
+        if (scripted !== undefined && !isSpeech(scripted)) return { text: "I don't know." };
         if (scripted !== undefined)
           return await execution.scriptedQuestion(actor.objectId, input.text, input.from, scripted);
         const disclosure = context.disclosure?.actors.find(

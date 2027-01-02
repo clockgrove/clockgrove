@@ -187,8 +187,16 @@ export function sourcesSaid(
     const start = text.indexOf(claimed, from);
     if (start >= 0) from = start + claimed.length;
     const source = spaced(words);
-    const given = text.indexOf(source, from);
-    if (given < 0) continue;
+    // Only a complete attribution immediately following this claim belongs to it.
+    // A script explanation says just the source of a previous line.
+    const separator = start < 0 ? "" : /^[.:!?]+ /u.exec(text.slice(from))?.[0];
+    if (separator === undefined) continue;
+    const given = from + separator.length;
+    if (
+      !text.startsWith(source, given) ||
+      !/^(?:[.!?]+(?: |$)|$)/u.test(text.slice(given + source.length))
+    )
+      continue;
     const spoken = saying(given, given + source.length);
     const last = spoken.at(-1)!;
     const claiming = start < 0 ? [] : saying(start, from);

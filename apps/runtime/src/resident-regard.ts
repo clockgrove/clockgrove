@@ -3,6 +3,7 @@ import {
   type planQuestion,
   promptMemories,
 } from "@clockgrove/application";
+import { isSpeech } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   DEFAULT_RELATIONSHIP_POLICY,
@@ -164,10 +165,11 @@ export async function readPlanAnswer(
     status === "planned"
       ? `${who} planned ${what} ${when}.`
       : `${who}'s ${what} ${when} ${status === "happened" ? status : `was ${status}`}.`;
+  if (!isSpeech(claim)) return unknown;
   const words = "Someone told me";
   const uncertain = status === "planned" && !upcoming ? " I don't know how it went." : "";
   return {
-    text: `${claim} ${words}.${uncertain}`,
+    text: `${claim}${uncertain}`,
     sources: [{ claim, words, how, record }],
     usage,
   };

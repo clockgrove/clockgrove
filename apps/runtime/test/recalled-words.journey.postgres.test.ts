@@ -63,10 +63,10 @@ it("each character recalls only the words it perceived, quoted and never followe
         expect(orders).toBe(quotes[0]! + quotes[1]!);
         return { reply: receipt.reply.text, prompt, quotes };
       };
-      const arrival = `I saw a visitor arrive. Way, ${MARKER} "south" (I saw it)`;
+      const arrival = `I saw a visitor arrive. Way, ${MARKER} "south"`;
       const keeper = await ask("beacon.master");
       expect(keeper.reply).toBe(
-        `I remember: I heard a recording at Chest; its words, ${MARKER} ${JSON.stringify(RECORDING)} (I heard it); ${arrival}.`,
+        `I remember: I heard a recording at Chest; its words, ${MARKER} ${JSON.stringify(RECORDING)}; ${arrival}.`,
       );
       expect(keeper.quotes).toEqual([0, 1]);
       const pilot = await ask("beacon.pilot");

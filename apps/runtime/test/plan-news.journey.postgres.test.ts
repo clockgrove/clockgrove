@@ -60,11 +60,14 @@ it("answers only from the resident's surviving reports", async (ctx) => {
   expect((await run("play_undo", { token })).outcome).toMatchObject({ status: "committed" });
   expect(await ask()).toBe("I don't know.");
   await report("Plan");
-  expect(await ask()).toBe("Ada planned market at Chart gallery for 6000000 ms. Someone told me.");
+  expect(await ask()).toBe("Ada planned market at Chart gallery for 6000000 ms.");
+  expect(await ask("How do you know?")).toBe(
+    "Ada planned market at Chart gallery for 6000000 ms: Someone told me.",
+  );
   await report("Cancelled");
   expect(await ask()).toBe("I don't know.");
   expect(await ask("How did market go?")).toBe(
-    "Ada's market at Chart gallery for 6000000 ms was cancelled. Someone told me.",
+    "Ada's market at Chart gallery for 6000000 ms was cancelled.",
   );
 
   // The pilot is still in the gallery while Ada speaks in the hall.
@@ -90,6 +93,6 @@ it("answers only from the resident's surviving reports", async (ctx) => {
   await arrive();
   await act({ kind: "go", exit: "south" });
   expect(await ask("How did beacon lighting go?")).toBe(
-    "Hermit planned beacon lighting at Chart gallery for 230000 ms. Someone told me. I don't know how it went.",
+    "Hermit planned beacon lighting at Chart gallery for 230000 ms. I don't know how it went.",
   );
 });

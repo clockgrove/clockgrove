@@ -808,7 +808,7 @@ export function talkPolicyInstructions(
 
 /** How a model says anything about the world: by the record it rests on (issue 1987). */
 const SOURCE_INSTRUCTIONS =
-  'Reply is the list of sentences in order, each {"text":<one sentence>,"source":<key or null>}. For world, people or event claims, cite one record per sentence in source: memory or last words key, object id or "scene" for perception, or [tool:<callId>] for tool results (never in text). Use your own voice. Add nothing beyond the record. Greetings, thanks, questions, offers and "I don’t know." take null. Never explain how you know. The world adds attribution and omits unsupported sentences.';
+  'Reply is the list of sentences in order, each {"text":<one sentence>,"source":<key or null>}. For world, people or event claims, cite one record per sentence in source: memory or last words key, object id or "scene" for perception, or [tool:<callId>] for tool results (never in text). Use your own voice. Add nothing beyond the record. Greetings, thanks, questions, offers and "I don’t know." take null. Use names, never IDs or raw scene lines. Explain how you know only when asked directly.';
 
 const ALOUD_IDENTITY =
   "You are a model-backed world actor talking aloud with one visitor. Say so plainly if asked.";

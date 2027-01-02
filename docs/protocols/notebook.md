@@ -42,7 +42,9 @@ Reading takes no time and leaves nothing on the record. In a world with notebook
 A `told` entry says that it was said, by whom, and how they said they knew. No field says whether it is true, and
 the world doesn't check.
 
-`sources` holds what the character gave aloud. `from` is whoever those words name, when the player knows them. A
+The notebook reads the journaled speech. An ordinary claim without spoken attribution has no
+`sources` here, even when the conversation has a source for every claim. When the speaker
+explains how they know, `sources` holds what they gave aloud. `from` is whoever those words name, when the player knows them. A
 character who says only "A visitor told me" gives no `from`, though the journal could tell. When the claim and its source
 were said in different lines, the source is given only to a player who heard them all.
 

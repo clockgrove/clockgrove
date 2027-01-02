@@ -15,6 +15,7 @@ import {
   type KnownFrom,
   knownWords,
   MEMORY_WITHHOLDING_NOTICE,
+  memoryClaim,
   memorySearchText,
   ownsUpTo,
   type PerceptionDescriptionPolicy,
@@ -388,7 +389,19 @@ export class MemoryQuestion {
     const nameOf = (id: string) => (id === this.step.from ? "you" : (recorded.names.get(id) ?? id));
     const sourceOf = (claim: string, record: ScenarioMemoryCitation): ReplySource | undefined => {
       const known = recorded.of(record, disclosure);
-      return known && { claim, words: knownWords(known, nameOf), ...known, record };
+      if (!known) return;
+      const speak = (text: string) =>
+        this.matching === "runtime"
+          ? memoryClaim(text, this.step.actor, this.step.from ?? "")
+          : text;
+      const spoken = speak(claim);
+      if (!spoken) return;
+      return {
+        claim: spoken,
+        words: speak(knownWords(known, nameOf)) ?? "I can’t say how",
+        ...known,
+        record,
+      };
     };
     const sources: ReplySource[] = [];
     const cited: ScenarioMemoryCitation[] = [];
@@ -434,7 +447,7 @@ export class MemoryQuestion {
         disclosure && withholdingRule(disclosure, "belief", memorySearchText("belief", wrong));
       if (policyRule === undefined) {
         const source = sourceOf(
-          beliefWords(wrong, (id) => recorded.names.get(id) ?? id),
+          beliefWords(wrong, (id) => recorded.names.get(id) ?? id, "speech"),
           cite,
         );
         if (source === undefined) continue;
@@ -443,9 +456,9 @@ export class MemoryQuestion {
       } else kept.push({ ...cite, policyRule });
     }
     const met = [
-      MET_WITH[regard.response](from),
+      MET_WITH[regard.response](this.matching === "runtime" ? "friend" : from),
       ...(said.length > 0
-        ? [`I believe: ${said.map(({ claim, words }) => `${claim} (${words})`).join("; ")}.`]
+        ? [`I believe: ${said.map(({ claim }) => claim).join("; ")}.`]
         : kept.some(({ policyRule }) => ownsUpTo(policyRule))
           ? [MEMORY_WITHHOLDING_NOTICE]
           : []),

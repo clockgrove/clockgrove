@@ -260,6 +260,7 @@ export function deedWords(
   deed: BelievedDeed,
   confidence: number,
   nameOf: (id: string) => string = (id) => id,
+  form: "record" | "speech" = "record",
 ): string {
   const { doer, details, thingId, part, ownerId, allowed, placeId, heard, source, tellerId } = deed;
   const who =
@@ -289,8 +290,9 @@ export function deedWords(
     ...(allowed ? ["with leave"] : []),
     ...(placeId === undefined ? [] : ["in", nameOf(placeId)]),
     ...(heard?.way === undefined ? [] : ["toward", nameOf(heard.way)]),
-    from(deed),
+    ...(form === "record" ? [from(deed)] : []),
   ].join(" ");
+  if (form === "speech") return said;
   const facts = DEED_FACTS.map((fact) => apart(FACT_LABELS[fact], details?.[fact]));
   return said + apart("who", doer) + facts.join("");
 }

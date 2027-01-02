@@ -183,7 +183,7 @@ it("recalls the picture in the prompt and the scripted answer", async () => {
       expect(pilot.reply).toContain(
         `I heard a recording a visitor brought; its words, ${MARKER} ${JSON.stringify(TAPE)}`,
       );
-      expect(picture.reply).toBe(`I remember: ${seen} (I saw it).`);
+      expect(picture.reply).toBe(`I remember: ${seen}.`);
       expect(picture.prompt).toContain(JSON.stringify(seen));
       expect(picture.prompt).not.toMatch(/visitor\.media|photo photograph|beacon\.gallery/u);
     },
