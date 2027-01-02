@@ -4,9 +4,16 @@
 //  and the judge finds that the record says it; with no judge, the character uses speakable records.
 //  Aloud, it says the first sentences that fit whole, with the sources of those alone.
 import type { SentenceVerdict, ShadowDecider } from "@clockgrove/application";
-import { authoredSources, decodeReplySources, type Sensed, type Told } from "@clockgrove/contracts";
+import {
+  authoredSources,
+  decodeReplySources,
+  memoryClaim,
+  type Sensed,
+  scriptedMemoryAnswer,
+  type Told,
+} from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { aloud, spokenLines } from "../src/guest-talk.js";
+import { aloud, sourcesSaid, spokenLines } from "../src/guest-talk.js";
 import { type PhrasedSentence, sayableRecords, sourcedReply } from "../src/reply-claims.js";
 import { type AskedSentence, scriptedJudge } from "./reply-judge.js";
 
@@ -288,5 +295,93 @@ it("offers only the remembered sound identified by each supported sentence", asy
     const fallback = await sourcedReply(sentences, context, unavailable, 1);
     expect(fallback.text).toContain(record.text);
     expect(fallback.sources?.map((s) => s.memory)).toEqual([undefined]);
+  }
+});
+
+const witness = {
+  input: "What happened?",
+  actorId: "wick.mara",
+  personaId: "persona:ash",
+  things: [{ objectId: "wick.mara", label: "Mara" }, ...things],
+  records: [
+    ...records,
+    { ...memory("seen", "Wren rang the bell", { way: "saw" }), words: "I saw it" },
+    {
+      ...memory("heard", "Wren ran away", { way: "told", tellerId: "wick.bettany" }),
+      words: "Bettany Crake told me",
+    },
+  ],
+};
+
+it("keeps supported answers about a witness's evidence", async () => {
+  for (const [input, text, source] of [
+    ["Who told you about the bell?", "Bettany Crake told me.", "heard"],
+    ["Did you see Wren ring the bell?", "Yes, I saw it.", "seen"],
+  ] as const) {
+    expect(
+      await sourcedReply([{ text, source }], { ...witness, input }, scriptedJudge()),
+    ).toMatchObject({ text, sources: [{ claim: text }] });
+  }
+});
+
+it("separates unpunctuated sentences with and without a judge", async () => {
+  const reply = [
+    { text: "Wren rang it", source: "seen" },
+    { text: "She fled", source: "heard" },
+  ];
+  expect((await sourcedReply(reply, witness, undefined)).text).toBe(
+    "Wren rang the bell. Wren ran away.",
+  );
+  expect((await sourcedReply(reply, witness, scriptedJudge())).text).toBe(
+    "Wren rang it. She fled.",
+  );
+});
+
+it("omits the speaker from scene fallback", async () => {
+  expect((await sourcedReply([{ text: "Here.", source: "scene" }], witness, undefined)).text).toBe(
+    "Wren Holloway is here. bell is here.",
+  );
+});
+
+it("separates complete scripted memories without doubling punctuation", () => {
+  const claims = ["I found the bell.", "I left it."].map((claim) => ({ claim, words: "I saw it" }));
+  expect(scriptedMemoryAnswer(claims, 0)).toBe("I remember: I found the bell. I left it.");
+});
+
+it("preserves dotted prose in quotations and supported speech", async () => {
+  const text =
+    'She said "Meet me at 6 p.m. by J.R. Hale’s gate, e.g. after the stop.Come via example.com."';
+  expect(memoryClaim(text, witness.actorId, witness.personaId)).toBe(text);
+  expect((await sourcedReply([{ text, source: "heard" }], witness, scriptedJudge())).text).toBe(
+    text,
+  );
+});
+
+it("names unnamed participants as people in every position", () => {
+  for (const people of [
+    "wick.mara, wick.guest",
+    "wick.guest, wick.mara",
+    "wick.guest, wick.other",
+  ]) {
+    const phrase = people.includes("mara") ? "between someone and me" : "between two people";
+    expect(
+      memoryClaim(
+        `There was a conversation involving ${people} in wick.mill`,
+        witness.actorId,
+        witness.personaId,
+      ),
+    ).toBe(`There was a conversation ${phrase} in that place`);
+  }
+});
+
+it("journals only complete source words attached to the claim", () => {
+  for (const record of witness.records.slice(-2)) {
+    const source = { ...record, claim: TOOK };
+    const rest = record.key === "seen" ? "glint under her coat" : "to greet you";
+    expect(sourcesSaid([`${TOOK} ${record.words} ${rest}.`], [source])).toEqual([[]]);
+    expect(sourcesSaid([`${TOOK} She fled. ${record.words}.`], [source])).toEqual([[]]);
+    expect(sourcesSaid([`Wren took the bell: ${record.words}.`], [source])).toEqual([
+      [{ claim: TOOK, words: record.words, way: record.how.way, lines: [] }],
+    ]);
   }
 });

@@ -112,7 +112,7 @@ and the key of the record it rests on, or no key when it says nothing of the wor
 Ordinary `text` contains the speaker's words. Neither the model path nor scripted recall appends
 the evidence in `sources`. The runtime retains the member's tool citation. Internal identifiers,
 versions and raw scene lines stay out of speech. An object fallback uses its perceived label,
-and a whole-scene fallback uses the listed labels, one claim each.
+and a whole-scene fallback uses the other perceived entities’ labels, one claim each. A supported answer can itself say who told the speaker or what they saw.
 
 The verdicts are kept once with the turn, as a `private_cognition` artifact.
 

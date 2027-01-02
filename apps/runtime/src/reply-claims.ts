@@ -311,9 +311,12 @@ function phrasedReply(sent: readonly Sent[]) {
     return [offersSound && record.memory ? { ...source, memory: record.memory } : source];
   });
   const text = sent
-    .map(({ text, record }) =>
-      record?.record.kind === "tool" && record.key.startsWith("[") ? `${text} ${record.key}` : text,
-    )
+    .map(({ text, record }) => {
+      const sentence = record && !/[.!?…]["'”’]?$/u.test(text) ? `${text}.` : text;
+      return record?.record.kind === "tool" && record.key.startsWith("[")
+        ? `${sentence} ${record.key}`
+        : sentence;
+    })
     .join(" ");
   return {
     text: text || scriptedMemoryAnswer([], 0),
@@ -325,7 +328,10 @@ function phrasedReply(sent: readonly Sent[]) {
 function fallbackClaims(record: SayableRecord, context: ReplyContext): Sent[] {
   if (record.record.kind === "scene" && !record.lastClaim) {
     return context.things.flatMap(({ objectId, label }) =>
-      (record.key === "scene" || record.key === objectId) && isSpeech(label) && label !== objectId
+      objectId !== context.actorId &&
+      (record.key === "scene" || record.key === objectId) &&
+      isSpeech(label) &&
+      label !== objectId
         ? [{ text: `${label} is here.`, record }]
         : [],
     );
@@ -350,8 +356,8 @@ export async function sourcedReply(
   judge: ShadowDecider | undefined,
   deadlineMs = DEADLINE_MS,
 ): Promise<SourcedReply> {
-  // The judge checks meaning. Even a supported sentence cannot quote the scene format,
-  // expose a record key, or recite the attribution supplied for a later explanation.
+  // The judge checks meaning. Even a supported sentence cannot quote the scene format
+  // or expose a record key.
   const sceneLines = context.records.flatMap(({ key, text, record, lastClaim }) =>
     record.kind !== "scene" || lastClaim
       ? []
@@ -366,12 +372,19 @@ export async function sourcedReply(
     context.personaId,
     ...context.records.flatMap(({ key, record }) => [...(key === "scene" ? [] : [key]), record.id]),
   ]);
-  for (const { objectId, label } of context.things) if (objectId === label) keys.delete(objectId);
+  for (const { objectId, label } of context.things) {
+    if (objectId === label) keys.delete(objectId);
+    else keys.add(objectId);
+  }
   const speech = (text: string) =>
     isSpeech(text) &&
-    !text.split(/[^\w:-]+/u).some((word) => keys.has(word)) &&
-    !sceneLines.some((line) => line && text.includes(line)) &&
-    !context.records.some(({ words }) => text === words || text.endsWith(`${words}.`));
+    !text
+      .split(/[^\w.:-]+/u)
+      .some(
+        (word) =>
+          keys.has(word.replace(/[.:]+$/u, "")) || word.split(".").some((part) => keys.has(part)),
+      ) &&
+    !sceneLines.some((line) => line && text.includes(line));
   const byKey = new Map(context.records.map((record) => [record.key, record]));
   const phrased = reply.map(({ text, source }) => ({
     // The runtime cites a tool's result itself, from the key its sentence names.
@@ -414,7 +427,11 @@ export async function sourcedReply(
   const sent = kept.flatMap(({ text, source }, index): Sent[] => {
     const verdict = verdicts[index];
     if (!speech(text)) return [];
-    if (verdict === "no_claim") return [{ text, record: undefined }];
+    if (verdict === "no_claim") {
+      // A bare attribution needs support too. A cited answer can itself be about the source.
+      if (context.records.some(({ words }) => text === words || text === `${words}.`)) return [];
+      return [{ text, record: undefined }];
+    }
     // A record can support only a sentence that names it.
     return (verdict === "supported" || verdict === "supported_sound") && source !== undefined
       ? [{ text, record: byKey.get(source)!, offersSound: verdict === "supported_sound" }]

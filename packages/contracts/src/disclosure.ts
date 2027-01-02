@@ -220,17 +220,31 @@ const REFERENCE =
   /\b(?:[\w.-]+@\d+|[\w-]+(?:\.[\w-]+)+|(?:persona|episode|belief|event|object|actor|source|tool|scene):[\w.:-]+|persona-guest-[\w-]+|[0-9a-f]{32,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/giu;
 const SCENE =
   /(?:^|\s)(?:- \S+:|Scene(?: revision\b|:)|\(\d+ more perceived, not listed\)|\[tool:|(?:belief|episode) \S+\.\S+)/u;
-const decimal = (id: string) => /^\d+\.\d+$/u.test(id);
+// A dot can also separate initials, a decimal, sentences or a web address.
+function dottedProse(token: string, at: number, text: string): boolean {
+  if (!token.includes(".") || /[:@]/u.test(token)) return false;
+  return (
+    /^\d+\.\d+$/u.test(token) ||
+    /^[a-z](?:\.[a-z])+$/iu.test(token) ||
+    /\.[A-Z]/u.test(token) ||
+    /^(?:www\.)|\.(?:com|org|net|edu|gov)$/iu.test(token) ||
+    text.endsWith("://", at)
+  );
+}
 
 export function isSpeech(text: string): boolean {
-  return text.trim() !== "" && !SCENE.test(text) && (text.match(REFERENCE) ?? []).every(decimal);
+  return (
+    text.trim() !== "" &&
+    !SCENE.test(text) &&
+    Array.from(text.matchAll(REFERENCE)).every((match) => dottedProse(match[0], match.index, text))
+  );
 }
 
 /** A memory may still name participants with no public label. Never derive a name from an id. */
 export function memoryClaim(text: string, actorId: string, personaId: string): string | undefined {
   if (SCENE.test(text) || /@\d+/u.test(text)) return;
   const claim = text.replace(REFERENCE, (id, at: number) => {
-    if (decimal(id)) return id;
+    if (id !== actorId && id !== personaId && dottedProse(id, at, text)) return id;
     if (id === actorId) {
       if (at === 0) return "I";
       return text.startsWith("I believe ") && text.slice(at + id.length).startsWith(" (")
@@ -240,13 +254,24 @@ export function memoryClaim(text: string, actorId: string, personaId: string): s
     if (id === personaId) return "you";
     const before = text.slice(0, at);
     if (before.endsWith("in ")) return "that place";
-    if (id.startsWith("persona") || before.endsWith("involving ")) return "someone";
+    if (
+      id.startsWith("persona") ||
+      before.endsWith("involving ") ||
+      (before.startsWith("There was a conversation involving ") && before.endsWith(", "))
+    )
+      return "someone";
     return "it";
   });
   if (!isSpeech(claim)) return;
   return claim.replace(
-    /^There was a conversation involving (.+), me in /u,
-    "There was a conversation between $1 and me in ",
+    /^There was a conversation involving ([^,]+), ([^,]+?)(?= in |$)/u,
+    (original, first, second) => {
+      if (first === "someone" && second === "someone")
+        return "There was a conversation between two people";
+      if (first === "me") return `There was a conversation between ${second} and me`;
+      if (second === "me") return `There was a conversation between ${first} and me`;
+      return original;
+    },
   );
 }
 
@@ -259,8 +284,10 @@ export function scriptedMemoryAnswer(
     sources.length === 0
       ? "I don't know."
       : `I remember: ${sources
-          .map(({ claim }) => claim)
-          .join("; ")
+          .map(({ claim }, index) =>
+            index === sources.length - 1 || /[.!?]$/u.test(claim) ? claim : `${claim};`,
+          )
+          .join(" ")
           .replace(/([^.?!])$/u, "$1.")}`;
   return withheld > 0 ? `${answer} ${MEMORY_WITHHOLDING_NOTICE}` : answer;
 }
