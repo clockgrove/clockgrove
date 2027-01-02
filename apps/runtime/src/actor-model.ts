@@ -913,6 +913,7 @@ export interface ActorModelDeps {
     runId: string,
     callId: string,
     trace: TraceContext,
+    bound?: BoundTalkStep,
   ) => Promise<TalkStep | undefined>;
   readonly recordCall?: (
     participant: ConversationSessionParticipant,
@@ -988,6 +989,8 @@ export interface SelfCapabilityResult {
   readonly result: unknown;
 }
 
+type BoundTalkStep = TalkStep & { readonly leaseEpoch: number };
+
 /** A model step built and measured before it is sent, so the turn can reserve its worst case. */
 export interface PreparedModelStep {
   readonly call?: {
@@ -1005,7 +1008,7 @@ export interface PreparedModelStep {
   send(
     reserveFallback?: (microusd: number) => Promise<boolean>,
     claimed?: Parameters<ConversationResponder>[4],
-    boundStep?: TalkStep,
+    boundStep?: BoundTalkStep,
   ): Promise<ConversationResponse>;
 }
 export type PreparedResponder = (
@@ -1194,10 +1197,17 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
       }),
       send: async (reserveFallback, turn = preparedTurn, boundStep) => {
         const step =
-          boundStep ??
-          (turn === undefined
+          turn === undefined
             ? undefined
-            : await deps.bindCall?.(participant, session, turn.runId, request.callId, trace));
+            : await deps.bindCall?.(
+                participant,
+                session,
+                turn.runId,
+                request.callId,
+                trace,
+                boundStep,
+              );
+        if (boundStep && !step) throw new Error("Prebound model call lost its lease");
         const response = await sendActorStep(
           deps,
           scene,

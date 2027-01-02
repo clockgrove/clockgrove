@@ -1355,6 +1355,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
               SET lease_epoch = lease_epoch + 1, attempt = attempt + 1, lease_holder = $4,
                   run_id = coalesce($5, run_id), capability_revision = $6,
                   answer_grounding = CASE WHEN reply_artifact_id IS NULL THEN $7::jsonb ELSE answer_grounding END,
+                  referral_dispatched = referral_dispatched OR $9,
                   referral_checked = referral_checked OR $9,
                   referral = CASE WHEN $9 THEN $10::jsonb ELSE referral END,
                   input_revision = CASE WHEN phase = 'accepted' THEN $8 ELSE input_revision END,

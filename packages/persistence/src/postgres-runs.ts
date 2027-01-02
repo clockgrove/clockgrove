@@ -24,7 +24,11 @@ import {
   type RunSummary,
   type RunView,
 } from "@clockgrove/contracts";
-import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import {
+  authorizedRead,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 
 import { sha256Hex } from "./r2-bucket.js";
 import type { TraceContext } from "./trace-context.js";
@@ -741,6 +745,31 @@ export class PostgreSqlRunRecorder {
         outcome.summary,
       ],
     );
+  }
+
+  /** Prebound calls cross asynchronous gates after publication. Fence them again at send. */
+  async checkTalkDispatch(
+    authorization: RuntimeAuthorizationContext,
+    scope: BrowserScope,
+    sessionId: string,
+    actorId: string,
+    runId: string,
+    leaseEpoch: number,
+    step: number,
+  ): Promise<void> {
+    const result = await authorizedRead(
+      this.client,
+      authorization,
+      `SELECT 1 FROM clockgrove.agent_runs r
+         JOIN clockgrove.conversation_turn_fibers f USING (tenant_id,session_id,run_id)
+         JOIN clockgrove.run_steps m USING (tenant_id,session_id,run_id)
+        WHERE r.tenant_id=caller.tenant AND r.world_id=$1 AND r.timeline_id=$2 AND r.space_id=$3
+          AND r.session_id=$4 AND r.actor_id=$5 AND r.run_id=$6 AND r.status='running'
+          AND f.lease_epoch=$7 AND f.phase='model_running'
+          AND m.step=$8 AND m.kind='model_attempt' AND m.status='running'`,
+      [scope.worldId, scope.timelineId, scope.spaceId, sessionId, actorId, runId, leaseEpoch, step],
+    );
+    if (result.rows.length !== 1) throw new Error("Prebound model call lost its lease");
   }
 
   async bindModelCall(

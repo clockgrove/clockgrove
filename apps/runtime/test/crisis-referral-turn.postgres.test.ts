@@ -2,7 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 1.3
 // test-claim: Judges each human turn's crisis referral once, never commits one unjudged and keeps a
-//   recorded referral
+//   recorded referral, recovering a failed guest policy read and binding reply checks to the published run
 import type { ConversationParticipant, TurnFiber } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import {
@@ -17,6 +17,7 @@ import { expect, it } from "vitest";
 import { applyMigrations, applySqlFile, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { type TurnFiberHost, TurnFibers } from "../src/actor-agent.js";
 import type { TurnCrisisReferral } from "../src/crisis-referral.js";
+import { guestTalkId } from "../src/guest-talk.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
 
 it("judges each human turn's crisis referral once, never commits one unjudged and keeps a recorded referral", async () => {
@@ -166,5 +167,59 @@ it("judges each human turn's crisis referral once, never commits one unjudged an
     expect(judged).toBe(3);
     expect(counts).toEqual([]);
     expect(once.receipt?.message).not.toHaveProperty("referral");
+
+    const guestThread = {
+      scope,
+      actorId: decodeOpaqueId("actor", "ObjectId"),
+      threadId: "aloud:actor",
+      voiceMode: "cognitive" as const,
+    };
+    const guest = async (messageId: string) => {
+      const loadedTalk = await store.loadTalk(participant, guestThread, "guest-session");
+      return (
+        await store.acceptTurn(
+          participant,
+          {
+            scope,
+            sessionId: loadedTalk.sessionId,
+            guestThread,
+            loadedTalk,
+            messageId: guestTalkId(participant.principalId, { ...guestThread, messageId }),
+            text: "I want to die.",
+          },
+          "owner-a",
+        )
+      ).fiber!;
+    };
+    const interrupted = await guest("interrupted");
+    await expect(new TurnFibers(unavailable).activate(participant, interrupted)).rejects.toThrow(
+      "crisis referral context unavailable",
+    );
+    const replacement = await new TurnFibers({ ...authorized, holder: "owner-b" }).activate(
+      participant,
+      interrupted,
+    );
+    expect(replacement.receipt?.message.referral).toEqual(referral);
+    expect(judged).toBe(4);
+
+    const checked: (string | null)[] = [];
+    const published: (string | null)[] = [];
+    const spoken = await new TurnFibers({
+      ...host(async (_, fiber) => ({
+        ...policy,
+        replySafe: async () => {
+          checked.push(fiber.runId);
+          return false;
+        },
+      })),
+      authoredResponse: async (_, fiber) => {
+        published.push(fiber.runId);
+        return { text: "Its own line" };
+      },
+    }).activate(participant, await guest("spoken"));
+    expect(published).toEqual([expect.any(String)]);
+    expect(checked).toEqual(published);
+    expect(spoken.receipt?.reply.text).toBe(referral.text);
+    expect(judged).toBe(5);
   });
 });

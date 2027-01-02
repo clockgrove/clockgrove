@@ -150,8 +150,7 @@ BEGIN
     RETURNING * INTO fiber;
   IF NOT FOUND THEN RAISE EXCEPTION 'muted' USING ERRCODE='CGM01'; END IF;
   IF holder IS NOT NULL THEN
-    UPDATE clockgrove.conversation_turn_fibers f SET lease_epoch=1,lease_holder=holder,
-      referral_dispatched=(guest IS NOT NULL AND fixture IS NULL)
+    UPDATE clockgrove.conversation_turn_fibers f SET lease_epoch=1,lease_holder=holder
       WHERE (f.tenant_id,f.session_id,f.message_id)=(t,sess,msg)
       RETURNING * INTO STRICT fiber;
   END IF;
@@ -379,6 +378,7 @@ BEGIN
   UPDATE clockgrove.conversation_turn_fibers x SET
     lease_epoch=x.lease_epoch+1,attempt=x.attempt+1,run_id=run,capability_revision=capability,
     answer_grounding=(publication->>'grounding')::jsonb,input_revision=s.message_count,
+    referral_dispatched=publication ? 'referral',
     referral_checked=publication ? 'referral',
     referral=nullif(publication->'referral','null'::jsonb),
     said_message_id=publication->>'said',phase='model_running'

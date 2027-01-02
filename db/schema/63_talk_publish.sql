@@ -99,6 +99,7 @@ BEGIN
   UPDATE clockgrove.conversation_turn_fibers x SET
     lease_epoch=x.lease_epoch+1,attempt=x.attempt+1,run_id=run,capability_revision=capability,
     answer_grounding=(publication->>'grounding')::jsonb,input_revision=s.message_count,
+    referral_dispatched=publication ? 'referral',
     referral_checked=publication ? 'referral',
     referral=nullif(publication->'referral','null'::jsonb),
     said_message_id=publication->>'said',phase='model_running'

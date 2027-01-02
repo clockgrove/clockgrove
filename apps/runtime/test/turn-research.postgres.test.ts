@@ -13,6 +13,7 @@ import {
   PostgreSqlArtifactStore,
   PostgreSqlConversationStore,
   PostgreSqlRunReader,
+  PostgreSqlRunRecorder,
   WebCryptoKeyring,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -564,7 +565,20 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
         ),
       ).toBe(true);
       expect((await store.turnInput(participant, guest!)).input).toBe("Hello");
+      const dispatch = (epoch: number) =>
+        new PostgreSqlRunRecorder(client).checkTalkDispatch(
+          participant,
+          scope,
+          guest!.sessionId,
+          guest!.actorId,
+          guest!.runId!,
+          epoch,
+          2,
+        );
+      await dispatch(guest!.leaseEpoch);
+      await expect(dispatch(guest!.leaseEpoch - 1)).rejects.toThrow("lost its lease");
       await store.endTurn(participant, guest!, "failed", "model_unavailable");
+      await expect(dispatch(guest!.leaseEpoch)).rejects.toThrow("lost its lease");
 
       await sql(`CREATE POLICY refuse_prompt ON clockgrove.artifact_references AS RESTRICTIVE
         FOR INSERT WITH CHECK (artifact_id NOT LIKE 'guest-session:prompt:%')`);
@@ -580,6 +594,15 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
           value: 1,
         },
       ]);
+      // The first holder judged the line, but the prompt and decision rolled back together.
+      await sql("DROP POLICY refuse_prompt ON clockgrove.artifact_references");
+      const pending = (await store.openTurns(participant, scope, "actor")).find(
+        (turn) => turn.messageId === "denied",
+      )!;
+      expect(pending.phase).toBe("accepted");
+      const recovered = (await store.claimTurn(participant, pending, "replacement", 1))!;
+      expect(await store.reserveTurnReferral(participant, recovered)).toBe(true);
+      expect(await store.reserveTurnReferral(participant, recovered)).toBe(false);
     } finally {
       await client.close();
     }

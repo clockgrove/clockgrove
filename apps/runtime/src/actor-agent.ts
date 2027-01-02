@@ -597,7 +597,7 @@ export class TurnFibers {
     let initialModelAttempt = false;
     let claimedInput: ClaimedTurnInput | undefined;
     let measured: PreparedModelStep | undefined;
-    let judged: ReferralTurn | undefined;
+    let guestSteering: string | undefined;
     let checkpoint: ClaimedTurnCheckpoint | undefined;
     let fiber: TurnFiber | undefined;
     try {
@@ -628,9 +628,9 @@ export class TurnFibers {
             ? {
                 referral: async (message) => {
                   const crisis = await this.host.crisisReferral?.(participant, accepted, message);
-                  if (crisis && (await this.judgeReferral(crisis)) === "referred")
-                    judged = { item: crisis.referral, crisis };
-                  return judged?.item ?? null;
+                  if (!crisis || (await this.judgeReferral(crisis)) !== "referred") return null;
+                  guestSteering = crisis.steering;
+                  return crisis.referral;
                 },
                 ...(canPrice && {
                   price: async (
@@ -648,7 +648,7 @@ export class TurnFibers {
                           input,
                           prompt,
                           undefined,
-                          judged?.crisis?.steering,
+                          guestSteering,
                           said,
                           { ...context, grants, withheld: offer.withheld },
                         )
@@ -757,9 +757,8 @@ export class TurnFibers {
               break;
             }
             replyPrompt = prompt;
-            const referral =
-              judged ?? (await this.referralTurn(participant, current, input, recorded));
-            judged = undefined;
+            // The intent judge predates the run. Bind reply evidence to the published run.
+            const referral = await this.referralTurn(participant, current, input, recorded);
             const steering = referral?.crisis?.steering;
             const deterministic = await this.host.deterministicResponse?.(participant, current, {
               session,
@@ -1031,7 +1030,14 @@ export class TurnFibers {
                           steering,
                           said,
                         )
-                      : prepared.send(reserveFallback, turn, recorded?.boundStep);
+                      : prepared.send(
+                          reserveFallback,
+                          turn,
+                          recorded?.boundStep && {
+                            ...recorded.boundStep,
+                            leaseEpoch: current.leaseEpoch,
+                          },
+                        );
                   // Dispatch first. Join both before advancing the fiber that owns the evidence.
                   shadows = shadow();
                   response = await answer;
@@ -1451,13 +1457,13 @@ export class TurnFibers {
   }
 
   /**
-   * A human turn's crisis-referral decision (issue 268), judged at most once. The durable decision
+   * A human turn's crisis-referral decision (issue 268) after claim. The durable decision
    * is read first: a recorded one, also another holder's or an earlier attempt's, is reused, and a
    * recorded referral still replaces the reply when this attempt cannot regain the world's steering
    * or reply judge. An undecided turn whose referral cannot be resolved (no trusted context, the
    * policy unreadable) throws, so the attempt is abandoned and the turn waits for one that can judge
-   * it. Only the holder that reserves the judgement calls the judge; a later holder records the turn
-   * unjudged, so detection costs one call per turn. Undefined when it is not a referral turn.
+   * it. A guest judgement lost before publication is still due. Once a post-claim reservation
+   * is durable, a later holder records a lost dispatch as unjudged. Undefined when it is not a referral turn.
    */
   private async referralTurn(
     participant: ConversationParticipant,
