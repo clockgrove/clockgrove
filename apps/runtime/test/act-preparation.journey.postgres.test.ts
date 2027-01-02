@@ -76,7 +76,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await purchase("grant");
         expect(await asked(() => purchase("refund"))).toEqual(ONCE);
 
-        // An upgraded database without the function has failed: the act is refused, and nothing written.
+        // If preparation fails, the runtime refuses the act without writing a receipt.
         const receipts = () => owner.sql("SELECT count(*) FROM clockgrove.command_receipts");
         const written = await receipts();
         const rename = (from: string, to: string) =>

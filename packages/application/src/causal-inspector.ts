@@ -42,8 +42,9 @@ import { isRecord } from "./visitor/reading.js";
 import { visitorReceipt } from "./visitor/registered.js";
 import { answersAnotherPlace, rejoinCause, type WorldPartitionScope } from "./world-command.js";
 
-/** The receipt without its event IDs; `result` only when the ceiling admits `public_scene`. */
-export type CommandReceiptView = Omit<CommandReceipt, "committedEventIds">;
+/** Inherited branch views withhold attribution. Only a public_scene ceiling admits the result. */
+export type CommandReceiptView = Omit<CommandReceipt, "committedEventIds" | "attribution"> &
+  Partial<Pick<CommandReceipt, "attribution">>;
 
 /** One command on its causal chain. Walk it by inspecting `links.parents` and `links.children`. */
 export interface CausalCommandView {
@@ -318,8 +319,8 @@ export async function inspectCommand(
     readonly verifyProjection?: ProjectionReplayPorts;
     /**
      * Only a command of this world, timeline and space is found; any other answers as unknown. The
-     * space is the one the command was routed to, else (older receipts) the one its readable events
-     * were committed in. Checked in the first transaction, before any event is read.
+     * space is the routed space or, for a world-scoped command, its readable event span.
+     * Checked in the first transaction, before reading events.
      */
     readonly scope?: InspectionScope;
     /** A link to another place of the world is followed there: any space of the timeline will do. */

@@ -47,7 +47,7 @@ it("forgets private play across the family even when history can be taken back",
       WITH receipts AS (
         INSERT INTO clockgrove.command_receipts (tenant_id,command_id,request_hash,command_bytes,target_address,
           status,provenance,attribution,action_id,correlation_id,expected,authority_decision_id,committed_at)
-        SELECT t,'try-'||label,'','x'::bytea,'{}','committed','attributed','{}',label,label,'{}',label,now()
+        SELECT t,'try-'||label,'','x'::bytea,'{}','committed','attributed',jsonb_build_object('causalRootActionId',label),label,label,'{}',label,now()
           FROM plays RETURNING command_id)
       INSERT INTO clockgrove.authority_decisions
         (tenant_id,authority_decision_id,command_id,outcome,world_id,timeline_id,action_id,attribution,inputs)
@@ -56,7 +56,7 @@ it("forgets private play across the family even when history can be taken back",
           FROM receipts JOIN plays ON command_id='try-'||label;
       WITH fork AS (INSERT INTO clockgrove.command_receipts (tenant_id,command_id,request_hash,command_bytes,target_address,
         status,provenance,attribution,action_id,correlation_id,expected,authority_decision_id,committed_at)
-        VALUES ('tenant-j-a','trusted:fork:copy','','x'::bytea,'{}','committed','attributed','{}','copy','copy','{}','copy',now()) RETURNING command_id)
+        VALUES ('tenant-j-a','trusted:fork:copy','','x'::bytea,'{}','committed','attributed','{"causalRootActionId":"copy"}','copy','copy','{}','copy',now()) RETURNING command_id)
       INSERT INTO clockgrove.authority_decisions
         (tenant_id,authority_decision_id,command_id,outcome,world_id,timeline_id,action_id,attribution,inputs)
         SELECT 'tenant-j-a','copy',command_id,'allow','shared','shared','copy','{"causalRootActionId":"copy"}','{}' FROM fork;

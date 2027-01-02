@@ -56,12 +56,8 @@ export interface ScenarioPorts extends SimulatorPorts {
   readonly onLearningRecord?: PlanContext["onLearningRecord"];
   readonly onCognitiveRecord?: PlanContext["onCognitiveRecord"];
   readonly onConsolidationInvocation?: PlanContext["onConsolidationInvocation"];
-  /**
-   * For a replay, the belief-policy version the replayed journal recorded: `null` for one recorded
-   * before #485, which replays with learning off, as does `"none"`, the version such a learning-off
-   * replay records (`cognition.beliefPolicy`). A live run leaves it out.
-   */
-  readonly recordedBeliefPolicy?: string | null;
+  /** Replay supplies the journal's belief-policy version. A live run leaves it out. */
+  readonly recordedBeliefPolicy?: string;
   /**
    * Internal, for tests at the bound: the commands one reaction tree may run before its further
    * firings are recorded `suppressed: budget`. Not a pack or scenario setting; it defaults to
@@ -151,11 +147,11 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
         `ports.ruleTreeBudget must be an integer from 1 to ${SCENARIO_RULE_TREE_BUDGET}`,
       );
     const recorded = ports.recordedBeliefPolicy;
-    if (recorded !== undefined && recorded !== null && typeof recorded !== "string")
+    if (recorded !== undefined && typeof recorded !== "string")
       refuse(
         "MALFORMED_INPUT",
         "ports.recordedBeliefPolicy",
-        "ports.recordedBeliefPolicy must be a policy version or null",
+        "ports.recordedBeliefPolicy must be a policy version",
       );
     const sha256 = async (bytes: Uint8Array): Promise<string> => {
       try {

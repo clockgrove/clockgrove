@@ -59,7 +59,7 @@ it("refuses an event whose actor scope differs from the event scope", () => {
     streamId: "stream-chest",
     streamSequence: "4",
     partitionSequence: "9",
-    journalPosition: "22",
+    envelopeVersion: 3,
     simulationTime: "1000",
     recordedAt: "2026-08-18T12:00:00.000Z",
     commandId: "command-1",
@@ -71,6 +71,12 @@ it("refuses an event whose actor scope differs from the event scope", () => {
     payloadHash: "sha256:object-opened",
     payload: {},
   };
+  const { envelopeVersion: _version, ...unversioned } = event;
+  expect(() =>
+    decodeEventEnvelope({ ...unversioned, journalPosition: "1" }, identity, {
+      actorBinding: binding,
+    }),
+  ).toThrow("envelopeVersion");
   expect(() => decodeEventEnvelope(event, identity, { actorBinding: binding })).toThrow(
     "actor scope does not match event scope",
   );

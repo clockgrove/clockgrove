@@ -4,9 +4,9 @@ Application owns `Journal` and `JournalEventReader`. Persistence owns `PostgreSq
 
 See [visitor anchors](../protocols/visitor-anchors.md).
 
-## Player erasure and older worlds
+## Player erasure and journal encryption
 
-The player erasure upgrade must leave existing worlds running with their original rows and hash chains. A world created before that upgrade can contain readable player data in immutable history. Refuse erasure before revoking access or deleting anything. Tell the requester “This world predates player erasure. Its owner can recreate it to support erasure.” Recreating a world does not erase the original.
+A world without encrypted player journals can contain readable player data in immutable history. Refuse erasure before revoking access or deleting anything. Recreating a world does not erase the original.
 
 For erasure support, encrypt player contributions with a key specific to the player and world before hashing the event. Receipts must refer to that event or reuse its ciphertext. Verify the original chain and replay the anonymous physical effects without opening the contribution. Never rewrite old events or start a replacement chain.
 
@@ -18,9 +18,9 @@ An offline export from a world with erasure must contain only anonymous physical
 
 Deploy the key table before enabling encrypted writers. Installing the table alone leaves worlds ineligible for erasure. The journal transaction must check membership and revocation before sealing, and serialize with revocation through commit. Use the player's own live command context with a category shared by their membership and caller ceiling (`public_scene` for guests or `conversation` for private contributions). Enforce the contribution's own privacy rules before opening it. Key reads and inserts lock the matching live membership for share through commit. Use a read-write transaction, even for opening a key.
 
-The upgrade sets `worlds.encrypted_player_journal` to false for existing worlds and new births by default. Only privileged provisioning can set it at birth. Leave it off until every writer encrypts contributions and old writers have drained. Never mark an old world eligible.
+`worlds.encrypted_player_journal` defaults to false. Only privileged provisioning can set it at birth. Leave it off until every writer encrypts contributions.
 
-In a READ COMMITTED runtime transaction set the person context from the verified issuer token and call `clockgrove.request_player_erasure(tenant, town, NULL)`. Show the returned question naming the town and warning that erasure cannot be undone. On explicit confirmation, pass that exact object as the third argument in a fresh authenticated transaction. The binding prevents confirmation after an account switch. Do not store it or use it as authority. Only the signed-in player can ask for themselves. The function derives the player from that session and calls `clockgrove.begin_player_erasure` with definer rights. Runtime cannot call retirement directly. The pending UUID is internal and does not certify completion. The database follows the town's guest claim in either direction and includes every kept world started there, even after a player leaves. A legacy world anywhere in the family stops the transaction before retirement. Roll back the whole request on error.
+In a READ COMMITTED runtime transaction set the person context from the verified issuer token and call `clockgrove.request_player_erasure(tenant, town, NULL)`. Show the returned question naming the town and warning that erasure cannot be undone. On explicit confirmation, pass that exact object as the third argument in a fresh authenticated transaction. The binding prevents confirmation after an account switch. Do not store it or use it as authority. Only the signed-in player can ask for themselves. The function derives the player from that session and calls `clockgrove.begin_player_erasure` with definer rights. Runtime cannot call retirement directly. The pending UUID is internal and does not certify completion. The database follows the town's guest claim in either direction and includes every kept world started there, even after a player leaves. A world without encrypted player journals anywhere in the family stops the transaction before retirement. Roll back the whole request on error.
 
 The family operation revokes memberships across timelines, waits for key users, destroys the keys, removes private play records and requests moderation cleanup. It clears history (including undo images and discarded rows), attempt words, waiting acts, reports, hints, earlier maps, turn preferences, feed progress, mutes in both directions and news registrations. It preserves physical rulings.
 

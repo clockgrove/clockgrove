@@ -12,7 +12,6 @@ import {
   encodePartitionCognition,
   encodePartitionState,
   PartitionStateIntegrityError,
-  previousWorldStateHash,
   routineCognitionReads,
   worldStateHash,
 } from "../src/index.js";
@@ -56,10 +55,6 @@ it("round-trips a stored partition document and keeps the simulator's state hash
   const decoded = decodePartitionState({ ...encoded, document: stored });
   expect(worldStateHash(decoded.state)).toBe(encoded.stateHash);
   expect(encodePartitionState(decoded).documentHash).toBe(encoded.documentHash);
-  // A state stored before issue 1964 carries the SHA-256 of its physical part, and still verifies.
-  expect(encoded.stateHash).not.toBe(previousWorldStateHash(state));
-  const previous = { ...encoded, document: stored, stateHash: previousWorldStateHash(state) };
-  expect(decodePartitionState(previous).state).toEqual(decoded.state);
 });
 
 it("reports tampered documents, state hashes, revisions and schedule rows", () => {

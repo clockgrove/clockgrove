@@ -112,7 +112,7 @@ export interface HeldWords {
 export type JournalAuthorityDecision = Omit<AuthorityDecision, "decidedAt">;
 
 export interface JournalExecuteResult<TResult = unknown> {
-  readonly receiptVersion?: 2;
+  readonly receiptVersion: 2;
   readonly value: TResult;
   readonly events: readonly EventEnvelope<string, unknown>[];
   readonly projectionDelta: unknown;

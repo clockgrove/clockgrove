@@ -332,7 +332,15 @@ export function readVisitorPolicy(
     POLICY_KEYS,
     path,
     "INVALID_POLICY",
-    conflicts.report,
+    (code, field, message) => {
+      if (field === `${path}.game`)
+        conflicts.report(
+          "INVALID_POLICY",
+          field,
+          "Replace game with games[].endings for wins and games[].score.points for points.",
+        );
+      else conflicts.report(code, field, message);
+    },
   );
   if (raw.type !== VISITOR_POLICY_TYPE)
     fail("INVALID_POLICY", `${path}.type`, "expected visitor policy");

@@ -611,14 +611,7 @@ export async function rebuildActorCognition(
   ) {
     const to = from + RECOVERY_PAGE - 1n < through ? from + RECOVERY_PAGE - 1n : through;
     const sources = await read(from, to);
-    const perceived = perceivePage(
-      state,
-      sources,
-      policy,
-      { seekingFood: relating !== undefined },
-      // As far as the journal goes: recording this page saw the settlement past its end too.
-      await eventsAfter(sources, to, committed.coveredPartitionSequence, read),
-    );
+    const perceived = perceivePage(state, sources, policy, { seekingFood: relating !== undefined });
     state = perceived.state;
     const { last } = perceived;
     // Replaying an actor's hearsay can depend on another actor's hearsay or trust earlier
@@ -763,38 +756,20 @@ export function physicalSources(
   return sources;
 }
 
-/**
- * The events just past a page that ends on a transfer, up to `last`: a trade's settlement follows its
- * two transfers, and may lie on the next page.
- */
-async function eventsAfter(
-  page: readonly PhysicalSource[],
-  to: bigint,
-  last: bigint,
-  read: (from: bigint, to: bigint) => Promise<readonly PhysicalSource[]>,
-): Promise<readonly PerceptionSourceEvent[]> {
-  const end = page.at(-1);
-  if (to >= last || !end || !("kernelEvent" in end)) return [];
-  if (end.kernelEvent.type !== "resource.transferred") return [];
-  const next = await read(to + 1n, to + 2n < last ? to + 2n : last);
-  return next.filter((source) => "kernelEvent" in source);
-}
-
 export function perceivePage(
   initial: WorldState,
   sources: readonly PhysicalSource[],
   policy: WorldPerceptionPolicy,
   options: { seekingFood: boolean },
-  following: readonly PerceptionSourceEvent[] = [],
 ) {
   let state = initial;
   let last: { readonly commandId: string } | undefined;
   const perceptions: PerceivedCognition[] = [];
   const ownerDeaths = new Map<string, RelationshipOwnerDeath>();
   const pending: PerceptionSourceEvent[] = [];
-  function flush(following: readonly PerceptionSourceEvent[] = []) {
+  function flush() {
     if (!pending.length) return;
-    const folded = perceiveWorldCognition(state, pending, policy, { ...options, following });
+    const folded = perceiveWorldCognition(state, pending, policy, options);
     state = folded.state;
     perceptions.push(...folded.perceptions);
     for (const [id, death] of folded.ownerDeaths) ownerDeaths.set(id, death);
@@ -817,7 +792,7 @@ export function perceivePage(
       last = source;
     }
   }
-  flush(following);
+  flush();
   return { state, perceptions, ownerDeaths, last };
 }
 
@@ -955,13 +930,9 @@ export async function recordWorldPerceptions(
       ? physicalSources(await ports.events.readPartition(partition, { from, to }))
       : await baseline.sources(from, to);
   const sources = await read(cursor + 1n, target);
-  const perceived = perceivePage(
-    start.state,
-    sources,
-    policy,
-    { seekingFood: cognition.relationships?.relationships === true },
-    await eventsAfter(sources, target, head, read),
-  );
+  const perceived = perceivePage(start.state, sources, policy, {
+    seekingFood: cognition.relationships?.relationships === true,
+  });
   const { last } = perceived;
   const ownerDeaths = new Map([
     // Inherited freezes run only on the page crossing their branch authority cutoff.

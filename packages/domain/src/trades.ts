@@ -203,14 +203,13 @@ export type TradeEventData =
       type: "trade.settled";
       /**
        * `actorId` accepted the offer of `offererActorId`, or of the visitor `offererPersonaId`;
-       * `moves` is all that moved. A journal from before trades settled as one event has none, for
-       * two transfers precede it there.
+       * `moves` records everything exchanged.
        */
       payload: Readonly<{
         tradeId: string;
         actorId: ObjectId;
         receiveObjectId?: string | undefined;
-        moves?: TradeMoves;
+        moves: TradeMoves;
       }> &
         Offerer;
     }>
@@ -412,7 +411,7 @@ export type VisitorTradeFact =
       personaId: string;
       tradeId: string;
       receiveObjectId?: string | undefined;
-      /** As in `trade.settled`. */
+      /** Hand trades record moves. Store transfers use both receiving stores and the offer. */
       moves?: TradeMoves;
     }>
   | Readonly<{ action: "trade-decline" | "trade-withdraw"; personaId: string; tradeId: string }>;

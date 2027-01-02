@@ -638,7 +638,6 @@ function undecidedAct(
     mode,
     ...(place === undefined || branch ? {} : { placed: true as const }),
     ...(place === undefined || !branch || branchMember === undefined ? {} : { branchMember }),
-    // Absent from a database not yet upgraded, whose judge and screening ask for themselves.
     ...(judgeCall === undefined || timelineKind === undefined
       ? {}
       : {

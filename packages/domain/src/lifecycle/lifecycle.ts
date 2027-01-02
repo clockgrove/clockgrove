@@ -125,7 +125,7 @@ export interface LifecycleState {
   readonly entries: readonly LifecycleEntry[];
   /**
    * The dead moved out of `entries` and `state.entities` (sorted by object id, at most
-   * `LIFECYCLE_MAX_LINEAGE`); absent until the first move, so earlier states keep their bytes.
+   * `LIFECYCLE_MAX_LINEAGE`); absent until the first move.
    */
   readonly lineage?: readonly LifecycleLineageEntry[];
 }

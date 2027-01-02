@@ -11,8 +11,8 @@ const scope = {
 };
 function rawReader(...documents: Uint8Array[]) {
   return {
-    async *readEventBytes() {
-      yield* documents;
+    async *readPositionedEvents() {
+      for (const bytes of documents) yield { bytes, journalPosition: 30n };
     },
   };
 }
@@ -51,9 +51,12 @@ describe("journal replay", () => {
     );
   });
 
-  it("replays a legacy event and a new partition by ingestion metadata", async () => {
-    const legacy = await readFile(new URL("event-v2.json", fixtureDirectory));
-    const { journalPosition: _, ...immutable } = JSON.parse(legacy.toString());
+  it("replays events across partitions by ingestion metadata", async () => {
+    const weather = await readFile(new URL("event-v2.json", fixtureDirectory));
+    const { envelopeVersion: _, ...immutable } = JSON.parse(weather.toString());
+    expect(() => decodeEventBytes(JSON.stringify({ ...immutable, journalPosition: "30" }))).toThrow(
+      "event.envelopeVersion",
+    );
     const current = new TextEncoder().encode(
       JSON.stringify({
         ...immutable,
@@ -65,12 +68,11 @@ describe("journal replay", () => {
         partitionSequence: "1",
       }),
     );
-    const read = (last: bigint, first = 30n) =>
+    const read = (last: bigint) =>
       replayJournal(
         {
-          ...rawReader(current),
           async *readPositionedEvents() {
-            yield { bytes: legacy, journalPosition: first };
+            yield { bytes: weather, journalPosition: 30n };
             yield { bytes: current, journalPosition: last };
           },
         },
@@ -83,10 +85,8 @@ describe("journal replay", () => {
       lastJournalPosition: 34n,
     });
     await expect(read(30n)).rejects.toThrow("non-increasing ingestion positions");
-    await expect(read(34n, 29n)).rejects.toThrow("inconsistent ingestion metadata");
-    await expect(replayJournal(rawReader(current), scope, {}, (state) => state)).rejects.toThrow(
-      "ingestion metadata",
-    );
+    await expect(read(29n)).rejects.toThrow("non-increasing ingestion positions");
+    await expect(read(undefined as never)).rejects.toThrow("missing ingestion metadata");
     expect(() =>
       decodeEventBytes(
         JSON.stringify({ ...JSON.parse(new TextDecoder().decode(current)), journalPosition: "34" }),

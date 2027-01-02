@@ -248,7 +248,7 @@ export type VisitorAmountDecision =
 
 /** Applies a recorded change of amounts by a visitor; revision and time stay as they were. */
 export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFact): WorldState {
-  const { tradeId, passes = [], clash } = fact;
+  const { passes = [], clash } = fact;
   if (clash) {
     for (const { objectId, kind, quantity, outcome, after } of [clash.left, clash.right]) {
       const group = state.entities.find((e) => e.objectId === objectId);
@@ -287,7 +287,7 @@ export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFac
   const changed = fact.changes.reduce((at, change) => changeAmounts(at, change), state);
   const next = passes.reduce(applyOwnershipPass, changed);
   const [first] = fact.changes;
-  if (next.deliveries && fact.giverKind && !tradeId && first?.type === "amount.joined") {
+  if (next.deliveries && fact.giverKind && first?.type === "amount.joined") {
     const { toObjectId, kind, quantity } = first.payload;
     return createWorldState(
       settleDelivery(next, {
@@ -300,14 +300,7 @@ export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFac
       }),
     );
   }
-  if (tradeId === undefined) return createWorldState(next);
-  // Trades by hand were once recorded so, and replay as they were settled.
-  if (!state.trades?.some((open) => open.tradeId === tradeId))
-    throw new DomainValidationError("fact.tradeId", "unknown offer");
-  return createWorldState({
-    ...next,
-    trades: state.trades.filter((open) => open.tradeId !== tradeId),
-  });
+  return createWorldState(next);
 }
 
 /** The decision that makes `changes` and then puts things in `hands`. */

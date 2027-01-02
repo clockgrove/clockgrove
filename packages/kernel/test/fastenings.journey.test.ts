@@ -30,7 +30,7 @@ import { containmentFixture, containmentInput, fixturePayload } from "./containm
 
 it("opens a latch from inside and a lid by key, then forces a braced bar from outside", () => {
   const named = (id: string) => ({ id, name: id, description: id });
-  const { spaces, game } = parseVisitorPolicy({
+  const { spaces, fastenings: declared } = parseVisitorPolicy({
     type: VISITOR_POLICY_TYPE,
     schemaVersion: 1,
     entrySpaceId: "yard",
@@ -46,15 +46,13 @@ it("opens a latch from inside and a lid by key, then forces a braced bar from ou
       { ...named("loft"), exits: [{ name: "down", to: "hall" }] },
     ],
     entities: ["chest", "key", "chair"].map(named),
-    game: {
-      fastenings: [
-        { id: "gate", kind: "latch", on: { spaceId: "yard", exit: "in" }, withstands: 15 },
-        { id: "lid", kind: "lock", on: { entityId: "chest" }, keyId: "key", withstands: 50 },
-        { id: "hatch", kind: "bar", on: { spaceId: "loft", exit: "down" }, withstands: 20 },
-      ],
-    },
+    fastenings: [
+      { id: "gate", kind: "latch", on: { spaceId: "yard", exit: "in" }, withstands: 15 },
+      { id: "lid", kind: "lock", on: { entityId: "chest" }, keyId: "key", withstands: 50 },
+      { id: "hatch", kind: "bar", on: { spaceId: "loft", exit: "down" }, withstands: 20 },
+    ],
   });
-  const fastenings = game!.fastenings!;
+  const fastenings = declared!;
   let state: FasteningState = {};
   const door = (spaceId: string, exit: string) =>
     doorHold(fastenings, spaces, { ...state, spaceId }, exit)!;

@@ -767,7 +767,12 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
                 answer: { ok: true, reply: { ...reply, value: { proposal: { kind: "kill" } } } },
               },
             });
-            return { value: append.stableResult, events: [], projectionDelta: null };
+            return {
+              receiptVersion: 2,
+              value: append.stableResult,
+              events: [],
+              projectionDelta: null,
+            };
           },
         },
       },

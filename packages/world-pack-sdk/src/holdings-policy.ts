@@ -20,7 +20,6 @@ import { exact, nonNegativeInteger, text } from "./validation/shape.js";
 export type { HoldingDeclaration } from "@clockgrove/domain";
 
 const CODE = "INVALID_POLICY";
-/** As a private game's pieces and lines. */
 const MAX_NAME = 64;
 const MAX_DESCRIPTION = 500;
 

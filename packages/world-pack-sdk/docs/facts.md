@@ -15,7 +15,7 @@ Things, [bodies](../../../docs/world-and-play.md#player) and places carry plain 
 | | `feeds` | integer 1 to 10000: the hunger one meal of it takes away |
 | | `serves` | `lead`, `bandage` |
 | | `writing` | a phrase: the words on it |
-| | `script` | a phrase: what the `writing` is in, when not everyone reads it; needs `writing`. A living [lesson](visitor-policy/single-player-game.md#know-how) can teach it |
+| | `script` | a phrase: what the `writing` is in, when not everyone reads it; needs `writing`. A living [lesson](visitor-policy/people.md#know-how) can teach it |
 | Body: a [visitor body id](visitor-policy/people.md#visitor-bodies) or a manifest archetype id for characters | `hands` | integer 0 to 16 |
 | | `reach` | `short`, `ordinary`, `long` |
 | | `strength` | `weak`, `ordinary`, `strong` |
