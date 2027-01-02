@@ -11,6 +11,8 @@ import {
   type AmountLoss,
   createWorldState,
   discoveryNeedSenses,
+  guestLabel,
+  isCharacter,
   type LifecyclePolicy,
   samePerson,
   type WorldState,
@@ -1073,6 +1075,25 @@ function changedSince(
   return "refusal" in now || optionsOf(now.prepared) !== optionsOf(asked);
 }
 
+/** A longer request, a way or an authored use still belongs to the referee. */
+function namesUnavailablePerson(action: string, menu: VisitorWordsMenu, act: VisitorAct) {
+  const phrase = action.trim().toLowerCase();
+  if (!phrase.startsWith("follow ")) return false;
+  const fallback = phrase.replace(/[.!?]$/u, "");
+  const matches = (label: string) =>
+    label.toLowerCase() === phrase || label.toLowerCase() === fallback;
+  if (menu.acts.some(({ says }) => matches(says))) return false;
+  const named = (name: string | undefined) => name !== undefined && matches(`follow ${name}`);
+  return (
+    act.locked.players?.some(({ playerName, personaId }) =>
+      named(playerName ?? guestLabel(personaId)),
+    ) ||
+    act.state.entities.some(
+      (entity) => isCharacter(entity) && named(visitorItemById(act.policy, entity.objectId)?.name),
+    )
+  );
+}
+
 /** Leaves the attempt to the referee, or says why it can't. */
 function ask(
   act: VisitorAct,
@@ -1095,6 +1116,19 @@ function ask(
   const chosen = guidance
     ? directionTo(menu, named.action)
     : menu && direct?.(named.action, menu.acts, act, confirm);
+  if (chosen?.refusal)
+    return { ...refused(chosen.refusal), visitorDenial: "policy-denied" as const };
+  if (
+    !chosen &&
+    menu &&
+    direct &&
+    confirm === undefined &&
+    namesUnavailablePerson(named.action, menu, act)
+  )
+    return {
+      ...refused({ code: "no-effect", reason: "You can only follow another player who is here." }),
+      visitorDenial: "policy-denied" as const,
+    };
   if (guidance && !chosen)
     return { ...fitsNone(menu, act, true), visitorDenial: "policy-denied" as const };
   if (chosen)

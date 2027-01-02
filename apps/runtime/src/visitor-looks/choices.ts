@@ -22,6 +22,7 @@ function played({ act, type, payload }: Candidate) {
     const { kind, ...fields } = act;
     return { kind: "order", act: kind, ...fields };
   }
+  if (type === "visitor.stand") return { kind: "stand", instruction: payload.instruction };
   if (type === "visitor.move") return { kind: "go", exit: act.exit };
   if (type === "visitor.mobility" && ["pickup", "drop", "give"].includes(act.kind))
     return { kind: "carry", act: act.kind, thingId: act.objectId, ...(act.to && { toId: act.to }) };
@@ -189,6 +190,7 @@ export async function choices(
     if (orderActs.has(type)) return true;
     return [
       "visitor.move",
+      "visitor.stand",
       "visitor.use",
       "visitor.mobility",
       "visitor.examine",

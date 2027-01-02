@@ -12,22 +12,30 @@ import {
   resolveVisitorTarget,
   returnBody,
   stepOutBody,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
 import { jobOf, nextJob } from "../../world-command/standing-work.js";
-import { refused } from "../act.js";
+import { refused, type VisitorAct } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import { installedMap } from "../mobility.js";
-import { offersFrom } from "../offers.js";
+import { already, offer, offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, joined } from "../reading.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
     standing:
-      | { readonly instruction: StandingInstruction }
+      | { readonly instruction: StandingInstruction; readonly onlyFollowing?: true }
       | { departure: true; peer?: string; follow?: string };
   }
+}
+
+const notFollowing = "You are not following anyone.";
+
+function following(act: VisitorAct) {
+  const standing = visitorsOf(act.state).body(act)?.standing;
+  return standing && "instruction" in standing && standing.instruction.kind === "follow";
 }
 
 export const standingFamily: VisitorFamily<"standing"> = {
@@ -49,11 +57,25 @@ export const standingFamily: VisitorFamily<"standing"> = {
         ...(peer !== undefined && { peer }),
         ...(follow !== undefined && { follow }),
       });
+    if (payload.stopFollowing === true && holdsOnly(payload, "stopFollowing"))
+      return joined({ instruction: { kind: "stop" }, onlyFollowing: true });
     if (!holdsOnly(payload, "instruction")) return undefined;
     const parsed = standingInstruction.safeParse(payload.instruction);
     return parsed.success ? joined({ instruction: parsed.data }) : undefined;
   },
-  offers: offersFrom(() => []),
+  offers: offersFrom(({ act, people, words }) => {
+    const choices = people.map(({ id: personaId, name }) => {
+      const instruction = { kind: "follow", personaId };
+      return offer(instruction, `follow ${name}`, "visitor.stand", { instruction });
+    });
+    if (!words) return choices;
+    const stop = { kind: "stop-following" };
+    if (following(act))
+      choices.push(offer(stop, "stop following", "visitor.stand", { stopFollowing: true }));
+    else if (/^stop following[.!?]?$/iu.test(words.trim()))
+      choices.push(already(stop, "stop following", "visitor.stand", notFollowing));
+    return choices;
+  }),
   run(act, decision) {
     if ("departure" in decision) {
       const { players, clockPolicy } = act.locked;
@@ -87,6 +109,9 @@ export const standingFamily: VisitorFamily<"standing"> = {
         mode === "out" ? { changed: act.state } : {},
       );
     }
+    // Another command can replace the order between matching the words and taking this lock.
+    if (decision.onlyFollowing && !following(act))
+      return refused({ code: "no-effect", reason: notFollowing });
     const { instruction } = decision;
     if (instruction.kind === "work") {
       const job = jobOf(instruction, act);

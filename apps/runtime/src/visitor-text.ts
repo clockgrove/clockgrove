@@ -39,7 +39,7 @@ const visitorFields: Readonly<Record<string, readonly string[]>> = {
   "visitor.force": ["target", "toolId"],
   "visitor.bar": ["objectId", "targetId", "confirmCommandId"],
   "visitor.brace": ["objectId", "exit", "confirmCommandId"],
-  "visitor.stand": ["instruction", "stepOut", "peer", "follow"],
+  "visitor.stand": ["instruction", "stopFollowing", "stepOut", "peer", "follow"],
   "visitor.ask": ["characterId", "action", "confirmCommandId"],
   "visitor.mobility": ["action", "confirmCommandId"],
   "visitor.try": ["gameId", "result", "type", "action", "confirmCommandId"],

@@ -25,7 +25,7 @@ export function offeredWords(
   return undefined;
 }
 
-/** Only a unique authored use or holding phrase is a direct command. */
+/** Only a unique authored use, holding or following phrase is a direct command. */
 export const offeredAct: NonNullable<
   NonNullable<NonNullable<WorldCommandPorts["referee"]>["words"]>["direct"]
 > = (words, offers, visitor, confirm) => {
@@ -58,11 +58,19 @@ export const offeredAct: NonNullable<
     (confirm === undefined
       ? offeredWords(
           offers.filter(({ act }) =>
-            ["ask-hold", "accept-hold", "decline-hold", "end-hold"].includes(act.kind),
+            [
+              "ask-hold",
+              "accept-hold",
+              "decline-hold",
+              "end-hold",
+              "follow",
+              "stop-following",
+            ].includes(act.kind),
           ),
           phrase,
           fallback,
-          (input, label) => input === label.replace(/ for you$/u, " for me"),
+          (input, label, act) =>
+            act.kind !== "follow" && input === label.replace(/ for you$/u, " for me"),
         )
       : undefined);
   const chosen = offers.find(({ act }) => act === matched);

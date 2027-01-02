@@ -55,6 +55,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
       | "rules"
       | "turns"
       | "timed",
+    givingUp = false,
   ) {
     const trap = scenario === "trap";
     const retrieval = scenario === "retrieval" || scenario === "dark-retrieval";
@@ -212,6 +213,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
             name: "Race",
             ...(scenario === "guest-loop" && { space: "beacon.hall" }),
             about: "Light the lamp",
+            ...(givingUp && { givingUp: { name: "Stop", says: "Stopped.", result: "loss" } }),
             players: { min: players, max: players },
             start: { on: players === 2 ? "players" : "world" },
             ...(scenario === "turns" && {
@@ -437,6 +439,12 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   expect(check("--max-positions", "12")).toMatchObject({
     refusal: { code: "INCOMPLETE", message: expect.stringContaining("overlapping acts") },
     result: { complete: false, positions: 12, stopped: "max-positions" },
+  });
+  // Giving up brings the full words menu into the two-player search.
+  await pack(2, "disconnected", true);
+  expect(check()).toMatchObject({
+    refusal: { code: "TRAP" },
+    result: { complete: true, unreachable: ["light"] },
   });
   await pack(1, "timed");
   expect(check("--max-positions", "20")).toMatchObject({
