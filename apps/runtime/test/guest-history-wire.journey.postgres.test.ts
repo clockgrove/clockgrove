@@ -9,6 +9,7 @@ import * as database from "../../../scripts/database/lib.mjs";
 import type { LocalDatabaseFixture } from "../local/world.js";
 import { adminSql } from "./admin-sql.js";
 import { guestWorlds } from "./guest-shared-world.js";
+import { visitUpperPlace } from "./guest-wire-crossings.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
@@ -136,8 +137,7 @@ it("bounds notebook and recap trips", async ({ onTestFinished }) => {
         return counts;
       };
       const here = await report(1);
-      await act({ kind: "go", exit: "north" });
-      await act({ kind: "go", exit: "south" });
+      await visitUpperPlace(guest!.environment, initial.worldId, act);
       const there = await report(2);
       there.forEach((count, i) => expect(count).toBeLessThanOrEqual(here[i]!));
 
