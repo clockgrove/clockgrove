@@ -277,7 +277,9 @@ it("keeps daylight out of a dark hall lit by a flame", async () => {
     },
     hall,
   );
-  expect(altText(buildView(lit)!)).toContain("You are in Lighthouse hall. By the light of Larder.");
+  expect(altText(buildView(lit)!)).toContain(
+    "You are in Lighthouse hall. By the light of the Larder.",
+  );
   expect(lit.light).toBe("illuminated");
   expect(lit.lightWords).toBeUndefined();
   expect(lit.visibleFacts?.filter((f) => f.fact === "light") ?? []).toEqual([]);

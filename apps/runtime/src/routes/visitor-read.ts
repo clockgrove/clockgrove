@@ -1,4 +1,4 @@
-import { AuthorizationRefusedError } from "@clockgrove/application";
+import { AuthorizationRefusedError, JournalRevisionConflictError } from "@clockgrove/application";
 import { decodeObservationRequest } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { VisitorQuestion } from "@clockgrove/persistence";
@@ -48,6 +48,8 @@ export function authorizeVisitor(
     });
 }
 
+const READ_ATTEMPTS = 3;
+
 /** Answers what a visitor reads of the world they are in. */
 export async function visitorRead<Name extends keyof VisitorReads, Query = undefined>(
   server: RouteServer,
@@ -61,9 +63,19 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
       scopeApart,
       split,
       texts,
-      ask: (scope, context, query, conversationReader) => {
+      ask: async (scope, context, query, conversationReader) => {
         const read = requiredRead(server, name);
-        return ask(read, scope, context, query, conversationReader);
+        for (let attempt = 1; ; attempt++)
+          try {
+            return await ask(read, scope, context, query, conversationReader);
+          } catch (error) {
+            // A rule can change the world while a read judges what the visitor may do in it.
+            if (
+              attempt === READ_ATTEMPTS ||
+              !(error instanceof JournalRevisionConflictError && error.kind === "partition")
+            )
+              throw error;
+          }
       },
     });
   if (
