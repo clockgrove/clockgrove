@@ -931,13 +931,7 @@ function applyAct(state: WorldState, fact: VisitorPlotFact): WorldState {
                 payload: fact.growth,
               } as Pick<WorldEvent, "type" | "payload">);
         return createWorldState({
-          ...endPlotClaim(
-            settled,
-            fact.plotId,
-            fact.plantId,
-            fact.standing,
-            fact.offersStand === true,
-          ),
+          ...endPlotClaim(settled, fact.plotId, fact.plantId, fact.standing),
           revision: state.revision,
           simulationTime: state.simulationTime,
         });

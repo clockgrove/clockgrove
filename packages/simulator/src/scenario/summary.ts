@@ -153,7 +153,6 @@ const RESOURCE_TYPES = new Set([
   "object.retired",
   "resource.offered",
   "resource.consumed",
-  "resource.appeared",
   "resource.spoiled",
   "resource.weather-integrated",
   "growth.stage-changed",

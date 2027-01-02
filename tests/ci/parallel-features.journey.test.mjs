@@ -163,7 +163,7 @@ export const ${id}LookFamily: LookFamily<"${id}"> = { id: "${id}" };
     enter("packages/simulator/engine-list.txt", /^event /u, `event ${type} 1`);
     enter("db/schema/03_journal.sql", /^ {8}'[\w.-]+',$/u, `        '${type}',`);
   }
-  write(`db/migrations/2026122500${minute}-${id}.sql`, rows.join(""));
+  write(`db/upgrades/2026122500${minute}-${id}.sql`, rows.join(""));
 }
 
 const features = [

@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { checkInfrastructure } from "../infra/check-configuration.mjs";
 import { maskedOutput } from "./check-secrets.mjs";
 import { deploymentRoleKeys } from "./ci/deployment-authority.mjs";
-import { isShallowCheckout, releaseCommit } from "./database/verify-releases.mjs";
 import { isolatedTofu, offline } from "./lib/opentofu.mjs";
 import { withProviderIpc } from "./provider-ipc.mjs";
 import {
@@ -39,10 +38,6 @@ try {
   const worldDirectory = at === 0 ? path.resolve(args[1]) : path.join(root, "worlds/fixture");
   await checkInfrastructure(root, worldDirectory);
   run(path.join(root, "node_modules/.bin/tsc"), ["--project", "infra/tsconfig.json"]);
-  // Both upgrade journeys need main's history. Resolve the older starting point used by
-  // schema-upgrade.postgres in shallow CI before either worker can contend for shallow.lock
-  // or block on Git while its database subprocesses have deadlines running.
-  if (isShallowCheckout()) releaseCommit(3);
   run(path.join(root, "node_modules/.bin/vitest"), [
     "run",
     "--config",

@@ -64,7 +64,6 @@ export const resourceActs: WorldActs = {
             const index = events.findIndex(
               (event) =>
                 event.type === "resource.offered" ||
-                event.type === "resource.appeared" ||
                 (event.type === "object.created" &&
                   (event.payload.quantityAdded !== 0 ||
                     (event.payload.object.resource?.quantity ?? 0) !== 0)),

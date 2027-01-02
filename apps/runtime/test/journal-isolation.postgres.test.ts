@@ -326,7 +326,7 @@ async function readEventIds(
 ): Promise<string[]> {
   const reader = new PostgreSqlJournalEventReader(client, authorization(side, ceiling) as never);
   const ids: string[] = [];
-  for await (const bytes of reader.readEventBytes({
+  for await (const { bytes } of reader.readPositionedEvents({
     tenantId: `tenant-j-${scopeSide}`,
     timelineId: `timeline-j-${scopeSide}`,
   } as never)) {

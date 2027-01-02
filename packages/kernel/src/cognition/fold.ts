@@ -44,7 +44,6 @@ import {
   whereaboutsEvidence,
 } from "./beliefs.js";
 import {
-  agreedTransfers,
   type DoneDeed,
   deedsOfEvent,
   hearDeed,
@@ -138,8 +137,6 @@ export interface PerceivedCognition extends RecordedPerception {
 /** How `perceiveWorldCognition` perceives: `seekingFood` attaches what relationships need. */
 export interface PerceiveOptions {
   readonly seekingFood?: boolean;
-  /** The events just past `events`, when they may end inside a trade: its settlement says it was one. */
-  readonly following?: readonly PerceptionSourceEvent[];
 }
 
 /**
@@ -208,7 +205,7 @@ export function perceiveWorldCognition(
   readonly state: WorldState;
   readonly ownerDeaths: ReadonlyMap<string, RelationshipOwnerDeath>;
 } {
-  return perceive(stateBefore, events, perception, options.seekingFood === true, options.following);
+  return perceive(stateBefore, events, perception, options.seekingFood === true);
 }
 
 function perceive(
@@ -216,7 +213,6 @@ function perceive(
   events: readonly PerceptionSourceEvent[],
   perception: WorldPerceptionPolicy,
   seeking: boolean,
-  following: readonly PerceptionSourceEvent[] = [],
 ): {
   readonly perceptions: PerceivedCognition[];
   readonly state: WorldState;
@@ -226,11 +222,9 @@ function perceive(
   const perceptions: PerceivedCognition[] = [];
   let state = stateBefore;
   const ownerDeaths = new Map<string, RelationshipOwnerDeath>();
-  const agreed = agreedTransfers([...events, ...following]);
+
   for (const source of events) {
-    const done = agreed.has(source.eventId)
-      ? []
-      : deedsOfEvent(state, source.kernelEvent, perception.ownership);
+    const done = deedsOfEvent(state, source.kernelEvent, perception.ownership);
     const before = state;
     state = replayWorldEvents(state, [source.kernelEvent]);
     if (source.kernelEvent.type === "lifecycle.died")

@@ -2,7 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 17
 // test-claim: A signed-in player reads the same journal and personal
-//   cursor after a deploy upgrades a populated database and preserves guest places.
+//   cursor after a redeploy checks a populated database and preserves guest places.
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,10 +15,6 @@ import * as deploy from "../../../scripts/ci/deploy.mjs";
 import { restrictedRoleKeys } from "../../../scripts/database/deployment-roles.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
-// @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import * as releases from "../../../scripts/database/verify-releases.mjs";
-// @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import {
   bundleLocalWorker,
   type LocalDatabaseFixture,
@@ -26,7 +22,7 @@ import {
   runLocalWorld,
 } from "../local/world.js";
 
-database.needsOwnDatabaseServer("installs a released schema and enables the deploy migrator login");
+database.needsOwnDatabaseServer("enables the deploy migrator login");
 
 async function post(
   { origin, scope, player }: LocalWorldReady,
@@ -49,7 +45,7 @@ async function snapshot(world: LocalWorldReady) {
   };
 }
 
-it("preserves journal entries and the player's read cursor across a deploy upgrade", async ({
+it("preserves journal entries and the player's read cursor across a redeploy", async ({
   onTestFinished,
 }) => {
   const directory = await mkdtemp(path.join(tmpdir(), "upgrade-world-"));
@@ -132,78 +128,16 @@ it("preserves journal entries and the player's read cursor across a deploy upgra
   const { stamp: current, upgrades } = await database.schemaBaseline();
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const { tools, environment } = fixture;
-    // The newest `main` that lacks an upgrade of this checkout.
-    await releases.installSchemaAt(tools, environment, releases.upgradeStarts()[0]);
+    await database.applyMigrations(tools, environment);
     const query = async (sql: string) => (await database.psqlQuery(tools, environment, sql)).trim();
     const stamp = () => query("SELECT obj_description('clockgrove'::regnamespace, 'pg_namespace')");
-    const held = (await query("SELECT name FROM clockgrove_release.named_upgrades")).split("\n");
-    const changes = (change: RegExp) =>
-      (upgrades as [string, string | Buffer][])
-        .filter(([name]) => !held.includes(name))
-        .flatMap(([, sql]) => [...String(sql).matchAll(change)]);
-    const tables = (change: RegExp) => changes(change).map(([, table]) => table!);
-    const added = tables(/^CREATE TABLE (clockgrove\w*\.\w+)/gmu);
-    const widened = tables(/^ALTER TABLE (clockgrove\w*\.\w+) ADD COLUMN/gmu);
-    const renamed = changes(/^ALTER TABLE (clockgrove\w*)\.(\w+) RENAME TO (\w+);/gmu);
-    // This Worker cannot play without a table or caller function its own upgrade adds. The world is then played on
-    // this checkout's schema, and every row the older schema has a table for is copied into it.
-    const callerMissing = changes(/^CREATE FUNCTION (clockgrove\.check_caller)\(/gimu).length > 0;
-    const { before } = await (added.length === 0 && !callerMissing
-      ? provision(fixture)
-      : database.withDisposableDatabase(async (played: LocalDatabaseFixture) => {
-          await database.applyMigrations(played.tools, played.environment);
-          const result = await provision(played);
-          // One with a new column and no rows has nothing to copy; with rows, the copy fails.
-          const empty: string[] = [];
-          for (const table of new Set(widened.filter((name) => !added.includes(name))))
-            if (
-              (
-                await database.psqlQuery(
-                  played.tools,
-                  played.environment,
-                  `SELECT count(*) FROM ${table}`,
-                )
-              ).trim() === "0"
-            )
-              empty.push(table);
-          const dump = await ownedSubprocess(
-            (played.tools as unknown as { pg_dump: string }).pg_dump,
-            [
-              "--data-only",
-              // An older schema fills its own lists, such as the event types.
-              "--column-inserts",
-              "--on-conflict-do-nothing",
-              "--exclude-schema=clockgrove_release",
-              // Each schema installs its own event registries. Copy only the played data.
-              "--exclude-table-data=clockgrove.cognitive_event_types",
-              "--exclude-table-data=clockgrove.event_type_uses",
-              ...[...added, ...empty].map((table) => `--exclude-table=${table}`),
-            ],
-            { env: played.environment },
-          );
-          expect(dump.status, dump.stderr).toBe(0);
-          // A table that has another name by now is copied into the one the older schema has.
-          const rows = renamed.reduce(
-            (sql, [, schema, before, after]) =>
-              sql.replaceAll(
-                `\nINSERT INTO ${schema}.${after} (`,
-                `\nINSERT INTO ${schema}.${before} (`,
-              ),
-            dump.stdout as string,
-          );
-          await database.psql(
-            tools,
-            environment,
-            `SET session_replication_role = replica;\n${rows}`,
-          );
-          return result;
-        }));
-    // Exercise the prior login and a populated place through the hosted deployment path.
+    const { before } = await provision(fixture);
+    // Exercise a restricted login and a populated place through the hosted deployment path.
     await database.psql(
       tools,
       environment,
       `
-      ALTER ROLE clockgrove_guest_admission LOGIN PASSWORD '${database.scramVerifier(randomBytes(32).toString("hex"))}';
+      CREATE ROLE clockgrove_guest_admission LOGIN PASSWORD '${database.scramVerifier(randomBytes(32).toString("hex"))}';
       INSERT INTO clockgrove_management.guest_places
       SELECT tenant_id, world_id, timeline_id, 'guest:upgrade', 123
       FROM clockgrove.timelines WHERE kind='live' LIMIT 1`,

@@ -9,7 +9,7 @@ import type {
   StoredEvent,
 } from "./journal-reader.js";
 import { type RuntimeMetrics, recordMetric } from "./metrics.js";
-import { plainValue, worldStateHash, worldStateHashMatches } from "./partition-state.js";
+import { plainValue, worldStateHash } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { CommittedPartitionState, PartitionSnapshotPorts, SnapshotRef } from "./snapshots.js";
 import { isSnapshotCompatible, loadPartitionSnapshot, snapshotCompatibility } from "./snapshots.js";
@@ -259,19 +259,9 @@ export async function replayToSequence(
   return replayPartition(scope, start, to, ports);
 }
 
-/**
- * Whether a replay reached a recorded state hash: its state hash, or a hash in a form recorded before
- * issue 1964 or issue 483 (`worldStateHashMatches`).
- */
+/** Whether a replay reached the recorded state hash. */
 export function replayReached(result: PartitionReplayResult, recorded: string): boolean {
-  return worldStateHashMatches(result.state, recorded);
-}
-
-/** The result with its hash in the recorded form when it reached `recorded`. */
-function recordedForm(result: PartitionReplayResult, recorded: string): PartitionReplayResult {
-  return result.stateHash !== recorded && replayReached(result, recorded)
-    ? { ...result, stateHash: recorded }
-    : result;
+  return result.stateHash === recorded;
 }
 
 /** `exact` compares full replay, snapshot replay and the live hash; `diagnostic` also every snapshot. */
@@ -332,7 +322,7 @@ export async function verifyPartitionReplay(
     (ref) => ref.compatibility.kernelRegistryHash === kernelRegistryHash,
   );
   for (const ref of mode === "diagnostic" ? comparable : []) {
-    const { stateHash } = recordedForm(await advance(ref.coveredPartitionSequence), ref.stateHash);
+    const { stateHash } = await advance(ref.coveredPartitionSequence);
     checkpoints.push({
       snapshotId: ref.snapshotId,
       coveredPartitionSequence: ref.coveredPartitionSequence,
@@ -341,7 +331,7 @@ export async function verifyPartitionReplay(
     });
   }
   const full: PartitionReplayResult = {
-    ...recordedForm(await advance(target), live),
+    ...(await advance(target)),
     eventsApplied: applied,
     start: "birth",
   };
@@ -359,7 +349,7 @@ export async function verifyPartitionReplay(
       coveredPartitionSequence: latest.coveredPartitionSequence,
       snapshotId: latest.snapshotId,
     };
-    fromSnapshot = recordedForm(await replayPartition(scope, start, target, ports), live);
+    fromSnapshot = await replayPartition(scope, start, target, ports);
   }
   const mismatches = [
     ...(full.stateHash === live ? [] : ["full-vs-live"]),

@@ -52,8 +52,6 @@ export interface WorldPackPorts {
     artifact: WorldPackArtifactRef,
     source: unknown,
   ) => Promise<string>;
-  /** Author checks also validate living objectives on packs with no guest or clock mode yet. */
-  readonly requireLivingObjectives?: boolean;
   /** Deterministic, type-preserving bytes for a plain value (strings, safe integers, bigint). */
   canonicalBytes(value: unknown): Uint8Array;
   /** Lowercase hexadecimal SHA-256 of the exact bytes. */

@@ -6206,8 +6206,8 @@ export async function sweepDueWorldReactions(
 /**
  * Decision: a partition is due once its head is 2,000 events past its latest compatible snapshot, the
  * replay page (`REPLAY_PAGE`, partition-replay.ts), so replay from the latest snapshot reads about one
- * page of suffix. A partition with no compatible snapshot (new, after migration 0029, or after a
- * registry or pack change) is due once its head is past its snapshots. Not exported: workerd accepts
+ * page of suffix. With no compatible snapshot, a partition is due at its first head or once its head
+ * advances past all existing snapshots. Not exported: workerd accepts
  * only functions and handlers as the entry module's exports.
  */
 const SNAPSHOT_INTERVAL_EVENTS = 2_000n;
@@ -6215,7 +6215,7 @@ const SNAPSHOT_INTERVAL_EVENTS = 2_000n;
 /**
  * Decision: 4 partitions per cron run, one after another on one connection. Each costs an exact replay
  * of its whole journal from birth and one snapshot write, so a run stays a few replays long; a larger
- * backlog drains over later runs. Migration 0030 hands them out least recently attempted first and
+ * backlog drains over later runs. The database selects partitions least recently attempted first and
  * stamps each pick, so partitions that keep failing take turns with the rest instead of every slot.
  */
 const SNAPSHOT_SWEEP_LIMIT = 4;
@@ -6265,7 +6265,7 @@ async function auditJournals(env: RuntimeEnvironment) {
  * its invocation limits are its own: a replay cut off at the CPU limit takes no recovery with it. For
  * each due partition, as its world's system principal, verify the live projection by exact replay and
  * then snapshot the verified head (`maintainPartitionSnapshot`). Never inside a journal transaction;
- * writes only snapshot rows and artifacts, and 0030's attempt stamp. Replay throughput and
+ * writes only snapshot rows, artifacts and the partition’s attempt stamp. Replay throughput and
  * mismatches, snapshot age, size, creation time and verification result, and artifact metrics go to
  * `METRICS`. A non-integrity failure of one partition is logged by class and counted, and the others
  * still run, unless the shared connection itself is gone.
@@ -6286,7 +6286,6 @@ export async function sweepPartitionSnapshots(
     const counts = {
       written: 0,
       notQuiescent: 0,
-      legacyHeads: 0,
       verificationFailures: 0,
       partitionFailures: 0,
       deferred: 0,
@@ -6305,7 +6304,6 @@ export async function sweepPartitionSnapshots(
         const outcome = await maintainPartitionSnapshot(authorization, scope, ports, logger);
         if (outcome === "written") counts.written += 1;
         else if (outcome === "not-quiescent") counts.notQuiescent += 1;
-        else if (outcome === "legacy-head") counts.legacyHeads += 1;
         else counts.verificationFailures += 1;
       } catch (error) {
         counts.partitionFailures += 1;

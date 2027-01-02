@@ -38,7 +38,6 @@ import {
   decodeTimelineClockPolicy,
   decodeWorldContinuation,
   encodeCanonicalNode,
-  encodePartitionCognition,
   fatalScene,
   type GameTable,
   GameTableForgottenError,
@@ -93,7 +92,6 @@ import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journa
 import {
   asWorldOwner,
   insertDecisionCognitionReads,
-  insertPartitionCognition,
   readPartitionCognition,
   readPlaceCognition,
 } from "./postgres-partition-cognition.js";
@@ -878,16 +876,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             continuation,
             cognition,
           );
-          // A state written before issue 483 embeds its cognition: its first command moves it to the
-          // partition's private record, and the state it writes is physical.
-          const embedded = encodePartitionCognition(locked.document.state);
           const writer = {
             commandId: request.command.commandId,
             principalId: request.authorization.principalId,
             authorityDecisionId: request.authorityDecision.authorityDecisionId,
           };
-          if (!physicalBranch && cognition === undefined && embedded !== undefined)
-            await insertPartitionCognition(this.client, key, writer, embedded);
           const deals =
             learning?.deals &&
             (await readDeedEvidence(

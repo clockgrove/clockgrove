@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 0.1
-// test-claim: Living game declarations resolve scoring and order defaults and locate conflicting ranks, hints and endings.
+// test-claim: Visitor policies reject singular games, check required pieces, resolve score and order defaults and locate conflicting ranks, hints and endings.
 import { expect, it } from "vitest";
 import { parseVisitorPolicy } from "../src/index.js";
 
@@ -8,13 +8,14 @@ const when = { is: "player-in", space: "hall" };
 const point = { id: "home", when };
 const score = { name: "Visits", points: [point] };
 const ending = { id: "done", name: "Done", says: "Welcome.", how: "Go home.", when, result: "win" };
-function read(change: object) {
+function read(change: object, policy: object = {}) {
   return parseVisitorPolicy({
     type: "clockgrove.visitor-policy",
     schemaVersion: 1,
     entrySpaceId: "hall",
     spaces: [{ id: "hall", name: "Hall", description: "Home.", exits: [] }],
     entities: [{ id: "bell", name: "Bell", description: "Brass." }],
+    ...policy,
     games: [
       {
         id: "visit",
@@ -29,6 +30,42 @@ function read(change: object) {
     ],
   }).games![0]!;
 }
+
+it("refuses a singular game even alongside a valid games list", () => {
+  expect(() => read({}, { game: {} })).toThrowError(
+    expect.objectContaining({
+      code: "INVALID_POLICY",
+      path: "visitorPolicy.game",
+      message: "Replace game with games[].endings for wins and games[].score.points for points.",
+    }),
+  );
+});
+
+it("checks that an act can require a piece from the player's hand", () => {
+  const pieces = [{ id: "key", name: "Tower key" }];
+  const holdings = [{ id: "deck", stream: "cards", pieces, deal: 1, outside: "count" }];
+  const need = {
+    when: { kind: "moved", spaceId: "hall" },
+    piece: "key",
+    refusal: "The door wants a key.",
+  };
+  const spaces = [
+    { id: "hall", name: "Hall", description: "Home.", exits: [] },
+    { id: "loft", name: "Loft", description: "Above.", exits: [{ name: "down", to: "hall" }] },
+  ];
+  const check = (change: object) => read({ needs: [{ ...need, ...change }] }, { holdings, spaces });
+  expect(check({}).needs).toEqual([need]);
+  for (const [change, field] of [
+    [{ piece: "crown" }, "piece"],
+    [{ when: { kind: "sound-stopped", soundId: "hum" } }, "when.kind"],
+  ] as const)
+    expect(() => check(change)).toThrowError(
+      expect.objectContaining({
+        code: "INVALID_POLICY",
+        path: `visitorPolicy.games[0].needs[0].${field}`,
+      }),
+    );
+});
 
 it("reports score conflicts before sorting ranks or resolving endings", () => {
   const rank = { score: 1, title: "Guest" };

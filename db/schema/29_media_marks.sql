@@ -47,27 +47,6 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.hold_media_writing(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.hold_media_writing(text,text,text,text) TO clockgrove_runtime;
 
--- The caller's own words, held for a command and on nothing yet. This and the next are called only by
--- the Worker before issue 2051, which still serves while a deploy upgrades the database.
-CREATE FUNCTION clockgrove.held_media_writing(t text, w text, id text) RETURNS text
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT held.words FROM clockgrove.media_writings AS held
-   WHERE clockgrove.has_runtime_context(t) AND (held.tenant_id, held.world_id, held.writing_id) = (t, w, id)
-     AND held.principal_id = clockgrove.runtime_principal_id() AND held.object_id IS NULL
-$$;
-REVOKE ALL ON FUNCTION clockgrove.held_media_writing(text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.held_media_writing(text,text,text) TO clockgrove_runtime;
-
--- Lets go of the words of a command that was refused; never of words already on a thing.
-CREATE FUNCTION clockgrove.drop_media_writing(t text, w text, id text) RETURNS void
-LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  DELETE FROM clockgrove.media_writings AS held
-   WHERE clockgrove.has_runtime_context(t) AND (held.tenant_id, held.world_id, held.writing_id) = (t, w, id)
-     AND held.principal_id = clockgrove.runtime_principal_id() AND held.object_id IS NULL
-$$;
-REVOKE ALL ON FUNCTION clockgrove.drop_media_writing(text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.drop_media_writing(text,text,text) TO clockgrove_runtime;
-
 -- Puts held words on the thing their event names, once and only their writer's. Named to run before
 -- visitor_speech_review, which reads them.
 CREATE FUNCTION clockgrove.place_media_writing() RETURNS trigger

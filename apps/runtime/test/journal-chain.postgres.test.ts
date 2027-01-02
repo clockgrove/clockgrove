@@ -2,7 +2,6 @@
 // test-seconds: 6
 // test-claim: A copy reads only the unchecked journal suffix and nightly verification quarantines damaged history.
 // test-reason: Count real PostgreSQL tuple reads across two ages and a backup round trip.
-import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
@@ -179,25 +178,6 @@ it("checks the same suffix at ten and three hundred days", async () => {
       const read = truthOf(fixture, restored.PGDATABASE);
       expect((await read(check)).split("\n").at(-1)).toBe("t");
       expect(await read(due + verify)).toContain("\n|");
-      // Reinstall from the populated pre-chain shape using the deployed forward SQL.
-      const hashes =
-        "SELECT partition_id,head_hash,checked_hash,checked_sequence FROM clockgrove.journal_chains ORDER BY partition_id";
-      const expected = await read(hashes);
-      const upgrade = readFileSync(
-        new URL("../../../db/migrations/202701011921-journal-chain.sql", import.meta.url),
-        "utf8",
-      );
-      const locks =
-        await read(`BEGIN; SET ROLE clockgrove_migrator; DROP TABLE clockgrove.journal_chains;
-         DROP FUNCTION clockgrove.audit_next_journal(uuid),clockgrove.claim_journal_audit(),clockgrove.open_journal_chain(),clockgrove.extend_journal_chain(),
-         clockgrove.journal_leaf(clockgrove.journal_events),clockgrove.journal_fold(bytea,bytea[]),clockgrove.journal_matches(text,text,text,boolean),
-         clockgrove.journal_receipts_match(text,text,text) CASCADE;
-         ${upgrade}
-         SELECT count(*) FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory';
-         COMMIT`);
-      expect(locks.split("\n").at(-2)).toBe("0");
-      expect(await read(hashes)).toBe(expected);
-      expect((await read(check)).split("\n").at(-1)).toBe("t");
     });
   });
 });

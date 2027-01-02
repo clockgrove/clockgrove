@@ -46,11 +46,9 @@ Why the defaults:
 - 10000: unseen food is assumed as fresh as non-perishable food. The fixture's 7500 lets a seen
   fresh holder at equal travel win.
 
-**Replay.** A replay passes its journal's recorded version: `beliefPolicyOf(installed,
-recordedVersion)`. A recorded `null` replays under `UNRECORDED_BELIEF_POLICY` (version `none`,
-learning off); the scenario runner takes it as `ports.recordedBeliefPolicy`. Any other recorded
-version must name the world's policy, else `BeliefPolicyError` at `recordedVersion`. A live run
-passes nothing.
+**Replay.** The scenario runner passes `ports.recordedBeliefPolicy` to
+`beliefPolicyOf(installed, recordedVersion)`. The version must name the world's policy or the
+kernel raises `BeliefPolicyError` at `recordedVersion`. A live run omits the version.
 
 ## Evidence
 

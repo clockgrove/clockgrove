@@ -109,12 +109,6 @@ function textSource(value: unknown) {
 
   if (!record(value.policy))
     throw new WorldPackError("invalid-input", "policy", "expected a visitor policy");
-  if ("game" in value.policy)
-    throw new WorldPackError(
-      "INVALID_POLICY",
-      "policy.game",
-      "Replace game with games[].endings for wins and games[].score.points for points.",
-    );
   const settings = { ...value.policy };
   // An unpopulated draft list becomes the SDK's omitted games declaration.
   if (Array.isArray(settings.games) && !settings.games.length) delete settings.games;

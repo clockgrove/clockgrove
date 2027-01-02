@@ -57,9 +57,9 @@ it("keeps both claimed identities out while a family erasure is pending", async 
     await db.withMigrator(async (writer) => {
       await writer.query(`DO $$ BEGIN
         PERFORM clockgrove.begin_player_erasure('tenant-j-a','world-j-a','principal-j-a');
-        RAISE EXCEPTION 'accepted legacy world';
+        RAISE EXCEPTION 'accepted unencrypted world';
       EXCEPTION WHEN raise_exception THEN
-        IF SQLERRM <> 'This world predates player erasure. Its owner can recreate it to support erasure.' THEN RAISE; END IF;
+        IF SQLERRM <> 'This world does not encrypt player journals. Its owner can recreate it to support erasure.' THEN RAISE; END IF;
       END $$`);
       await withClientTransaction(
         writer,
@@ -119,7 +119,7 @@ it("keeps both claimed identities out while a family erasure is pending", async 
       WITH receipts AS (
         INSERT INTO clockgrove.command_receipts (tenant_id,command_id,request_hash,command_bytes,target_address,
         status,provenance,attribution,action_id,correlation_id,expected,authority_decision_id,committed_at)
-        SELECT 'tenant-j-a',w,'','x'::bytea,'{}','committed','attributed','{}',w,w,'{}',w,now()
+        SELECT 'tenant-j-a',w,'','x'::bytea,'{}','committed','attributed',jsonb_build_object('causalRootActionId',w),w,w,'{}',w,now()
           FROM (VALUES ('shared')) AS x(w) RETURNING command_id AS w)
       INSERT INTO clockgrove.authority_decisions
         (tenant_id,authority_decision_id,command_id,outcome,world_id,timeline_id,action_id,attribution,inputs)

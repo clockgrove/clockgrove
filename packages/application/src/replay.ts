@@ -60,8 +60,7 @@ export interface PositionedJournalEvent {
 
 /** Journal bytes are read in PostgreSQL ingestion order. */
 export interface JournalEventReader {
-  readPositionedEvents?(scope: JournalReplayScope): AsyncIterable<PositionedJournalEvent>;
-  readEventBytes(scope: JournalReplayScope): AsyncIterable<Uint8Array>;
+  readPositionedEvents(scope: JournalReplayScope): AsyncIterable<PositionedJournalEvent>;
 }
 
 export interface ReplayEvidence<TState> {
@@ -80,19 +79,13 @@ export async function replayJournal<TState>(
   let state = initialState;
   let eventCount = 0;
   let lastJournalPosition: bigint | undefined;
-  const rows = reader.readPositionedEvents?.(scope) ?? reader.readEventBytes(scope);
-  for await (const row of rows) {
-    const bytes = row instanceof Uint8Array ? row : row.bytes;
+  for await (const { bytes, journalPosition: position } of reader.readPositionedEvents(scope)) {
     const event = decodeEventBytes(bytes, actorDecodeOptions(bytes));
     if (event.tenantId !== scope.tenantId || event.timelineId !== scope.timelineId) {
       throw new Error("journal reader returned an event outside the requested replay scope");
     }
-    const position = row instanceof Uint8Array ? event.journalPosition : row.journalPosition;
-    if (
-      position === undefined ||
-      (event.journalPosition !== undefined && event.journalPosition !== position)
-    ) {
-      throw new Error("journal reader returned missing or inconsistent ingestion metadata");
+    if (typeof position !== "bigint") {
+      throw new Error("journal reader returned missing ingestion metadata");
     }
     if (lastJournalPosition !== undefined && position <= lastJournalPosition) {
       throw new Error("journal reader returned non-increasing ingestion positions");

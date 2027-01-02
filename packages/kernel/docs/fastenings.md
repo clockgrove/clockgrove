@@ -1,6 +1,6 @@
 # Fastenings in a living world
 
-The visitor policy's `fastenings` use the [pack rules](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#fastenings).
+The visitor policy's `fastenings` use the [pack rules](../../world-pack-sdk/docs/visitor-policy/objects.md#fastenings).
 A visitor names an exit here or a reachable thing with `visitor.fasten {target, word?}`,
 `visitor.unfasten {target}` or `visitor.force {target, toolId?}`. The key must be carried.
 An exit's whole name is the exit, whatever a thing here is called. A lock with a `word`

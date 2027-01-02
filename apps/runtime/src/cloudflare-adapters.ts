@@ -1339,10 +1339,9 @@ export class SpaceDO extends OwnerAdapter {
       privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       correlationId: crypto.randomUUID(),
       requestId: crypto.randomUUID(),
-      // The joining Caller's, signed into the join; a connection from before has none to carry.
-      callerKind: attachment.callerKind ?? "system",
+      callerKind: attachment.callerKind,
       facts: {},
-      authentication: attachment.authentication ?? { method: "system" },
+      authentication: attachment.authentication,
       codeVersion: authentication.codeVersion,
       protocolVersion: 1,
     });
@@ -1571,7 +1570,7 @@ export class SpaceDO extends OwnerAdapter {
       try {
         const attachment = decodeSceneConnectionAttachment(socket.deserializeAttachment());
         if (
-          attachment.authentication?.method === "issuer-token" &&
+          attachment.authentication.method === "issuer-token" &&
           clockNow() >= attachment.authentication.expiresAt
         )
           return this.sceneDelivery.disconnect(socket, "authentication_expired");

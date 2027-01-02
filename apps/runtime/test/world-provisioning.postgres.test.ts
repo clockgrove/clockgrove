@@ -201,12 +201,12 @@ async function snapshot(
 ): Promise<Record<string, unknown>> {
   const result: Record<string, unknown> = {};
   for (const table of SNAPSHOT_TABLES) {
-    // Events and receipts keep their documents minus the per-database recordedAt and journalPosition.
+    // Events and receipts keep their documents minus the per-database recordedAt.
     const source =
       table === "clockgrove.events"
-        ? `(SELECT e.*, convert_from(e.event_bytes, 'UTF8')::jsonb - 'recordedAt' - 'journalPosition' AS event_document FROM clockgrove.events e)`
+        ? `(SELECT e.*, convert_from(e.event_bytes, 'UTF8')::jsonb - 'recordedAt' AS event_document FROM clockgrove.events e)`
         : table === "clockgrove.command_receipts"
-          ? `(SELECT r.*, regexp_replace(r.result::text, '"(recordedAt|journalPosition)": "[^"]*",? ?', '', 'g') AS result_document FROM clockgrove.command_receipts r)`
+          ? `(SELECT r.*, regexp_replace(r.result::text, '"(recordedAt)": "[^"]*",? ?', '', 'g') AS result_document FROM clockgrove.command_receipts r)`
           : table;
     const row =
       comparison === "across-runs" && table === "clockgrove.command_receipts"
