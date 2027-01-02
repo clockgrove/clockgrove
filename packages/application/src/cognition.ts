@@ -942,9 +942,11 @@ function storedPrompt(prompt: string) {
   if (header === undefined || !header.startsWith("{")) return undefined;
   let value: {
     promptVersion?: unknown;
+    followUp?: unknown;
     withheld?: unknown;
     untrusted?: readonly {
       readonly source?: string;
+      readonly version?: number;
       readonly text?: unknown;
       readonly key?: string;
       readonly recallKey?: string;
@@ -958,7 +960,7 @@ function storedPrompt(prompt: string) {
   }
   const { promptVersion, withheld, untrusted } = value;
   return promptVersion === CONTEXT_PROMPT_VERSION && Array.isArray(untrusted)
-    ? { withheld, untrusted }
+    ? { withheld, untrusted, followUp: value.followUp }
     : undefined;
 }
 
@@ -986,7 +988,17 @@ export function promptReplyMemories(prompt: string) {
   for (const { recallKey, known } of stored?.untrusted ?? []) {
     if (recallKey && known?.ownAnswer) ownAnswerKeys.add(recallKey);
   }
-  return { memories: readMemories(stored, false), ownAnswerKeys };
+  // A turn may refer to a previous line only if context assembly actually admitted it.
+  const previous =
+    typeof stored?.followUp === "number"
+      ? stored.untrusted.find((part) => part.source === "actor" && part.version === stored.followUp)
+          ?.text
+      : undefined;
+  return {
+    memories: readMemories(stored, false),
+    ownAnswerKeys,
+    previous: typeof previous === "string" ? previous : undefined,
+  };
 }
 
 /** The withheld count and admitted memories of a stored prompt whose pack declares disclosure. */

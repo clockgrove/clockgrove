@@ -24,7 +24,10 @@ export function stanceReader(
 ): StanceReader {
   return (participant, fiber, message, reading, players = []) => {
     const { mask } = modelPlayers([participant, ...players]);
-    const questions: Record<string, string> = {};
+    const questions: Record<string, string> = {
+      repeat:
+        "Is the player asking to hear something the character said again? Asking for an explanation or clarification does not count.",
+    };
     const choices: Record<string, { instructions: string; options: Record<string, string> }> = {};
     for (const subject of reading.menu) {
       const statements: string[] = [];
@@ -49,7 +52,7 @@ export function stanceReader(
     // SDK type/instructions fields and 1 KiB for the model and state envelope.
     const maxInputBytes =
       new TextEncoder().encode(JSON.stringify({ state, questions, choices })).length +
-      64 * (reading.menu.length + Object.keys(choices).length) +
+      64 * (Object.keys(questions).length + Object.keys(choices).length) +
       1024;
     // Reserve at the price ceiling with the reply judge's 1,024-token answer allowance.
     const priceUsdPerMTok = PPLX_DECIDER_PRICE_CEILING;
@@ -100,7 +103,11 @@ export function stanceReader(
             outputTokens: result.usage?.outputTokens ?? null,
             costMicrousd: result.costMicrousd,
           },
-          picked: picked && { ...picked, hearingModel: result.model },
+          picked: picked && {
+            ...picked,
+            repeat: result.status === "completed" && result.answers?.repeat,
+            hearingModel: result.model,
+          },
         };
       },
     };

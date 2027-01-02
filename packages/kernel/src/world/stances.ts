@@ -3,6 +3,7 @@ import {
   type StanceCompany,
   type StanceSpeaker,
   type StancesHeard,
+  stanceGames,
   type WorldState,
 } from "@clockgrove/domain";
 import { invalid, RefusalSignal, type RegistrationResult, refusal } from "../execute/refusal.js";
@@ -69,14 +70,7 @@ function companyOf(
   speaker: StanceSpeaker,
   everyone: boolean,
 ): StanceCompany {
-  const playing = (games?.open ?? []).filter(({ players }) =>
-    players.some(
-      ({ principalId, personaId, status }) =>
-        status === "playing" &&
-        principalId === speaker.principalId &&
-        personaId === speaker.personaId,
-    ),
-  );
+  const playing = stanceGames(games?.open ?? [], speaker);
   const people = playing
     .flatMap(({ players }) => players)
     .filter(({ status }) => status === "playing")

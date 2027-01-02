@@ -53,8 +53,7 @@ A message raises a subject when it holds one of the subject's wordings or its cl
 Case and punctuation do not matter. It makes a claim when it uses that claim's wording, outside a
 question, unless a "not", "without" or the like comes before it in the same clause. "And", "but" and "because"
 end a clause, and "no doubt" or "nobody knows" denies nothing. The last claim about a fact
-counts. All a message says is heard; the reply speaks to the first four raised subjects, or fewer when
-their lines pass 1,500 characters. Other wordings raise nothing, and the character talks as it always
+counts. All a message says is heard; the reply speaks to the first raised subject. Other wordings raise nothing, and the character talks as it always
 does. A right guess is as good as knowledge.
 
 ## What the character answers
@@ -92,7 +91,11 @@ keeps the event whole.
 
 ## Talk
 
-Talk answers a message that raises a subject with the author's lines, with or without a model. While
+Talk gives one prepared line, with or without a model. If the character already gave that line
+in the player's visible conversation window, a follow-up question takes the ordinary Talk path.
+A closed subject still gets its closed line. A subject whose current line is new takes
+precedence over a follow-up. A repeat request names a subject or refers to the immediately
+preceding reply. The same hearing call reads repeat intent when available. Claims still go to the world. While
 a character keeps, dodges or lies, its memories about the subject's `about` reach no prompt, and it
 does not say that it holds something back. When a crisis referral is the reply, the character hears the
 message and says nothing, and the record says so. The simulator's questions follow the same rules.

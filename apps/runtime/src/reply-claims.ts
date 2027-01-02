@@ -140,6 +140,7 @@ export interface ReplyContext {
   readonly actorId: string;
   readonly personaId: string;
   readonly things: readonly PerceivedThing[];
+  readonly previous?: string;
   readonly ownAnswerKeys?: ReadonlySet<string>;
   readonly records: readonly SayableRecord[];
 }
@@ -423,13 +424,39 @@ export async function sourcedReply(
     return { ...sentence, verdict: verdict === "supported_sound" ? "supported" : verdict };
   });
   const base = { judged, ...(usage && { usage }) };
+  // Remove an echoed line before computing sources and speech cuts, including a line
+  // split across several model sentences. Keep the answer that comes with it.
+  const finish = (sent: Sent[]) => {
+    const previous = context.previous;
+    if (previous) {
+      const words = sent.map((sentence) => sentence.text).join(" ");
+      let match = words.indexOf(previous);
+      let offset = 0;
+      sent = sent.flatMap((sentence) => {
+        const start = offset;
+        const end = start + sentence.text.length;
+        offset = end + 1;
+        let cursor = start;
+        let text = "";
+        while (match !== -1 && match < end) {
+          text += words.slice(cursor, match);
+          cursor = match + previous.length;
+          if (cursor > end) break;
+          match = words.indexOf(previous, cursor);
+        }
+        text = (text + words.slice(cursor, end)).trim();
+        return text ? [{ ...sentence, text }] : [];
+      });
+    }
+    return { ...cuttable(sent, phrasedReply), ...base };
+  };
   if (verdicts === undefined) {
     const cited = new Set(kept.flatMap(({ source }) => source ?? []));
     const said = [...cited].flatMap((key) => {
       const record = byKey.get(key)!;
       return fallbackClaims(record, context).filter(({ text }) => speech(text));
     });
-    return { ...cuttable(said, phrasedReply), ...base };
+    return finish(said);
   }
   const sent = kept.flatMap(({ text, source }, index): Sent[] => {
     const verdict = verdicts[index];
@@ -444,7 +471,7 @@ export async function sourcedReply(
       ? [{ text, record: byKey.get(source)!, offersSound: verdict === "supported_sound" }]
       : [];
   });
-  return { ...cuttable(sent, phrasedReply), ...base };
+  return finish(sent);
 }
 
 /** A step's usage with its judge's added: the parts a decision does not report stay the reply's. */
