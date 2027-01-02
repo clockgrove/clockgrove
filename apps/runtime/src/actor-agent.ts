@@ -191,7 +191,8 @@ export interface TurnFiberHost {
     participant: ConversationParticipant,
     fiber: TurnFiber,
     limits: TurnModelStepLimits,
-  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | AdmissionAnswer>;
+    promptEpoch: string,
+  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | "outdated" | AdmissionAnswer>;
   authoredResponse?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -580,29 +581,47 @@ export class TurnFibers {
     participant: ConversationParticipant,
     accepted: TurnFiber,
     emit: (frame: TalkStreamFrame) => void,
+    rebuild = false,
   ): Promise<TurnOutcome> {
     // A turn still waiting for its approval is not claimed: a claim would open a new attempt and
     // run only to find the same wait, and a pending activation's alarm resumes it every second
     // (issue 674). The approval's decision wakes it.
     if (await this.awaitingApproval(participant, accepted)) return { refused: "conversation_busy" };
-    // Refresh admission before claiming so the attempt records its canonical revision.
-    await this.host.grants?.(participant, accepted);
     let initialModelAttempt = false;
     let claimedInput: ClaimedTurnInput | undefined;
     let checkpoint: ClaimedTurnCheckpoint | undefined;
-    let fiber = await this.store((store) =>
-      store.claimTurn(
-        participant,
-        accepted,
-        this.host.holder,
-        this.host.capabilityRevision(),
-        (input, running, recorded) => {
-          checkpoint = recorded;
-          claimedInput = input;
-          initialModelAttempt = running === true;
-        },
-      ),
-    );
+    let fiber: TurnFiber | undefined;
+    try {
+      // Refresh admission before claiming so the attempt records its canonical revision.
+      await this.host.grants?.(participant, accepted);
+      fiber = await this.store((store) =>
+        store.claimTurn(
+          participant,
+          accepted,
+          this.host.holder,
+          this.host.capabilityRevision(),
+          (input, running, recorded) => {
+            checkpoint = recorded;
+            claimedInput = input;
+            initialModelAttempt = running === true;
+          },
+          rebuild,
+        ),
+      );
+    } catch (error) {
+      // Undo can archive the session before even the grant read. Only the matching
+      // lease may end it. A temporary refusal leaves it available to the next claim.
+      if (
+        error instanceof ConversationRefusedError &&
+        (error.code === "conversation_not_active" ||
+          (rebuild && error.code !== "conversation_busy" && error.code !== "conversation_muted"))
+      ) {
+        await this.store((store) => store.endTurn(participant, accepted, "failed", error.code));
+        return { refused: error.code };
+      }
+      if (rebuild) await this.store((store) => store.abandonAttempt(participant, accepted));
+      throw error;
+    }
     if (fiber === undefined) return this.settled(participant, accepted);
     await this.host.checkpointed(fiber, fiber.phase);
     let replyPrompt: string | undefined;
@@ -848,11 +867,20 @@ export class TurnFibers {
                 maxCostMicrousd: policy.maxCostMicrousd,
                 reserveMicrousd,
               };
-              const result = ready
-                ? await ready(participant, current, limits)
-                : await this.store((store) =>
-                    store.reserveModelStep!(participant, current, limits),
-                  );
+              const result =
+                ready && recorded
+                  ? await ready(participant, current, limits, recorded.promptEpoch)
+                  : await this.store((store) =>
+                      store.reserveModelStep!(participant, current, limits),
+                    );
+              if (result === "outdated") {
+                // One fresh claim per dispatch. Never send a twice-invalidated prompt.
+                if (rebuild) {
+                  await this.store((store) => store.abandonAttempt(participant, current));
+                  return { refused: "conversation_busy" };
+                }
+                return this.run(participant, current, emit, true);
+              }
               if (typeof result !== "string") initialAdmission = result;
               const reserved = typeof result === "string" ? result : "reserved";
               if (reserved === "fenced") return this.settled(participant, current);

@@ -7016,10 +7016,10 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       respond: this.responder(),
       prepare: this.preparer(),
       research: this.research(),
-      readyModelStep: async (participant, fiber, limits) => {
+      readyModelStep: async (participant, fiber, limits, promptEpoch) => {
         const withheld = this.#providerTimeline?.kind === "branch";
         const result = await this.stores()((store) =>
-          store.readyModelStep!(participant, fiber, limits, withheld),
+          store.readyModelStep!(participant, fiber, limits, withheld, promptEpoch),
         );
         if (typeof result === "string") return result;
         return admitSpend(
