@@ -145,6 +145,7 @@ import {
   WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
   withTrace,
+  withVisitorSnapshot,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { ActivationOwners } from "./activation-routes.js";
@@ -2818,6 +2819,7 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
           | "attend"
           | "liveThrough"
           | "mayRest"
+          | "listedReady"
           | "playTurn"
           | "lookAround"
           | "withdrawGoneMedia"
@@ -4435,6 +4437,12 @@ function runtimeWorker(
       );
     },
     analyticsEngineMetrics(env.METRICS),
+    async (scope, town, deadline) => {
+      const route = await runtimeRouteName("space", scope);
+      return callWorldOwner(() =>
+        ownerObject(env, env.SPACE_DO, route).listedReady!(scope, town, deadline),
+      );
+    },
   );
   /**
    * Before a visitor's read: a private world that may have rested lives through that time first. With
@@ -5139,8 +5147,10 @@ function runtimeWorker(
         visitorAway: async (asked, caller) => {
           const { scope, context } = await atHome(env, asked, caller);
           await livedThrough(scope, context);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorAway(scope, context),
+          return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            withVisitorSnapshot(client, worldAuthorization(context), (snapshot) =>
+              new PostgreSqlCommandOwner(snapshot).visitorAway(scope, context),
+            ),
           );
         },
         visitorPlot: async (asked, caller, query) => {

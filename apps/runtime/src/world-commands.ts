@@ -947,7 +947,7 @@ function standingOf(
 }
 
 /** The pack's map as this persona sees it, with what they know. */
-function sightOf(
+export function sightOf(
   { policy: installed, facts, spaceDefinitions }: InstalledVisitorPolicy,
   state: WorldState,
   view: VisitorView,
@@ -1068,7 +1068,7 @@ export class PostgreSqlCommandOwner {
     const snapshot =
       !stored &&
       !scope.timelineId.startsWith("branch:") &&
-      (question || name === "visitorGames" || name === "visitorPlot")
+      (question || name === "visitorGames" || name === "visitorPlot" || name === "visitorAway")
         ? await this.reader.lookSnapshot(
             authorization,
             scope,

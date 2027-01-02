@@ -565,11 +565,7 @@ export async function loadPartitionSnapshot(
     ...ref.scope,
     artifactId: ref.artifactId,
   });
-  const { content, document } = decodePartitionSnapshot(ref.snapshotId, bytes);
-  if (rowView(ref) !== rowView({ ...content, stateHash: content.stored.stateHash })) {
-    throw new SnapshotIntegrityError(ref.snapshotId, "row-mismatch");
-  }
-  requireSnapshotCompatibility(ref.snapshotId, ref.compatibility, current);
+  const document = verifiedPhysicalSnapshot(ref, bytes, current);
   const cognition = await ports.snapshots.readCognition(authorization, ref);
   if (cognition === undefined) return { ref, document };
   try {
@@ -582,4 +578,18 @@ export async function loadPartitionSnapshot(
       throw new SnapshotIntegrityError(ref.snapshotId, error.reason);
     throw error;
   }
+}
+
+/** The public physical document, after the artifact store has verified its bytes. */
+export function verifiedPhysicalSnapshot(
+  ref: SnapshotRef,
+  bytes: Uint8Array,
+  current: SnapshotCompatibility,
+) {
+  const { content, document } = decodePartitionSnapshot(ref.snapshotId, bytes);
+  if (rowView(ref) !== rowView({ ...content, stateHash: content.stored.stateHash })) {
+    throw new SnapshotIntegrityError(ref.snapshotId, "row-mismatch");
+  }
+  requireSnapshotCompatibility(ref.snapshotId, ref.compatibility, current);
+  return document;
 }

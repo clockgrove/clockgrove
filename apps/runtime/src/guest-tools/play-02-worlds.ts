@@ -1,5 +1,5 @@
 import { type Entering, programProperties, refuse, tokenOf } from "./play.js";
-import { playerWorlds, visibleCompany } from "./player-worlds.js";
+import { playerWorlds } from "./player-worlds.js";
 import { text } from "./schema.js";
 import { defineSharedTool } from "./shared-play.js";
 
@@ -16,9 +16,9 @@ defineSharedTool<Entering>({
     if (!token) throw refuse("Use the player's token or program guest name.");
     await context.reportFor?.(token);
     const worlds = [];
-    for (const world of await playerWorlds(context, token)) {
+    for (const world of await playerWorlds(context, token, undefined, false, "company")) {
       const { name, worldId, keeper, lastVisit, watching } = world;
-      const people = await visibleCompany(context, token, world);
+      const people = world.people ?? null;
       worlds.push({
         name,
         worldId,
