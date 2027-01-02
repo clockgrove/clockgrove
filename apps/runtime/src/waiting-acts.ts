@@ -282,10 +282,10 @@ export class WaitingActs {
           requestHash,
           request: encodeCanonicalNode({ input: waitingInput, context }),
         };
-        let added: boolean;
+        let added: WaitingAct | undefined;
         try {
           added = await this.owner.store(scope, (store) =>
-            store.add(act, worldCommandBytes(input, context.principalId)),
+            store.enqueue(act, worldCommandBytes(input, context.principalId)),
           );
         } catch (failure) {
           // It may have been written all the same: what is there is read again.
@@ -305,7 +305,7 @@ export class WaitingActs {
           throw new CommandIdempotencyInvariantError(commandId);
         }
         if (line.acts.length === 0) line.blocked = error.busy;
-        line.acts.push(act);
+        line.acts.push(added);
         players.set(personaId, line);
         await this.owner.arm(scope);
         this.wake(scope);
@@ -381,7 +381,9 @@ export class WaitingActs {
     let refusal: WaitingActRefusal | undefined;
     let sent: ReturnType<typeof sentAct> | undefined;
     try {
-      sent = sentAct(act);
+      sent = sentAct(
+        act.request === null ? await this.owner.store(scope, (store) => store.resume(act)) : act,
+      );
       const { input, context } = sent;
       if (!(await this.owner.takesActs(input, context))) return this.tryLater(line);
       result = await this.owner.submit(input, context, { turn: true });

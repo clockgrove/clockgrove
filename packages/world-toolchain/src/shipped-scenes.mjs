@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { factorySettings, pictureSettings } from "../../../infra/media-factory.ts";
-import { PAINTING_RECIPE, paintingKey } from "../../contracts/src/painting-key.ts";
+import { factorySettings, painterOptions, pictureSettings } from "../../../infra/media-factory.ts";
+import { PAINTING_RECIPE, painterIdentity, paintingKey } from "../../contracts/src/painting-key.ts";
 import { defaultPainter, style } from "./media-style.mjs";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -48,7 +48,7 @@ const sidecar = z.strictObject({
     ),
   recipe: z.number().int().positive(),
   pictureLookDigest: digest,
-  painter: name,
+  painter: z.union([name, painterOptions.extend({ model: name }).transform(painterIdentity)]),
   reader: name,
   spentMicrousd: z.number().int().nonnegative(),
   sha256: digest,
@@ -103,7 +103,7 @@ export async function readPaintings(folder) {
 }
 
 /** @param {Map<string, Painting>} paintings @param {ReadonlyMap<string,unknown>} scenes
- * @param {string} pictureLookDigest @param {string} painter */
+ * @param {string} pictureLookDigest @param {import("../../contracts/src/painting.ts").PainterIdentity} painter */
 export function reportPaintings(
   paintings,
   scenes,
@@ -116,7 +116,7 @@ export function reportPaintings(
     if (
       meta.recipe !== PAINTING_RECIPE ||
       meta.pictureLookDigest !== pictureLookDigest ||
-      (!meta.lookupKey && meta.painter !== painter)
+      (!meta.lookupKey && JSON.stringify(meta.painter) !== JSON.stringify(painter))
     )
       report(label, "out of date");
     else if (!scenes.has(meta.lookupKey ?? key)) report(label, "no longer in the pack's list");
@@ -144,7 +144,7 @@ export async function savePainting(folder, key, metadata, bytes, previous) {
 
 /** Select the same picture inputs as media scenes, without enabling paid jobs from a style file.
  * @param {string} directory
- * @param {{look?: Record<string,unknown>,files?: Record<string,string>,paid?:{making:{sound:object,painter?:{model:string}}}}} [media]
+ * @param {{look?: Record<string,unknown>,files?: Record<string,string>,paid?:{making:{sound:object,painter?:{model:string} & import("../../../infra/media-factory.ts").PainterOptions}}}} [media]
  */
 export async function sceneInputs(directory, media, inventory = false) {
   const folder = join(directory, "picture/scenes");
@@ -152,7 +152,7 @@ export async function sceneInputs(directory, media, inventory = false) {
   if (!paintings.size && !inventory) return;
   const art = media ?? factorySettings.parse(await style(undefined, true, directory, ""));
   const picture = pictureSettings(art.look, art.files);
-  const painter = art.paid?.making.painter?.model ?? defaultPainter;
+  const painter = painterIdentity(art.paid?.making.painter ?? { model: defaultPainter });
   if (art.paid && !art.paid.making.painter) {
     // The manifest has one lookup model. Keep the verified source keys for file reads and reports.
     const selected = new Set(paintings.keys());
@@ -185,7 +185,7 @@ export async function sceneAssets({ folder, paintings, picture, painter }, scene
     if (
       recipe !== PAINTING_RECIPE ||
       pictureLookDigest !== picture.pictureLookDigest ||
-      (!meta.lookupKey && meta.painter !== painter) ||
+      (!meta.lookupKey && JSON.stringify(meta.painter) !== JSON.stringify(painter)) ||
       (scenes && !scenes.has(meta.lookupKey ?? key))
     )
       continue;

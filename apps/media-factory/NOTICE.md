@@ -14,7 +14,7 @@ engine publishes contains it. The supply-chain scan takes it as a recorded excep
 
 ## Sound from Assetgrove's library
 
-`@clockgrove/assetgrove-make` 1.8.4, the library the factory makes pictures and sound through, brings two
+`@clockgrove/assetgrove-make` 1.8.8, the library the factory makes pictures and sound through, brings two
 packages with LGPL parts. Each stays its own unmodified package in the factory's `node_modules`, loaded as
 a module and replaceable, never bundled into Clockgrove's code. The published
 `create-clockgrove` starter ships them the same way, in Assetgrove's `node_modules`, with their licence

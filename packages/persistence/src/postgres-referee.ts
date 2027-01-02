@@ -120,10 +120,18 @@ const questionSql = `SELECT l.command_id, l.names, a.words
 
 /** A confirmed pick reuses the warning receipt under the same caller as the act. */
 export function wordWarningSql(commandId: "$11" | "$12") {
+  // The history prefetch has no authenticated key. Sealed warnings come through act preparation.
+  const authenticate = commandId === "$12";
   return `SELECT jsonb_build_object('commandId',command_id,'hash',result#>>'{value,refusal,actHash}',
       'prepared',referee_dispatch->'prepared','answer',referee_answer)
+    ${
+      authenticate
+        ? `|| CASE WHEN command_sealed THEN jsonb_build_object(
+      'sealed',encode(command_bytes,'hex'),'digest',request_hash) ELSE '{}'::jsonb END`
+        : ""
+    }
     FROM clockgrove.command_receipts
-    WHERE tenant_id=$1 AND command_id=${commandId} AND status='rejected'
+    WHERE ${authenticate ? "" : "NOT command_sealed AND"} tenant_id=$1 AND command_id=${commandId} AND status='rejected'
       AND target_address->>'worldId'=$2 AND target_address->>'timelineId'=$3
       AND attribution->>'principalId'=clockgrove.runtime_principal_id()
       AND result#>>'{value,refusal,code}'='confirmation-required'

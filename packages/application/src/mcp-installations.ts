@@ -21,12 +21,7 @@ export interface McpInstallationAuthority {
 }
 export const MCP_INSTALLATION_GRANT = "runtime:mcp-install";
 export type McpEffectClass =
-  | "read"
-  | "world-write"
-  | "external-write"
-  | "destructive"
-  | "network"
-  | "cost";
+  "read" | "world-write" | "external-write" | "destructive" | "network" | "cost";
 export interface McpInstallationScope {
   readonly worldId: string;
   readonly timelineId: string;

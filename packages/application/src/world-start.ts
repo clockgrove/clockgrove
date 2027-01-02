@@ -370,10 +370,7 @@ export const WORLD_TIMES = ["own", "play"] as const;
 export type WorldTime = (typeof WORLD_TIMES)[number];
 
 export type WorldStartRefusal =
-  | "WORLD_LIMIT_REACHED"
-  | "WORLD_START_RULE_UNSET"
-  | "TIME_NOT_OFFERED"
-  | "WORLD_LEFT";
+  "WORLD_LIMIT_REACHED" | "WORLD_START_RULE_UNSET" | "TIME_NOT_OFFERED" | "WORLD_LEFT";
 
 const START_REFUSALS: Readonly<Record<WorldStartRefusal, string>> = {
   WORLD_LIMIT_REACHED: "You already keep as many worlds as this world allows one person.",
@@ -407,12 +404,7 @@ export interface WorldInvitationOptions {
   readonly capacity?: number;
 }
 export type WorldInvitationResult =
-  | { readonly validUntil: string }
-  | "withdrawn"
-  | "refused"
-  | "one"
-  | "world-full"
-  | "world-over";
+  { readonly validUntil: string } | "withdrawn" | "refused" | "one" | "world-full" | "world-over";
 
 /** The operator's rule for the worlds people keep. Idle days left out are 14 for a guest, else 365. */
 export interface WorldStartRule {

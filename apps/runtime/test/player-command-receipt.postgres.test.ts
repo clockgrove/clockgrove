@@ -1,8 +1,12 @@
 // test-tier: 1
 // test-seconds: 2
-// test-claim: A sealed visitor receipt survives concurrent retries and stops answering when its original key is gone. Undo groups Talk without that key and late answers cannot revive it.
+// test-claim: A sealed visitor receipt survives concurrent retries and stops answering when its original key is gone. Undo groups Talk without that key and late answers cannot revive it. Sealed confirmations, queued requests after restart and settled acts need that same key.
 // test-reason: Exercises begin_command, membership RLS and immutable receipt storage across PostgreSQL connections.
-import { ArtifactDecryptionError, type JournalExecuteRequest } from "@clockgrove/application";
+import {
+  ArtifactDecryptionError,
+  type JournalExecuteRequest,
+  WaitingActTakenBackError,
+} from "@clockgrove/application";
 import { CommandIdempotencyInvariantError, decodeOpaqueId } from "@clockgrove/contracts";
 import { canonicalBytes } from "@clockgrove/kernel";
 import {
@@ -10,7 +14,9 @@ import {
   encodeRequest,
   PostgreSqlJournal,
   PostgreSqlPlayerJournalKeys,
+  PostgreSqlWaitingActs,
   PostgreSqlWorldCommandJournal,
+  readWaitedActs,
   WebCryptoKeyring,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -148,12 +154,16 @@ it("authenticates the original player command before releasing a retry", async (
     const pending = async (id: string, type: string, payload: object) => {
       const act = journalRequest("a", id, "public_scene", ["public_scene"]);
       Object.assign(act.command, { type, payload, target: request.command.target });
+      if (id === "skip")
+        Object.assign(act.command.attribution as object, {
+          principalId: authorization.principalId,
+        });
+      act.authorityDecision.attribution = act.command.attribution;
       Object.assign(act.authorityDecision, { worldId: "town", timelineId: "live" });
       if (id === "talk" || id === "sound") {
         act.command.commandId = id === "talk" ? "guest-talk:1:said" : "guest-talk:2:said";
         act.authorityDecision.commandId = act.command.commandId;
         Object.assign(act.command.attribution as object, { personaId: "persona" });
-        act.authorityDecision.attribution = act.command.attribution;
       }
       act.events = [];
       act.dispatches = [];
@@ -186,12 +196,66 @@ it("authenticates the original player command before releasing a retry", async (
       action: { kind: "knock", at: { kind: "character", characterId: "baker" } },
     });
     const join = await pending("entry", "visitor.join", {});
-    await pending("secret", "visitor.act", { action: { kind: "game-orders" } });
-    await pending("skip", "visitor.act", { action: { kind: "undo" } });
+    const secret = await pending("secret", "visitor.act", { action: { kind: "game-orders" } });
+    const queue = () =>
+      new PostgreSqlWaitingActs(
+        first,
+        {
+          ...authorization,
+          principalId: decodeOpaqueId("system:world:town", "PrincipalId"),
+        },
+        question.scope,
+        async () => ring,
+      );
+    const waiting = {
+      commandId: join.command.commandId,
+      principalId: authorization.principalId,
+      personaId: "queued-persona",
+      act: "play",
+      takes: 1n,
+      requestHash: "b".repeat(64),
+      request: ["the hidden waiting iris"],
+    };
+    await expect(queue().enqueue(waiting, commandBytes)).rejects.toBeInstanceOf(
+      CommandIdempotencyInvariantError,
+    );
+    const queued = await queue().enqueue(waiting, join.commandBytes);
+    expect(queued).toEqual({ ...waiting, request: null });
+    expect(await queue().add(waiting, join.commandBytes)).toBe(false);
+    const fresh = { ...waiting, commandId: decodeOpaqueId("command-fresh", "CommandId") };
+    expect(await queue().add(fresh, commandBytes)).toBe(true);
+    expect(
+      await db.truth(`SELECT count(*) FROM clockgrove.waiting_acts WHERE request ? 'sealed'
+      AND request::text NOT LIKE '%hidden waiting iris%'`),
+    ).toBe("2");
+    const recovered = (await queue().read()).waiting;
+    expect(recovered).toEqual([queued, { ...fresh, request: null }]);
+    expect(await queue().resume(recovered[0]!)).toEqual(waiting);
+    expect(await queue().resume(recovered[1]!)).toEqual(fresh);
+    await db.truth(
+      "UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp() WHERE world_id='town'",
+    );
+    await expect(queue().resume(recovered[0]!)).rejects.toThrow("Waiting player unavailable");
+    await db.truth("UPDATE clockgrove.world_memberships SET revoked_at=NULL WHERE world_id='town'");
+    await db.truth(
+      `UPDATE clockgrove.waiting_acts SET request=(SELECT request FROM clockgrove.waiting_acts WHERE command_id='command-entry') WHERE command_id='command-fresh'`,
+    );
+    await expect(queue().resume(recovered[1]!)).rejects.toBeInstanceOf(ArtifactDecryptionError);
+    await queue().settle(fresh);
+    await expect(queue().resume(recovered[1]!)).rejects.toBeInstanceOf(WaitingActTakenBackError);
+    const skip = await pending("skip", "visitor.referee", { action: { kind: "undo" } });
+    const keys = new PostgreSqlPlayerJournalKeys(first, ring);
+    const player = { ...authorization, worldId: question.scope.worldId };
+    const prepared = await withClientTransaction(first, { authorization }, () =>
+      keys.sealDispatch(player, skip.command.commandId, "referee-prepared", {
+        words: "the hidden ivy",
+      }),
+    );
     await db.truth(`INSERT INTO clockgrove.authority_decisions(tenant_id,authority_decision_id,command_id,outcome,world_id,timeline_id,action_id,attribution,inputs)
       SELECT tenant_id, 'decision-'||command_id, command_id,'allow','town','live',action_id,attribution,'{"principalId":"principal-j-a"}'
       FROM clockgrove.command_receipts WHERE status='pending';
-      UPDATE clockgrove.command_receipts SET referee_dispatch='{"principalId":"principal-j-a"}',character_dispatch='{"principalId":"principal-j-a"}' WHERE status='pending'`);
+      UPDATE clockgrove.command_receipts SET referee_dispatch=jsonb_build_object('principalId','principal-j-a',
+        'prepared', CASE WHEN command_id='command-skip' THEN '${JSON.stringify(prepared)}'::jsonb END),character_dispatch='{"principalId":"principal-j-a"}' WHERE status='pending'`);
     expect(
       await db.truth(`SELECT string_agg(command_id||':'||entry||':'||secret,',' ORDER BY command_id)
       FROM clockgrove.undo_points WHERE timeline_id='live'`),
@@ -211,11 +275,43 @@ it("authenticates the original player command before releasing a retry", async (
     ).rejects.toBeInstanceOf(CommandIdempotencyInvariantError);
     await journal(0).recordRefereeAnswer(talk, answer);
     await journal(0).recordRefereeAnswer(talk, { gameCharacters: [], revision: "0" });
-    expect(
+    const fields = JSON.parse(
       await db.truth(
-        `SELECT referee_answer->>'reason'||':'||(character_answer->>'revision') FROM clockgrove.command_receipts WHERE command_id='guest-talk:1:said'`,
+        `SELECT jsonb_build_array(referee_answer,character_answer) FROM clockgrove.command_receipts WHERE command_id='guest-talk:1:said'`,
       ),
-    ).toBe("unavailable:0");
+    );
+    expect(fields).toEqual([{ sealed: expect.any(String) }, { sealed: expect.any(String) }]);
+    await withClientTransaction(first, { authorization }, async () => {
+      expect(
+        await keys.openDispatch(player, talk.command.commandId, "character", fields[1]),
+      ).toEqual({ gameCharacters: [], revision: "0" });
+      await expect(
+        keys.openDispatch(player, talk.command.commandId, "referee", fields[1]),
+      ).rejects.toBeInstanceOf(ArtifactDecryptionError);
+      await expect(
+        keys.openDispatch(player, skip.command.commandId, "referee", fields[0]),
+      ).rejects.toBeInstanceOf(ArtifactDecryptionError);
+    });
+    await journal(0).recordRefereeAnswer(skip, answer);
+    await db.truth(`UPDATE clockgrove.command_receipts SET status='rejected', committed_at=statement_timestamp(),
+      authority_decision_id='decision-command-skip',result='{"value":{"refusal":{"code":"confirmation-required","actHash":"iris"}}}'
+      WHERE command_id='command-skip'`);
+    const confirm = () =>
+      askForWorldAct(first, {
+        ...question,
+        commandId: decodeOpaqueId("new-act", "CommandId"),
+        commandBytes,
+        words: true,
+        confirm: skip.command.commandId,
+      });
+    expect(await confirm()).toMatchObject({
+      pendingWords: {
+        commandId: "command-skip",
+        hash: "iris",
+        prepared: { words: "the hidden ivy" },
+        answer,
+      },
+    });
     const rebuild = () => askForWorldAct(first, { ...question, commandId: talk.command.commandId });
     const needed = () =>
       askForWorldAct(first, { ...question, neededCommandId: talk.command.commandId });
@@ -232,8 +328,27 @@ it("authenticates the original player command before releasing a retry", async (
     });
     expect(await words()).toMatchObject({ pendingWords: { answer } });
     expect(await words(commandBytes)).not.toHaveProperty("pendingWords");
+    await db.truth(`UPDATE clockgrove.command_receipts SET status='committed', committed_at=statement_timestamp(),
+      authority_decision_id='decision-command-secret',result='{"receiptVersion":2,"events":[],"value":{"done":true},"projectionDelta":{}}'
+      WHERE command_id='command-secret';
+      INSERT INTO clockgrove.waiting_acts(tenant_id,world_id,timeline_id,space_id,command_id,principal_id,persona_id,act,takes,request_hash,settled_at)
+      VALUES ('tenant-j-a','town','live','space-j-a','command-secret','principal-j-a','persona','play',1,repeat('a',64),statement_timestamp())`);
+    const waited = () =>
+      readWaitedActs(
+        first,
+        authorization,
+        { ...question.scope, personaId: "persona" },
+        async () => ring,
+      );
+    expect(await waited()).toMatchObject([
+      {
+        commandBytes: secret.commandBytes,
+        settled: { outcome: { result: { value: { done: true } } } },
+      },
+    ]);
     await db.truth("DELETE FROM clockgrove.player_journal_keys WHERE world_id='town'");
-    for (const retry of [decided, rebuild, needed, words]) {
+    await expect(queue().resume(recovered[0]!)).rejects.toThrow("Waiting player unavailable");
+    for (const retry of [decided, rebuild, needed, words, confirm, waited]) {
       await expect(retry()).rejects.toBeInstanceOf(CommandIdempotencyInvariantError);
     }
     await db.truth(`UPDATE clockgrove.command_receipts SET status='committed',committed_at=statement_timestamp(),

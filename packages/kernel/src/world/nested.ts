@@ -28,8 +28,7 @@ import type {
 export type WorldKernel = Kernel<WorldState, WorldKernelInput, WorldEvent, WorldHandlerExtra>;
 
 export type WorldKernelCreation =
-  | Readonly<{ ok: true; kernel: WorldKernel }>
-  | Readonly<{ ok: false; error: Refusal }>;
+  Readonly<{ ok: true; kernel: WorldKernel }> | Readonly<{ ok: false; error: Refusal }>;
 
 interface NestedWorld {
   readonly kernel: () => WorldKernelCreation;

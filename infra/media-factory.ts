@@ -13,15 +13,53 @@ export function readerBudget(reader: { model?: string | undefined; maxMicrousd: 
   return !["google/gemini-3-flash", "google/gemini-3-flash-preview"].includes(model) ||
     reader.maxMicrousd >= minReaderMicrousd;
 }
-// Mirror MIN_PAINTER_MICROUSD in the factory.
-const painterMessage = "painter.maxMicrousd must be at least 77000. 300000 covers every reference";
-const painterBudget = (painter: { model: string; maxMicrousd: number }) =>
-  painter.model !== "openai/gpt-image-2.6-sunburst" || painter.maxMicrousd >= 77_000;
+// Assetgrove Make 1.8.8, Vercel image routes. Keep diagnostics independent of user input.
+export const painterOptions = z.strictObject({
+  quality: z.enum(["low", "medium", "high", "xhigh", "max", "auto"]).optional(),
+  complexity: z.enum(["low", "medium", "high"]).optional(),
+});
+export type PainterOptions = z.infer<typeof painterOptions>;
+export const MIN_PAINTER_MICROUSD = 77_000;
+const openAIImage = /^(?:openai\/)?gpt-image-2\.[56]-(?:flare|sunburst)$/;
+// Assetgrove Make 1.8.8 prices a 1024-square output at 30 µUSD/token.
+// Keep the guide's full-reference headroom for qualities above high (2000 tokens).
+const premiumMinimum = (tokens: number) => 300_000 + (tokens - 2000) * 30;
+export const painterRoute = route.extend(painterOptions.shape)
+  .superRefine(({ model, quality, maxMicrousd }, ctx) => {
+    if (!openAIImage.test(model)) return;
+    const premium = quality === "xhigh" || quality === "max" || quality === "auto";
+    if (!premium && model !== "openai/gpt-image-2.6-sunburst") return;
+    const minimum = premium ? premiumMinimum(quality === "xhigh" ? 3500 : 8000) : MIN_PAINTER_MICROUSD;
+    if (maxMicrousd < minimum)
+      ctx.addIssue({
+        code: "custom",
+        path: ["maxMicrousd"],
+        message: `painter.maxMicrousd must be at least ${minimum} for quality ${quality ?? "high"}`,
+      });
+  })
+  .refine(({ model, quality }) => quality === undefined || openAIImage.test(model), {
+    path: ["quality"], message: "painter.quality requires GPT Image 2.5 or 2.6 (flare or sunburst)",
+  })
+  .refine(({ model, complexity }) => complexity === undefined || /^(?:openai\/)?gpt-image-2\.6-(?:flare|sunburst)$/.test(model), {
+    path: ["complexity"], message: "painter.complexity requires GPT Image 2.6 (flare or sunburst)",
+  });
+
+export function painterDiagnostic(error: z.ZodError) {
+  for (const issue of error.issues) {
+    const field = issue.path.at(-1);
+    if (field === "quality" || field === "complexity")
+      return issue.code === "custom"
+        ? issue.message
+        : `painter.${field} must be one of ${painterOptions.shape[field].unwrap().options.join(", ")}`;
+    if (issue.code === "custom" && issue.message.startsWith("painter.maxMicrousd")) return issue.message;
+  }
+  return undefined;
+}
 export const readerBudgetError = { path: ["maxMicrousd"], message: readerMessage };
 
 const making = z
   .strictObject({
-    painter: route.refine(painterBudget, { path: ["maxMicrousd"], message: painterMessage }).optional(),
+    painter: painterRoute.optional(),
     sound: route,
     reader: route.partial({ model: true }).refine(readerBudget, readerBudgetError).optional(),
     speech: z.strictObject({ maxMicrousd: amount }).optional(),
@@ -205,10 +243,11 @@ export async function localFactory(
         (issue) => issue.path[0] === "set" && issue.code === "custom",
       );
       if (missing) throw new Error(missing.message);
+      const diagnostic = painterDiagnostic(error);
+      if (diagnostic) throw new Error(`WORLD_MEDIA ${diagnostic}`);
     }
-    for (const message of [painterMessage, readerMessage])
-      if (error instanceof z.ZodError && error.issues.some((issue) => issue.message === message))
-        throw new Error(`WORLD_MEDIA ${message}`);
+    if (error instanceof z.ZodError && error.issues.some((issue) => issue.message === readerMessage))
+      throw new Error(`WORLD_MEDIA ${readerMessage}`);
     throw new Error("WORLD_MEDIA must contain valid world media settings");
   }
   if (settings.paid && !key?.trim())

@@ -3,14 +3,7 @@ import { ConfigError } from "./settings.js";
 
 export type Report = (message: string) => void;
 export type ProviderStep =
-  | MakeKind
-  | "read"
-  | "speech"
-  | "check"
-  | "judge"
-  | "describe"
-  | "transcribe"
-  | "classify";
+  MakeKind | "read" | "speech" | "check" | "judge" | "describe" | "transcribe" | "classify";
 
 // After dispatch a billing mismatch still returns the ordinary check-failed frame.
 export class BillingMismatch extends Error {}

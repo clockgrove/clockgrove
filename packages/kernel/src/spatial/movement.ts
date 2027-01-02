@@ -44,8 +44,7 @@ export interface MovementRuntime {
 }
 
 export type Plan =
-  | Readonly<{ ok: true; record: MovementRecord }>
-  | Readonly<{ ok: false; path: string }>;
+  Readonly<{ ok: true; record: MovementRecord }> | Readonly<{ ok: false; path: string }>;
 
 export interface Lineage {
   readonly priorMovementId?: string;

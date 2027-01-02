@@ -6,7 +6,12 @@ import { type LightSource, type PictureLight, pictureLighting } from "./media.js
  */
 export const DEFAULT_READER = "google/gemini-3-flash";
 
-export { PAINTING_RECIPE, paintingKey } from "./painting-key.js";
+export {
+  PAINTING_RECIPE,
+  type PainterIdentity,
+  painterIdentity,
+  paintingKey,
+} from "./painting-key.js";
 
 interface Named {
   readonly id: string;

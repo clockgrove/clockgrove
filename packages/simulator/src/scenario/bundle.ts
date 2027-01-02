@@ -196,9 +196,7 @@ export interface EquivalenceAssertionResult {
 }
 
 export type AssertionResult =
-  | PathAssertionResult
-  | EventCountAssertionResult
-  | EquivalenceAssertionResult;
+  PathAssertionResult | EventCountAssertionResult | EquivalenceAssertionResult;
 
 export interface RegistryPair {
   readonly type: string;

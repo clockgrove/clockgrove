@@ -460,8 +460,7 @@ export type VisitorSoundAim =
 
 type Recipient = { kind: "persona"; personaId: string } | { kind: "character"; objectId: string };
 type HandledThing =
-  | { kind: "drop"; objectId: string }
-  | { kind: "give"; objectId: string; recipient: Recipient };
+  { kind: "drop"; objectId: string } | { kind: "give"; objectId: string; recipient: Recipient };
 type ObjectUse = "strike" | "pry" | "open" | "consume";
 
 /** What a character can be asked to do. */

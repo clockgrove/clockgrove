@@ -52,12 +52,7 @@ export const SPACE_MAILBOX_BOUNDS: OwnerMailboxBounds = Object.freeze({
 });
 
 export type OwnerMailboxEntryKind =
-  | "command"
-  | "resume"
-  | "inspect"
-  | "alarm"
-  | "reconcile-alarm"
-  | "catch-up";
+  "command" | "resume" | "inspect" | "alarm" | "reconcile-alarm" | "catch-up";
 
 /**
  * Clock work is admitted at any depth and has no deadline, since refusing it would stall the clock.
@@ -124,10 +119,7 @@ export interface OwnerMailboxState {
 }
 
 export type OwnerMailboxRefusal =
-  | "owner_mailbox_full"
-  | "owner_mailbox_expired"
-  | "owner_mailbox_timeout"
-  | "place_overloaded";
+  "owner_mailbox_full" | "owner_mailbox_expired" | "owner_mailbox_timeout" | "place_overloaded";
 
 /**
  * A request the mailbox answered without its result. Each is retryable with the same accepted bytes:

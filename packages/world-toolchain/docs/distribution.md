@@ -56,7 +56,7 @@ a [sentence form](../../world-pack-sdk/docs/visitor-policy/names.md) in a single
 
 `clockgrove pack check --pack <directory>` runs the simulator's
 [external pack checks](../../simulator/docs/conformance.md#installed-conformance) on one source pack.
-Staging bundles the worker with esbuild. Running it requires the optional peer `wrangler@4.176.0`
+Staging bundles the worker with esbuild. Running it requires the optional peer `wrangler@4.176.2`
 for Miniflare and real workerd. The CLI returns `result.reports` on success or the failed check in
 `refusal.code`, such as `golden-match` or `workers-runtime`. Only `pack check` and `world dev`
 need Wrangler. Pass an absolute path or one relative to the current directory.

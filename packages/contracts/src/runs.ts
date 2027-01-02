@@ -63,10 +63,7 @@ export interface ProtectedPayload {
 }
 
 export type RunTextRestriction =
-  | "participant_required"
-  | "conversation_required"
-  | "private_cognition_required"
-  | "erased";
+  "participant_required" | "conversation_required" | "private_cognition_required" | "erased";
 
 export interface RunStepView {
   readonly modelCallIds?: readonly string[];
@@ -266,8 +263,7 @@ export interface UtilityCounterfactualRequest
   readonly draftIndex: number;
 }
 export type DecisionCounterfactualRequest =
-  | PolicyCounterfactualRequest
-  | UtilityCounterfactualRequest;
+  PolicyCounterfactualRequest | UtilityCounterfactualRequest;
 
 export function decodeDecisionCounterfactualRequest(value: unknown): DecisionCounterfactualRequest {
   const path = "decisionCounterfactual";

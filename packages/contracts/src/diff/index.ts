@@ -238,13 +238,7 @@ export const PREVIEW_PHYSICAL_LIMITS = Object.freeze({
   bytes: 1_048_576,
 });
 export type PhysicalRecordKind =
-  | "entity"
-  | "component"
-  | "space"
-  | "frame"
-  | "asset-binding"
-  | "rule"
-  | "schedule";
+  "entity" | "component" | "space" | "frame" | "asset-binding" | "rule" | "schedule";
 export type PublicPhysicalValue = Readonly<
   Record<string, string | number | boolean | null | readonly string[]>
 >;
