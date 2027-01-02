@@ -65,6 +65,7 @@ import {
 } from "../offers.js";
 import { takesApart, type VisitorOperands, withOperands } from "../operands.js";
 import { HELD_WORDS_ID, joined } from "../reading.js";
+import { lightSupplyEmpty } from "../senses.js";
 import { tooTired, worked } from "../working.js";
 
 export const VISITOR_REFEREE = "visitor.referee";
@@ -532,18 +533,24 @@ const unfit = ({ offer, operands }: Unfit) =>
     }.`,
   });
 
-/** How many open acts a refusal names: enough to show the sort of thing, few enough to read. */
+/** How many local acts a refusal names: enough to show the sort of thing, few enough to read. */
 const SUGGESTED = 4;
 
 /** Smell and taste offers depend on hidden contents. Even naming the act would give them away. */
-function darkSuggestions({ acts, things }: VisitorWordsMenu, policy: VisitorMap) {
+function darkSuggestions({ acts, things }: VisitorWordsMenu, visitor: VisitorAct) {
+  const { policy, current, behavior } = visitor;
   const body = visitorBodySenses(policy);
   const carried = new Set(things.filter((thing) => thing.carried).map((thing) => thing.id));
   const available = new Set<string>();
   for (const { act, unseen, ending, refusal } of acts) {
     if (unseen || ending || refusal) continue;
-    if (act.kind === "light" && (typeof act.target !== "string" || !carried.has(act.target)))
-      continue;
+    if (act.kind === "light") {
+      if (typeof act.target !== "string" || !carried.has(act.target) || available.has("light"))
+        continue;
+      const target = resolveVisitorTarget(policy, current, visitor, act.target);
+      if (!target.ok || lightSupplyEmpty(current.state, behavior.policy.processes, target.objectId))
+        continue;
+    }
     available.add(act.kind);
   }
   const suggestions = [];
@@ -565,20 +572,18 @@ function localSuggestions({ acts }: VisitorWordsMenu) {
 function fitsNone(menu: VisitorWordsMenu, visitor: VisitorAct, guidance: boolean) {
   const { policy, spaceId, state, senses } = visitor;
   const dark = visitorDark(policy, spaceId, state, senses);
-  const open = inWords(dark ? darkSuggestions(menu, policy) : localSuggestions(menu), "or");
-  const goals =
-    guidance && !dark
-      ? (visitor.state.games?.open ?? []).flatMap(({ game, players }) => {
-          if (!players.some((player) => player.status === "playing" && samePerson(player, visitor)))
-            return [];
-          const declared = visitor.policy.games?.find(({ id }) => id === game);
-          return declared ? [`${declared.name}: ${declared.about}`] : [];
-        })
-      : [];
+  const local = localSuggestions(menu);
+  const open = inWords(dark ? [...darkSuggestions(menu, visitor), ...local] : local, "or");
+  const goals = guidance
+    ? (visitor.state.games?.open ?? []).flatMap(({ game, players }) => {
+        if (!players.some((player) => player.status === "playing" && samePerson(player, visitor)))
+          return [];
+        const declared = visitor.policy.games?.find(({ id }) => id === game);
+        return declared ? [`${declared.name}: ${declared.about}`] : [];
+      })
+    : [];
   const reason = guidance
-    ? dark
-      ? "It is too dark to see."
-      : goals.join(" ") || "Look around to see what’s here."
+    ? goals.join(" ") || (dark ? "It is too dark to see." : "Look around to see what’s here.")
     : "Nothing you can do here matches that.";
   return refused({
     code: "no-effect",

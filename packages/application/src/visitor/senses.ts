@@ -151,6 +151,22 @@ type Settlement = Visitor & {
     | { readonly kind: Exclude<PhysicalAct, "move">; readonly after: WorldState };
 };
 
+export function lightSupplyEmpty(
+  state: WorldState,
+  processes: WorldBehaviorPolicy["processes"],
+  objectId: ObjectId,
+) {
+  return (
+    processes?.some(
+      ({ command }) =>
+        command.type === "amount.settle" &&
+        command.payload.change === "use" &&
+        command.payload.objectId === objectId &&
+        command.payload.when?.burning,
+    ) && state.entities.find((thing) => thing.objectId === objectId)?.resource?.quantity === 0
+  );
+}
+
 /** Complete an authorized act with the locked before-state and post-act listener anchors. */
 export function settleVisitorSenses(input: Settlement) {
   return settle(input);
@@ -255,15 +271,7 @@ function settle(input: Settlement | PhysicalSettlement) {
       if (
         fact.kind === "light-changed" &&
         fact.burning &&
-        input.processes?.some(
-          ({ command }) =>
-            command.type === "amount.settle" &&
-            command.payload.change === "use" &&
-            command.payload.objectId === fact.objectId &&
-            command.payload.when?.burning,
-        ) &&
-        current.state.entities.find((thing) => thing.objectId === fact.objectId)?.resource
-          ?.quantity === 0
+        lightSupplyEmpty(current.state, input.processes, fact.objectId)
       )
         return {
           ok: false,
