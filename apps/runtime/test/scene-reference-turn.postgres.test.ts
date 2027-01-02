@@ -362,7 +362,7 @@ it("keeps a turn's one scene.reference decision when its owner is rebuilt betwee
       lost.own.acceptTurn(participant, { scope, sessionId: "scene-lost", messageId: "m2", text }),
     ).rejects.toThrow("conversation_busy");
     const lostRun = lost.current.runId;
-    await lost.own.endTurn(participant, lost.current, "failed", "model_unavailable");
+    await lost.own.failTurn(participant, lost.current, "model_unavailable");
     expect(await metered("scene-lost")).toBe(`unsettled:1:unknown:${lostRun}`);
     expect(await reservations("scene-lost")).toBe("0");
 

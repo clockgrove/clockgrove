@@ -5,6 +5,7 @@ import {
   CONTEXT_HISTORY_WINDOW,
   CONTEXT_HISTORY_WINDOW_RANGE,
   CONTEXT_TOKEN_BUDGET,
+  type ConversationParticipant,
   type ConversationResponder,
   type ConversationResponse,
   contextTokenBudget,
@@ -924,6 +925,7 @@ export interface ActorModelDeps {
     request: Pick<ModelRequest, "alias" | "system" | "messages">,
     answer: unknown,
     step: TalkStep | undefined,
+    owner?: ConversationParticipant,
   ) => Promise<void>;
   /**
    * Records the breaker changes a step's model call caused on the run that made the call, before
@@ -1231,6 +1233,7 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
                 request,
                 answer,
                 step,
+                turn.owner,
               );
             } catch (error) {
               warnEvidenceFailure("model_call_evidence_not_recorded", record.callId, error);

@@ -1,4 +1,5 @@
 import {
+  type ArtifactInput,
   ArtifactNotFoundError,
   type ArtifactStore,
   ArtifactTombstonedError,
@@ -62,16 +63,37 @@ export async function runningTalkStep(
   return result.rows.length === 1 && row?.input_privacy_class ? row : undefined;
 }
 
-export async function storeTalkSource(
-  artifacts: ArtifactStore,
-  authorization: RuntimeAuthorizationContext,
+export function talkSource(
   scope: BrowserScope,
   row: TalkStep,
   record: ModelCallRecord,
   { alias, system, messages }: TalkRequest,
   answer: unknown,
-) {
+): ArtifactInput {
   const privacyClass = row.input_privacy_class;
+  return {
+    ...scope,
+    partitionId: decodeOpaqueId(row.partition_id, "PartitionId"),
+    artifactId: talkArtifact(record.callId),
+    privacyClass,
+    mediaType: "application/json",
+    retentionClass: "durable",
+    bytes: encoder.encode(
+      JSON.stringify({
+        request: { alias, system, messages },
+        answer,
+        requestSha256: record.requestSha256,
+      }),
+    ),
+  };
+}
+
+export async function storeTalkSource(
+  artifacts: ArtifactStore,
+  authorization: RuntimeAuthorizationContext,
+  source: ArtifactInput,
+) {
+  const { privacyClass } = source;
   // As for the run prompt, additional authority is local to the actor's encrypted write.
   const ceiling = authorization.privacyCeiling;
   await artifacts.put(
@@ -82,21 +104,7 @@ export async function storeTalkSource(
         allowedCategories: [...new Set([...ceiling.allowedCategories, privacyClass])],
       },
     },
-    {
-      ...scope,
-      partitionId: decodeOpaqueId(row.partition_id, "PartitionId"),
-      artifactId: talkArtifact(record.callId),
-      privacyClass,
-      mediaType: "application/json",
-      retentionClass: "durable",
-      bytes: encoder.encode(
-        JSON.stringify({
-          request: { alias, system, messages },
-          answer,
-          requestSha256: record.requestSha256,
-        }),
-      ),
-    },
+    source,
   );
 }
 

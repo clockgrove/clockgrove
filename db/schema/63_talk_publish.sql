@@ -19,6 +19,7 @@ DECLARE
   admission jsonb;
   binding jsonb := spending->'call';
   bound_step jsonb;
+  answer_key jsonb;
 BEGIN
   IF clockgrove.prompt_outdated(t,w,seen,NULL) THEN RETURN '"outdated"'; END IF;
   PERFORM fenced FROM clockgrove.conversation_sessions c
@@ -104,7 +105,15 @@ BEGIN
     referral=nullif(publication->'referral','null'::jsonb),
     said_message_id=publication->>'said',phase='model_running'
     WHERE (x.tenant_id,x.session_id,x.message_id)=(t,sess,msg) RETURNING * INTO STRICT f;
-  IF spending IS NULL THEN RETURN to_jsonb(f); END IF;
+  -- A verdict or proposal is private cognition. Bring its wrapped write key
+  -- with the lease so the answer needs no separate key lookup.
+  PERFORM set_config('app.privacy_ceiling',jsonb_set(ceiling,'{allowedCategories}',
+    (ceiling->'allowedCategories') || jsonb_build_array('private_cognition'))::text,true);
+  SELECT jsonb_build_object('key_version',k.key_version,'kek_id',k.kek_id,'wrapped',encode(k.wrapped_key,'base64'))
+    INTO answer_key FROM clockgrove.artifact_data_keys k
+    WHERE (k.tenant_id,k.world_id,k.privacy_class)=(t,w,'private_cognition') ORDER BY k.key_version DESC LIMIT 1;
+  PERFORM set_config('app.privacy_ceiling',ceiling::text,true);
+  IF spending IS NULL THEN RETURN to_jsonb(f) || jsonb_build_object('answer_key',answer_key); END IF;
   reservation := clockgrove.reserve_turn_model_step(t,sess,msg,f.lease_epoch,
     (spending->>'maxModelSteps')::integer,(spending->>'maxCostMicrousd')::bigint,
     (spending->>'reserveMicrousd')::bigint);
@@ -119,7 +128,7 @@ BEGIN
       bound_step := jsonb_build_object('step',2,'partition_id',s.partition_id,'input_privacy_class',privacy);
     END IF;
   END IF;
-  RETURN to_jsonb(f) || jsonb_build_object('reservation',reservation,'admission',admission,'bound_step',bound_step);
+  RETURN to_jsonb(f) || jsonb_build_object('answer_key',answer_key,'reservation',reservation,'admission',admission,'bound_step',bound_step);
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.talk_ready(text,text,text,text,text,bigint,text,bigint,bigint,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.talk_ready(text,text,text,text,text,bigint,text,bigint,bigint,jsonb) TO clockgrove_runtime;

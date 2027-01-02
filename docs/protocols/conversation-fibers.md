@@ -39,9 +39,9 @@ SDK's fiber rows. Losing all of it loses no turn.
 ## Phases
 
 ```text
-accepted → model_running → proposal_validating
-         → [approval_waiting →] tool_waiting → tool_completed → model_running (research loop)
-         → committing → finalizing → completed
+accepted → model_running → completed
+model_running → proposal_validating → committing → completed
+proposal_validating → [approval_waiting →] tool_waiting → tool_completed → model_running
 terminal: rejected | cancelled | failed | abandoned
 ```
 
@@ -51,10 +51,12 @@ checkpoint.
 | Phase | Does |
 | --- | --- |
 | `accepted` | Stores the message text as the input artifact. The first claim records the [context manifest](context-assembly.md), run and matching session message count in the transaction that enters `model_running`. |
-| `model_running` | Stores the answer as a protected artifact. A document proposal is stored beside it as a `private_cognition` artifact (`proposal_artifact_id`), so recovery commits the same proposal. |
+| `model_running` | Saves a final answer directly to `completed`. A proposal requires a separate checkpoint alongside the answer as a `private_cognition` artifact (`proposal_artifact_id`), so recovery commits the same proposal. |
 | `proposal_validating` | Decides a command proposal: the actor's grants ([capabilities](capabilities.md)) refuse it, or the owner submits the world command. The outcome is recorded as the run's `world_command_proposal` step with the move to `committing`; a retry replays the stored receipt. |
-| `committing` | In one transaction: the message, the reply, the conversation turn, any document change set, the run's commit step, and the move to `finalizing` |
-| `finalizing` | Releases the turn |
+| `committing` | Commits the checkpointed answer with any document change set. |
+| `completed` | The saved messages and delivery decision are available for replay. |
+
+For a plain reply, `talk_commit` locks partitions, session and fiber in order and checks the lease and message count. One statement settles the model step, saves the sealed answer, sources and verdicts, preserves spoken claims and grounding, writes both messages and the turn, advances the session, completes the run and fiber and records any governed delivery. The owner builds the receipt from the returned sequences and timestamps and streams only after commit. The call record travels with the answer. If the attempt fails or loses its lease before publication, the owner settles the call separately. An interrupted inspection write leaves the bill on the model step.
 
 For a newly leased guest turn, `talk_begin` includes the sealed sources of the last eligible reply alongside the number of claims heard. The owner verifies and opens inline sources under its conversation key and limits them to those claims. Older versions and spilled artifacts use the regular artifact reader.
 
@@ -108,10 +110,9 @@ Each claim bumps `lease_epoch` and `attempt`. Every checkpoint and the commit ar
 and the phase the holder last saw. When the fence fails, a cancel or newer claim has overtaken the
 holder, and it stops. A fenced-out commit rolls back, messages included.
 
-Every claim before `finalizing` opens a new run and closes the previous holder's as
+Every claim of an open turn opens a new run and closes the previous holder's as
 `abandoned`, outcome `owner_lost`. If the answer was checkpointed, the new run reuses it and any
-decided command's step, calling no model (resume). Otherwise the model reruns (retry). A claim at `finalizing`
-only finalizes and opens no run.
+decided command's step, calling no model (resume). Otherwise the model reruns (retry). After completion a retry replays the saved answer without a new claim or run.
 
 These paths resume a turn:
 
@@ -182,7 +183,7 @@ budget and a sequence of bounded run segments (`actor_processes`, `actor_process
 ## Proof and fault injection
 
 `apps/runtime/test/turn-fibers.journey.postgres.test.ts` runs the native owner in workerd against
-PostgreSQL. Its test owner aborts (`ctx.abort`) right after a named checkpoint, once per turn and
+PostgreSQL. Its test owner aborts (`ctx.abort`) before the answer save or right after a named checkpoint, once per turn and
 phase; production has no such hook. It proves: recovery from a crash at every boundary with each
 message stored once; abandoned attempts in the runs; coalesced duplicates; per-session ordering and
 cross-session concurrency; cancel; recovery after lost local storage; the capability hook; and an

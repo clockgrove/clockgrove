@@ -195,9 +195,7 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
       fiber = (await store.answerTurn(participant, fiber, {
         text: "The tool reports 23 [research-call-1].",
       }))!;
-      fiber = (await store.advanceTurn(participant, fiber, "committing"))!;
-      fiber = (await store.commitTurn(participant, fiber))!;
-      fiber = (await store.endTurn(participant, fiber, "completed"))!;
+      expect(fiber.phase).toBe("completed");
       expect((await store.turnReceipt(participant, fiber)).reply.text).toBe(
         "The tool reports 23 [research-call-1].",
       );
@@ -260,9 +258,7 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
           "SELECT research_reserved_microusd||','||research_released_microusd FROM clockgrove.conversation_turn_fibers WHERE message_id='settled'",
         ),
       ).toBe("438000,188000");
-      step = (await store.advanceTurn(participant, step, "committing"))!;
-      step = (await store.commitTurn(participant, step))!;
-      step = (await store.endTurn(participant, step, "completed"))!;
+      expect(step.phase).toBe("completed");
       // Bounds visibly replace a proposal's guess and fail the run as a system disposition.
       const bounded = await store.acceptTurn(participant, {
         scope,
@@ -282,7 +278,6 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
         "Tool call limit reached; no further tool was called.",
       ))!;
       bound = (await store.commitTurn(participant, bound))!;
-      bound = (await store.endTurn(participant, bound, "completed"))!;
       expect((await store.turnReceipt(participant, bound)).reply.text).toBe(
         "Tool call limit reached; no further tool was called.",
       );
@@ -345,9 +340,7 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
           costMicrousd: null,
         },
       }))!;
-      down = (await store.advanceTurn(participant, down, "committing"))!;
-      down = (await store.commitTurn(participant, down))!;
-      await store.endTurn(participant, down, "completed");
+      expect(down.phase).toBe("completed");
       let tools = await turn("tools", "tools-owner");
       for (const [callId, status, code] of [
         ["refused-call", "refused", "context_revoked"],
@@ -372,12 +365,20 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
         tools = (await store.resumeAfterTool(participant, tools))!;
       }
       expect(await store.reserveModelStep(participant, tools, limits)).toBe("reserved");
-      tools = (await store.answerTurn(participant, tools, { text: "Nothing to report." }))!;
+      tools = (await store.answerTurn(participant, tools, {
+        text: "Nothing to report.",
+        command: { capability: "world.command", input: {} },
+      }))!;
       // The owner is lost after the answer was checkpointed: the next owner commits it again.
       tools = (await store.claimTurn(participant, tools, "tools-owner-2", 1))!;
-      tools = (await store.advanceTurn(participant, tools, "committing"))!;
+      tools = (await store.recordCommand(participant, tools, async () => ({
+        capability: "world.command",
+        commandId: null,
+        status: "refused",
+        code: "capability_refused",
+        summary: "Command refused",
+      })))!;
       tools = (await store.commitTurn(participant, tools))!;
-      tools = (await store.endTurn(participant, tools, "completed"))!;
       const events = JSON.parse(
         await sql(
           // Each event is matched to its step by its ID and to its run by its run ID.
@@ -577,7 +578,7 @@ it("checkpoints encrypted research, fences old owners and reserves all model ret
         );
       await dispatch(guest!.leaseEpoch);
       await expect(dispatch(guest!.leaseEpoch - 1)).rejects.toThrow("lost its lease");
-      await store.endTurn(participant, guest!, "failed", "model_unavailable");
+      await store.failTurn(participant, guest!, "model_unavailable");
       await expect(dispatch(guest!.leaseEpoch)).rejects.toThrow("lost its lease");
 
       await sql(`CREATE POLICY refuse_prompt ON clockgrove.artifact_references AS RESTRICTIVE

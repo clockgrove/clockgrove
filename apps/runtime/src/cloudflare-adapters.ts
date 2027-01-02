@@ -126,10 +126,11 @@ import {
   constructTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
-import type { DecisionAdapter, ModelGateway } from "@clockgrove/model-gateway";
+import { callUsage, type DecisionAdapter, type ModelGateway } from "@clockgrove/model-gateway";
 import {
   type ClockOwnerState,
   currentTrace,
+  deferTalkCall,
   freshTraceId,
   guestClaimRevocations,
   type OwnerMeasurement,
@@ -361,7 +362,7 @@ import {
   serviceVersion,
 } from "./qualification-services.js";
 import { REPLY_JUDGE } from "./reply-claims.js";
-import { runningTalkStep, storeTalkSource } from "./rerun-source.js";
+import { runningTalkStep, storeTalkSource, talkSource } from "./rerun-source.js";
 import {
   readPlanAnswer,
   readPriceAnswer,
@@ -6623,59 +6624,78 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
           }),
         );
       },
-      recordCall: async (participant, session, runId, record, _trace, request, answer, step) => {
+      recordCall: async (
+        participant,
+        session,
+        runId,
+        record,
+        _trace,
+        request,
+        answer,
+        step,
+        owner,
+      ) => {
         const context = this.#talkContexts.get(participant);
         if (context === undefined) return;
         const authorization = { ...worldAuthorization(context), personaId: participant.personaId };
-        await withActorCapabilityClient(this.environment, (client) =>
-          withClientTransaction(client, { authorization }, async () => {
-            const recorder = new PostgreSqlRunRecorder(client);
-            await recorder.settleModelCall(
+        const evidence = {
+          feature: "talk",
+          modelStep: step?.step,
+          alias: record.alias,
+          decision: record.decision,
+          attempts: record.attempts.map((a) => ({
+            routeId: a.routeId,
+            provider: a.provider,
+            model: a.model,
+            responseModel: a.responseModel,
+            outcome: a.outcome,
+            httpStatus: a.httpStatus,
+            latencyMs: a.latencyMs,
+            firstByteMs: a.firstByteMs,
+            inputTokens: a.inputTokens,
+            outputTokens: a.outputTokens,
+            cachedInputTokens: a.cachedInputTokens ?? null,
+            cacheWriteInputTokens: a.cacheWriteInputTokens ?? null,
+            reasoningTokens: a.reasoningTokens ?? null,
+            costMicrousd: a.costMicrousd,
+          })),
+          reservedMicrousd: record.reservedMicrousd,
+          costMicrousd: record.costMicrousd,
+          requestSha256: record.requestSha256,
+          outputSha256: record.outputSha256,
+        };
+        const source = step && talkSource(session.scope, step, record, request, answer);
+        const saveSource = async (client: PostgreSqlClient) => {
+          if (source)
+            await storeTalkSource(
+              await composePrivateArtifactStore(this.environment, client),
+              authorization,
+              source,
+            );
+        };
+        if (owner) {
+          deferTalkCall(owner, runId, {
+            sessionId: session.sessionId,
+            callId: record.callId,
+            record: evidence,
+            usage: callUsage(record),
+            ...(source && { source }),
+            saveSource,
+          });
+          return;
+        }
+        await withActorCapabilityClient(this.environment, async (client) => {
+          await withClientTransaction(client, { authorization }, () =>
+            new PostgreSqlRunRecorder(client).settleModelCall(
               session.scope.tenantId,
               session.sessionId,
               runId,
               record.callId,
-              {
-                feature: "talk",
-                modelStep: step?.step,
-                alias: record.alias,
-                decision: record.decision,
-                attempts: record.attempts.map((a) => ({
-                  routeId: a.routeId,
-                  provider: a.provider,
-                  model: a.model,
-                  responseModel: a.responseModel,
-                  outcome: a.outcome,
-                  httpStatus: a.httpStatus,
-                  latencyMs: a.latencyMs,
-                  firstByteMs: a.firstByteMs,
-                  inputTokens: a.inputTokens,
-                  outputTokens: a.outputTokens,
-                  cachedInputTokens: a.cachedInputTokens ?? null,
-                  cacheWriteInputTokens: a.cacheWriteInputTokens ?? null,
-                  reasoningTokens: a.reasoningTokens ?? null,
-                  costMicrousd: a.costMicrousd,
-                })),
-                reservedMicrousd: record.reservedMicrousd,
-                costMicrousd: record.costMicrousd,
-                requestSha256: record.requestSha256,
-                outputSha256: record.outputSha256,
-              },
-            );
-          }),
-        );
-        if (!step) return;
-        await withActorCapabilityClient(this.environment, async (client) =>
-          storeTalkSource(
-            await composePrivateArtifactStore(this.environment, client),
-            authorization,
-            session.scope,
-            step,
-            record,
-            request,
-            answer,
-          ),
-        );
+              evidence,
+            ),
+          );
+          await saveSource(client);
+        });
       },
       breakerTransitions: async (participant, session, runId, record) => {
         const context = this.#talkContexts.get(participant);

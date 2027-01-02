@@ -235,15 +235,13 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     await this.putBatch(authorization, inputs);
   }
 
-  /** Seal both inputs under one version. Only talk_begin publishes the references. */
-  async sealTalkInputs(
-    authorization: RuntimeAuthorizationContext,
-    inputs: readonly [ArtifactInput, ArtifactInput],
+  private async talkKey(
+    first: ArtifactInput,
+    privacyClass: "conversation" | "private_cognition",
     loaded: Row,
   ) {
-    const first = inputs[0];
     if (!this.keyring) throw new ArtifactKeyUnavailableError(first.artifactId);
-    const scope = { ...first, privacyClass: "conversation" as const };
+    const scope = { ...first, privacyClass };
     let key = talkKeys.get(loaded);
     if (!key) {
       let row = loaded;
@@ -266,6 +264,17 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
       key = talkKeys.get(loaded) ?? { ...unwrapped, ...(initial && { initial }) };
       talkKeys.set(loaded, key);
     }
+    return key;
+  }
+
+  /** Seal both inputs under one version. Only talk_begin publishes the references. */
+  async sealTalkInputs(
+    authorization: RuntimeAuthorizationContext,
+    inputs: readonly [ArtifactInput, ArtifactInput],
+    loaded: Row,
+  ) {
+    const first = inputs[0];
+    const key = await this.talkKey(first, "conversation", loaded);
     const { tenantId, worldId } = first;
     talkHistory.set(loaded, async (row) => {
       const ref = decodeRef(row);
@@ -307,6 +316,7 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     authorization: RuntimeAuthorizationContext,
     input: ArtifactInput,
     loaded: Row,
+    privateSnapshot?: Row,
   ) {
     if (
       input.tenantId !== authorization.tenantId ||
@@ -316,9 +326,15 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
       (input.privacyClass !== "conversation" && input.privacyClass !== "private_cognition")
     )
       throw new TypeError("expected durable talk artifact");
-    const key = input.privacyClass === "conversation" ? talkKeys.get(loaded) : undefined;
+    const key =
+      input.privacyClass === "conversation"
+        ? talkKeys.get(loaded)
+        : privateSnapshot && (await this.talkKey(input, "private_cognition", privateSnapshot));
     const { ref, content, storageKey, denied } = await this.preparePut(authorization, input, key);
     return {
+      ...(privateSnapshot && input.privacyClass === "private_cognition" && key?.initial
+        ? { initialKey: key.initial }
+        : {}),
       inserted: () => {
         if (key) delete key.initial;
         this.recordInserted(ref, storageKey === null);

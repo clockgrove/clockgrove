@@ -700,29 +700,6 @@ export class PostgreSqlRunRecorder {
     );
   }
 
-  /** The turn and its reply are committed in this transaction: the run completes with them. */
-  async committed(
-    tenantId: string,
-    sessionId: string,
-    runId: string,
-    turn: number,
-    replyMessageId: string,
-    step: number,
-    outcomeCode: string | null = null,
-  ): Promise<void> {
-    await this.client.query(
-      `INSERT INTO clockgrove.run_steps (
-         tenant_id, run_id, session_id, step, kind, status, output_message_id, summary
-       ) VALUES ($1, $2, $3, $6, 'commit', 'succeeded', $4, $5)`,
-      [tenantId, runId, sessionId, replyMessageId, `Committed turn ${turn}`, step],
-    );
-    await this.client.query(
-      `UPDATE clockgrove.agent_runs SET status = CASE WHEN $4::text IS NULL THEN 'completed' ELSE 'failed' END, turn = CASE WHEN $4::text IS NULL THEN $3::integer ELSE NULL END, outcome_code=$4
-        WHERE tenant_id = $1 AND run_id = $2`,
-      [tenantId, runId, turn, outcomeCode],
-    );
-  }
-
   /** The model's document proposal and its validation outcome, as one ended step. */
   async validated(
     tenantId: string,
@@ -795,6 +772,15 @@ export class PostgreSqlRunRecorder {
         trace.traceId,
         trace.commandId ?? null,
       ],
+    );
+  }
+
+  async interruptedModelStep(tenantId: string, runId: string, usage: ModelUsage): Promise<void> {
+    await this.client.query(
+      `UPDATE clockgrove.run_steps SET status='failed',outcome_code=$3,${USAGE_COLUMNS},
+          summary='Model answer interrupted'
+        WHERE tenant_id=$1 AND run_id=$2 AND kind='model_attempt' AND status='running'`,
+      [tenantId, runId, "interrupted", ...usageValues(usage)],
     );
   }
 

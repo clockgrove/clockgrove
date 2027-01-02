@@ -89,7 +89,7 @@ it("recovers a reconfigured wake according to whether its policy command committ
         );
       const table = committed ? "conversation_turn_fibers" : "command_receipts";
       const trigger = committed
-        ? "BEFORE UPDATE ON clockgrove.conversation_turn_fibers FOR EACH ROW WHEN (OLD.phase='model_running' AND NEW.phase='proposal_validating')"
+        ? "BEFORE UPDATE ON clockgrove.conversation_turn_fibers FOR EACH ROW WHEN (OLD.phase='model_running' AND NEW.phase='completed')"
         : "BEFORE INSERT ON clockgrove.command_receipts FOR EACH ROW WHEN (NEW.command_id LIKE 'policy-command:%')";
       await owner.sql(`ALTER SEQUENCE clockgrove.policy_fault_hits RESTART;
         CREATE TRIGGER fail_policy_wake ${trigger} EXECUTE FUNCTION clockgrove.fail_policy_wake()`);

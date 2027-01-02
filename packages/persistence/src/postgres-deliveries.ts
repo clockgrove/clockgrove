@@ -281,7 +281,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
   ): Promise<DeliveryResult> {
     const dead = await sessionActorDead(this.client, a.tenantId, t.sessionId);
     const { sink, locked } = await this.target(a, t, r);
-    await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+    await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::jsonb::text,0))", [
       JSON.stringify([...key(a, t), r.dedupeKey]),
     ]);
     const existing = await this.client.query(
@@ -369,51 +369,6 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
     );
     await this.send(a, t, receipt);
     return { disposition: "recorded", receipt };
-  }
-
-  /** Runs inside the conversation commit transaction: receipt and reply commit together. */
-  async requestResponseHere(
-    a: RuntimeAuthorizationContext,
-    target: DeliveryTarget,
-    messageId: string,
-    contentArtifactId: string,
-  ): Promise<DeliveryResult | undefined> {
-    const binding = await this.client.query(
-      `SELECT b.channel,b.thread_id,
-         'response:'||encode(sha256(convert_to(octet_length(s.session_id)::text||':'||s.session_id||$4,'UTF8')),'hex') AS response_key
-       FROM clockgrove.conversation_sessions s
-       JOIN clockgrove.channel_bindings b ON b.tenant_id=s.tenant_id
-         AND b.session_id=COALESCE(s.wake_of,s.session_id)
-       WHERE s.tenant_id=$1 AND s.session_id=$2 AND b.principal_id=$3
-         AND NOT EXISTS (SELECT 1 FROM clockgrove.actor_activations aa
-           WHERE aa.tenant_id=s.tenant_id AND aa.session_id=s.session_id AND aa.message_id=$4)`,
-      [a.tenantId, target.sessionId, a.principalId, messageId],
-    );
-    const row = binding.rows[0] as Row | undefined;
-    if (!row) return undefined;
-    // Session and message IDs together identify one response allowance across all channels.
-    const dedupeKey = String(row.response_key);
-    const request: DeliveryRequested = {
-      type: "DeliveryRequested",
-      version: 1,
-      ...target,
-      recipientPrincipalId: a.principalId,
-      channelBinding: {
-        channel: String(row.channel),
-        threadId: String(row.thread_id),
-      },
-      reason: { kind: "response", id: messageId },
-      urgency: "normal",
-      contentArtifactId,
-      privacyClass: "conversation",
-      consentVersion: 0,
-      policyVersion: "delivery-policy-v1",
-      dedupeKey,
-      quietHoursBehavior: "reject",
-      budgetReservation: { id: dedupeKey, units: 1 },
-    };
-    validateRequest(request);
-    return this.requestHere(a, request, target);
   }
 
   requestActivation(
@@ -596,7 +551,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
           throw new DeliveryRefusedError("delivery_target_invalid");
       }
       // Producer and resumer lock membership before the receipt, then the lifetime budget row.
-      await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+      await this.client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::jsonb::text,0))", [
         JSON.stringify([...key(a, t), dedupeKey]),
       ]);
       const rows = await this.client.query(
