@@ -20,7 +20,7 @@ export const EXPOSURE_HORIZON = "horizon";
 
 /**
  * The needs integrator the exposure system consumes. It is the world's single wetness
- * arithmetic (`integrateNeedsWith` in `world/continuous.ts`); the system never re-states the formula.
+ * arithmetic (`integrateNeedsWith` in `world/needs-integration.ts`); the system never re-states the formula.
  */
 export type PhysicalIntegrator = (
   needs: PhysicalNeeds,
@@ -34,6 +34,40 @@ export type NeedsIntegrator = (
   rainIntensity: number,
   through: SimTimeMs,
 ) => WorldNeeds;
+
+/**
+ * Lookahead and advance often request the same endpoint. Keep one result per system,
+ * whose meter definitions and policy are fixed. The scheduler copies quantities between
+ * calls, so compare the changing inputs by value.
+ */
+export function reuseLastIntegration(integrate: NeedsIntegrator): NeedsIntegrator {
+  let last:
+    | {
+        needs: WorldNeeds;
+        protection: number;
+        rain: number;
+        result: WorldNeeds;
+      }
+    | undefined;
+  return (needs, protection, rain, through) => {
+    const previous = last;
+    if (
+      previous !== undefined &&
+      previous.result.integratedAt === through &&
+      previous.needs.integratedAt === needs.integratedAt &&
+      previous.protection === protection &&
+      previous.rain === rain &&
+      needs.meters.every((meter, index) => {
+        const before = previous.needs.meters[index]!;
+        return meter.value === before.value && meter.remainder === before.remainder;
+      })
+    )
+      return previous.result;
+    const result = integrate(needs, protection, rain, through);
+    last = { needs, protection, rain, result };
+    return result;
+  };
+}
 
 export const PHASE_SYSTEM_KIND = "environment.phase";
 export const WEATHER_SYSTEM_KIND = "environment.weather";
@@ -114,7 +148,8 @@ export function createExposureSystem(options: {
   readonly integrate: NeedsIntegrator;
   readonly meters: WorldNeeds["meters"];
 }): ContinuousSystem {
-  const { policy, integrate } = options;
+  const { policy } = options;
+  const integrate = reuseLastIntegration(options.integrate);
   const rainMeter = options.meters.find((m) => m.rain);
   const needsAt = (state: ContinuousState, at: SimTimeMs): WorldNeeds => ({
     integratedAt: at,
