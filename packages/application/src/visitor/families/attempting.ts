@@ -464,6 +464,7 @@ function lookEnquiry(menu: VisitorWordsMenu, action: string, offer?: VisitorOffe
       ...offer,
       refusal: { code: "no-effect", reason: "You cannot look closely at that here." },
     };
+  return undefined;
 }
 
 function asksForDirection(action: string) {
