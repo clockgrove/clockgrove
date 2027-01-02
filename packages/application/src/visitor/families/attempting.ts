@@ -33,7 +33,9 @@ import {
   type VisitorMap,
   type VisitorObserver,
   validSpeechText,
+  visitorBodySenses,
   visitorConditionsOf,
+  visitorDark,
   visitorHandle,
   visitorInventory,
   visitorItem,
@@ -533,23 +535,50 @@ const unfit = ({ offer, operands }: Unfit) =>
 /** How many open acts a refusal names: enough to show the sort of thing, few enough to read. */
 const SUGGESTED = 4;
 
-/** The refusal of words that fit no act, naming a few of different kinds that are open now. */
-function fitsNone({ acts }: VisitorWordsMenu, guidance?: VisitorAct) {
+/** Smell and taste offers depend on hidden contents. Even naming the act would give them away. */
+function darkSuggestions({ acts, things }: VisitorWordsMenu, policy: VisitorMap) {
+  const body = visitorBodySenses(policy);
+  const carried = new Set(things.filter((thing) => thing.carried).map((thing) => thing.id));
+  const available = new Set<string>();
+  for (const { act, unseen, ending, refusal } of acts) {
+    if (unseen || ending || refusal) continue;
+    if (act.kind === "light" && (typeof act.target !== "string" || !carried.has(act.target)))
+      continue;
+    available.add(act.kind);
+  }
+  const suggestions = [];
+  if (body.includes("hearing") && available.has("listen")) suggestions.push("listen");
+  if (body.includes("touch") && available.has("touch")) suggestions.push("feel around");
+  if (available.has("light")) suggestions.push("light a light you carry");
+  return suggestions;
+}
+
+function localSuggestions({ acts }: VisitorWordsMenu) {
   const kinds = new Map<string, string>();
   for (const { act, says, suggestion, unseen, everywhere, ending, refusal } of acts)
     if (suggestion && !unseen && !everywhere && !ending && !refusal && !kinds.has(act.kind))
       kinds.set(act.kind, suggestion === true ? says : suggestion);
-  const open = inWords([...kinds.values()].slice(0, SUGGESTED), "or");
-  const goals = guidance
-    ? (guidance.state.games?.open ?? []).flatMap(({ game, players }) => {
-        if (!players.some((player) => player.status === "playing" && samePerson(player, guidance)))
-          return [];
-        const declared = guidance.policy.games?.find(({ id }) => id === game);
-        return declared ? [`${declared.name}: ${declared.about}`] : [];
-      })
-    : [];
+  return [...kinds.values()].slice(0, SUGGESTED);
+}
+
+/** The refusal of words that fit no act, naming a few of different kinds that are open now. */
+function fitsNone(menu: VisitorWordsMenu, visitor: VisitorAct, guidance: boolean) {
+  const { policy, spaceId, state, senses } = visitor;
+  const dark = visitorDark(policy, spaceId, state, senses);
+  const open = inWords(dark ? darkSuggestions(menu, policy) : localSuggestions(menu), "or");
+  const goals =
+    guidance && !dark
+      ? (visitor.state.games?.open ?? []).flatMap(({ game, players }) => {
+          if (!players.some((player) => player.status === "playing" && samePerson(player, visitor)))
+            return [];
+          const declared = visitor.policy.games?.find(({ id }) => id === game);
+          return declared ? [`${declared.name}: ${declared.about}`] : [];
+        })
+      : [];
   const reason = guidance
-    ? goals.join(" ") || "Look around to see what’s here."
+    ? dark
+      ? "It is too dark to see."
+      : goals.join(" ") || "Look around to see what’s here."
     : "Nothing you can do here matches that.";
   return refused({
     code: "no-effect",
@@ -983,7 +1012,7 @@ function ask(
     ? directionTo(menu, named.action)
     : menu && direct?.(named.action, menu.acts, act, confirm);
   if (guidance && !chosen)
-    return { ...fitsNone(menu, act), visitorDenial: "policy-denied" as const };
+    return { ...fitsNone(menu, act, true), visitorDenial: "policy-denied" as const };
   if (chosen)
     return {
       ...act.append(VISITOR_REFEREE, null, { receipt: { chosen, directPhrase: true } }),
@@ -1184,7 +1213,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       if (typeof chosen === "string" || "alternatives" in chosen)
         return {
           ...(typeof chosen === "string"
-            ? fitsNone(menu!, chosen === "guidance" ? act : undefined)
+            ? fitsNone(menu!, act, chosen === "guidance")
             : refused({
                 code: "no-effect",
                 reason: `Which do you mean: ${inWords(chosen.alternatives, "or")}?`,
