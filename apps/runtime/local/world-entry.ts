@@ -23,6 +23,7 @@ import { WebCryptoKeyring } from "@clockgrove/persistence";
 import { installRuntimeClock, now, offsetClock, toPlatform } from "../src/clock.js";
 import worker, {
   composeRuntime,
+  countRuntimeEntries,
   expireKeptWorlds,
   guestCitations,
   guestEntryHome,
@@ -600,3 +601,7 @@ export default {
     return response;
   }),
 };
+
+import * as entries from "./world-entry.js";
+
+countRuntimeEntries(entries);

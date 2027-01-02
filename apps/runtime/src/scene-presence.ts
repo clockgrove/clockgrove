@@ -5,6 +5,8 @@ import {
   type ScenePresence,
   type ScenePresenceActor,
 } from "@clockgrove/contracts";
+import { presenceTimer, retainWork } from "./database-work.js";
+import { queuedPass } from "./play-metrics.js";
 import type { SceneSocket } from "./scene-delivery.js";
 
 // A text visitor can pause to read or compose a reply for five minutes before showing as away.
@@ -31,7 +33,12 @@ export class ScenePresenceFeed {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running: Promise<void> | undefined;
   private dirty = false;
-  private readonly moves: bigint[] = [];
+  private nextScan?: ReturnType<typeof queuedPass>;
+  private readonly moves: { through: bigint; pass: ReturnType<typeof queuedPass> }[] = [];
+
+  private clearMoves() {
+    for (const move of this.moves.splice(0)) move.pass.finish();
+  }
   private waiting = new WeakSet<SceneSocket>();
 
   constructor(
@@ -143,8 +150,9 @@ export class ScenePresenceFeed {
 
   reset() {
     this.connected.clear();
-    this.moves.length = 0;
+    this.clearMoves();
     this.dirty = true;
+    if (this.running) this.nextScan ??= queuedPass();
     this.waiting = new WeakSet();
     clearTimeout(this.timer);
     this.restore();
@@ -166,12 +174,12 @@ export class ScenePresenceFeed {
       // Match the scene feed's 128-event recovery window. Slow readers must
       // reconnect for a fresh roster rather than accumulating an unbounded log.
       if (this.moves.length >= 128) {
-        this.moves.length = 0;
+        this.clearMoves();
         for (const [socket, entry] of this.connected)
           if (entry.requested || entry.visible) this.backpressure(socket);
         return;
       }
-      this.moves.push(movementThrough);
+      this.moves.push({ through: movementThrough, pass: queuedPass() });
     }
     this.changed();
   }
@@ -194,7 +202,10 @@ export class ScenePresenceFeed {
   private changed() {
     clearTimeout(this.timer);
     if (!this.hasSubscribers()) {
-      this.moves.length = 0;
+      this.clearMoves();
+      this.nextScan?.finish();
+      delete this.nextScan;
+      this.dirty = false;
       return;
     }
     this.background(this.refresh());
@@ -203,6 +214,7 @@ export class ScenePresenceFeed {
   // Only latest-state scans coalesce. Each committed move gets its own ordered comparison.
   private refresh() {
     this.dirty = true;
+    this.nextScan ??= queuedPass();
     this.running ??= this.drain().finally(() => {
       this.running = undefined;
       if (this.dirty) this.changed();
@@ -212,80 +224,91 @@ export class ScenePresenceFeed {
 
   private async drain() {
     while (this.dirty || this.moves.length) {
-      const through = this.moves[0];
-      this.dirty = false;
-      const read = this.reader();
-      const rooms = new Map<SceneSocket, PresenceRoom>();
-      for (const [socket, entry] of this.connected) {
-        if (through === undefined && this.dirty) break;
-        const room = await read(socket, through === undefined && entry.requested, through);
-        if (room && this.connected.get(socket) === entry) rooms.set(socket, room);
+      const move = this.moves[0];
+      const pass = move?.pass ?? this.nextScan ?? queuedPass();
+      if (move) this.nextScan?.finish();
+      delete this.nextScan;
+      try {
+        await pass.run(() => retainWork(this.scan(move)));
+      } finally {
+        pass.finish();
       }
-      if (through === undefined ? this.dirty : through !== this.moves[0]) continue;
-      // An earlier resident may have expired while we authorized a later one.
-      for (const socket of rooms.keys())
-        if (!this.connected.has(socket) || this.expired(socket)) rooms.delete(socket);
-      if (through !== undefined) {
-        if (through !== this.moves[0]) continue;
-        this.moves.shift();
-        if ([...this.connected.values()].some((entry) => entry.requested)) this.dirty = true;
-      }
-      const at = this.now();
-      let due = Infinity;
-      const visitors = new Map<string, Map<string, Visitor>>();
-      const returns = new Map<string, number>();
-      for (const [socket, room] of rooms) {
-        const entry = this.connected.get(socket)!;
-        const { id, lastAction } = entry;
-        returns.set(id, entry.returns);
-        entry.returns = 0;
-        const idleMs = Math.max(0, at - lastAction);
-        const status = idleMs >= awayAfterMs ? "away" : "active";
-        if (status === "active") due = Math.min(due, lastAction + awayAfterMs);
-        const local = visitors.get(room.spaceId) ?? new Map<string, Visitor>();
-        local.set(id, { kind: "visitor", id, name: id, status, idleMs });
-        visitors.set(room.spaceId, local);
-      }
-      for (const [socket, room] of rooms) {
-        const entry = this.connected.get(socket)!;
-        const local = visitors.get(room.spaceId)!;
-        try {
-          if (this.expired(socket)) continue;
-          const subscribed = (through === undefined && entry.requested) || entry.visible;
-          const attachment = decodeSceneConnectionAttachment(socket.deserializeAttachment());
-          socket.serializeAttachment({
-            ...attachment,
-            presence: {
-              id: entry.id,
-              spaceId: room.spaceId,
-              lastAction: entry.lastAction,
-              status: local.get(entry.id)!.status,
-              subscription: !subscribed ? "none" : room.canSeeVisitors ? "visible" : "hidden",
-            },
-          });
-          if (!subscribed) continue;
-          const visible = new Map(room.canSeeVisitors ? local : undefined);
-          visible.delete(entry.id);
-          this.send(
-            socket,
-            entry,
-            room,
-            visible,
-            returns,
-            through === undefined && entry.requested,
-          );
-        } catch (error) {
-          this.failed(socket, error);
-        }
-      }
-      this.schedule(due);
     }
+  }
+
+  private async scan(move: (typeof this.moves)[number] | undefined) {
+    const through = move?.through;
+    this.dirty = false;
+    const read = this.reader();
+    const rooms = new Map<SceneSocket, PresenceRoom>();
+    for (const [socket, entry] of this.connected) {
+      if (through === undefined && this.dirty) break;
+      const room = await read(socket, through === undefined && entry.requested, through);
+      if (room && this.connected.get(socket) === entry) rooms.set(socket, room);
+    }
+    if (through === undefined ? this.dirty : move !== this.moves[0]) return;
+    // An earlier resident may have expired while we authorized a later one.
+    for (const socket of rooms.keys())
+      if (!this.connected.has(socket) || this.expired(socket)) rooms.delete(socket);
+    if (through !== undefined) {
+      if (move !== this.moves[0]) return;
+      this.moves.shift();
+      if ([...this.connected.values()].some((entry) => entry.requested)) {
+        this.dirty = true;
+        if (!this.moves.length) this.nextScan ??= queuedPass();
+      }
+    }
+    const at = this.now();
+    let due = Infinity;
+    const visitors = new Map<string, Map<string, Visitor>>();
+    const returns = new Map<string, number>();
+    for (const [socket, room] of rooms) {
+      const entry = this.connected.get(socket)!;
+      const { id, lastAction } = entry;
+      returns.set(id, entry.returns);
+      entry.returns = 0;
+      const idleMs = Math.max(0, at - lastAction);
+      const status = idleMs >= awayAfterMs ? "away" : "active";
+      if (status === "active") due = Math.min(due, lastAction + awayAfterMs);
+      const local = visitors.get(room.spaceId) ?? new Map<string, Visitor>();
+      local.set(id, { kind: "visitor", id, name: id, status, idleMs });
+      visitors.set(room.spaceId, local);
+    }
+    for (const [socket, room] of rooms) {
+      const entry = this.connected.get(socket)!;
+      const local = visitors.get(room.spaceId)!;
+      try {
+        if (this.expired(socket)) continue;
+        const subscribed = (through === undefined && entry.requested) || entry.visible;
+        const attachment = decodeSceneConnectionAttachment(socket.deserializeAttachment());
+        socket.serializeAttachment({
+          ...attachment,
+          presence: {
+            id: entry.id,
+            spaceId: room.spaceId,
+            lastAction: entry.lastAction,
+            status: local.get(entry.id)!.status,
+            subscription: !subscribed ? "none" : room.canSeeVisitors ? "visible" : "hidden",
+          },
+        });
+        if (!subscribed) continue;
+        const visible = new Map(room.canSeeVisitors ? local : undefined);
+        visible.delete(entry.id);
+        this.send(socket, entry, room, visible, returns, through === undefined && entry.requested);
+      } catch (error) {
+        this.failed(socket, error);
+      }
+    }
+    this.schedule(due);
   }
 
   private schedule(due: number) {
     clearTimeout(this.timer);
     if (Number.isFinite(due))
-      this.timer = setTimeout(() => this.changed(), Math.max(0, due - this.now()));
+      this.timer = setTimeout(
+        () => presenceTimer(() => this.changed()),
+        Math.max(0, due - this.now()),
+      );
   }
 
   private send(
