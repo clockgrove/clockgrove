@@ -25,7 +25,10 @@ const fact = (subject: string, value: string) => ({
 });
 
 it("sorts each material once with the author's model and leaves the rest alone, saying so", async () => {
-  const { manifest, resources, ...rest } = await lighthouseSource((policy) => policy);
+  const { manifest, resources, ...rest } = await lighthouseSource((policy) => ({
+    ...policy,
+    entities: policy.entities.map((entity) => ({ ...entity, proper: true })),
+  }));
   const path = "policies/behavior.json";
   const behavior = decodeResource(resources[path]!, path) as Json;
   behavior.policy.amounts = {

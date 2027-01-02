@@ -91,12 +91,17 @@ async function packCommands() {
   ).set("pack check", {
     options: ["--pack"],
     async run(options) {
-      const { checkExternalPack } = await import("../../simulator/test/conformance/external.ts");
+      const { checkExternalPackWithFindings } = await import(
+        "../../simulator/test/conformance/external.ts"
+      );
       const { ConformanceFailure } = await import("../../simulator/test/conformance/failure.ts");
       try {
-        const reports = await checkExternalPack(resolve(options["--pack"]));
+        const { reports, ...advice } = await checkExternalPackWithFindings(
+          resolve(options["--pack"]),
+        );
         // The canonical envelope represents numbers as safe integers.
         return succeed({
+          ...advice,
           reports: reports.map((report) => ({
             ...report,
             durationMs: Math.round(report.durationMs),

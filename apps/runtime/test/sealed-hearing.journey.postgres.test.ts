@@ -90,7 +90,11 @@ it("cites only the hearing across answers, reasons, notebook and recap after sea
   expect((await call("play_recap", { token })).value.latest.filter(hearing)).toEqual([
     { category: "hearing", text, eventIds },
   ]);
-  expect(
-    [...last, ...(await call("play_look", { token: actor })).value.items].filter(hearing),
-  ).toMatchObject([{ text: expect.stringMatching(/^The hum stops\. Why\? light /) }]);
+  const own = [...last, ...(await call("play_look", { token: actor })).value.items].filter(hearing);
+  expect(own).toMatchObject([
+    { text, hearingCause: { act: "light", commandId: expect.any(String) } },
+  ]);
+  expect((await call("play_notebook", { token: actor })).value.entries).toContainEqual(
+    expect.objectContaining({ text, hearingCause: own[0].hearingCause }),
+  );
 });

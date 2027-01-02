@@ -43,7 +43,7 @@ export const hands = {
 
 /** The lighthouse with a photograph and a cassette of its author's, and a dark gallery. */
 async function lighthouse(
-  hum: boolean,
+  hum: boolean | string,
   effects: boolean,
   hearing: boolean,
   art: boolean,
@@ -123,7 +123,7 @@ async function lighthouse(
           ...(effects && { silentWhenBurningIn: ["beacon.hall"] }),
           description: "A low hum",
           fromByExit: { north: "from the north." },
-          stopped: "The hum stops.",
+          stopped: typeof hum === "string" ? hum : "The hum stops.",
           returned: "The hum returns.",
         },
       ],
@@ -202,7 +202,7 @@ export async function lighthouseWorld(
       pack: string,
     ) => Promise<import("../local/world.js").LocalWorldOptions["paintings"]>;
     uploads?: boolean;
-    hum?: boolean;
+    hum?: boolean | string;
     effects?: boolean;
     hearing?: boolean;
     art?: boolean;

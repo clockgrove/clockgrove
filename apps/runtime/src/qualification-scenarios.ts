@@ -27,7 +27,7 @@ export const QUALIFICATION_INPUTS: ReadonlySet<string> = new Set([
   // fixture/reference/differential-perception
   "a7896930fb4ec786271b74fe3bc19de892cb8c643b7acf1030c240cf94b41b59",
   // fixture/neutral-conformance
-  "c17be4d921f8dc806ec54c266f4e4bf3035016b84cdc54c3a43bc9dbb37f1587",
+  "c0195f7633c5301d4d2a7474cef807c18ae09e0203d14ee8f4067d5234728634",
   // mirror-room/mirror-room-traces
   "407b02054d153a4369f0ff8d4d689761c2978f896055208b31b904174ca28f0d",
   // playground/weathered-rock
