@@ -75,6 +75,11 @@ A unique index allows one open turn per session. A different message sent meanwh
 
 ## Leases, attempts and recovery
 
+The owner reads the current fiber, session and mute together before preparing the prompt.
+The claim checks the mute again under lock and returns the recorded crisis referral with the
+new lease. An undecided turn still reserves its judgement before dispatch. A later step
+reads the decision again because the first step may have recorded it.
+
 The owner receives the prepared input and prompt once, after the claim commits. The claim reads
 the journaled prefix of the last sourced reply under the media and session locks and records the
 dependency before releasing them. The owner adds any checkpointed research evidence to that
