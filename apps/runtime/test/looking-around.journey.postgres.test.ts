@@ -94,6 +94,7 @@ it("keeps a named thing distinct and gives the same refusal for unseen and absen
 it("looks along visible ways without describing the far side or a remembered way in darkness", async () => {
   const { call } = await (await guestWorlds(onTestFinished))("ways", true, undefined, {
     policy: ({ spaces, entities }) => ({
+      carrying: true,
       entities: entities.map((item) =>
         item.id === "beacon.hammer"
           ? { ...item, toolUses: ["open"], name: "old tool" }

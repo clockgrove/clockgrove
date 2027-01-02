@@ -457,7 +457,7 @@ function lookEnquiry(menu: VisitorWordsMenu, action: string, offer?: VisitorOffe
   const targets = look?.asks?.target;
   if (!look || targets?.kind !== "one") return;
   const name =
-    /^(?:look(?: closely)?\s+(?:at|down|through|up|along)|inspect|examine)\s+(.+?)[?.!]*$/iu.exec(
+    /^(?:(?:take a closer )?look(?: closely)?\s+(?:at|down|through|up|along)|inspect|examine)\s+(.+?)[?.!]*$/iu.exec(
       action.trim(),
     )?.[1];
   if (name) {
