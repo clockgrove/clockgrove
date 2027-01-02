@@ -21,7 +21,6 @@ DECLARE
   bound_step jsonb;
   answer_key jsonb;
 BEGIN
-  IF clockgrove.prompt_outdated(t,w,seen,NULL) THEN RETURN '"outdated"'; END IF;
   PERFORM fenced FROM clockgrove.conversation_sessions c
     CROSS JOIN LATERAL clockgrove.lock_partition_states(c.tenant_id,c.world_id,c.timeline_id,ARRAY(
       SELECT p.partition_id FROM clockgrove.partition_states p
@@ -30,6 +29,7 @@ BEGIN
           OR p.partition_id IN (SELECT clockgrove.partitions_holding(t,w,tl,c.actor_id)))
     )) AS fenced
     WHERE (c.tenant_id,c.world_id,c.timeline_id,c.session_id)=(t,w,tl,sess);
+  IF clockgrove.prompt_outdated(t,w,seen,NULL) THEN RETURN '"outdated"'; END IF;
   SELECT * INTO s FROM clockgrove.conversation_sessions c
     WHERE (c.tenant_id,c.world_id,c.timeline_id,c.session_id)=(t,w,tl,sess) FOR UPDATE;
   IF NOT FOUND OR s.state='deleted' THEN RETURN '"conversation_not_found"'; END IF;
@@ -261,7 +261,6 @@ DECLARE
   evidence_error text;
   initialized boolean := false;
 BEGIN
-  PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || t || '/' || w, 1930));
   PERFORM fenced FROM clockgrove.conversation_sessions c
     CROSS JOIN LATERAL clockgrove.lock_partition_states(c.tenant_id,c.world_id,c.timeline_id,ARRAY(
       SELECT p.partition_id FROM clockgrove.partition_states p
@@ -270,6 +269,8 @@ BEGIN
           OR p.partition_id IN (SELECT clockgrove.partitions_holding(t,w,tl,c.actor_id)))
     )) AS fenced
     WHERE (c.tenant_id,c.world_id,c.timeline_id,c.session_id)=(t,w,tl,sess);
+  -- Withdrawal takes the media lock in its event trigger, after locking the place.
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || t || '/' || w, 1930));
   SELECT * INTO s FROM clockgrove.conversation_sessions c
     WHERE (c.tenant_id,c.world_id,c.timeline_id,c.session_id)=(t,w,tl,sess) FOR UPDATE;
   IF NOT FOUND OR s.state='deleted' THEN RETURN '"conversation_not_found"'; END IF;
@@ -305,13 +306,13 @@ BEGIN
         INSERT INTO clockgrove.artifact_data_keys(tenant_id,world_id,privacy_class,key_version,kek_id,wrapped_key)
           VALUES(t,w,privacy,1,item#>>'{initialKey,kekId}',decode(item#>>'{initialKey,wrapped}','hex'))
           ON CONFLICT DO NOTHING;
-        IF NOT FOUND THEN RAISE EXCEPTION 'answer key changed' USING ERRCODE='CG020'; END IF;
+        IF NOT FOUND THEN RAISE EXCEPTION 'answer key changed' USING ERRCODE='CGK01'; END IF;
         initialized := true;
       END IF;
       IF (item->>'dataKeyVersion')::integer IS DISTINCT FROM
         (SELECT max(k.key_version) FROM clockgrove.artifact_data_keys k
           WHERE (k.tenant_id,k.world_id,k.privacy_class)=(t,w,privacy)) THEN
-        RAISE EXCEPTION 'answer key changed' USING ERRCODE='CG020';
+        RAISE EXCEPTION 'answer key changed' USING ERRCODE='CGK01';
       END IF;
       INSERT INTO clockgrove.artifact_references(
         tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,
@@ -395,3 +396,57 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.talk_commit(text,text,text,text,text,bigint,text,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.talk_commit(text,text,text,text,text,bigint,text,jsonb) TO clockgrove_runtime;
+
+-- The claim opened a model attempt with its prompt. Reserve and admit that attempt
+-- under one life and lease fence. A tool continuation needs its own prompt instead.
+CREATE OR REPLACE FUNCTION clockgrove.talk_ready(
+  t text, w text, tl text, sess text, msg text, epoch bigint, run text,
+  max_steps integer, max_cost bigint, reserve_cost bigint, withheld boolean, audit boolean, seen bigint
+) RETURNS TABLE(reservation text, admission jsonb)
+LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog AS $$
+DECLARE
+  session_state text;
+BEGIN
+  -- As in sessionActorDead, lock heads before states and read life after waiting.
+  PERFORM fenced FROM clockgrove.conversation_sessions s
+    CROSS JOIN LATERAL clockgrove.lock_partition_states(s.tenant_id,s.world_id,s.timeline_id,ARRAY(
+      SELECT p.partition_id FROM clockgrove.partition_states p
+      WHERE (p.tenant_id,p.world_id,p.timeline_id)=(s.tenant_id,s.world_id,s.timeline_id)
+        AND (p.partition_id=s.partition_id
+          OR p.partition_id IN (SELECT clockgrove.partitions_holding(s.tenant_id,s.world_id,s.timeline_id,s.actor_id)))
+    )) AS fenced
+    WHERE s.tenant_id=t AND s.session_id=sess;
+  -- The prompt already belongs to a run. Only an unclaimed artifact can be
+  -- erased here, so pass no artifact id.
+  IF clockgrove.prompt_outdated(t,w,seen,NULL) THEN
+    RETURN QUERY SELECT 'outdated'::text, NULL::jsonb;
+    RETURN;
+  END IF;
+  SELECT s.state INTO session_state FROM clockgrove.conversation_sessions s
+    WHERE s.tenant_id=t AND s.world_id=w AND s.timeline_id=tl AND s.session_id=sess
+      AND clockgrove.runtime_actor_memory_reader(t,w,tl,s.actor_id)
+    FOR UPDATE;
+  IF NOT FOUND OR session_state IN ('deleted','locked') THEN
+    RETURN QUERY SELECT 'inactive'::text, NULL::jsonb;
+    RETURN;
+  END IF;
+  PERFORM 1 FROM clockgrove.conversation_turn_fibers f
+    WHERE f.tenant_id=t AND f.session_id=sess AND f.message_id=msg
+      AND f.principal_id=clockgrove.runtime_principal_id()
+      AND f.run_id=run AND f.lease_epoch=epoch AND f.phase='model_running'
+      AND f.research_artifact_id IS NULL
+    FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN QUERY SELECT 'fenced'::text, NULL::jsonb;
+    RETURN;
+  END IF;
+  reservation := clockgrove.reserve_turn_model_step(t,sess,msg,epoch,max_steps,max_cost,reserve_cost);
+  IF reservation='reserved' THEN
+    SELECT to_jsonb(a) INTO STRICT admission
+      FROM clockgrove.admit_usage(t,sess,msg,'model_call',NULL,'run_step',withheld,audit) a;
+  END IF;
+  RETURN QUERY SELECT reservation, admission;
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.talk_ready(text,text,text,text,text,bigint,text,integer,bigint,bigint,boolean,boolean,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.talk_ready(text,text,text,text,text,bigint,text,integer,bigint,bigint,boolean,boolean,bigint) TO clockgrove_runtime;

@@ -8,12 +8,6 @@ LANGUAGE plpgsql SECURITY INVOKER SET search_path TO pg_catalog AS $$
 DECLARE
   session_state text;
 BEGIN
-  -- The prompt already belongs to a run. Only an unclaimed artifact can be
-  -- erased here, so pass no artifact id. Take media and undo locks before life.
-  IF clockgrove.prompt_outdated(t,w,seen,NULL) THEN
-    RETURN QUERY SELECT 'outdated'::text, NULL::jsonb;
-    RETURN;
-  END IF;
   -- As in sessionActorDead, lock heads before states and read life after waiting.
   PERFORM fenced FROM clockgrove.conversation_sessions s
     CROSS JOIN LATERAL clockgrove.lock_partition_states(s.tenant_id,s.world_id,s.timeline_id,ARRAY(
@@ -23,6 +17,12 @@ BEGIN
           OR p.partition_id IN (SELECT clockgrove.partitions_holding(s.tenant_id,s.world_id,s.timeline_id,s.actor_id)))
     )) AS fenced
     WHERE s.tenant_id=t AND s.session_id=sess;
+  -- The prompt already belongs to a run. Only an unclaimed artifact can be
+  -- erased here, so pass no artifact id.
+  IF clockgrove.prompt_outdated(t,w,seen,NULL) THEN
+    RETURN QUERY SELECT 'outdated'::text, NULL::jsonb;
+    RETURN;
+  END IF;
   SELECT s.state INTO session_state FROM clockgrove.conversation_sessions s
     WHERE s.tenant_id=t AND s.world_id=w AND s.timeline_id=tl AND s.session_id=sess
       AND clockgrove.runtime_actor_memory_reader(t,w,tl,s.actor_id)

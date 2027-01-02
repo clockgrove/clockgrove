@@ -19,7 +19,6 @@ DECLARE
   evidence_error text;
   initialized boolean := false;
 BEGIN
-  PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || t || '/' || w, 1930));
   PERFORM fenced FROM clockgrove.conversation_sessions c
     CROSS JOIN LATERAL clockgrove.lock_partition_states(c.tenant_id,c.world_id,c.timeline_id,ARRAY(
       SELECT p.partition_id FROM clockgrove.partition_states p
@@ -28,6 +27,8 @@ BEGIN
           OR p.partition_id IN (SELECT clockgrove.partitions_holding(t,w,tl,c.actor_id)))
     )) AS fenced
     WHERE (c.tenant_id,c.world_id,c.timeline_id,c.session_id)=(t,w,tl,sess);
+  -- Withdrawal takes the media lock in its event trigger, after locking the place.
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || t || '/' || w, 1930));
   SELECT * INTO s FROM clockgrove.conversation_sessions c
     WHERE (c.tenant_id,c.world_id,c.timeline_id,c.session_id)=(t,w,tl,sess) FOR UPDATE;
   IF NOT FOUND OR s.state='deleted' THEN RETURN '"conversation_not_found"'; END IF;
@@ -63,13 +64,13 @@ BEGIN
         INSERT INTO clockgrove.artifact_data_keys(tenant_id,world_id,privacy_class,key_version,kek_id,wrapped_key)
           VALUES(t,w,privacy,1,item#>>'{initialKey,kekId}',decode(item#>>'{initialKey,wrapped}','hex'))
           ON CONFLICT DO NOTHING;
-        IF NOT FOUND THEN RAISE EXCEPTION 'answer key changed' USING ERRCODE='CG020'; END IF;
+        IF NOT FOUND THEN RAISE EXCEPTION 'answer key changed' USING ERRCODE='CGK01'; END IF;
         initialized := true;
       END IF;
       IF (item->>'dataKeyVersion')::integer IS DISTINCT FROM
         (SELECT max(k.key_version) FROM clockgrove.artifact_data_keys k
           WHERE (k.tenant_id,k.world_id,k.privacy_class)=(t,w,privacy)) THEN
-        RAISE EXCEPTION 'answer key changed' USING ERRCODE='CG020';
+        RAISE EXCEPTION 'answer key changed' USING ERRCODE='CGK01';
       END IF;
       INSERT INTO clockgrove.artifact_references(
         tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,

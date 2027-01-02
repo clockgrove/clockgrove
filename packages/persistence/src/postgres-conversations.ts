@@ -1276,7 +1276,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       };
       const claim = () =>
         this.transaction(participant, async () => {
-          // Before any row is locked: a deletion and an undo hold these locks while they lock sessions.
+          await fenceSessionLife(this.client, fiber.scope.tenantId, fiber.sessionId);
           if (start !== undefined) {
             const checked = await this.client.query(
               "SELECT clockgrove.prompt_outdated($1,$2,$3,$4) AS outdated",
@@ -1289,7 +1289,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
             );
             if ((checked.rows[0] as { outdated: boolean }).outdated) return "outdated" as const;
           }
-          await this.requireTurnSession(fiber.scope, fiber.sessionId);
+          await this.lockTurnSession(fiber.scope, fiber.sessionId);
           const current = await this.lockedFiber(fiber, start);
           if (current === undefined || TERMINAL_TURN_PHASES.includes(current.phase))
             return undefined;
@@ -1457,13 +1457,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
     const input = await this.text(participant, stored, fiber.inputArtifactId);
     const { prompt, spoken } = await this.transaction(participant, async () => {
-      // Before any row is locked, as a claim does: a deletion that comes first has marked the reply it
-      // takes back, and one that comes later finds that this turn read it.
-      await this.client.query(
-        "SELECT pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || $1 || '/' || $2, 1930))",
-        [fiber.scope.tenantId, fiber.scope.worldId],
-      );
-      await this.requireTurnSession(fiber.scope, fiber.sessionId);
+      await this.requireTurnSession(fiber.scope, fiber.sessionId, "media");
       const spoken = await this.lastHeard(stored, fiber, input);
       const found = await this.client.query(
         `SELECT prompt_artifact_id, prompt_privacy_class, research_artifact_id FROM clockgrove.agent_runs r
@@ -1667,36 +1661,25 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const reply = turnArtifactId(fiber, "reply", answer);
     const seal = this.artifacts.sealTalkArtifact?.bind(this.artifacts);
     if (!seal) throw new Error("conversation sealing unavailable");
-    const artifacts = [];
-    const prepare = async (
+    const prepare = (
       artifactId: string,
       text: string,
       privacy: "private_cognition" | "conversation",
       mediaType = JSON_MEDIA_TYPE,
     ) => ({
-      ...(await seal(
-        cognition(participant, privacy),
-        {
-          ...this.locator(stored, artifactId),
-          bytes: encoder.encode(text),
-          mediaType,
-          privacyClass: privacy,
-          retentionClass: "durable",
-        },
-        loaded,
-        context?.privateSnapshot,
-      )),
-      privacy,
+      ...this.locator(stored, artifactId),
+      bytes: encoder.encode(text),
+      mediaType,
+      privacyClass: privacy,
+      retentionClass: "durable" as const,
     });
-    artifacts.push(await prepare(reply, response.text, "conversation", TEXT_MEDIA_TYPE));
+    const inputs = [prepare(reply, response.text, "conversation", TEXT_MEDIA_TYPE)];
     const sources = response.sources && decodeReplySources(response.sources);
     if (sources)
-      artifacts.push(
-        await prepare(reply + SOURCES_SUFFIX, JSON.stringify(sources), "conversation"),
-      );
+      inputs.push(prepare(reply + SOURCES_SUFFIX, JSON.stringify(sources), "conversation"));
     if (response.judged)
-      artifacts.push(
-        await prepare(
+      inputs.push(
+        prepare(
           turnArtifactId(fiber, "verdicts", answer),
           JSON.stringify(response.judged),
           "private_cognition",
@@ -1707,13 +1690,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     if (response.proposal) {
       proposal = turnArtifactId(fiber, "proposal", answer);
       const { path, content } = response.proposal;
-      artifacts.push(
-        await prepare(proposal, JSON.stringify({ path, content }), "private_cognition"),
-      );
+      inputs.push(prepare(proposal, JSON.stringify({ path, content }), "private_cognition"));
     } else if (response.command) {
       proposal = turnArtifactId(fiber, COMMAND_ARTIFACT_ROLE, answer);
       const command = { ...response.command, issuedAt: new Date().toISOString() };
-      artifacts.push(await prepare(proposal, JSON.stringify(command), "private_cognition"));
+      inputs.push(prepare(proposal, JSON.stringify(command), "private_cognition"));
       if (command.capability.startsWith("guide.")) guide = command;
     }
     const binding =
@@ -1726,16 +1707,43 @@ export class PostgreSqlConversationStore implements ConversationStore {
         proposal: guide,
       }));
     const calls = pendingTalkCalls(participant, run);
-    for (const { source } of calls) {
-      if (!source) continue;
-      const privacy = source.privacyClass;
-      if (privacy !== "conversation" && privacy !== "private_cognition")
-        throw new Error("invalid talk source class");
-      artifacts.push({
-        ...(await seal(cognition(participant, privacy), source, loaded, context?.privateSnapshot)),
-        privacy,
-      });
-    }
+    const sealAnswer = async (refresh: boolean) => {
+      // Only the original loaded rows carry cached keys. On conflict use
+      // currentDataKey for both classes, keeping the same answer and bill.
+      const snapshot = refresh
+        ? { tenant_id: fiber.scope.tenantId, world_id: fiber.scope.worldId }
+        : loaded;
+      const privateKey = refresh ? undefined : context?.privateSnapshot;
+      const artifacts = [];
+      for (const input of inputs) {
+        const privacy = input.privacyClass;
+        artifacts.push({
+          ...(await seal(cognition(participant, privacy), input, snapshot, privateKey)),
+          privacy,
+        });
+      }
+      for (const { source, callId } of calls) {
+        if (!source) continue;
+        const privacy = source.privacyClass;
+        if (privacy !== "conversation" && privacy !== "private_cognition")
+          throw new Error("invalid talk source class");
+        try {
+          artifacts.push({
+            ...(await seal(cognition(participant, privacy), source, snapshot, privateKey)),
+            privacy,
+          });
+        } catch (error) {
+          console.warn(
+            JSON.stringify({
+              event: "model_call_evidence_not_recorded",
+              callId,
+              reason: error instanceof Error ? error.name : "unknown",
+            }),
+          );
+        }
+      }
+      return artifacts;
+    };
     const { usage = calls[0]?.usage, outcomeCode: outcome, spoken } = response;
     const checkpoint = proposal !== undefined;
     const replyId = replyMessageId(fiber.messageId);
@@ -1747,7 +1755,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
       model,
       proposal,
       checkpoint,
-      artifacts,
       guide,
       binding,
       calls: calls.map(({ callId, record }) => ({ callId, record })),
@@ -1769,22 +1776,29 @@ export class PostgreSqlConversationStore implements ConversationStore {
       unknown: Number(usage?.costMicrousd === null || (outcome === "model_unavailable" && !usage)),
       answered: Number(!outcome || outcome === "model_unavailable" || !!usage),
     };
-    const result = await this.fenced(async () => {
-      const { rows } = await authorizedRead(
-        this.client,
-        participant,
-        "SELECT clockgrove.talk_commit(caller.tenant,$1,$2,$3,$4,$5,$6,$7) AS saved",
-        [
-          fiber.scope.worldId,
-          fiber.scope.timelineId,
-          fiber.sessionId,
-          fiber.messageId,
-          fiber.leaseEpoch,
-          run,
-          JSON.stringify(payload),
-        ],
-      );
-      return (rows[0] as Row).saved as Row | string | null;
+    let artifacts = await sealAnswer(false);
+    const commit = () =>
+      this.fenced(async () => {
+        const { rows } = await authorizedRead(
+          this.client,
+          participant,
+          "SELECT clockgrove.talk_commit(caller.tenant,$1,$2,$3,$4,$5,$6,$7) AS saved",
+          [
+            fiber.scope.worldId,
+            fiber.scope.timelineId,
+            fiber.sessionId,
+            fiber.messageId,
+            fiber.leaseEpoch,
+            run,
+            JSON.stringify({ ...payload, artifacts }),
+          ],
+        );
+        return (rows[0] as Row).saved as Row | string | null;
+      });
+    const result = await commit().catch(async (error: unknown) => {
+      if ((error as { code?: unknown }).code !== "CGK01") throw error;
+      artifacts = await sealAnswer(true);
+      return commit();
     });
     if (!result || typeof result === "string") {
       await flushTalkCalls(this.client, participant, run);
@@ -2586,11 +2600,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       };
       if (!proposal) return publish();
       return this.transaction(participant, async () => {
-        await this.client.query(
-          "SELECT pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || $1 || '/' || $2,1930))",
-          [fiber.scope.tenantId, fiber.scope.worldId],
-        );
-        await this.requireTurnSession(fiber.scope, fiber.sessionId);
+        await this.requireTurnSession(fiber.scope, fiber.sessionId, "media");
         await this.propose(participant, stored, fiber, runId, proposal);
         return publish();
       });
@@ -2747,8 +2757,22 @@ export class PostgreSqlConversationStore implements ConversationStore {
   }
 
   /** Serialize new work with the death consumer's session lock; archived recovery stays valid. */
-  private async requireTurnSession(scope: BrowserScope, sessionId: string): Promise<void> {
+  private async requireTurnSession(
+    scope: BrowserScope,
+    sessionId: string,
+    lock?: "media",
+  ): Promise<void> {
     await fenceSessionLife(this.client, scope.tenantId, sessionId);
+    if (lock === "media") {
+      await this.client.query(
+        "SELECT pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || $1 || '/' || $2, 1930))",
+        [scope.tenantId, scope.worldId],
+      );
+    }
+    await this.lockTurnSession(scope, sessionId);
+  }
+
+  private async lockTurnSession(scope: BrowserScope, sessionId: string): Promise<void> {
     const found = await this.client.query(
       `SELECT state FROM clockgrove.conversation_sessions WHERE ${SESSION_SCOPE} FOR UPDATE`,
       [scope.tenantId, scope.worldId, scope.timelineId, sessionId],

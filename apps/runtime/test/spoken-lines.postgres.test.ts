@@ -3,7 +3,8 @@
 // test-seconds: 3
 // test-claim: In a talk aloud, a character answers only for the claims in the lines that were
 //   journaled. The reply, sources and verdicts commit together, a refused command stays refused
-//   after recovery, and a save waiting on deletion, undo or physical state honors cancellation.
+//   after recovery, and a save waiting on deletion, withdrawal, undo or death honors cancellation.
+//   A stale key or unavailable rerun bucket preserves the paid reply.
 import type {
   ClaimedTurnInput,
   ConversationParticipant,
@@ -11,6 +12,7 @@ import type {
 } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, type ReplySource } from "@clockgrove/contracts";
 import {
+  deferTalkCall,
   PostgreSqlArtifactStore,
   PostgreSqlConversationStore,
   WebCryptoKeyring,
@@ -69,23 +71,29 @@ it("answers for the claims that were journaled, and keeps a refused command refu
       );
       const artifacts = new PostgreSqlArtifactStore(client, { keyring });
       const store = new PostgreSqlConversationStore(client, artifacts, () => "s1");
-      const { sessionId } = await store.open(participant, {
+      const thread = {
         scope,
         actorId: decodeOpaqueId("actor", "ObjectId"),
-        voiceMode: "cognitive",
+        voiceMode: "cognitive" as const,
         threadId: guestThread("actor"),
-      });
+      };
+      const { sessionId } = await store.open(participant, thread);
       const running = async (
         messageId: string,
         text: string,
         onInput?: (input: ClaimedTurnInput) => void,
       ) => {
-        const { fiber } = await store.acceptTurn(participant, {
-          scope,
-          sessionId,
-          messageId,
-          text,
-        });
+        const { fiber } = await store.acceptTurn(
+          participant,
+          {
+            scope,
+            sessionId,
+            messageId,
+            text,
+            ...(["talk", "rotated"].includes(messageId) && { guestThread: thread }),
+          },
+          "owner",
+        );
         const claimed = (await store.claimTurn(participant, fiber!, "owner", 1, onInput))!;
         return claimed;
       };
@@ -103,6 +111,16 @@ it("answers for the claims that were journaled, and keeps a refused command refu
       };
 
       const speaking = await running("talk", "Tell me all.");
+      // Another writer initializes the private key after this turn claimed its prompt.
+      const rotate = () =>
+        artifacts.rotateDataKey(
+          {
+            ...participant,
+            privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+          },
+          { tenantId: scope.tenantId, worldId: scope.worldId, privacyClass: "private_cognition" },
+        );
+      expect(await rotate()).toBe(1);
       const done = (await store.answerTurn(
         participant,
         speaking,
@@ -210,6 +228,67 @@ it("answers for the claims that were journaled, and keeps a refused command refu
       });
       expect(await heard()).toEqual(SENTENCES);
 
+      const rotated = await running("rotated", "Once more?");
+      expect(await rotate()).toBe(2);
+      expect(
+        (
+          await store.answerTurn(
+            participant,
+            rotated,
+            {
+              text: "Once more.",
+              judged: [{ text: "Once more.", verdict: "supported" }],
+            },
+            await store.turnInput(participant, rotated),
+          )
+        )?.phase,
+      ).toBe("completed");
+      expect(
+        (
+          await sql(
+            "SELECT count(*) FROM clockgrove.artifact_references WHERE artifact_id LIKE '%verdicts%' AND data_key_version=2",
+          )
+        ).trim(),
+      ).toBe("1");
+
+      const paid = await running("spill", "What happened?");
+      await sql(`INSERT INTO clockgrove.model_calls
+        (tenant_id,world_id,session_id,run_id,actor_id,call_id,trace_id)
+        SELECT tenant_id,world_id,session_id,run_id,actor_id,'spill',repeat('a',32)
+        FROM clockgrove.agent_runs WHERE run_id='${paid.runId}'`);
+      deferTalkCall(participant, paid.runId!, {
+        sessionId,
+        callId: "spill",
+        record: { feature: "talk", requestSha256: "a".repeat(64), attempts: [], costMicrousd: 17 },
+        usage: { costMicrousd: 17, inputTokens: 8, outputTokens: 2, calls: 1 },
+        source: {
+          ...scope,
+          partitionId: decodeOpaqueId("partition-a", "PartitionId"),
+          artifactId: decodeOpaqueId("rerun-spill", "ArtifactId"),
+          privacyClass: "conversation",
+          retentionClass: "durable",
+          mediaType: "application/json",
+          bytes: new Uint8Array(129 * 1024),
+        },
+        saveSource: async () => {
+          throw new Error("unexpected interruption");
+        },
+      });
+      const saved = await store.answerTurn(
+        participant,
+        paid,
+        { text: "It rained." },
+        await store.turnInput(participant, paid),
+      );
+      expect(saved?.receipt?.reply.text).toBe("It rained.");
+      expect(
+        (
+          await sql(`SELECT cost_microusd FROM clockgrove.run_steps
+        JOIN clockgrove.model_calls USING (tenant_id,run_id)
+        WHERE call_id='spill' AND kind='model_attempt' AND evidence->>'costMicrousd'='17'`)
+        ).trim(),
+      ).toBe("17");
+
       // Hold each invalidator's first lock until the actual save is waiting.
       // The invalidator must still be able to end the turn without a lock cycle.
       const writer = connect(fixture.environment, undefined, fixture.environment.PGUSER);
@@ -225,6 +304,10 @@ it("answers for the claims that were journaled, and keeps a refused command refu
           [
             "undo",
             "SELECT pg_advisory_xact_lock(hashtextextended('undo/tenant-a/timeline-a',2172))",
+          ],
+          [
+            "withdraw",
+            "SELECT FROM clockgrove.timeline_partitions WHERE world_id='world-a' FOR UPDATE",
           ],
           ["death", "SELECT FROM clockgrove.partition_states WHERE world_id='world-a' FOR UPDATE"],
         ] as const) {
@@ -248,6 +331,16 @@ it("answers for the claims that were journaled, and keeps a refused command refu
               throw new Error(`Save bypassed ${id} fence`);
             }),
           ]);
+          if (id === "withdraw") {
+            // The visitor.withdrawn trigger takes this lock while holding the head.
+            expect(
+              (
+                await writer.query(
+                  "SELECT pg_try_advisory_xact_lock(hashtextextended('brought-media/tenant-a/world-a',1930)) AS acquired",
+                )
+              ).rows[0],
+            ).toEqual({ acquired: true });
+          }
           await writer.query(
             `UPDATE clockgrove.conversation_turn_fibers SET phase='cancelled',lease_holder=NULL
             WHERE session_id=$1 AND message_id=$2`,
@@ -259,7 +352,7 @@ it("answers for the claims that were journaled, and keeps a refused command refu
         expect(
           (
             await sql(
-              "SELECT count(*) FROM clockgrove.conversation_messages WHERE message_id IN ('forget:reply','undo:reply','death:reply')",
+              "SELECT count(*) FROM clockgrove.conversation_messages WHERE message_id IN ('forget:reply','withdraw:reply','undo:reply','death:reply')",
             )
           ).trim(),
         ).toBe("0");

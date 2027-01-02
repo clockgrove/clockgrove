@@ -21,7 +21,6 @@ DECLARE
   bound_step jsonb;
   answer_key jsonb;
 BEGIN
-  IF clockgrove.prompt_outdated(t,w,seen,NULL) THEN RETURN '"outdated"'; END IF;
   PERFORM fenced FROM clockgrove.conversation_sessions c
     CROSS JOIN LATERAL clockgrove.lock_partition_states(c.tenant_id,c.world_id,c.timeline_id,ARRAY(
       SELECT p.partition_id FROM clockgrove.partition_states p
@@ -30,6 +29,7 @@ BEGIN
           OR p.partition_id IN (SELECT clockgrove.partitions_holding(t,w,tl,c.actor_id)))
     )) AS fenced
     WHERE (c.tenant_id,c.world_id,c.timeline_id,c.session_id)=(t,w,tl,sess);
+  IF clockgrove.prompt_outdated(t,w,seen,NULL) THEN RETURN '"outdated"'; END IF;
   SELECT * INTO s FROM clockgrove.conversation_sessions c
     WHERE (c.tenant_id,c.world_id,c.timeline_id,c.session_id)=(t,w,tl,sess) FOR UPDATE;
   IF NOT FOUND OR s.state='deleted' THEN RETURN '"conversation_not_found"'; END IF;
