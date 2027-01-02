@@ -66,7 +66,7 @@ it("keeps the subject closed through undo, resume and replay", async ({ onTestFi
       const { start, undo } = undoing(world, call, truthOf(fixture));
       const player = await start();
       expect(await talk(call, player.token, "What about the bed?")).toBe("I dug it.");
-      expect(await talk(call, player.token, "What about the bed?")).toBe("I dug it.");
+      expect(await talk(call, player.token, "Say that again.")).toBe("I dug it.");
       expect(await talk(call, player.token, "I say you found it dug.")).toBe(
         "We are done with that.",
       );
@@ -92,7 +92,7 @@ it("keeps the subject closed through undo, resume and replay", async ({ onTestFi
         expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
       };
       await checkReplay();
-      // The next undo reaches past the bluff to the second question.
+      // The next undo reaches past the bluff to the repeated answer.
       expect(await undo(player)).toMatchObject(receipt);
       await checkReplay();
       // Take back the first question over HTTP to inspect the event behind the guest text.

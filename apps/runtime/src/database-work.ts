@@ -50,9 +50,10 @@ class Work {
 
 export const databaseWork = () => active.getStore();
 
+/** Finished work owns no new send: a look can use the activation a settled entry left behind. */
 export function captureDatabaseWork() {
   const work = databaseWork();
-  return <T>(run: () => T) => active.run(work, run);
+  return <T>(run: () => T) => active.run(work?.pending ? work : databaseWork(), run);
 }
 
 export function retainWork<T>(promise: Promise<T>) {
