@@ -61,11 +61,20 @@ export function containerFactory(slot: (key?: string) => Slot) {
       },
     },
     async dispatchTurn(key: string, job: FreeJob) {
-      const reply = await slot(key).fetch(
+      const owner = slot(key);
+      const reply = await owner.fetch(
         new Request("https://factory/turn", { method: "POST", body: JSON.stringify(job) }),
       );
       if (!reply.ok) throw new Error("Factory unavailable");
-      return (await reply.json()) as FreeResult;
+      const result = (await reply.json()) as FreeResult;
+      return {
+        ...result,
+        async received() {
+          await owner.fetch(
+            new Request("https://factory/received", { method: "POST", body: job.clip }),
+          );
+        },
+      };
     },
     async dispatch(job: PaidJob) {
       const reply = await slot().fetch(

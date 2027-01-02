@@ -34,7 +34,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
   };
   await lighthouseWorld(
     "",
-    async ({ tool, answers, last, post, live }) => {
+    async ({ tool, answers, last, post, live, sql }) => {
       const ada = await tool("play_join", {});
       const { token } = ada;
       const friend = await tool("play_join", {});
@@ -71,9 +71,14 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(inputs).toEqual([]);
 
       const collect = async (clip: string, presents = "text") => {
-        await expect
-          .poll(async () => (await tool("play_look", { token, clip, presents })).clip)
-          .toBeUndefined();
+        // Rendering time must not determine how many of the guest's 60 MCP
+        // exchanges per minute this journey spends (db/schema/12_mcp.sql).
+        expect(clip).toMatch(/^(?:turn-[a-f0-9]{32}|[a-f0-9]{64})$/u);
+        const ready = clip.startsWith("turn-")
+          ? `SELECT count(*) FROM clockgrove.turn_media WHERE clip='${clip}' AND content IS NOT NULL`
+          : `SELECT count(*) FROM clockgrove.world_media WHERE moment='${clip}' AND NOT pending AND NOT superseded`;
+        await expect.poll(() => sql(ready)).toBe("1");
+        expect(await tool("play_look", { token, clip, presents })).toEqual({});
         return turn();
       };
       const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });

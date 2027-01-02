@@ -76,7 +76,7 @@ export function warmMedia(
 export interface WorldMedia {
   warm?(key: string): Promise<void>;
   assets?: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
-  dispatchTurn?(key: string, job: FreeJob): Promise<FreeResult>;
+  dispatchTurn?(key: string, job: FreeJob): Promise<FreeResult & { received(): Promise<void> }>;
   dispatch?(job: PaidJob): Promise<{ result: Outcome }>;
   /**
    * Starts a job that may outlive the answer and keeps it alive. It opens its own connection: on the
@@ -981,25 +981,17 @@ async function freeTurn(factory: WorldMedia, turn: Turn, forms: FreeForm[]) {
       parts: forms.map((form) => ({ form, content: [notice(labels[form], "unavailable")] })),
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
-    result = await Promise.race([
+    const delivered = await Promise.race([
       factory.dispatchTurn(playerSlot(holder), job).catch(() => unavailable),
       new Promise<FreeResult>((resolve) => {
         timer = setTimeout(() => resolve({ parts: [], clip }), remaining(started) + 50);
       }),
     ]);
     clearTimeout(timer);
-    if (result !== unavailable && result.parts.length) {
-      // A lost reply must leave every part collectible, even a warm pair.
-      factory.retain(async () => {
-        await factory.service
-          .fetch("https://factory/received", {
-            method: "POST",
-            headers: { "x-slot": playerSlot(holder) },
-            body: clip,
-          })
-          .catch(() => undefined);
-      });
-    }
+    result = delivered;
+    // A lost reply must leave every part collectible, even a warm pair.
+    if ("received" in delivered && delivered.parts.length)
+      factory.retain(() => delivered.received().catch(() => undefined));
   } else result = await renderTurn(factory, turn, forms, remaining(started), clip);
   const grant = factory.dispatchTurn && result.parts.length ? await turn.grant() : undefined;
   const content = result.parts.flatMap((part) => {

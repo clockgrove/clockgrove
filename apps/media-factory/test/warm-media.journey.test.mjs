@@ -109,7 +109,12 @@ it("delivers concurrent warm turns across worlds and replaces failed renderers",
       },
     }),
   };
-  const factory = { ...containerFactory(() => slot), settings: install("ink"), store };
+  const factory = {
+    ...containerFactory(() => slot),
+    settings: install("ink"),
+    store,
+    retain: (start) => start(),
+  };
   const allowed = ["picture", "ambient_sound"];
   const turn = {
     scope: { tenantId: "t", worldId: "w", timelineId: "l", spaceId: "s" },
