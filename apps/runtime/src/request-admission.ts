@@ -16,7 +16,7 @@ export interface RequestAdmissionEnvironment {
 }
 
 /**
- * Verifies a bearer token's signature, issuer, audience and expiry against the world's trusted
+ * Verifies a bearer credential against the world's trusted
  * issuers, as authentication does; it rejects any token it does not accept.
  */
 export type CallerVerifier = (

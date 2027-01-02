@@ -1,7 +1,7 @@
 // The engine's edge for identity (issue 669): it signs no one in. A world's deployment settings name
 // the token issuers it trusts; every request and scene connection carries a token from one of them,
-// checked here with jose (signature, issuer, audience, expiry) and mapped from (issuer, subject) to
-// the Management identity link. Nothing past this file sees the token.
+// checked by jose for signed credentials or by the installation's ledger for guest handles.
+// Management links use the verified issuer and subject.
 import {
   AuthenticationRefusedError,
   type AuthProviderPort,
@@ -627,7 +627,7 @@ export type IdentityLinkResolver = (
 ) => Promise<ExternalIdentityId | CheckedCaller | undefined>;
 
 /**
- * A token's signature, issuer, audience and expiry checked by the world's trusted issuers, with no
+ * A credential checked by the world's trusted issuers, with no
  * identity link required: the second token of an identity link names an identity not yet linked.
  */
 export interface TokenVerifierPort {
