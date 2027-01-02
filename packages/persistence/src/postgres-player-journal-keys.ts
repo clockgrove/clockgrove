@@ -35,6 +35,10 @@ function dispatchContext(command: CommandId, field: DispatchField) {
   return new TextEncoder().encode(JSON.stringify(["player-journal-dispatch", command, field]));
 }
 
+function waitingContext(binding: string) {
+  return new TextEncoder().encode(JSON.stringify(["player-waiting-act", binding]));
+}
+
 function eventContext(event: EventId) {
   return new TextEncoder().encode(JSON.stringify(["player-journal-event", event]));
 }
@@ -141,6 +145,24 @@ export class PostgreSqlPlayerJournalKeys {
         return original;
       }),
     );
+  }
+
+  /** Waiting requests precede receipts and use a separate domain from command bytes. */
+  async sealWaiting(player: Player, binding: string, request: unknown) {
+    const bytes = new TextEncoder().encode(JSON.stringify(request));
+    const sealed = await sealArtifact(
+      await this.writingKey(player),
+      waitingContext(binding),
+      bytes,
+    );
+    return { sealed: Buffer.from(sealed).toString("base64") };
+  }
+
+  async openWaiting(player: Player, binding: string, sealed: string) {
+    const key = await this.lookup(player);
+    if (!key) return undefined;
+    const bytes = await openArtifact(key, waitingContext(binding), Buffer.from(sealed, "base64"));
+    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
   }
 
   /** Dispatches belong to an existing command. A late answer cannot mint a replacement key. */
