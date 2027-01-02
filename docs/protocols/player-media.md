@@ -143,6 +143,11 @@ supplies `lit` or `unlit` if there is no caption for that fact. Plain maps witho
 a look use all visible readings. Darkness reveals no visual readings. Carried
 things appear separately in the inventory band.
 
+Paintings always show and check each visible thing’s explicit `lit` flag, even
+when the look omits it from `facts`. The reader judges flame or glow separately
+from room lighting. An unlit variant can still select artwork, but the painting
+omits the unlit caption. Selected lit captions keep their wording.
+
 In `pieces`, append one `@fact=value` per distinct fact, in any order.
 Encode each name and value with `encodeURIComponent`. For example,
 `place:hill@light=dim@sky=rain` needs both conditions. For drawing and

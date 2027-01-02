@@ -77,6 +77,73 @@ test("only the scene reaches the painter, reader and board", async () => {
   }
 });
 
+test("painting source states are visible and checked independently of captions", async () => {
+  const scene = (lit, facts = []) =>
+    paintingScene(
+      {
+        ...answer,
+        living: true,
+        light: "ambient",
+        people: [],
+        look: {
+          ...answer.look,
+          name: "Hut",
+          exits: [],
+          entities: [
+            { id: "lamp", name: "Lantern", lit },
+            { id: "stove", name: "Stove", lit: true },
+            { id: "box", name: "Box" },
+          ],
+        },
+        visibleFacts: [
+          {
+            subject: "lamp",
+            fact: "lit",
+            value: lit ? "lit" : "unlit",
+            words: lit ? "It is lit." : "It is unlit.",
+          },
+        ],
+      },
+      { facts },
+    );
+  const out = scene(false);
+  const on = scene(true);
+  expect(await key(out)).not.toBe(await key(on));
+  const request = await paintRequest(out, look);
+  expect(request.prompt).toContain('"Lantern", out (no flame or glow)');
+  expect(request.prompt).toContain('"Stove", lit');
+  expect(request.prompt).not.toContain("unlit");
+  const expected = factsOf(out);
+  const reader = readRequest(request.references[0], expected);
+  expect(reader.prompt).toContain('"lit":true');
+  expect(reader.prompt).toContain('["Lantern","Stove"]');
+  expect(reader.prompt).toBe(readRequest(request.references[0], factsOf(on)).prompt);
+  const verdict = (lamp, stove = true) =>
+    compare(
+      expected,
+      reader.decode({
+        light: "daylight",
+        pieces: [
+          { kind: "place", words: "Hut" },
+          { kind: "thing", words: "Lantern", ...lamp },
+          { kind: "thing", words: "Stove", lit: stove },
+          { kind: "thing", words: "Box" },
+        ],
+      }),
+    );
+  expect(verdict({ lit: false })).toBe("match");
+  expect(verdict({ lit: true })).toBe("mismatch");
+  expect(verdict({ lit: true }, false)).toBe("mismatch");
+  expect(verdict({ lit: false }, false)).toBe("mismatch");
+  expect(verdict({})).toBe("mismatch");
+  expect(verdict({ lit: "cant-tell" })).toBe("cant-tell");
+  const captions = (lit) =>
+    factsOf(scene(lit, ["lit"])).pieces.map(({ words, states }) => [words, states]);
+  expect(captions(true)).toContainEqual(["Lantern", ["It is lit."]]);
+  expect(captions(false)).toContainEqual(["Lantern", undefined]);
+  expect(captions(false)).toContainEqual(["Stove", ["lit"]]);
+});
+
 test("identity ignores the player and turn but follows every painted field", async () => {
   expect(digestOf(look)).toBe(pictureLookDigest);
   expect(digestOf(undefined)).toBe(pictureSettings().pictureLookDigest);
@@ -99,6 +166,7 @@ test("identity ignores the player and turn but follows every painted field", asy
   const scene = paintingScene(base);
   expect(scene.things).toContainEqual({
     name: "Café",
+    lit: true,
     states: ["lit"],
     holder: "Box",
     piece: "thing",
@@ -181,8 +249,8 @@ test("recipe and three complete request byte digests move together", async () =>
   const scenes = [ada[0], ada[2], bo[1]].map((turn) => paintingScene(turn, thingIds));
   const digests = await Promise.all(scenes.map(async (scene) => hash(await bytes(scene))));
   expect([PAINTING_RECIPE, ...digests]).toEqual([
-    7,
-    "5c88ecdaf7a1c8e5d65ee2459868d3c8bbeeb032a90acadc3db74e43b822b445",
+    8,
+    "c925be5ab70b2fa5b8ba1c0d4b9cc58574e296d35cd642c7783de8048eb5c479",
     "0c706b4bfd4b4784e8a2d5496fa9361c06d0ec520e7442ec7d5e9e0d8472e0a3",
     "58c2a21b698d46f3858e782a2b88b926d1ca6cec3da3037f711e05ce89f766cc",
   ]);
@@ -301,12 +369,12 @@ test("shipped pair goes out of date after either author file changes", async () 
 
 test("common key stays identical for daylight and lantern turns without states", async () => {
   const cave = paintingScene(answer);
-  expect(await key(cave)).toBe("df505f55f9098486f0999efd0c902415e1e67223ceb67d81716c81da23b281ff");
+  expect(await key(cave)).toBe("f1b15a1a4838de3f184e3853b66da1aee74c8f0f374da917c6efe25c219f9df9");
   expect(hash(await bytes(cave))).toBe(
     "a37a376b9f8847c28773781746fa0049338f44e46d809bc6268cd621a4c156af",
   );
   expect(await paintingKey(paintingScene(ada[1], thingIds), pictureLookDigest, "painter")).toBe(
-    "72f52648f1b1a5bb38701b4225ae55a471c5c7f27bcc52697ab50d73f33690aa",
+    "25b23b3d47f443ee5dd346d3f9bde199c51f1db1b6687a0b2a05463921bbaf57",
   );
 });
 
