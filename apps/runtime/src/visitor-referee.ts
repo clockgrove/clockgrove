@@ -501,22 +501,24 @@ function nextWords(action: string, mask: ReturnType<typeof modelPlayers>["mask"]
     return `${word}: ${quote(at, at + 6)} is another act, after ${quote(Math.max(0, at - 6), at)}`;
   };
   const questions: Record<string, Choice> = {};
-  // Classify a standalone request for guidance alongside the act boundary, without
+  // Classify standalone questions alongside the act boundary, without
   // taking a slot from the act menu or adding a call. Keep each choice under #3486's 255 options.
-  for (let start = 1; start === 1 || start < words.length; start += 253) {
+  for (let start = 1; start === 1 || start < words.length; start += 251) {
     const options: Record<string, string> = {
       none:
-        words.length > 254
+        words.length > 252
           ? "No next act starts in this range"
           : "One act, with all of these words",
     };
-    options.guidance = "The visitor asks what to do, in any language";
-    for (const i of words.slice(start, start + 253).keys())
+    options.guidance = "The visitor asks what to do";
+    options.inventory = "The visitor asks what they have or carry";
+    options.time = "The visitor asks the current time or day";
+    for (const i of words.slice(start, start + 251).keys())
       options[String(start + i + 1)] = split(start + i);
     questions[start === 1 ? "next" : "next" + start] = {
       type: "choice",
       instructions:
-        "Read only the words in `action`. The previous act is over and is never the first act. Choose guidance only for a standalone question about what to do. Otherwise choose the first word of the SECOND distinct act, even if either is impossible. Skip connectors. Choose none for one act, its purpose or operands, or anything said, asked or told to someone.",
+        "Read only the words in `action`. The previous act is over and is never the first act. In any language, choose guidance, inventory or time only for a standalone question to the game. Never choose these for speech addressed to someone, even a question. Otherwise choose the first word of the SECOND distinct act, even if either is impossible. Skip connectors. Choose none for one act, its purpose or operands, or anything said, asked or told to someone.",
       options,
     };
   }
@@ -660,9 +662,12 @@ async function answerWords(
       firstRecord ??= listed.record;
       if (listed.status === "failed")
         return { ok: true, reply: { ...listed, record: firstRecord, ...(nextAct && { nextAct }) } };
-      if (calls === 1 && listed.labels.next === "guidance")
-        return completed(firstRecord, { kind: "guidance" });
-      if (calls === 1) nextAct = boundary.offset(listed);
+      if (calls === 1) {
+        const kind = listed.labels.next;
+        if (kind === "guidance" || kind === "inventory" || kind === "time")
+          return completed(firstRecord, { kind });
+        nextAct = boundary.offset(listed);
+      }
       const label = listed.labels.q!;
       const proposal = page.proposal(label)!;
       const winner = page.choice(label);

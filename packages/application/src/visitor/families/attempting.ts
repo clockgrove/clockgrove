@@ -5,6 +5,7 @@ import {
   type ObjectId,
   type PrincipalId,
   type SpaceId,
+  sentenceName,
 } from "@clockgrove/contracts";
 import {
   type AmountLoss,
@@ -19,6 +20,7 @@ import {
   decideVisitorReferee,
   decideVisitorRefereeFound,
   knownByFeel,
+  livingLook,
   lookAsVisitor,
   type MobilityState,
   type RefereeTransition,
@@ -457,13 +459,22 @@ function chosenOf(
   { request }: Prepared,
   reply: Reply,
   original?: string | null,
-): VisitorOffer | Unfit | "none" | "guidance" | { alternatives: string[] } | undefined {
+):
+  | VisitorOffer
+  | Unfit
+  | "none"
+  | "guidance"
+  | "inventory"
+  | "time"
+  | { alternatives: string[] }
+  | undefined {
   const { menu } = request;
   if (!menu || reply.status !== "completed") return undefined;
   const { proposal } = reply.value;
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
   if (proposal.kind === "guidance" || asksForDirection(request.action))
     return directionTo(menu, request.action) ?? "guidance";
+  if (proposal.kind === "inventory" || proposal.kind === "time") return proposal.kind;
   if (proposal.kind === "none") return placeEnquiry(menu, request.action) ?? "none";
   if (proposal.kind === "which" && "offers" in proposal && Array.isArray(proposal.offers)) {
     const names = new Set<string>();
@@ -532,6 +543,30 @@ const unfit = ({ offer, operands }: Unfit) =>
 
 /** How many open acts a refusal names: enough to show the sort of thing, few enough to read. */
 const SUGGESTED = 4;
+
+function answerQuestion(act: VisitorAct, question: "inventory" | "time") {
+  const {
+    policy,
+    spaceId,
+    state,
+    current: { possessions },
+  } = act;
+  const view = lookAsVisitor(policy, spaceId, state, possessions, act);
+  if (!view.ok) return "You can’t tell from here.";
+  const { carried, lighting } = livingLook({
+    state,
+    view,
+    sight: { policy, observer: act, possessions, anchor: spaceId },
+  });
+  if (question === "inventory") {
+    const names = carried.map((thing) => sentenceName(thing));
+    return names.length ? `You’re carrying ${inWords(names, "and")}.` : "You’re carrying nothing.";
+  }
+  return (
+    lighting.visibleFacts?.find(({ subject, fact }) => subject === "here" && fact === "light")
+      ?.words ?? "You can’t tell the time from here."
+  );
+}
 
 /** The refusal of words that fit no act, naming a few of different kinds that are open now. */
 function fitsNone({ acts }: VisitorWordsMenu, guidance?: VisitorAct) {
@@ -1183,12 +1218,14 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       const evidence: RefereeEvidence = askedOf(prepared, reply);
       if (typeof chosen === "string" || "alternatives" in chosen)
         return {
-          ...(typeof chosen === "string"
-            ? fitsNone(menu!, chosen === "guidance" ? act : undefined)
-            : refused({
-                code: "no-effect",
-                reason: `Which do you mean: ${inWords(chosen.alternatives, "or")}?`,
-              })),
+          ...(chosen === "inventory" || chosen === "time"
+            ? refused({ code: "no-effect", reason: answerQuestion(act, chosen) })
+            : typeof chosen === "string"
+              ? fitsNone(menu!, chosen === "guidance" ? act : undefined)
+              : refused({
+                  code: "no-effect",
+                  reason: `Which do you mean: ${inWords(chosen.alternatives, "or")}?`,
+                })),
           visitorDenial: "policy-denied",
           referee: {
             ...evidence,
