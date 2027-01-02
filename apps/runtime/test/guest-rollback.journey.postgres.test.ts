@@ -2,8 +2,6 @@
 // test-seconds: 40
 // test-claim: Guest play continues across definition changes, rollback and failed deployment.
 // test-reason: Exercises the hosted Worker, its durable issuer and R2 across versions and PostgreSQL databases.
-// @ts-expect-error -- repository-local JavaScript helper has no declarations.
-
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -21,6 +19,7 @@ import * as deploy from "../../../scripts/ci/deploy.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, databaseCreateOptions, psql, psqlQuery, withDisposableDatabase, worldDatabaseSettings } from "../../../scripts/database/lib.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { runtimeLogs } from "../../../scripts/database/test-context.mjs";
 import { hostedGuestDefinition, literal, provisionHostedWorld } from "../local/hosted-fixture.js";
 import { bundleLocalWorker, HOSTED_ENTRY, type LocalDatabaseFixture } from "../local/world.js";

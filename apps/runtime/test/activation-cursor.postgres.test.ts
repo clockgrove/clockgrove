@@ -3,8 +3,6 @@
 // test-seconds: 2.9
 // test-claim: Reads each committed event once when partitions commit out of position order: the
 //   lower position's transaction began first
-// @ts-expect-error -- repository-local JavaScript helper has no declarations.
-
 import { type ActivationAddress, encodeCanonicalNode } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import {
@@ -27,6 +25,7 @@ import {
   worldDatabaseSettings,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { databaseCommand } from "../../../scripts/database/measure.mjs";
 import { connect, holdCluster, truthOf } from "./world-fixture.js";
 
