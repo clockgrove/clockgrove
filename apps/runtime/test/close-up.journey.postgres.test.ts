@@ -178,6 +178,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
         "image",
         expect.stringContaining("Close-up of part of the place"),
         "image",
+        expect.stringContaining("You carry:"),
       ]);
       const [whole, , detail] = result;
       if (whole?.type !== "text" || detail?.type !== "text")

@@ -168,7 +168,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             const answer =
               saved && asked !== "painting" ? { ...turn.answer, ...saved.view } : turn.answer;
             // A shipped image still uses this viewer’s comparison below.
-            const painting =
+            const shippedBlocks =
               factory?.settings.shipped &&
               !textOnly &&
               (asked === "painting" || asked === "pictures" || asked === "both") &&
@@ -177,7 +177,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     notice("Painting", "unavailable"),
                   ])
                 : undefined;
-            const shipped = painting?.some((block) => block.type === "image");
+            const shipped = shippedBlocks?.some((block) => block.type === "image");
             let audio: TurnAudio;
             if (!textOnly && (asked === "sound" || asked === "both")) audio = "clip";
             if (asked === "radio" && (shows === "both" || shows === "sound")) audio = "radio";
@@ -197,7 +197,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             const drawing =
               joined &&
               !server.bindings.comparisonPending?.() &&
-              !painting &&
+              !shippedBlocks &&
               !textOnly &&
               asked === "pictures" &&
               factory &&
@@ -258,11 +258,19 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 ok: true,
               };
             if (textOnly) return { answer: { content: [] }, ok: true };
-            if (painting && factory) {
-              if (shipped) painting.push(paintingFacts(factory, { answer, ...prior }));
-              if (asked !== "both")
-                return { answer: { version: 1, answer, content: painting }, ok: true };
-            }
+            const painting =
+              shippedBlocks && shipped && factory
+                ? [
+                    ...shippedBlocks,
+                    paintingFacts(factory, {
+                      answer,
+                      ...(prior?.before && { before: prior.before }),
+                      ...(prior?.seen && { seen: prior.seen }),
+                    }),
+                  ]
+                : shippedBlocks;
+            if (painting && asked !== "both")
+              return { answer: { version: 1, answer, content: painting }, ok: true };
             const rendering = factory
               ? worldTurn(
                   factory,
