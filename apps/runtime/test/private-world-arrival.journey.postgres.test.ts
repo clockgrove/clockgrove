@@ -43,6 +43,7 @@ it("lives through a private world's rest before anything is read there", async (
     const reads = [
       ["visitors/state", {}],
       ["visitors/map", {}],
+      ["private-worlds/list", { company: true }],
       ["visitors/state", {}],
       ["visitors/state", { remember: false }],
     ] as const;
@@ -67,6 +68,15 @@ it("lives through a private world's rest before anything is read there", async (
       expect(await simulated()).toBe(before);
       const pending: unknown[] = [];
       const read = async () => {
+        if (path === "private-worlds/list") {
+          const { status, body } = await post(path, { ...town.scope, ...fields }, PERSON);
+          expect(status, JSON.stringify(body)).toBe(200);
+          const worlds = (body as { worlds: { worldId: string; people: string[] | null }[] })
+            .worlds;
+          const world = worlds.find((entry) => entry.worldId === scope.worldId);
+          expect(world).toBeDefined();
+          return world?.people === null ? 503 : status;
+        }
         const { status, body } = await post(path, fields, PERSON);
         // With more due than one call may do, it says so rather than answer from the world as it was.
         if (status !== 200) pending.push({ status, body });

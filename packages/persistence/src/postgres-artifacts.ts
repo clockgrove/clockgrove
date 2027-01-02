@@ -453,11 +453,7 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     if (row.tombstoned === true) throw new ArtifactTombstonedError(locator.artifactId);
     const ref = decodeRef(row);
     const inline = await this.storedBytes(row, ref);
-    if (inline.byteLength !== ref.byteLength)
-      throw new ArtifactIntegrityError(ref.artifactId, "size");
-    if ((await contentHash(inline)) !== ref.contentHash) {
-      throw new ArtifactIntegrityError(ref.artifactId, "hash");
-    }
+    await verifyBytes(ref, inline);
     if (ref.encryption === "none") return { ref, bytes: new Uint8Array(inline) };
     const { kek_id: kekId, wrapped_key: wrapped } = row;
     const version = ref.dataKeyVersion;
@@ -693,4 +689,29 @@ export function ingestionArtifactStore(
   },
 ): PostgreSqlArtifactStore {
   return new PostgreSqlArtifactStore(client, { ...options, inlineLimitBytes: 0 });
+}
+
+async function verifyBytes(ref: ArtifactRef, inline: Uint8Array) {
+  if (inline.byteLength !== ref.byteLength)
+    throw new ArtifactIntegrityError(ref.artifactId, "size");
+  if ((await contentHash(inline)) !== ref.contentHash) {
+    throw new ArtifactIntegrityError(ref.artifactId, "hash");
+  }
+}
+
+/** Public snapshot artifacts selected in the same scoped scan as their references. */
+export const snapshotArtifactSql = `SELECT ${REF_COLUMNS}, inline_content, ${TOMBSTONED}
+  FROM clockgrove.artifact_references artifact`;
+
+export async function publicSnapshotBytes(row: Row) {
+  const ref = decodeRef(row);
+  if (
+    row.tombstoned ||
+    ref.privacyClass !== "public_scene" ||
+    ref.encryption !== "none" ||
+    !(row.inline_content instanceof Uint8Array)
+  )
+    throw new ArtifactIntegrityError(ref.artifactId, "missing");
+  await verifyBytes(ref, row.inline_content);
+  return row.inline_content;
 }

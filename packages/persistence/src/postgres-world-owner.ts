@@ -19,6 +19,7 @@ import {
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   LEARNED_READ_LIMIT,
+  snapshotCompatibility,
   type VisitorLooker,
   visitorCommandGrant,
   visitorKey,
@@ -28,6 +29,7 @@ import {
   decodeCanonicalNode,
   decodeOpaqueId,
   decodePrivacyCeiling,
+  FLASHBACK_BOUNDS,
   type PartitionId,
   type SpaceId,
   type StreamId,
@@ -65,6 +67,7 @@ import { type WordHistory, wordHistorySql } from "./postgres-referee.js";
 import {
   decodeSceneReplay,
   type RecognitionHint,
+  sceneEvents,
   sceneReplaySql,
 } from "./postgres-scene-replay.js";
 import {
@@ -76,6 +79,7 @@ import {
   SCHEDULE_COLUMNS,
   STANDING_DUE,
 } from "./postgres-schedules.js";
+import { listedSnapshot, listedSnapshotSql } from "./postgres-snapshots.js";
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
@@ -329,7 +333,7 @@ type ListedWorld = { worldId: string; timelineId: string; spaceId: string; watch
 function listedSql(projection: string) {
   return `WITH checked AS MATERIALIZED (
     SELECT item.*,clockgrove.scoped_play_membership($1,settings.w,settings.tl,settings.s,settings.person,NULL) AS m
-    FROM jsonb_to_recordset($3) item("worldId" text,"timelineId" text,"spaceId" text,watching boolean)
+    FROM jsonb_to_recordset($3) item("worldId" text,"timelineId" text,"spaceId" text,watching boolean,start_at bigint,compatible jsonb)
     CROSS JOIN LATERAL (SELECT set_config('app.world_id',item."worldId",true) w,
       set_config('app.timeline_id',item."timelineId",true) tl,
       set_config('app.space_id',item."spaceId",true) s,
@@ -384,7 +388,7 @@ export async function listedPlaces(
 ) {
   const { tenantId, principalId } = authorization;
   const { rows } = await client.query(
-    listedSql(`SELECT ${PLACE_HEAD},
+    listedSql(`SELECT ${SEALED_DEADLINE_SQL} ${PLACE_HEAD},
     ARRAY(SELECT muted_id FROM clockgrove.my_player_mutes(head.tenant_id,head.world_id)) AS muted,
     ARRAY(SELECT field#>>'{1,1}' FROM clockgrove.partition_state_rows body
       CROSS JOIN LATERAL jsonb_array_elements(body.value->1) field
@@ -435,6 +439,10 @@ export async function listedPlaces(
         true,
       ),
       stored,
+      deadline:
+        stored.clockPolicy.running && typeof row.sealed_deadline === "string"
+          ? BigInt(row.sealed_deadline)
+          : undefined,
       brought,
       scope: {
         tenantId,
@@ -451,41 +459,111 @@ export async function listedPlaces(
       visit: decodeRecognitionVisit(row.visit),
       present: (beside: Parameters<typeof presentPersonas>[0]) =>
         presentPersonas(beside.filter((body) => admitted.has(body.placedBy))),
-      decodeReplay: (birth: unknown, replay: unknown) => ({
-        birth: storedBirth(record(birth, "listed birth"), content.resources),
-        replay: decodeSceneReplay(replay, content, brought),
-      }),
+      birth: (value: unknown) => storedBirth(record(value, "listed birth"), content.resources),
+      replay: (value: unknown) => decodeSceneReplay(value, content, brought),
+      page: (events: unknown, from: bigint) =>
+        Array.from(sceneEvents(events, from), (event) => event.bytes),
     };
   });
 }
 
-/** Only dark rooms with another body need a recognition history. */
+type ListedPlace = Awaited<ReturnType<typeof listedPlaces>>[number];
+
+// A failed optional read must not abort the listing transaction. Only split a
+// rejected batch to isolate the unavailable world, never on a successful read.
+async function companyRows(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  sql: string,
+  requests: ListedWorld[],
+): Promise<Record<string, unknown>[]> {
+  if (!requests.length) return [];
+  await client.query("SAVEPOINT company");
+  try {
+    const { rows } = await client.query(sql, [
+      authorization.tenantId,
+      authorization.principalId,
+      JSON.stringify(requests),
+    ]);
+    const records = rows.map((value) => record(value, "listed recognition"));
+    await client.query("RELEASE SAVEPOINT company");
+    return records;
+  } catch {
+    await client.query("ROLLBACK TO SAVEPOINT company");
+    await client.query("RELEASE SAVEPOINT company");
+    if (requests.length === 1) return [];
+    const mid = Math.floor(requests.length / 2);
+    return [
+      ...(await companyRows(client, authorization, sql, requests.slice(0, mid))),
+      ...(await companyRows(client, authorization, sql, requests.slice(mid))),
+    ];
+  }
+}
+
+/** Fetch only the missing starts. A remembered fold needs fresh withdrawal evidence too. */
 export async function listedRecognition(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
-  places: Awaited<ReturnType<typeof listedPlaces>>,
+  places: { place: ListedPlace; cached: bigint | undefined }[],
 ) {
-  const { rows } = await client.query(
-    listedSql(`SELECT ${listedFields(birthStateSql)} AS origin,
-    jsonb_build_object('from','0','events',clockgrove.look_replay($1,head.world_id,head.timeline_id,
-      head.partition_id,head.space_id,player.member,player.persona,0,state.covered_head_sequence,player.required),
+  const rows = await companyRows(
+    client,
+    authorization,
+    listedSql(`SELECT checkpoint.*,
+    CASE WHEN c.start_at IS NOT NULL AND checkpoint.ref IS NULL THEN ${listedFields(birthStateSql)} END AS origin,
+    jsonb_build_object('from','0','events','[]'::jsonb,
       'withdrawn',ARRAY(SELECT payload->>'objectId' FROM clockgrove.events
         WHERE tenant_id=$1 AND world_id=head.world_id AND timeline_id=head.timeline_id AND event_type='visitor.withdrawn')) replay
-    ${ROUTE_FROM} JOIN clockgrove_birth.world_birth_states birth USING(tenant_id,world_id,timeline_id)`),
-    [
-      authorization.tenantId,
-      authorization.principalId,
-      JSON.stringify(places.map((place) => place.scope)),
-    ],
+    ${ROUTE_FROM} JOIN clockgrove_birth.world_birth_states birth USING(tenant_id,world_id,timeline_id)
+    ${listedSnapshotSql}`),
+    places.map(({ place, cached }) => ({
+      ...place.scope,
+      ...(cached === undefined && {
+        start_at: place.visit!.after.toString(),
+        compatible: snapshotCompatibility(place.installed.contentHash),
+      }),
+    })),
   );
-  const byId = new Map(places.map((place) => [String(place.scope.worldId), place]));
+  const byId = new Map(places.map(({ place }) => [String(place.scope.worldId), place]));
   return new Map(
-    rows.map((value) => {
-      const row = record(value, "listed recognition");
+    rows.map((row) => {
       const id = text(row, "worldId");
-      return [id, byId.get(id)!.decodeReplay(row.origin, row.replay)];
+      const place = byId.get(id)!;
+      return [
+        id,
+        async () => {
+          const replay = place.replay(row.replay);
+          if (!replay) throw new Error("Missing recognition evidence");
+          return {
+            ...replay,
+            ...(row.ref != null && {
+              snapshot: await listedSnapshot(row, place.installed.contentHash),
+            }),
+            ...(row.origin != null && { birth: place.birth(row.origin) }),
+          };
+        },
+      ];
     }),
   );
+}
+
+/** One scene-history page per active fold, all at the listing transaction's cut. */
+export async function listedPage(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  requests: { place: ListedPlace; from: bigint }[],
+) {
+  const rows = await companyRows(
+    client,
+    authorization,
+    listedSql(`SELECT
+    clockgrove.look_replay($1,head.world_id,head.timeline_id,head.partition_id,head.space_id,
+      player.member,player.persona,c.start_at,
+      least(c.start_at+${FLASHBACK_BOUNDS.catchUpEvents},state.covered_head_sequence),player.required) events
+    ${ROUTE_FROM}`),
+    requests.map(({ place, from }) => ({ ...place.scope, start_at: (from - 1n).toString() })),
+  );
+  return new Map(rows.map((row) => [text(row, "worldId"), row.events]));
 }
 
 function snapshotSql(

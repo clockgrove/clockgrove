@@ -103,6 +103,23 @@ export function wordIntroductions(...player: Parameters<typeof playerKey>) {
   return { partition, pack, sequence: start.sequence.toString(), names };
 }
 
+export function rememberedVisit(
+  look: Look,
+  visit: NonNullable<NonNullable<Look["requests"]>["visit"]>,
+) {
+  const previous = remembered.get(
+    playerKey(look.visitor, look.visitor, look.authorization.principalId),
+  );
+  return previous &&
+    previous.partition === look.visitor.partitionId &&
+    previous.pack === look.resources.contentHash &&
+    previous.entry === visit.entry &&
+    previous.undone === visit.undone &&
+    previous.start.sequence <= look.head
+    ? previous
+    : undefined;
+}
+
 /** Reuse the scene's actual recipients and detail at each event, without consuming their feed. */
 export async function recognisedLook<T extends Look>(
   look: T,
@@ -110,8 +127,8 @@ export async function recognisedLook<T extends Look>(
   listed?: {
     visit: NonNullable<Look["requests"]>["visit"];
     muted: ReadonlySet<string>;
-    replay: NonNullable<NonNullable<Look["requests"]>["replay"]>;
-    birth: import("@clockgrove/application").StoredBirth;
+    replay?: import("../scene-perception-history.js").LookReplay;
+    cached: ReturnType<typeof rememberedVisit>;
   },
 ): Promise<T & Look> {
   look = await visibleLook(look, history?.context, listed?.muted);
@@ -132,17 +149,8 @@ export async function recognisedLook<T extends Look>(
     if (visit && visit.after <= head) {
       const { tenantId, worldId, timelineId, spaceId, partitionId } = visitor;
       const key = playerKey(visitor, visitor, authorization.principalId);
-      const previous = listed ? undefined : remembered.get(key);
       const pack = look.resources.contentHash;
-      const cached =
-        previous &&
-        previous.partition === partitionId &&
-        previous.pack === pack &&
-        previous.entry === visit.entry &&
-        previous.undone === visit.undone &&
-        previous.start.sequence <= head
-          ? previous
-          : undefined;
+      const cached = listed ? listed.cached : rememberedVisit(look, visit);
       if (cached) {
         for (const name of cached.names) introductions.add(name);
       }
@@ -174,7 +182,7 @@ export async function recognisedLook<T extends Look>(
             cues: [],
             guestEvidence: {
               lookResources: look.resources,
-              ...(listed && { replay: listed.replay, muted: listed.muted, birth: listed.birth }),
+              ...(listed?.replay && { replay: listed.replay, muted: listed.muted }),
               ...(cached &&
                 look.requests?.replay?.from === cached.start.sequence && {
                   replay: look.requests.replay,

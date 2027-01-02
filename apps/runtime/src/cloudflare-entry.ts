@@ -2796,6 +2796,7 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
           | "attend"
           | "liveThrough"
           | "mayRest"
+          | "listedReady"
           | "playTurn"
           | "lookAround"
           | "withdrawGoneMedia"
@@ -4379,6 +4380,12 @@ function runtimeWorker(
       );
     },
     analyticsEngineMetrics(env.METRICS),
+    async (scope, town, deadline) => {
+      const route = await runtimeRouteName("space", scope);
+      return callWorldOwner(() =>
+        ownerObject(env, env.SPACE_DO, route).listedReady!(scope, town, deadline),
+      );
+    },
   );
   /**
    * Before a visitor's read: a private world that may have rested lives through that time first. With

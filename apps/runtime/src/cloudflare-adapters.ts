@@ -2206,6 +2206,17 @@ export class SpaceDO extends OwnerAdapter {
     );
   }
 
+  // The list already checked membership and read sealed deadlines in one snapshot.
+  // Never enter the command lane while it holds those membership locks.
+  async listedReady(scope: RuntimeScope, town: boolean, deadline?: bigint) {
+    await this.assertAlarmRoute(scope);
+    return (
+      !this.played &&
+      (town || !this.mayHaveRested) &&
+      (deadline === undefined || deadline > this.now())
+    );
+  }
+
   /** Whether a visitor's read that PostgreSQL answers waits for `liveThrough` first. */
   async mayRest(scope: RuntimeScope, measure = false) {
     if (measure) return measuredOwner(true, async () => ({ rested: await this.checkRest(scope) }));

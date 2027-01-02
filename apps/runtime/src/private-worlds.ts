@@ -218,6 +218,7 @@ export function privateWorldsPort(
   /** Runs the work its time has made due (`SpaceDO.liveThrough`). */
   liveThrough: (scope: RuntimeScope, context: TrustedExecutionContext) => Promise<void>,
   metrics: RuntimeMetrics,
+  ready: (scope: RuntimeScope, town: boolean, deadline?: bigint) => Promise<boolean>,
 ): PrivateWorldsPort {
   const store = <T>(operation: (store: PostgreSqlKeptWorldStore) => Promise<T>) =>
     withClient((client) => operation(new PostgreSqlKeptWorldStore(client)));
@@ -268,6 +269,13 @@ export function privateWorldsPort(
         return ended;
       }),
     );
+  const arrive: PrivateWorldsPort["arrive"] = async (scope, context) => {
+    const { worldId, timelineId } = scope;
+    if (timelineId.startsWith("branch:")) return;
+    // An authorized read for a deletion may need to catch up, but it isn't a return to play.
+    if (deletionReceipt in context || (await letIn(context, { worldId })))
+      await liveThrough(scope, context);
+  };
   return {
     roster: (scope, context) =>
       withClient((client) =>
@@ -312,43 +320,62 @@ export function privateWorldsPort(
           },
         ),
       ),
-    list: (town, context, company) =>
-      withClient((client) =>
-        withClientTransaction(
-          client,
-          {
-            begin: company ? "BEGIN ISOLATION LEVEL REPEATABLE READ" : "BEGIN READ ONLY",
-            authorization: worldAuthorization(context),
-          },
-          async () => {
-            const { rows } = await client.query("SELECT * FROM clockgrove.player_worlds($1,$2)", [
-              town.tenantId,
-              town.worldId,
-            ]);
-            const worlds = rows.map((row) => {
-              const { world_id, timeline_id, space_id, keeper, last_visit, watching } = row as {
-                world_id: string;
-                timeline_id: string;
-                space_id: string;
-                keeper: boolean;
-                last_visit: string | Date;
-                watching: boolean;
-              };
+    list: async (town, context, company) => {
+      const read = (retry: boolean) =>
+        withClient((client) =>
+          withClientTransaction(
+            client,
+            {
+              begin: company ? "BEGIN ISOLATION LEVEL REPEATABLE READ" : "BEGIN READ ONLY",
+              authorization: worldAuthorization(context),
+            },
+            async () => {
+              const { rows } = await client.query("SELECT * FROM clockgrove.player_worlds($1,$2)", [
+                town.tenantId,
+                town.worldId,
+              ]);
+              const worlds = rows.map((row) => {
+                const { world_id, timeline_id, space_id, keeper, last_visit, watching } = row as {
+                  world_id: string;
+                  timeline_id: string;
+                  space_id: string;
+                  keeper: boolean;
+                  last_visit: string | Date;
+                  watching: boolean;
+                };
+                return {
+                  ...namedWorld(world_id),
+                  timelineId: timeline_id,
+                  spaceId: space_id,
+                  keeper,
+                  lastVisit: new Date(last_visit).toISOString(),
+                  ...(watching && { watching: true as const }),
+                };
+              });
+              if (!company || !worlds.length) return { worlds };
+              const { names, pending } = await listedCompany(
+                client,
+                context,
+                worlds,
+                (scope, deadline) => ready(scope, scope.worldId === town.worldId, deadline),
+                retry,
+              );
               return {
-                ...namedWorld(world_id),
-                timelineId: timeline_id,
-                spaceId: space_id,
-                keeper,
-                lastVisit: new Date(last_visit).toISOString(),
-                ...(watching && { watching: true as const }),
+                worlds: worlds.map((world) => ({
+                  ...world,
+                  people: names.get(world.worldId) ?? null,
+                })),
+                pending,
               };
-            });
-            if (!company || !worlds.length) return worlds;
-            const names = await listedCompany(client, context, worlds);
-            return worlds.map((world) => ({ ...world, people: names.get(world.worldId) ?? null }));
-          },
-        ),
-      ),
+            },
+          ),
+        );
+      const first = await read(false);
+      if (!first.pending?.length) return first.worlds;
+      // Like look, allow one arrival. Release the snapshot before advancing any clock.
+      await Promise.allSettled(first.pending.map(({ scope, context }) => arrive(scope, context)));
+      return (await read(true)).worlds;
+    },
     remove: async (scope, context, personId) =>
       (await endWatch(scope, context, personId)) ||
       withClient((client) =>
@@ -501,13 +528,7 @@ export function privateWorldsPort(
           mark());
       }
     },
-    arrive: async (scope, context) => {
-      const { worldId, timelineId } = scope;
-      if (timelineId.startsWith("branch:")) return;
-      // An authorized read for a deletion may need to catch up, but it isn't a return to play.
-      if (deletionReceipt in context || (await letIn(context, { worldId })))
-        await liveThrough(scope, context);
-    },
+    arrive,
     invite: (context, worldId, kind, invitation, scope, options) =>
       withClient(async (client) => {
         const capacity =

@@ -1,24 +1,33 @@
 // test-tier: 1
 // test-seconds: 10
-// test-claim: A silent player is absent from a dark roster, ownership and leadership until heard.
+// test-claim: A silent player is absent from a dark roster, ownership and leadership until heard. A failed replay keeps the rejoin ID.
 // test-reason: Private leadership and visitor memory meet at the running world's look route.
+import { createPartitionSnapshot } from "@clockgrove/application";
+import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import { PostgreSqlArtifactStore, PostgreSqlSnapshotStore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { adminSql } from "./admin-sql.js";
 import { guestWorlds } from "./guest-shared-world.js";
 
 it("names only introduced players in a dark look", async ({ onTestFinished }) => {
   const words = "Whisper to Ada that I heard her.";
   const desk = "beacon.desk";
-  const { call } = await (await guestWorlds(onTestFinished))("dark-people", true, undefined, {
-    time: "either",
-    refereeScript: { [words]: { kind: "act", act: { kind: "whisper", to: "*" } } },
-    policy: ({ spaces, entities }) => ({
-      maximumPlayers: 4,
-      spaces: spaces.map((room) => ({ ...room, dark: true })),
-      entities: entities.map((item) =>
-        item.id === desk ? { ...item, discoverBy: "touch" } : item,
-      ),
-    }),
-  });
+  const { call, fixture, world } = await (await guestWorlds(onTestFinished))(
+    "dark-people",
+    true,
+    undefined,
+    {
+      time: "either",
+      refereeScript: { [words]: { kind: "act", act: { kind: "whisper", to: "*" } } },
+      policy: ({ spaces, entities }) => ({
+        maximumPlayers: 4,
+        spaces: spaces.map((room) => ({ ...room, dark: true })),
+        entities: entities.map((item) =>
+          item.id === desk ? { ...item, discoverBy: "touch" } : item,
+        ),
+      }),
+    },
+  );
   const play = async (tool: string, args: Record<string, unknown>) => {
     const { error, text, value } = await call(tool, args);
     expect(error, text).toBe(false);
@@ -40,6 +49,30 @@ it("names only introduced players in a dark look", async ({ onTestFinished }) =>
   const handle = touched.look.things.find((one: { name: string }) => one.name === "Desk").id;
   await act(ada.token, { kind: "own-claim", objectId: handle });
   const join = (name: string) => play("play_join", { invitation: ada.invitation, name });
+  // Bo arrives after a snapshot. The listed fold can start here even on a cold worker.
+  const sql = (query: string) => adminSql(fixture!.environment, query);
+  const [tenant, id, timeline, partition] = (
+    await sql(`SELECT tenant_id,world_id,timeline_id,partition_id
+    FROM clockgrove.partition_states WHERE world_id = '${ada.world.worldId}' LIMIT 1`)
+  ).split("|");
+  const tenantId = decodeOpaqueId(tenant, "TenantId");
+  await createPartitionSnapshot(
+    {
+      tenantId,
+      principalId: decodeOpaqueId(world.owner.principalId, "PrincipalId"),
+      privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
+    },
+    {
+      tenantId,
+      worldId: decodeOpaqueId(id, "WorldId"),
+      timelineId: decodeOpaqueId(timeline, "TimelineId"),
+      partitionId: decodeOpaqueId(partition, "PartitionId"),
+    },
+    {
+      snapshots: new PostgreSqlSnapshotStore(fixture!.runtime),
+      artifacts: new PostgreSqlArtifactStore(fixture!.runtime),
+    },
+  );
   const bo = await join("Bo");
   await join("Cy");
   await act(bo.token, { kind: "touch" });
@@ -65,4 +98,9 @@ it("names only introduced players in a dark look", async ({ onTestFinished }) =>
     status: "committed",
     ruling: { act: { kind: "whisper", to: ada.personaId } },
   });
+  // Failure to read an uncached tail leaves the rejoin choice intact.
+  await act(ada.token, { kind: "say", text: "Again." });
+  await sql("REVOKE EXECUTE ON FUNCTION clockgrove.look_replay FROM clockgrove_runtime");
+  const { worlds } = await play("play_worlds", { token: bo.token });
+  expect(worlds).toMatchObject([{ worldId: id, people: null }]);
 });
