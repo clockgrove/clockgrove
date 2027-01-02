@@ -131,10 +131,13 @@ async function withOfflineWorkspace(environments, operation) {
       });
       // From the mirror this runs offline; otherwise it is the sole network phase. A warm shared
       // cache links the providers rather than unpacking them.
-      await tofu(
-        ["init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"],
-        options(!mirror),
-      );
+      const init = () =>
+        tofu(
+          ["init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"],
+          options(!mirror),
+        );
+      // OpenTofu doesn't retry a provider download whose connection drops halfway.
+      await (mirror ? init() : init().catch(init).catch(init));
       return operation(options, temporary);
     });
   } finally {
