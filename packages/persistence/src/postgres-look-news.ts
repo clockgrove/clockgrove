@@ -1,7 +1,9 @@
+import { FLASHBACK_BOUNDS } from "@clockgrove/contracts";
 import { gameEndingsSql } from "./postgres-feed-cursors.js";
 import type { PlaceGlance } from "./postgres-place-glance.js";
 import { decodeSceneReplay } from "./postgres-scene-replay.js";
 import { record, text } from "./postgres-world-command.js";
+import { birthStateSql, storedBirth } from "./postgres-world-provisioning.js";
 
 export interface LookDelivery {
   through: bigint;
@@ -117,19 +119,28 @@ export function deliverLook(delivery: LookDelivery, load: boolean, watching: boo
     ), cut AS MATERIALIZED (
       SELECT place.partition_id,place."packContentHash",claimed.*,coalesce(prior,${watching ? head : "(position->>'sequence')::bigint"}) AS consumed,
         ${head} AS last FROM admitted place CROSS JOIN claimed
-    ), replay AS MATERIALIZED (
-      -- A missing cut leaves replay to the snapshot reader. Keep media evidence under the claim.
+    ), remembered AS MATERIALIZED (
       SELECT cut.*,(SELECT max(n) FROM jsonb_array_elements(${news}->'starts') starts(item) CROSS JOIN LATERAL (SELECT (item->>'sequence')::bigint AS n) at_head
         WHERE item->>'partition'=cut.partition_id AND item->>'pack'=cut."packContentHash"
         AND n<=consumed-CASE WHEN prior IS NULL THEN 1 ELSE 0 END
         AND NOT EXISTS(SELECT FROM clockgrove.taken_back gone WHERE gone.tenant_id=$1 AND gone.timeline_id=$3
-          AND gone.partition_id=cut.partition_id AND gone.after_sequence<n AND gone.through_sequence>=n)) AS first
+          AND gone.partition_id=cut.partition_id AND gone.after_sequence<n AND gone.through_sequence>=n)) AS seed
       -- A first arrival can hear a warning on the join event itself.
       FROM cut WHERE consumed<last OR (prior IS NULL AND consumed=last AND (${news}->>'entering')::boolean)
+    ), origins AS MATERIALIZED (
+      -- A rule can commit after the last look and before eviction. Supply a verified
+      -- start for short live histories. Older gaps still use the snapshot reader.
+      SELECT remembered.*, CASE WHEN seed IS NULL AND last<=${FLASHBACK_BOUNDS.catchUpEvents}
+        AND NOT starts_with($3,'branch:') THEN
+        (SELECT ${birthStateSql} FROM clockgrove_birth.world_birth_states birth
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND content_hash=remembered."packContentHash")
+        END AS origin FROM remembered
+    ), replay AS MATERIALIZED (
+      SELECT origins.*, CASE WHEN origin IS NOT NULL THEN 0 ELSE seed END AS first FROM origins
     )
     SELECT place.*, EXISTS(SELECT FROM admitted) AS recorded, (SELECT opening FROM cut) AS opening,(SELECT prior IS NULL AND NOT ${watching} FROM cut) AS at_join,
       (SELECT consumed::text FROM cut) AS consumed,
-      (SELECT jsonb_build_object('from',first::text,
+      (SELECT jsonb_build_object('from',first::text,'origin',origin,
         'events',CASE WHEN first IS NOT NULL THEN clockgrove.look_replay($1,$2,$3,replay.partition_id,$4,$5,$6,first,last,$7) END,
         'withdrawn',CASE WHEN first IS NOT NULL THEN ARRAY(SELECT payload->>'objectId' FROM clockgrove.events
           WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_type='visitor.withdrawn') END,
@@ -174,6 +185,7 @@ export function decodeLookNews(
       fact: unknown;
     }[],
     replay,
+    origin: data?.origin ? storedBirth(record(data.origin, "birth"), content.resources) : undefined,
     media: new Map(
       (data?.media as { id: string; words: string | null; late: boolean }[] | undefined)?.map(
         (m) => [m.id, m],

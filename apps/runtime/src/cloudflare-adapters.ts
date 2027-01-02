@@ -879,6 +879,7 @@ export class SpaceDO extends OwnerAdapter {
       this.readers.add(wake);
       return () => this.readers.delete(wake);
     };
+    const handedOff = turn.answered?.().catch(() => undefined);
     const answer = () =>
       measuredOwner(true, () =>
         withTrace({ traceId: turn.traceId, spanId: turn.spanId }, () =>
@@ -891,7 +892,8 @@ export class SpaceDO extends OwnerAdapter {
               changes,
               (read) => this.consume(turn.context.principalId, read),
               (scope) => this.place?.journal.clockFacts(scope)?.revision,
-              this.joining.getStore(),
+              handedOff,
+              () => this.loadPlayPlace(turn.home, turn.context),
               async (input, context) => {
                 if (!this.joining.getStore() || input.scope.timelineId.startsWith("branch:"))
                   return;
@@ -922,15 +924,14 @@ export class SpaceDO extends OwnerAdapter {
         // use their own connections, never the caller's admission or its journal session.
         if (hints.length)
           this.state.waitUntil(
-            new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() =>
+            (handedOff ?? new Promise<void>((resolve) => setTimeout(resolve, 0))).then(() =>
               this.sendPlayHints(hints),
             ),
           );
       }
     }
     // If the door disappears after the commit, its lost answer must not strand work.
-    const answered = turn.answered?.().catch(() => undefined) ?? Promise.resolve();
-    return this.joining.run(answered, answer);
+    return this.joining.run(handedOff ?? Promise.resolve(), answer);
   }
 
   protected ownerKind() {
@@ -2900,7 +2901,7 @@ export class SpaceDO extends OwnerAdapter {
           ]);
         };
         if (play) {
-          play.rules.push(rules);
+          if (!transition?.facts.skip) play.rules.push(rules);
           play.hints.push(send);
         } else {
           const schedule = () =>
@@ -3390,7 +3391,19 @@ export class SpaceDO extends OwnerAdapter {
           seat,
           ...(name !== undefined && { route: name }),
         })
-        .then(({ empty, cut }) => {
+        .then(({ empty, cut, settled }) => {
+          placeRead("claim", true);
+          clock.generation = generation;
+          if (journal.clockFacts(scope)?.policy.time === "play") {
+            // A lost background pass can still have a firing at the old time even
+            // when the previous act committed its entire clock advance.
+            if (!settled) this.livePlayed(scope);
+            else if (!this.owesPlayTime(journal, scope)) {
+              this.readWithoutCatchUpUntil = clockNow() + REST_CHECK_MS;
+              this.movesWithPlay = true;
+              this.playedKnown = true;
+            }
+          }
           this.claimedAuthority = authorization;
           if (empty) this.waiting.emptyAtClaim();
           this.looks.delivered(scope, cut);
@@ -3502,7 +3515,16 @@ export class SpaceDO extends OwnerAdapter {
           );
           return [
             step,
-            step.lived ? await owner.clockAlarmPlan(scope, this.now(), generation) : undefined,
+            step.lived
+              ? await owner.clockAlarmPlan(
+                  scope,
+                  this.now(),
+                  generation,
+                  place?.journal,
+                  undefined,
+                  step.owner,
+                )
+              : undefined,
           ] as const;
         }, true);
         if (plan) await this.reconcile(scope, generation, plan);
@@ -3641,8 +3663,7 @@ export class SpaceDO extends OwnerAdapter {
                 const before = await this.withOwner((owner) =>
                   owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
                 );
-                // The cold load already contains the clock. Only a clock still owed time
-                // needs to recover earlier rule passes before taking this act.
+                // The cold claim already checked for lost rule passes.
                 if (before.played) this.movesWithPlay = true;
                 if (
                   before.played &&
@@ -3684,7 +3705,7 @@ export class SpaceDO extends OwnerAdapter {
                   visiting &&
                   plan.played &&
                   (!joining || plan.nextAlarmAt !== null) &&
-                  (!rules || rules.length > 1 || this.owesPlayTime(journal, input.scope))
+                  this.owesPlayTime(journal, input.scope)
                 ) {
                   // A due step before the act can also move the revision. Settle both passes
                   // before the next clock step, keeping independent hints behind the answer.

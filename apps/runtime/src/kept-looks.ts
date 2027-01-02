@@ -22,6 +22,8 @@ import { installedVisitors } from "./visitors.js";
  * last look read whole.
  */
 export class KeptLooks implements GlancedPlace {
+  /** Text turns still writing their picture comparisons, in order for each player. */
+  readonly pendingLooks = new Map<string, Promise<void>>();
   known?: {
     entry: { opening?: string; denied: string[] };
     pack: string;
