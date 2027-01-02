@@ -12,7 +12,7 @@ it("sounds witnessed doors and lids once, including reversals and world openings
   const { factory, inputs, results, mixes } = recordedFactory({ clips: true });
   await lighthouseWorld(
     "",
-    async ({ tool, answers, last }) => {
+    async ({ whole: tool, answers, last }) => {
       const { token } = await tool("play_join", {});
       const other = await tool("play_join", {});
       const opened = await tool("play_act", {
@@ -97,6 +97,6 @@ it("sounds witnessed doors and lids once, including reversals and world openings
       expect(await clip(token)).toHaveLength(1);
       expect(await clip(other.token)).toEqual([]);
     },
-    { factory, hum: true, effects: true, witnesses: true },
+    { holdMediaTime: true, factory, hum: true, effects: true, witnesses: true },
   );
 }, 60_000);

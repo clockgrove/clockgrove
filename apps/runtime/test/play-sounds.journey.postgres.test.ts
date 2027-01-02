@@ -145,7 +145,7 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       expect(JSON.stringify(listened.world.lines)).not.toContain(id);
       expect(JSON.stringify(listened.world.lines)).not.toContain("Why?");
     },
-    { factory, hum: stopped, effects: true },
+    { holdMediaTime: true, factory, hum: stopped, effects: true },
   );
 }, 60_000);
 
@@ -178,6 +178,6 @@ it("keeps the world's effects and background out of a sight-only visitor's clip"
           .toBeUndefined();
       expect(mixes).toEqual([]);
     },
-    { factory, hum: true, effects: true, hearing: false },
+    { holdMediaTime: true, factory, hum: true, effects: true, hearing: false },
   );
 }, 60_000);

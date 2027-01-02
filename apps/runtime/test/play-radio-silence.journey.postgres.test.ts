@@ -58,6 +58,6 @@ it("silences a latch, a floor impact and one direction of a walk", async () => {
       await play({ action: { kind: "go", exit: "north" } }, "move", "north", []);
       await play({ action: { kind: "go", exit: "south" } }, "move", "south", ["Footsteps."]);
     },
-    { factory, hum: true, effects: true },
+    { holdMediaTime: true, factory, hum: true, effects: true },
   );
 }, 60_000);

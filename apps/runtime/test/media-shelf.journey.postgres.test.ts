@@ -2,11 +2,13 @@
 // test-reason: Starts a database
 // test-seconds: 14
 // test-claim: Painting asks share one town charge across holders, worlds and timelines, respecting privacy, erasure, grants, loss and explicit retries.
+
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import type { RuntimeScope } from "../src/types.js";
 import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { holdMediaTime } from "./media-time.js";
 import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
 import { art, recordedFactory } from "./recorded-factory.js";
 import { withClient } from "./world-fixture.js";
@@ -14,6 +16,7 @@ import { forkAsFixtureMember } from "./world-owner/fork.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("shares the verified scene and settles each explicit attempt once", async () => {
+  holdMediaTime();
   const readings: string[] = [];
   const { factory } = recordedFactory({ readings });
   await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {

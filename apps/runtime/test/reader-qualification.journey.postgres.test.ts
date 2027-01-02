@@ -2,18 +2,21 @@
 // test-reason: Starts a database
 // test-seconds: 16
 // test-claim: A town reuses the reader board check across worlds until a reading fails, scoped to model and recipe.
+
 import { createHash, randomUUID } from "node:crypto";
 import { PAINTING_RECIPE } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import type { RuntimeScope } from "../src/types.js";
 import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { holdMediaTime } from "./media-time.js";
 import { startPrivateWorld } from "./private-world-fixture.js";
 import { art, recordedFactory } from "./recorded-factory.js";
 import { withClient } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("shares the board check by town, reader and recipe until a failed reading", async () => {
+  holdMediaTime();
   const readings: string[] = [];
   const { factory, inputs, results } = recordedFactory({ readings });
   const reader = "google/gemini-3-flash";

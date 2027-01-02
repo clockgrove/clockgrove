@@ -4,32 +4,44 @@
 // test-claim: A player of a living world gets the pictures and sound they asked for with play_look and play_act, made
 //  by the media factory from their own turn alone, and no media for a refused act.
 // Issue 2187. Real dev:world: PostgreSQL, workerd and /mcp; real command with recorded providers.
+
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
+import { mediaClock } from "./media-time.js";
 import { recordedFactory } from "./recorded-factory.js";
 
 const IMAGE = { type: "image", mimeType: "image/png", data: expect.stringMatching(/^iVBOR/) };
 
 it("ends an answer with the turn's picture and clip, or why there is none", async () => {
+  const clock = mediaClock();
+  const makingMedia = Promise.withResolvers<void>();
   const { inputs, factory } = recordedFactory({ clips: true });
   const provider = Promise.withResolvers<void>();
   const command = factory.mediaCommand;
   const started: string[] = [];
   let stall = false;
   let holdPicture = false;
+  const drawingStarted = Promise.withResolvers<void>();
+  const soundStarted = Promise.withResolvers<void>();
   const picture = Promise.withResolvers<void>();
   const stalled = Promise.withResolvers<void>();
   let stalledSignal: AbortSignal | undefined;
   factory.mediaCommand = async (...args) => {
-    if (holdPicture && args[0] === "draw") await picture.promise;
+    if (holdPicture && args[0] === "draw") {
+      drawingStarted.resolve();
+      await picture.promise;
+    }
     if (stall && args[0] === "sound") {
+      soundStarted.resolve();
       stalledSignal = args[2].signal;
       args[2].ready?.();
       await stalled.promise;
     }
     if (inputs.length < 2) started.push(args[0]);
-    if (args[0] === "sound" && JSON.parse(args[1].toString()).kind === "play")
+    if (args[0] === "sound" && JSON.parse(args[1].toString()).kind === "play") {
+      makingMedia.resolve();
       await provider.promise;
+    }
     return command(...args);
   };
   await lighthouseWorld(
@@ -110,6 +122,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       const scope = { version: 1, ...live.scope };
       const http = await post(route, { scope, turnMedia: "sound", presents: "sound" }, token);
       expect(((await http.json()) as Body).content).toEqual(turn().slice(2));
+      clock.expireWhen(makingMedia.promise);
       const pending = await tool("play_look", { token, turnMedia: "radio", presents: "sound" });
       expect(pending.clip).toMatch(/^[a-f0-9]{64}$/u);
       expect(turn()).toEqual([
@@ -237,6 +250,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
 
       await tool("play_join", { name: "Bo" });
       holdPicture = true;
+      clock.expireWhen(drawingStarted.promise, "none");
       const drawing = await tool("play_look", {
         token,
         turnMedia: "pictures",
@@ -255,6 +269,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(next[0].text).toContain("Bo (visitor),");
 
       stall = true;
+      clock.expireWhen(soundStarted.promise);
       const delayed = await tool("play_look", { token, turnMedia: "both", presents: "both" });
       expect(stalledSignal?.aborted).toBe(false);
       expect(delayed.look.place).toEqual(plain.look.place);
@@ -270,6 +285,6 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
         { type: "audio" },
       ]);
     },
-    { hum: true, factory },
+    { hum: true, factory, inline: true, clock },
   );
 }, 60_000);

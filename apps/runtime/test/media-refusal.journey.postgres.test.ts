@@ -2,6 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 9
 // test-claim: Recorded gateway refusals release the world's hold, guide only the owner and pause paid work until a successful probe.
+
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,7 @@ import { decodeBrowserScope } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { holdMediaTime } from "./media-time.js";
 import { art, recordedFactory } from "./recorded-factory.js";
 import { withClient } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
@@ -45,6 +47,7 @@ async function refused(input: Buffer, status: number) {
 }
 
 it("shows drawings, restricts guidance to the owner and resumes after one probe", async () => {
+  holdMediaTime();
   const mediaOwner = randomUUID();
   const { factory } = recordedFactory({ readings: [art.readings.board, art.readings.cave] });
   const { paid } = factory.mediaFactory;

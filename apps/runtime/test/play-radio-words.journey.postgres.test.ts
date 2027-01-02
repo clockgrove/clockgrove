@@ -58,6 +58,7 @@ it("speaks the player's own names for handles in outcomes and other players' act
       expect(lines.join(" ")).not.toContain(citation);
     },
     {
+      holdMediaTime: true,
       factory,
       effects: true,
       games: [

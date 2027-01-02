@@ -6,6 +6,7 @@
 //  equal to what the commands left, a writing, an answer and a tear included, in the scene feed and the rule pass too. What a turn stores
 //  after the deletion is swept, out of the bucket too, with nobody coming back. A world with nothing
 //  deleted replays to exactly the bytes it had, and a deletion changes no byte of the record before it.
+
 import { createHash, randomUUID } from "node:crypto";
 import {
   broughtObjectId,
@@ -38,11 +39,13 @@ import { sceneHistory } from "../src/scene-perception-history.js";
 import { story } from "../src/turn-art.js";
 import { worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { holdMediaTime } from "./media-time.js";
 import { trustedTestContext } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { connectionString, type DatabaseFixture, withClient } from "./world-fixture.js";
 
 it("replays a deletion to a world without the thing, and an undeleted world byte for byte", async () => {
+  holdMediaTime();
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const { submit, sql, identity, target, route, authorization } = await visitorFixture(
       fixture,

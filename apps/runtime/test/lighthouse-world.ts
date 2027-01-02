@@ -11,9 +11,10 @@ import { visitorRequest } from "../../../packages/client/src/index.js";
 import * as database from "../../../scripts/database/lib.mjs";
 import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { recoverPlayerMedia } from "../src/cloudflare-entry.js";
-import { eventClient, poster } from "./guest-shared-world.js";
+import { buildWorker, eventClient, poster } from "./guest-shared-world.js";
 import { standInMedia } from "./player-media-stand-in.js";
 import { playerRequest, playerValue } from "./player-request.js";
+import { wholeTool } from "./whole-turn.js";
 import { connectionString } from "./world-fixture.js";
 
 const LIGHTHOUSE = path.resolve(
@@ -195,6 +196,9 @@ export async function lighthouseWorld(
     testOwner,
     onGuestFixture,
     factory,
+    holdMediaTime = false,
+    inline = false,
+    clock,
     paintings,
     uploads = !factory,
   }: {
@@ -210,6 +214,9 @@ export async function lighthouseWorld(
     witnesses?: boolean;
     games?: readonly object[];
     places?: readonly object[];
+    holdMediaTime?: boolean;
+    inline?: boolean;
+    clock?: ReturnType<typeof import("./media-time.js").mediaClock>;
     factory?: Pick<
       import("../local/world.js").LocalWorldOptions,
       "mediaFactory" | "mediaCommand" | "spendCapMicrousd"
@@ -245,6 +252,10 @@ export async function lighthouseWorld(
             "Undo the latch.": { kind: "act" as const, act: { kind: "unfasten", target: "east" } },
           },
         }),
+        ...((holdMediaTime || inline || clock) && {
+          workerScript: buildWorker(games, { inline, controlled: !!clock }),
+        }),
+        ...(clock && { outbound: clock.outbound }),
         ...factory,
         ...(scenes && { paintings: scenes }),
         ...(uploads && {
@@ -308,13 +319,23 @@ async function opened(live: LocalWorldReady) {
     }),
   );
   onTestFinished(() => client.close());
-  const tool = async (name: string, args: Body): Promise<Body> => {
+  const invoke = async (name: string, args: Body, collect: boolean): Promise<Body> => {
     const result = await client.callTool(playerRequest(name, args));
-    const [first, ...more] = result.content as { type: string; text: string }[];
+    const content = collect
+      ? await wholeTool(
+          result.content as Body[],
+          args,
+          async (request) =>
+            (await client.callTool(playerRequest("play_look", request))).content as Body[],
+        )
+      : (result.content as Body[]);
+    const [first, ...more] = content;
     last.carried = more.find(({ type }) => type !== "text");
-    answers.push(JSON.stringify(result));
+    answers.push(JSON.stringify({ ...result, content }));
     return playerValue(name, first!.text);
   };
+  const tool = (name: string, args: Body) => invoke(name, args, false);
+  const whole = (name: string, args: Body) => invoke(name, args, true);
   const post = poster(live.origin);
   /** A visitor's own command over HTTP, as the client builds it, and the same bytes again. */
   const send = async (token: string, action: Body, scope: Body = live.scope) => {
@@ -336,5 +357,5 @@ async function opened(live: LocalWorldReady) {
   };
   const move = async (token: string, kind: string, objectId: string, scope?: Body) =>
     (await send(token, { kind: "mobility", action: { kind, objectId } }, scope)).status;
-  return { client, live, answers, last, tool, post, send, move };
+  return { client, live, answers, last, tool, whole, post, send, move };
 }

@@ -30,6 +30,7 @@ import {
   notice,
   playerReason,
 } from "./media-failure.js";
+import { mediaTime } from "./media-time.js";
 import { readCapped } from "./player-media.js";
 import { type Recordings, sendWithSounds, splitSounds } from "./sound-shelf.js";
 import { BOARD_CALLS, type JobCalls } from "./space-spend.js";
@@ -953,14 +954,14 @@ async function freeTurn(factory: WorldMedia, turn: Turn, forms: FreeForm[]) {
     const unavailable = {
       parts: forms.map((form) => ({ form, content: [notice(labels[form], "unavailable")] })),
     };
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancel: (() => void) | undefined;
     const delivered = await Promise.race([
       factory.dispatchTurn(playerSlot(holder), job).catch(() => unavailable),
       new Promise<FreeResult>((resolve) => {
-        timer = setTimeout(() => resolve({ parts: [], clip }), remaining(started) + 50);
+        cancel = mediaTime.after(remaining(started) + 50, () => resolve({ parts: [], clip }));
       }),
     ]);
-    clearTimeout(timer);
+    cancel?.();
     result = delivered;
     // A lost reply must leave every part collectible, even a warm pair.
     if ("received" in delivered && delivered.parts.length)
@@ -1011,15 +1012,8 @@ export async function renderTurn(
       return part;
     }),
   );
-  const complete = Promise.all(tasks).finally(() => clearTimeout(limit));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    complete,
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, Math.max(0, wait));
-    }),
-  ]);
-  clearTimeout(timer);
+
+  await mediaTime.waitForParts(tasks, Math.max(0, wait), limit);
   const parts: TurnPart[] = [];
   const late: Promise<TurnPart>[] = [];
   for (const [index, form] of forms.entries()) {
@@ -1085,7 +1079,7 @@ async function oneForm(
   form: Form,
 ): Promise<{ content: MediaContent; clip?: string }> {
   const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancel: (() => void) | undefined;
   try {
     const content = [];
     let clip: string | undefined;
@@ -1098,7 +1092,7 @@ async function oneForm(
     ];
     // A recollection board has no turn handle. Paid jobs are collectible.
     const started = turn.started ?? now();
-    timer = setTimeout(() => controller.abort(), free ? freeCommandMs : remaining(started));
+    cancel = mediaTime.after(free ? freeCommandMs : remaining(started), () => controller.abort());
     let painted = false;
     let drawFallback = false;
     // A close-up needs the whole drawing even when the painting is pending.
@@ -1179,6 +1173,6 @@ async function oneForm(
     }
     return { content };
   } finally {
-    clearTimeout(timer);
+    cancel?.();
   }
 }

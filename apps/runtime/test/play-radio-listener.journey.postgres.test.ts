@@ -24,6 +24,7 @@ it("sounds another player's door and lid with the next hearing", async ({ onTest
   factory.mediaFactory.paid.limitMicrousd = 360000;
   const { call, world } = await (await guestWorlds(onTestFinished))("listeners", true, undefined, {
     ...factory,
+    holdMediaTime: true,
     time: "play",
     policy: () => ({
       livingOnly: true,

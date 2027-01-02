@@ -129,6 +129,6 @@ it("reads a visitor's picture and sound at their play origin", async () => {
       ]);
       expect(refused.answer?.guestId).toBe(personaId);
     },
-    { art: true, factory },
+    { inline: true, art: true, factory },
   );
 });

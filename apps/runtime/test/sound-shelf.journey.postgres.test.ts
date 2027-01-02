@@ -2,12 +2,14 @@
 // test-seconds: 20
 // test-claim: Radio jobs share only generated town recordings across holders and private worlds, even after an unsent play.
 // test-reason: Starts PostgreSQL, a private world and the recorded radio factory.
+
 import { createHash, randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { RADIO, tone } from "../../media-factory/test/radio-fixtures.js";
 import type { RuntimeScope } from "../src/types.js";
 import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { holdMediaTime } from "./media-time.js";
 import { startPrivateWorld } from "./private-world-fixture.js";
 import { art, recordedFactory } from "./recorded-factory.js";
 import { withClient } from "./world-fixture.js";
@@ -16,6 +18,7 @@ import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 it("keeps a made sound once per town and model, independent of play delivery", async () => {
+  holdMediaTime();
   const place = { ambience: "rain" };
   const { factory, inputs, results, mixes } = recordedFactory({
     radio: { ...RADIO, places: { "Long cave": place } },

@@ -2,10 +2,12 @@
 // test-seconds: 15
 // test-claim: Paid audio without a painter offers no live art and draws unsupported requests without a charge.
 // test-reason: Checks real tool discovery, visitor turns, rendered PNGs and PostgreSQL spending.
+
 import { expect, it } from "vitest";
 import { RADIO } from "../../media-factory/test/radio-fixtures.js";
-import { type Body, lighthouseWorld } from "./lighthouse-world.js";
+import { lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { type Answer, wholeTurn } from "./whole-turn.js";
 
 it("offers audio and drawings and draws instead of charging for live art", async () => {
   const { factory, inputs } = recordedFactory({ radio: RADIO, clips: true });
@@ -13,7 +15,7 @@ it("offers audio and drawings and draws instead of charging for live art", async
   const { sound, speech, check } = paid.making;
   await lighthouseWorld(
     "",
-    async ({ client, tool, answers, sql, post, live }) => {
+    async ({ client, whole: tool, answers, sql, post, live }) => {
       const { tools } = await client.listTools();
       for (const name of ["play_look", "play_act", "play_why"]) {
         const listed = tools.find((t) => t.name === name)!;
@@ -34,7 +36,17 @@ it("offers audio and drawings and draws instead of charging for live art", async
           token,
         );
         expect(response.status).toBe(200);
-        return ((await response.json()) as Body).content;
+        return wholeTurn(
+          (await response.json()) as Answer,
+          async (clip) =>
+            (
+              await post(
+                "/v1/runtime/visitors/turn",
+                { scope, turnMedia: "radio", clip, presents: "pictures" },
+                token,
+              )
+            ).json() as Promise<Answer>,
+        );
       };
       const picture = await request("pictures");
       expect(picture[1]).toMatchObject({ type: "image", mimeType: "image/png" });

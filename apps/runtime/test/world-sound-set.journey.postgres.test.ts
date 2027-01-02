@@ -61,7 +61,7 @@ it("plays author recordings for a lighthouse turn and bills only checked speech"
       // The recorded provider charges 1000 for a spoken line and 200 for its check.
       expect(result.spentMicrousd).toBe(speech.length * 1200);
     },
-    { factory: { ...factory, mediaFactory }, effects: true },
+    { holdMediaTime: true, factory: { ...factory, mediaFactory }, effects: true },
   );
 });
 

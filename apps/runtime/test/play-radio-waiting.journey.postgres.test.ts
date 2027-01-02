@@ -26,6 +26,7 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
   const start = await guestWorlds(onTestFinished);
   const { call, world, fixture } = await start("waiting", true, undefined, {
     ...factory,
+    holdMediaTime: true,
     time: "either",
     // Keep weather and resident decisions out of the two one-minute advances.
     steadyWeather: true,

@@ -17,6 +17,7 @@ it("matches silent and custom latch sounds without sight", async ({ onTestFinish
   });
   const { call } = await (await guestWorlds(onTestFinished))("dark-listeners", true, undefined, {
     ...factory,
+    holdMediaTime: true,
     time: "play",
     policy: ({ spaces }) => ({
       livingOnly: true,

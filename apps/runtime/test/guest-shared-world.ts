@@ -84,12 +84,19 @@ export const line = (id: string, text: string, kind = "say") => ({
 });
 
 // The run's one build of the local Worker, or a bundle without a Wrangler deploy dry run.
-async function buildWorker(work: string) {
+export async function buildWorker(
+  work: string,
+  clock?: { inline?: boolean; controlled?: boolean },
+) {
   const built = process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
-  if (built) return built;
-  const outfile = join(work, "world-entry.js");
+  if (built && !clock) return built;
+  const outfile = join(work, clock ? "media-entry.js" : "world-entry.js");
   return build({
     entryPoints: [join(import.meta.dirname, "../local/world-entry.ts")],
+    ...(clock && {
+      inject: [join(import.meta.dirname, "media-time-worker.ts")],
+      define: { INLINE_PARTS: String(!!clock.inline), CONTROLLED: String(!!clock.controlled) },
+    }),
     outfile,
     bundle: true,
     platform: "node",
@@ -146,6 +153,7 @@ export async function startWorld(
     database?: LocalWorldOptions["database"];
     refereeScript?: LocalWorldOptions["refereeScript"];
     clientOrigins?: LocalWorldOptions["clientOrigins"];
+    holdMediaTime?: boolean;
     mediaFactory?: LocalWorldOptions["mediaFactory"];
     mediaCommand?: LocalWorldOptions["mediaCommand"];
     spendCapMicrousd?: number;
@@ -359,14 +367,18 @@ export async function guestWorlds(onTestFinished: (handler: OnTestFinishedHandle
       await rm(work, { recursive: true, force: true });
     }
   });
-  const workerScript = buildWorker(work);
+  let workerScript: Promise<string> | undefined;
+  let mediaWorker: Promise<string> | undefined;
   return (
     name: string,
     sharedGuests: boolean,
     plain?: string,
     extra?: Parameters<typeof startWorld>[4],
   ) => {
-    const world = startWorld(join(work, name), workerScript, sharedGuests, plain, extra);
+    const worker = extra?.holdMediaTime
+      ? (mediaWorker ??= buildWorker(work, {}))
+      : (workerScript ??= buildWorker(work));
+    const world = startWorld(join(work, name), worker, sharedGuests, plain, extra);
     started.push(world);
     return world;
   };

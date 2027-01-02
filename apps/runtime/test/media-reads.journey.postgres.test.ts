@@ -9,8 +9,8 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { command } from "../../media-factory/src/command.js";
-import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
-import { startWorld } from "./guest-shared-world.js";
+import { type LocalDatabaseFixture } from "../local/world.js";
+import { buildWorker, startWorld } from "./guest-shared-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
@@ -18,7 +18,7 @@ import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 it.each(["town", "private", "own"])("counts factory turns in %s", async (mode) => {
   const work = await mkdtemp(join(tmpdir(), "media-reads-"));
   try {
-    const worker = bundleLocalWorker(work);
+    const worker = buildWorker(work, { inline: true });
     const executions: RoundTrip[] = [];
     // Hyperdrive accepts local connections. Put the distance on every SQL exchange,
     // including the first one, after the local session greeting (database runbook).

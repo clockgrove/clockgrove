@@ -47,6 +47,7 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
   });
   const { call, world } = await start("acts", true, undefined, {
     ...factory,
+    holdMediaTime: true,
     refereeScript: choices,
     time: "play",
     facts: [

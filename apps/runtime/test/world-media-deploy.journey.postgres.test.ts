@@ -2,6 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 18
 // test-claim: Deployment caps private containers and slot jobs survive slow admission or a late reply without repeating a drawing.
+
 import { randomUUID } from "node:crypto";
 import { paintingScene } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
@@ -14,6 +15,7 @@ import { containerFactory, type FactoryState, mediaSlot } from "../src/media-con
 import type { RuntimeScope } from "../src/types.js";
 import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { holdMediaTime, inlineParts } from "./media-time.js";
 import { art, recordedFactory } from "./recorded-factory.js";
 import { withClient } from "./world-fixture.js";
 import { enablePreviewInspection } from "./world-owner/authoring.js";
@@ -259,6 +261,8 @@ it("plans private slots and settles a painting after the caller disconnects", as
       grant: async () => ({ allowed, granted: allowed }),
     };
     const callerMedia = { ...media, retain: <T>(start: () => Promise<T>) => start() };
+    holdMediaTime(true);
+    inlineParts(true);
     const mixed = await worldTurn(callerMedia, both, "both");
     expect(mixed.clip).toMatch(/^turn-/u);
     expect(mixed.content.at(-2)?.type).toBe("image");
