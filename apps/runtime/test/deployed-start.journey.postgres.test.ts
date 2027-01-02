@@ -277,6 +277,8 @@ it("starts deployed private worlds within five database flights", async () => {
         // The painter's own defaults hold until a world tunes them.
         "mediaFactory.paid.making.painter.complexity",
         "mediaFactory.paid.making.painter.quality",
+        // A judge's price is for local play and never reaches a deployment.
+        "moderationJudge.priceUsdPerMTok",
         // Paid media shares the factory allowance.
         "playerMedia.allowanceMicrousd",
       ]);
