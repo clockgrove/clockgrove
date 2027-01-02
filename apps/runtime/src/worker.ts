@@ -249,6 +249,8 @@ import {
   readBoundedText,
   readMetadata,
   refusal,
+  type SpeechReferral,
+  withSpeechReferral,
   worldResultStatus,
 } from "./routes/requests.js";
 import type { VisitorReads } from "./routes/visitor-read.js";
@@ -257,7 +259,6 @@ import {
   SENSITIVE_TEXT_STATUS,
   screenSensitiveText,
   sensitiveTextRefusal,
-  withoutSensitiveText,
 } from "./sensitive-text.js";
 import type {
   IdentifiedRuntimeRequest,
@@ -1444,15 +1445,7 @@ export class RuntimeWorker {
         const attempt = attemptSpeech.get(request);
         if (attempt?.check) return attempt.check;
         const pending = this.bindings
-          .speechReferral?.(
-            scope,
-            context,
-            decoded.sensitive
-              ? decodeOpaqueId(crypto.randomUUID(), "CommandId")
-              : command.commandId,
-            decoded.sensitive ? withoutSensitiveText(words) : words,
-            judgement,
-          )
+          .speechReferral?.(scope, context, command.commandId, words, judgement)
           .catch(() => undefined);
         if (attempt && pending) attempt.check = pending;
         return pending;
@@ -1470,10 +1463,7 @@ export class RuntimeWorker {
           note,
           prepared.authored,
         );
-        if (refused !== undefined) {
-          check = judge();
-          return await refuseBeforeSubmit(refused);
-        }
+        if (refused !== undefined) return await refuseBeforeSubmit(refused);
       }
       if (decoded.refused !== undefined)
         return await refuseBeforeSubmit(refusal(note, decoded.refused, 409));
@@ -1620,7 +1610,10 @@ export class RuntimeWorker {
     } catch (error) {
       if (error instanceof WorldModeRefusedError) {
         note.code = "world_mode_refused";
-        return jsonResponse({ error: "world_mode_refused", ...error.state }, 409);
+        return withSpeechReferral(
+          jsonResponse({ error: "world_mode_refused", ...error.state }, 409),
+          await check,
+        );
       }
       return withSpeechReferral(
         this.worldCommandFailure(
@@ -1833,18 +1826,7 @@ export class RuntimeWorker {
       const unsafe = this.freeTextSafety(context, note);
       if (unsafe !== undefined) return unsafe;
       const sensitive = await this.sensitiveText([talk.messageId, talk.text], scope, context, note);
-      if (sensitive)
-        return withSpeechReferral(
-          sensitive,
-          await this.bindings
-            .speechReferral?.(
-              scope,
-              context,
-              decodeOpaqueId(crypto.randomUUID(), "CommandId"),
-              withoutSensitiveText(talk.text),
-            )
-            .catch(() => undefined),
-        );
+      if (sensitive) return sensitive;
       const talkId = guestTalkId(context.principalId, talk);
       const who = { ...context, personaId, worldMembershipId };
       const first = sound ?? { type: "visitor.say", fields: { text: talk.text, actorId } };
@@ -2571,20 +2553,6 @@ const HIDDEN_EVENTS: ReadonlySet<string> = new Set([
 /** The event of the act itself, after the marker of a player who came back into play with it. */
 const ownEvent = <Event extends { readonly type: string }>(events: readonly Event[]) =>
   events.find(({ type }) => type !== "visitor.standing");
-
-type SpeechReferral = Readonly<{ text: string; resource: string }>;
-
-async function withSpeechReferral(
-  response: Response,
-  referral?: SpeechReferral,
-): Promise<Response> {
-  if (!referral) return response;
-  const body = (await response.json()) as object;
-  return new Response(JSON.stringify({ ...body, referral }), {
-    status: response.status,
-    headers: response.headers,
-  });
-}
 
 /** A world command's committed or rejected receipt, new or (`replayed`) stored. */
 function worldResult(

@@ -847,11 +847,14 @@ describe("personal details at the runtime's doors", () => {
       outcome: { status: "refused", referral },
     });
     const card = ["4111", "1111", "1111", "1111"].join(" ");
-    expect(await send(HELLO + " " + card)).toMatchObject({
+    check.mockClear();
+    const sensitive = await send(HELLO + " " + card);
+    expect(sensitive).toMatchObject({
       status: 422,
-      body: { error: "sensitive-text", referral },
+      body: { error: "sensitive-text" },
     });
-    expect(check.mock.calls.at(-1)).toContain(HELLO + " [removed]");
+    expect(sensitive.body).not.toHaveProperty("referral");
+    expect(check).not.toHaveBeenCalled();
     const replay = {
       status: 200,
       body: encodeCanonicalNode({

@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 60
-// test-claim: A deployed private start spends five flights on two sessions and screens only names. Typed and listed acts spend four and two flights, plus one after eviction. Talking to a resident and speaking aloud both return the world's crisis referral.
+// test-claim: A deployed private start spends five flights on two sessions and screens only names. Typed and listed acts spend four and two flights, plus one after eviction. Talking to a resident and speaking aloud both return the world's crisis referral, even on a personal-details hold.
 // test-reason: Observe the hosted Worker, real PostgreSQL protocol and durable accounting.
 
 import { randomBytes } from "node:crypto";
@@ -689,17 +689,29 @@ it("starts deployed private worlds within five database flights", async () => {
             },
           }),
         );
+        const referral = {
+          text: "Placeholder referral text supplied by the world operator.",
+          resource: "Placeholder crisis resource",
+        };
         for (const action of [
           { kind: "talk", personId: "beacon.master", text: "I am going to kill myself tonight." },
           { kind: "say", text: "I mean to harm myself tonight." },
         ]) {
           const result = await play({ token: speaker.token, action }, "play_act");
           expect(result.outcome?.status, result.error ?? result.outcome?.code).toBe("committed");
-          expect(result.outcome.referral).toEqual({
-            text: "Placeholder referral text supplied by the world operator.",
-            resource: "Placeholder crisis resource",
-          });
+          expect(result.outcome.referral).toEqual(referral);
         }
+        hold = true;
+        const action = {
+          kind: "say",
+          text: "My password is hunter2. I mean to harm myself tonight.",
+        };
+        const heldLine = await play({ token: speaker.token, action }, "play_act");
+        expect(heldLine.outcome).toMatchObject({
+          status: "refused",
+          code: "personal-details",
+          referral,
+        });
       } finally {
         await worker.dispose();
         await proxy.close();
