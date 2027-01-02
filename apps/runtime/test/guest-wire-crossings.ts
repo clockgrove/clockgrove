@@ -18,7 +18,7 @@ export async function visitUpperPlace(
         adminSql(
           environment,
           `SELECT count(*) FROM clockgrove.events WHERE world_id='${worldId}'
-       AND event_type='place.arrived' AND space_id='${room}'`,
+       AND event_type='place.arrived' AND payload->>'spaceId'='${room}'`,
         ),
       )
       .toBe("1");
