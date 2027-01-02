@@ -323,6 +323,19 @@ same Wrangler peer as conformance and PostgreSQL 18 with pgvector 1.0.x or 0.8.6
 for a named starting state and `--hours` for the lifetime (default four hours).
 Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
 
+Run `clockgrove world dev --pack pack --environment staging --spend-cap 1` to try
+the deployment’s personal-details check, moderation and crisis judges, bringing limits
+and media. The command reads `deploy/environments/staging.json` in the pack or,
+for a generated project, beside `pack/`. Use your local `OPENROUTER_API_KEY` when
+`modelGateway` is `openrouter`, otherwise `VERCEL_AI_GATEWAY_API_KEY`. Paid media
+uses its own Vercel key under the same cap. The example caps the session at one dollar. A judge needs
+`priceUsdPerMTok` or a known engine ceiling. Deployment secrets, issuers, domains,
+databases and buckets stay out of local play.
+
+An explicit `--media-file` takes precedence over `mediaFactory`, then `WORLD_MEDIA`.
+The environment’s `playerMedia` takes precedence over `PLAYER_MEDIA`. A matching
+shipped scene is shown before the live painter is asked to fill a gap.
+
 ### Pictures in the world's style
 
 In `look.json`, give the current place or a visible person a PNG or SVG in `pieces`,

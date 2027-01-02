@@ -179,6 +179,7 @@ export async function startWorld(
     playerMedia?: LocalWorldOptions["playerMedia"];
     outbound?: LocalWorldOptions["outbound"];
     testJudge?: boolean;
+    environment?: { play: NonNullable<LocalWorldOptions["play"]>; gatewayOrigin: string };
     noTestIssuer?: true;
   } = {},
 ) {
@@ -308,6 +309,7 @@ export async function startWorld(
       ...(extra.clientOrigins && { clientOrigins: extra.clientOrigins }),
       ...(extra.outbound && { outbound: extra.outbound }),
       ...(extra.noTestIssuer && { noTestIssuer: true }),
+      ...(extra.environment && { ...extra.environment, spendCapMicrousd: extra.spendCapMicrousd }),
       ...(extra.testJudge && { testJudge: true }),
       sessionMs: 5 * 60_000,
       ...(sharedGuests &&
@@ -325,7 +327,7 @@ export async function startWorld(
     },
     ready.resolve,
     stop.promise,
-    extra.mediaCommand ? crypto.randomUUID() : "",
+    extra.mediaCommand || extra.environment ? crypto.randomUUID() : "",
   );
   const world = await Promise.race([ready.promise, running]);
   if (!world) throw new Error("Local world stopped before ready");

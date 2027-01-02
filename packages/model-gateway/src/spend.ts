@@ -30,6 +30,7 @@ export async function reserveLocal(
   output: number,
   host = service,
   spendFor?: string,
+  decisionAlias?: string,
 ) {
   if (!host) return undefined;
   const post = (path: string, data: object) =>
@@ -45,7 +46,7 @@ export async function reserveLocal(
       }),
     );
   try {
-    const result = await post("reserve", { model, input, output });
+    const result = await post("reserve", { model, input, output, decisionAlias });
     if (!result.ok)
       return result.status === 402 ? ("spend-cap-reached" as const) : ("unavailable" as const);
     const { id, price } = (await result.json()) as {

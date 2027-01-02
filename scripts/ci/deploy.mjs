@@ -389,6 +389,7 @@ export function telemetrySecrets(endpoint, headers, recipient = undefined) {
  * @returns {Record<string, string>}
  */
 export function workerVariables(config, vars, keepVars = false) {
+  const { priceUsdPerMTok: _localPrice, ...moderation } = config.moderationJudge ?? {};
   const { MEDIA_DESK: _earlier, MEDIA_SEARCH: _search, ...own } = vars ?? {};
   return {
     ...own,
@@ -398,7 +399,7 @@ export function workerVariables(config, vars, keepVars = false) {
     CLIENT_ORIGINS: JSON.stringify(config.authentication.clientOrigins),
     SAFETY_RULES: JSON.stringify(config.authentication.safetyRules),
     PERSONAL_DETAILS: config.personalDetails ?? "on",
-    MODERATION_SHADOW_CONFIG: config.moderationJudge ? JSON.stringify(config.moderationJudge) : "",
+    MODERATION_SHADOW_CONFIG: config.moderationJudge ? JSON.stringify(moderation) : "",
     CRISIS_REFERRAL_CONFIG: config.crisisJudge ? JSON.stringify(config.crisisJudge) : "",
     BRING_MEDIA: config.bringing ? JSON.stringify(config.bringing) : "",
     ...(keepVars ? { MEDIA_DESK: "", MEDIA_SEARCH: "" } : {}),

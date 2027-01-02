@@ -146,14 +146,14 @@ export async function savePainting(folder, key, metadata, bytes, previous) {
  * @param {string} directory
  * @param {{look?: Record<string,unknown>,files?: Record<string,string>,paid?:{making:{sound:object,painter?:{model:string} & import("../../../infra/media-factory.ts").PainterOptions}}}} [media]
  */
-export async function sceneInputs(directory, media, inventory = false) {
+export async function sceneInputs(directory, media, inventory = false, preferShipped = false) {
   const folder = join(directory, "picture/scenes");
   const paintings = await readPaintings(folder);
   if (!paintings.size && !inventory) return;
   const art = media ?? factorySettings.parse(await style(undefined, true, directory, ""));
   const picture = pictureSettings(art.look, art.files);
   const painter = painterIdentity(art.paid?.making.painter ?? { model: defaultPainter });
-  if (art.paid && !art.paid.making.painter) {
+  if (preferShipped || (art.paid && !art.paid.making.painter)) {
     // The manifest has one lookup model. Keep the verified source keys for file reads and reports.
     const selected = new Set(paintings.keys());
     for (const meta of paintings.values()) {

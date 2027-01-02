@@ -229,10 +229,12 @@ Contract drift: `node scripts/contract-drift.mjs`, part of `pnpm check`, compare
 
 Pass `--media-file style.json` for [a look and its base64 files](../../packages/world-toolchain/docs/distribution.md#pictures-in-the-worlds-style).
 
+Add `--environment staging` to try the pack’s deployment judges, personal-details policy, bringing limits and media locally. See [local play](../../packages/world-toolchain/docs/distribution.md#local-play) for the file location and spending cap.
+
 It serves the runtime's HTTP routes and the scene socket only. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
 
 ```text
-pnpm dev:world [--ephemeral] [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--media-file <file>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
+pnpm dev:world [--ephemeral] [--pack <pack-directory>] [--environment <name>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--media-file <file>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
 ```
 
 | Option | Effect |
@@ -240,7 +242,7 @@ pnpm dev:world [--ephemeral] [--pack <pack-directory>] [--seed <text>] [--port <
 | `--ephemeral` | Start fresh and discard the session on exit. |
 | `--seed <text>` | Reseeds every random stream the pack declares ([random streams](../../packages/kernel/docs/random-streams.md)). Reproducible per pack and seed. Defaults to pack seeds. |
 | `--port <port>` | Loopback port, default 8787. `0` picks a free one. |
-| `--spend-cap <dollars>` | Required with `VERCEL_AI_GATEWAY_API_KEY`. See [session spend](../../packages/world-toolchain/docs/distribution.md#session-spend). |
+| `--spend-cap <dollars>` | Required with the selected gateway key (`VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`). See [session spend](../../packages/world-toolchain/docs/distribution.md#session-spend). |
 | `--referee-script <file>` | Uses [recorded rulings](../../packages/world-toolchain/docs/distribution.md#local-play) without a key. Client tests pass the same JSON object as `runLocalWorld`’s `refereeScript` option. |
 | `--hours <hours>` | Run and credential lifetime, default 4, at most 596. |
 | `--scenario <name>` | Starts in `<pack>/local-scenarios/<name>.json`, reached through ordinary requests before the ready line. An unknown name exits 2 and lists the scenarios ([runtime runbook](runtime.md#local-world-scenarios)). |
