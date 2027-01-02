@@ -4632,18 +4632,11 @@ function runtimeWorker(
    */
   // Only the history projections join this client. Admission, charging and
   // clock catch-up must finish outside the snapshot.
+  const snapshotOwner = (client: PostgreSqlClient) =>
+    new PostgreSqlCommandOwner(client, undefined, undefined, composeWorldOwnerReader(env, client));
   const historyOwner = <T>(read: (owner: PostgreSqlCommandOwner) => Promise<T>) => {
     const client = historyClient.getStore();
-    return client
-      ? read(
-          new PostgreSqlCommandOwner(
-            client,
-            undefined,
-            undefined,
-            composeWorldOwnerReader(env, client),
-          ),
-        )
-      : withCommandOwner(connection, read);
+    return client ? read(snapshotOwner(client)) : withCommandOwner(env, read);
   };
   let observedPlace: string | undefined;
   const livedThrough = async (asked: RuntimeScope, caller: TrustedContext) => {
@@ -5402,7 +5395,7 @@ function runtimeWorker(
           await livedThrough(scope, context);
           return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             withVisitorSnapshot(client, worldAuthorization(context), (snapshot) =>
-              new PostgreSqlCommandOwner(snapshot).visitorAway(scope, context),
+              snapshotOwner(snapshot).visitorAway(scope, context),
             ),
           );
         },
@@ -5411,9 +5404,7 @@ function runtimeWorker(
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorPlot(scope, context, query),
-          );
+          return withCommandOwner(env, (owner) => owner.visitorPlot(scope, context, query));
         },
         visitorGames: async (asked, caller) => {
           const { scope, context } = await atHome(env, asked, caller);
@@ -5442,7 +5433,7 @@ function runtimeWorker(
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+          return withCommandOwner(env, (owner) =>
             owner.visitorHint(
               scope,
               context,
@@ -5555,8 +5546,16 @@ function runtimeWorker(
             words.installation.tenantId === input.scope.tenantId
               ? words
               : undefined;
-          if (fresh && !screening?.judgeCall)
-            return Promise.resolve({ tenantMember: true, ready: true, ...fresh });
+          if (fresh && !screening?.judgeCall) {
+            // History omits sealed warnings. Authenticate them in prepare, keeping
+            // the prefetched context for the rest of this fresh attempt.
+            const { confirmCommandId } = input.command.payload as { confirmCommandId?: string };
+            if (
+              confirmCommandId === undefined ||
+              fresh.wordHistory.warning?.commandId === confirmCommandId
+            )
+              return Promise.resolve({ tenantMember: true, ready: true, ...fresh });
+          }
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.prepare(
               input,

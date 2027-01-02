@@ -1298,10 +1298,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               const row = record(warning.rows[0], "visitor warning");
               if (row.sealed != null) {
                 const id = decodeOpaqueId(fields.confirmCommandId, "CommandId");
-                if (!dispatchKeys || !(row.sealed instanceof Uint8Array))
+                if (!playerKeys || !(row.sealed instanceof Uint8Array))
                   throw new CommandIdempotencyInvariantError(id);
-                await dispatchKeys.authenticatedCommand(player, id, row.sealed, row.request_hash);
-                Object.assign(row, await dispatchKeys.openReferee(player, id, row));
+                await playerKeys.authenticatedCommand(player, id, row.sealed, row.request_hash);
+                Object.assign(row, await playerKeys.openReferee(player, id, row));
               }
               if (typeof row.hash === "string") warningActHash = row.hash;
               if (row.prepared && row.answer) saved = row;
