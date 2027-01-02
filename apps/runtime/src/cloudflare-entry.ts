@@ -231,6 +231,7 @@ import {
 import { join as joinGuest } from "./guest-tools/shared-join.js";
 import { type SharedGuest, SharedRefusal, sharedPlay } from "./guest-tools/shared-play.js";
 import { visitorTurn } from "./guest-tools/turn-content.js";
+import { wordWarning } from "./guest-tools/word-sequence.js";
 import { heldWordsId } from "./held-words.js";
 import { hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
@@ -4217,7 +4218,11 @@ export function answerPlaceTurn(
         if (!games || !retrySecret) throw new WorldOwnerUnavailableError();
         const action = args.action as { kind?: unknown; confirm?: unknown } | undefined;
         const attempt = action?.kind === "attempt";
-        const confirm = attempt ? action.confirm : args.confirm;
+        const confirm = attempt
+          ? action.confirm
+          : typeof args.confirm === "string"
+            ? await wordWarning(args.confirm, retrySecret)
+            : undefined;
         const worker = runtimeWorker(env, composeRuntime(env), {
           place,
           looks,

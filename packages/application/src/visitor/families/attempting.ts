@@ -203,6 +203,8 @@ interface Receipt {
 }
 
 type Reply = {
+  /** Start of the next requested act in the original sentence, in UTF-16 units. */
+  readonly nextAct?: number;
   readonly record: Receipt;
   /** The second call, which found in the player's words what the chosen act still takes. */
   readonly operandsRecord?: Receipt;
@@ -292,6 +294,7 @@ export function prepareVisitorReferee(
           }
         : selectionMenu(context, hints)),
       ...(menu && { menu }),
+      ...(hints.onlyNamed && { onlyNamed: true as const }),
     },
     ...(pair && { pair }),
     ...(eligible && { effects: eligible.offers }),
@@ -816,6 +819,7 @@ export type RefereeAnswer =
   | {
       readonly ok: false;
       readonly pickedOffer?: number;
+      readonly nextAct?: number;
       readonly code?: "referee-off" | "referee-budget" | "referee-paused" | "referee-unavailable";
       readonly cause?: string;
       readonly reason: string;

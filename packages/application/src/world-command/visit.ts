@@ -592,6 +592,14 @@ export function visitorAnswer(
     if (refusal)
       answer = { ...answer, projectionDelta: { ...(answer.projectionDelta as object), refusal } };
   }
+  const decision = locked.refereeDecision?.answer;
+  const nextAct = decision?.ok ? decision.reply.nextAct : decision?.nextAct;
+  if (request.command.type === "visitor.referee" && nextAct) {
+    answer = {
+      ...answer,
+      stableResult: { ...(answer.stableResult as object), nextAct },
+    };
+  }
   if (request.command.type === "visitor.referee" && answer.outcome === "rejected") {
     const { refusal } = answer.stableResult as { refusal: { code: string; reason?: string } };
     const modelStatus =

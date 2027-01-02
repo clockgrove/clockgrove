@@ -10,6 +10,7 @@ import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/serve
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import {
+  type AttemptDetails,
   attemptSpeech,
   freshAttempts,
   isWordsCommand,
@@ -97,6 +98,7 @@ import {
   turnMedia,
 } from "./schema.js";
 import { type GuestTurn, guestTurns, visitorTurn } from "./turn-content.js";
+import { playWords } from "./word-sequence.js";
 
 const lookFields = inOrder(namedParts((family) => family.look?.fields));
 
@@ -296,7 +298,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     history?: HistoryRequest | typeof deletionReceipt,
     internal?: PrivateRead,
     beforePick?: (type: string, payload: Fields) => Promise<void>,
-    speech?: { text?: string },
+    speech?: AttemptDetails,
   ): Promise<Response> {
     const read =
       path === PERCEPTIONS || path === "sceneView" || path === "commandContext" ? path : undefined;
@@ -513,7 +515,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       throw new SharedRefusal({ ok: false, status: 503, error: "retry-unavailable" });
     let status = 0;
     let body: unknown;
-    const speech: { text?: string } = {};
+    const speech: AttemptDetails = {};
     // An attempt answered by neither a receipt nor a personal-details hold may still commit
     // (`owner_mailbox_timeout`), so a later hold is no answer for this command. A retry token
     // carries this from the call that issued it.
@@ -574,16 +576,28 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     const result = canonical(body);
     const value = message(result?.value);
-    if (value?.status === "preview") return { status: "preview", stakes: value.stakes };
+    const continuation = (outcome: Fields) =>
+      speech.nextAct ? enrichOutcome(outcome, { nextAct: speech.nextAct }) : outcome;
+    if (value?.status === "preview")
+      return continuation({ status: "preview", stakes: value.stakes });
     if (value?.status === "committed")
-      return committedOutcome(
-        speech.text === undefined ? value : { ...value, spoken: speech.text },
-        list(result?.events),
-        result?.commandId,
+      return continuation(
+        committedOutcome(
+          speech.text === undefined ? value : { ...value, spoken: speech.text },
+          list(result?.events),
+          result?.commandId,
+        ),
       );
-    if (value?.status === "waiting") return waitingOutcome(result?.commandId, value);
+    if (value?.status === "waiting") return continuation(waitingOutcome(result?.commandId, value));
     const declined = commandRefusal(body);
-    if (declined) return withReceipt(declined, value ?? {}, result?.commandId);
+    if (declined)
+      return continuation(
+        withReceipt(
+          declined.confirm && value?.ruling ? { ...declined, ruling: value.ruling } : declined,
+          value ?? {},
+          result?.commandId,
+        ),
+      );
     if (message(body)?.error === "place_overloaded" && !uncertain) {
       const seconds = message(body)?.retryAfterSeconds;
       return {
@@ -1562,7 +1576,11 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         await attach(token, { outcome: { status: "departing" } });
         return leaveId;
       };
-      const { answered, fresh } = await invoke(
+      const execute =
+        name === "play_act"
+          ? (caller: GuestToolContext, args: Fields) => playWords(caller, args, invoke)
+          : invoke;
+      const { answered, fresh } = await execute(
         report !== undefined && name === "play_leave"
           ? { ...context, beforeLeave }
           : namedGuest
