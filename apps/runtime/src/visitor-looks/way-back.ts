@@ -129,33 +129,37 @@ export async function withVisitorSnapshot<T>(
   read: SnapshotRead,
   exit: string,
   inspect: (...args: Parameters<typeof visitorMoveJudge>) => T,
-  previewReplies?: "own" | "everyone",
+  previewReplies?: "own" | "everyone" | "forms",
 ) {
-  const commands = await visitorCommands(read);
-  return commands?.(exit, inspect, previewReplies);
+  const forms = previewReplies === "forms";
+  const commands = await visitorCommands(read, forms);
+  return commands?.(exit, inspect, forms ? "own" : previewReplies);
 }
 
 /** Load the pack once. Each exit gets its own command admission against the same head. */
-async function visitorCommands({
-  client,
-  authorization,
-  visitor,
-  context,
-  scope,
-  state,
-  head,
-  installed: map,
-  requests,
-  stored,
-  resources: held,
-}: SnapshotRead) {
+async function visitorCommands(
+  {
+    client,
+    authorization,
+    visitor,
+    context,
+    scope,
+    state,
+    head,
+    installed: map,
+    requests,
+    stored,
+    resources: held,
+  }: SnapshotRead,
+  useRead = false,
+) {
   if (!context.grants.some((grant) => grant === "runtime:world-command")) return;
   const reader = new PostgreSqlWorldOwnerReader(client);
-  const snapshot = requests?.world && stored && held ? stored : undefined;
+  const snapshot = (useRead || requests?.world) && stored && held ? stored : undefined;
   const { partitionId, streamId, routingEpoch } =
     snapshot ?? (await reader.route(authorization, scope));
   const resources =
-    snapshot && held
+    requests?.world && snapshot && held
       ? held
       : await reader.installedResources(authorization, scope, ["policies", "archetypes", "spaces"]);
   if (resources.contentHash !== map.contentHash) return;

@@ -43,6 +43,7 @@ declare module "../family.js" {
 
 export const owningLookFamily: LookFamily<"owning"> = {
   id: "owning",
+  sceneForms: ["own-claim"],
   acts({ installed: { policy }, state, visitor: { personaId } }) {
     const me = { kind: "persona", personaId } as const;
     // What is theirs by itself, not by what it is inside.
@@ -57,7 +58,6 @@ export const owningLookFamily: LookFamily<"owning"> = {
       claimTerm(policy.ownership?.claims, "keep") !== undefined &&
       (state.claims ?? []).some(({ place, id }) => place === "thing" && isMine({ entities }, id));
     return [
-      ...actsOf("own-claim"),
       ...(lapsing ? actsOf("own-keep") : []),
       ...(mine ? actsOf("own-release", "own-allow", "own-disallow") : []),
     ];
