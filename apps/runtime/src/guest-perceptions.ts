@@ -171,6 +171,7 @@ export type GuestPerceptionQuery =
   | { readonly eventIds: readonly string[] }
   | {
       readonly latest: number;
+      readonly cited?: true;
       /** Internal review reads the same admitted items, before recap pagination. */
       report?(item: Perception, frame: ScenePerception, source: PerceivedSource): void;
       readonly attempts?: true;
@@ -296,7 +297,7 @@ export async function readGuestPerceptions(
   const own = new Map<string, OwnCause>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
-  const through = follow || page?.at === "last" ? head : consumed;
+  const through = follow || (page?.report && page.cited) || page?.at === "last" ? head : consumed;
   const read = async (
     scope: RuntimeScope,
     context: TrustedExecutionContext,

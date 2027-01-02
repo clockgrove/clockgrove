@@ -7,6 +7,7 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
 import { guestCitation } from "./guest-citations.js";
 import { readGuestPerceptions } from "./guest-perceptions.js";
+import { UnusableReportMoment } from "./moderation.js";
 import type { RuntimeScope } from "./types.js";
 import { isWorldWatcher, PostgreSqlCommandOwner } from "./world-commands.js";
 
@@ -23,7 +24,7 @@ type Moment = {
   text: string;
 };
 
-/** Resolve a player's citation against their consumed scene history, keeping journal keys private. */
+/** Resolve a player's citation against their perceived scene history, keeping journal keys private. */
 export async function reportEvidence(
   client: PostgreSqlClient,
   reader: PostgreSqlWorldOwnerReader,
@@ -44,6 +45,7 @@ export async function reportEvidence(
   const before: Moment[] = [];
   await readGuestPerceptions(client, reader, artifacts, scope, context, {
     latest: preceding,
+    ...(eventId !== undefined && { cited: true as const }),
     report(item, frame, source) {
       if (
         selected &&
@@ -74,7 +76,8 @@ export async function reportEvidence(
       if (who === personId && source.attribution?.personaId === personId) {
         placeId = frame.spaceId;
         if (speaker) name = speaker.name;
-        if (eventId === moment.eventId) {
+        // A bystander sees a gesture with the whisper's ID, never the cited words.
+        if (eventId === moment.eventId && item.category !== "gesture") {
           selected = { eventId: source.eventId, moment };
           if (source.type === VISITOR_WRITTEN && frame.detailLevel === "full")
             writingOn = frame.targetId;
@@ -87,7 +90,8 @@ export async function reportEvidence(
       if (before.length > preceding) before.shift();
     },
   });
-  if (eventId !== undefined && !selected) throw unavailable();
+  if (eventId !== undefined && !selected)
+    throw new UnusableReportMoment("Report moment unavailable");
   if (!selected) {
     const look = await new PostgreSqlCommandOwner(client, undefined, undefined, reader).look(
       scope,
