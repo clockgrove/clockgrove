@@ -4,7 +4,6 @@
 // test-claim: A player of a living world gets the pictures and sound they asked for with play_look and play_act, made
 //  by the media factory from their own turn alone, and no media for a refused act.
 // Issue 2187. Real dev:world: PostgreSQL, workerd and /mcp; real command with recorded providers.
-import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
@@ -17,40 +16,25 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
   const command = factory.mediaCommand;
   const started: string[] = [];
   let stall = false;
-  let slowWork = true;
+  let holdPicture = false;
+  const picture = Promise.withResolvers<void>();
+  const stalled = Promise.withResolvers<void>();
   let stalledSignal: AbortSignal | undefined;
   factory.mediaCommand = async (...args) => {
-    if (stall) {
+    if (holdPicture && args[0] === "draw") await picture.promise;
+    if (stall && args[0] === "sound") {
       stalledSignal = args[2].signal;
       args[2].ready?.();
-      return new Promise<Buffer>(() => {});
+      await stalled.promise;
     }
-    // Both programs in the first turn start after the old two-second deadline.
-    if (inputs.length < 2) {
-      await delay(2100);
-      const [verb, frame, options] = args;
-      return command(verb, frame, {
-        ...options,
-        ready() {
-          started.push(verb);
-          options.ready?.();
-        },
-      });
-    }
-    // One later picture also works for longer than two seconds.
-    if (args[0] === "draw" && slowWork) {
-      slowWork = false;
-      const drawn = await command(...args);
-      await delay(2100);
-      return drawn;
-    }
+    if (inputs.length < 2) started.push(args[0]);
     if (args[0] === "sound" && JSON.parse(args[1].toString()).kind === "play")
       await provider.promise;
     return command(...args);
   };
   await lighthouseWorld(
     "",
-    async ({ tool, answers, last, post, live }) => {
+    async ({ tool, answers, last, post, live, sql }) => {
       const ada = await tool("play_join", {});
       const { token } = ada;
       const friend = await tool("play_join", {});
@@ -86,13 +70,24 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(started).toEqual([]);
       expect(inputs).toEqual([]);
 
+      const collect = async (clip: string, presents = "text") => {
+        // Rendering time must not determine how many of the guest's 60 MCP
+        // exchanges per minute this journey spends (db/schema/12_mcp.sql).
+        expect(clip).toMatch(/^(?:turn-[a-f0-9]{32}|[a-f0-9]{64})$/u);
+        const ready = clip.startsWith("turn-")
+          ? `SELECT count(*) FROM clockgrove.turn_media WHERE clip='${clip}' AND content IS NOT NULL`
+          : `SELECT count(*) FROM clockgrove.world_media WHERE moment='${clip}' AND NOT pending AND NOT superseded`;
+        await expect.poll(() => sql(ready)).toBe("1");
+        expect(await tool("play_look", { token, clip, presents })).toEqual({});
+        return turn();
+      };
       const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });
       expect(started.toSorted()).toEqual(["draw", "sound"]);
       expect(plain.look.heard).toEqual([
         { sound: "A low hum", text: "A low hum from the north.", exit: "north", distanceM: 2 },
       ]);
       expect(seen).toMatchObject({ look: plain.look, may: plain.may });
-      expect(turn()).toEqual([
+      const pair = [
         {
           type: "text",
           _meta: { alt: expect.stringContaining("You are in Lighthouse hall") },
@@ -101,7 +96,16 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
         IMAGE,
         { type: "text", text: expect.stringContaining("You are in Lighthouse hall") },
         { type: "audio", mimeType: "audio/mpeg", data: expect.any(String) },
-      ]);
+      ];
+      if (seen.clip) {
+        const inline = turn().slice(0, -1);
+        const late = await collect(seen.clip, "both");
+        expect(inline[1]?.type === "audio" ? [...late, ...inline] : [...inline, ...late]).toEqual(
+          pair,
+        );
+        await tool("play_look", { token, turnMedia: "both", presents: "both" });
+      }
+      expect(turn()).toEqual(pair);
       const route = "/v1/runtime/visitors/turn";
       const scope = { version: 1, ...live.scope };
       const http = await post(route, { scope, turnMedia: "sound", presents: "sound" }, token);
@@ -111,12 +115,6 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(turn()).toEqual([
         { type: "text", text: expect.stringContaining("Radio play pending.") },
       ]);
-      const collect = async (clip: string, presents = "text") => {
-        await expect
-          .poll(async () => (await tool("play_look", { token, clip, presents })).clip)
-          .toBeUndefined();
-        return turn();
-      };
       const denied = async () => {
         await tool("play_look", { token: friend.token, clip: pending.clip, presents: "sound" });
         expect(turn()).toEqual([
@@ -181,7 +179,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       const go = { token, action: { kind: "go", exit: "north" }, key: "north" };
       const went = await tool("play_act", { ...go, turnMedia: "pictures" });
       expect(went.outcome).toMatchObject({ status: "committed" });
-      expect(turn()).toEqual([
+      expect(went.clip ? await collect(went.clip) : turn()).toEqual([
         {
           type: "text",
           _meta: { alt: expect.stringContaining("You are in Darkness") },
@@ -200,7 +198,9 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       // How it is shown is no part of the act: the same key answers the same act another way.
       await tool("play_act", { token, action: { kind: "go", exit: "south" } });
       const again = { ...go, turnMedia: "pictures", presents: "pictures" };
-      expect((await tool("play_act", again)).outcome).toEqual(went.outcome);
+      const repeated = await tool("play_act", again);
+      expect(repeated.outcome).toEqual(went.outcome);
+      if (repeated.clip) await collect(repeated.clip, "pictures");
       expect(last.carried).toEqual(IMAGE);
       expect(inputs.at(-1)!.answer.light).toBe("dark");
 
@@ -225,20 +225,49 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       const listen = { token, action: { kind: "listen" }, key: "listen" };
       const heard = await tool("play_act", listen);
       expect(heard.outcome.text).toBe("You listen. A low hum from the north.");
-      await tool("play_act", { ...listen, turnMedia: "pictures", presents: "pictures" });
+      const listenPicture = { ...listen, turnMedia: "pictures", presents: "pictures" };
+      const heardView = await tool("play_act", listenPicture);
+      if (heardView.clip) {
+        expect(heardView.outcome).toEqual(heard.outcome);
+        expect(await collect(heardView.clip, "pictures")).toContainEqual(IMAGE);
+        await tool("play_act", listenPicture);
+      }
       expect(turn()[0]).toEqual({ type: "text", text: heard.outcome.text });
       expect(turn()).toContainEqual(IMAGE);
 
+      await tool("play_join", { name: "Bo" });
+      holdPicture = true;
+      const drawing = await tool("play_look", {
+        token,
+        turnMedia: "pictures",
+        presents: "pictures",
+      });
+      expect(drawing.clip).toMatch(/^turn-/u);
+      picture.resolve();
+      const shown = await collect(drawing.clip, "pictures");
+      expect(shown[0].text).toContain("Bo (visitor, new)");
+      const familiar = await tool("play_look", {
+        token,
+        turnMedia: "pictures",
+        presents: "pictures",
+      });
+      const next = familiar.clip ? await collect(familiar.clip, "pictures") : turn();
+      expect(next[0].text).toContain("Bo (visitor),");
+
       stall = true;
-      const stalled = await tool("play_look", { token, turnMedia: "sound", presents: "sound" });
-      expect(stalledSignal?.aborted).toBe(true);
-      expect(stalled.look.place).toEqual(plain.look.place);
+      const delayed = await tool("play_look", { token, turnMedia: "both", presents: "both" });
+      expect(stalledSignal?.aborted).toBe(false);
+      expect(delayed.look.place).toEqual(plain.look.place);
+      expect(delayed.clip).toMatch(/^turn-/u);
       expect(turn()).toEqual([
-        {
-          type: "text",
-          _meta: { reason: "timeout" },
-          text: "Sound clip unavailable. The world took too long. Nothing was kept.",
-        },
+        expect.objectContaining({ type: "text" }),
+        IMAGE,
+        { type: "text", text: expect.stringContaining(delayed.clip) },
+      ]);
+      stalled.resolve();
+      expect(await collect(delayed.clip, "sound")).toMatchObject([
+        { type: "text" },
+        { type: "audio" },
       ]);
     },
     { hum: true, factory },

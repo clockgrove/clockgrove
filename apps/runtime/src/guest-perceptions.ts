@@ -54,6 +54,7 @@ import {
   publicVisitor,
   worldAuthorization,
 } from "./world-commands.js";
+import { worldMediaStore } from "./world-media-store.js";
 
 interface GuestSpeech {
   readonly speaker:
@@ -735,6 +736,7 @@ export async function readVisitorPage(
     !personaId ||
     !worldMembershipId ||
     ![
+      "visitor.media",
       "visitor.perception",
       "visitor.outcome",
       "visitor.speech",
@@ -747,7 +749,8 @@ export async function readVisitorPage(
     maxEvents > 1000
   )
     throw new AuthorizationRefusedError("visitor events refused");
-  const personal = name === "visitor.perception" || name === "visitor.outcome";
+  const personal =
+    name === "visitor.perception" || name === "visitor.outcome" || name === "visitor.media";
   // Players keep their principal when a crossing changes their place membership.
   const subject = personal
     ? digest([name, scope.tenantId, scope.worldId, scope.timelineId, principalId])
@@ -777,6 +780,27 @@ export async function readVisitorPage(
     // The SDK attaches the new cursor only to the last occurrence of a batch.
     // Give each item its own checkpoint, including siblings of one journal event.
     const events: { eventId: string; timestamp: string; data: Record<string, unknown> }[] = [];
+    const page = async (scene: string, hasMore: boolean) => {
+      const next = await new SignJWT({ scene })
+        .setSubject(subject)
+        .setProtectedHeader({ alg: "HS256", typ: cursorType })
+        .sign(key);
+      return { events, cursor: next, truncated: false, hasMore };
+    };
+    if (name === "visitor.media") {
+      const { position, clip, hasMore } = await worldMediaStore(
+        (run) => run(client),
+        scope,
+        0,
+      ).readyTurn(scope.timelineId, JSON.stringify([principalId, personaId]), previous?.scene);
+      if (clip)
+        events.push({
+          eventId: digest([subject, clip]),
+          timestamp: nowDate().toISOString(),
+          data: { clip },
+        });
+      return page(position, hasMore);
+    }
     const after = Number(previous?.scene ?? 0);
     let receivedPosition: number | undefined;
     const read = await readGuestPerceptions(
@@ -804,11 +828,7 @@ export async function readVisitorPage(
       },
     );
     const scene = receivedPosition ?? read.next!;
-    const next = await new SignJWT({ scene: String(scene) })
-      .setSubject(subject)
-      .setProtectedHeader({ alg: "HS256", typ: cursorType })
-      .sign(key);
-    return { events, cursor: next, truncated: false, hasMore: scene < read.next! };
+    return page(String(scene), scene < read.next!);
   }
   const authorization = worldAuthorization(context);
   const attachment = {

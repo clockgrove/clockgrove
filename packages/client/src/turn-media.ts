@@ -104,7 +104,7 @@ export function turnRequest(request: VisitorMediaRequest) {
 
 export function turnDecoder(request: VisitorMediaRequest): (value: unknown) => TurnMediaResult {
   if (request.turnMedia === "preferred") {
-    const preferred = fields({ content }, { version, answer });
+    const preferred = fields({ content }, { version, answer, clip });
     // With nothing kept on, the world answers content alone.
     return (value) => ({ version: 1, ...preferred(value) });
   }
@@ -115,7 +115,7 @@ export function turnDecoder(request: VisitorMediaRequest): (value: unknown) => T
     request.turnMedia === "review"
   )
     return fields({ version, content });
-  const pending = request.turnMedia === "radio" ? { clip } : {};
+  const pending = request.turnMedia === "painting" || request.turnMedia === "strip" ? {} : { clip };
   if (request.turnMedia === "radio" && request.clip !== undefined)
     return fields({ version, content }, pending);
   return fields({ version, answer, content }, pending);

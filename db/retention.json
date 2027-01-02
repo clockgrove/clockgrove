@@ -116,6 +116,7 @@
   "clockgrove.player_media_checks": "Five minutes pending, then until erasure for accepted items or 30 days to appeal. At most 1000 appealed refusals per world. Removed on world retirement.",
   "clockgrove.player_media_counts": "One aggregate per world and check outcome until retirement.",
   "clockgrove.player_media_removals": "One per deleted file or abandoned check until storage confirms removal, including after world retirement.",
+  "clockgrove.turn_media": "One row per late turn for ten minutes, swept on late turn admission and by scheduled player media cleanup. Removed on withdrawal, departure or timeline deletion.",
   "clockgrove.world_media": "One frame or attempt marker per holder, medium and moment until world retirement. Replaced attempts expire after 24 hours, swept on the next admission.",
   "clockgrove.pilot_turn_budgets": "One counter per admitted conversation fiber, retained with the world. Each admission permanently charges at least one microdollar against the 5,000,000 microdollar total (issue 1411).",
   "clockgrove.wake_triage": "bounded per session: one immutable decision receipt per conversation turn fiber (at most 1,000 per session, 0038); reserved cost remains charged for unknown or interrupted calls. Retained with the session and its run evidence; no independent append stream beyond the existing turn limit (issue 111).",

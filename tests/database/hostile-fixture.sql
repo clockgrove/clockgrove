@@ -53,6 +53,8 @@ BEGIN
     INSERT INTO clockgrove.pilot_turn_budgets VALUES (hostile, 'session', 'message', 1);
     INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)
       VALUES (hostile, hostile, hostile);
+    INSERT INTO clockgrove.turn_media (tenant_id,world_id,timeline_id,holder,clip,things)
+      VALUES (hostile,hostile,hostile,'["principal-a","persona"]','clip','{}');
     INSERT INTO clockgrove.living_reports
       (tenant_id, world_id, timeline_id, space_id, principal_id, persona_id, report_id, operation, receipt, has_words)
       VALUES (hostile, hostile, hostile, 'space', 'principal-a', 'persona', '00000000-0000-4000-8000-000000000001', 'not-understood', '{}', true);

@@ -140,7 +140,18 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       }
       const other = (await (await occupying).json()) as Body;
       expect(other.answer.guestId).toBe(friend.personaId);
-      png(other.content[1]);
+      if (other.clip) {
+        expect(other.clip).toMatch(/^turn-[a-f0-9]{32}$/u);
+        await expect
+          .poll(() =>
+            sql(
+              `SELECT count(*) FROM clockgrove.turn_media WHERE clip='${other.clip}' AND content IS NOT NULL`,
+            ),
+          )
+          .toBe("1");
+        await tool("play_look", { token: friend.token, clip: other.clip, presents: "pictures" });
+        png(content()[1]);
+      } else png(other.content[1]);
       // A view drawn before needs no job. Someone arriving makes a new one.
       await tool("play_join", { name: "Cy" });
       for (const turnMedia of ["pictures", "painting"]) {

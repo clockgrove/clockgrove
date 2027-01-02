@@ -5,10 +5,14 @@ import { makingCause } from "./media-failure.js";
 import { type Recordings, sendWithSounds } from "./sound-shelf.js";
 import {
   admittedInput,
+  admittingTurn,
+  type FreeJob,
+  type FreeResult,
   freeFrames,
   mediaBill,
   mediaRetrySeconds,
   type PaidJob,
+  renderTurn,
   type WorldMedia,
 } from "./world-media.js";
 import type { Outcome } from "./world-media-store.js";
@@ -56,6 +60,22 @@ export function containerFactory(slot: (key?: string) => Slot) {
         ).fetch(request);
       },
     },
+    async dispatchTurn(key: string, job: FreeJob) {
+      const owner = slot(key);
+      const reply = await owner.fetch(
+        new Request("https://factory/turn", { method: "POST", body: JSON.stringify(job) }),
+      );
+      if (!reply.ok) throw new Error("Factory unavailable");
+      const result = (await reply.json()) as FreeResult;
+      return {
+        ...result,
+        async received() {
+          await owner.fetch(
+            new Request("https://factory/received", { method: "POST", body: job.clip }),
+          );
+        },
+      };
+    },
     async dispatch(job: PaidJob) {
       const reply = await slot().fetch(
         new Request("https://factory/paid", { method: "POST", body: JSON.stringify(job) }),
@@ -77,7 +97,7 @@ export function containerFactory(slot: (key?: string) => Slot) {
       }
       return (await reply.json()) as { result: Outcome };
     },
-  } satisfies Pick<WorldMedia, "service" | "dispatch" | "warm">;
+  } satisfies Pick<WorldMedia, "service" | "dispatch" | "warm" | "dispatchTurn">;
 }
 
 function busyResponse() {
@@ -212,9 +232,9 @@ function commandSlot(
           if (installing === current) installing = undefined;
         }
       }
-      // The factory kills the command after 190 s. Leave ten more for the final frame.
+      // The factory kills the command after 30 s (free) or 190 s. Leave ten more for the final frame.
       const send = async (body: string | ReadableStream<Uint8Array>) => {
-        const timeout = AbortSignal.timeout(free ? 10_000 : 200_000);
+        const timeout = AbortSignal.timeout(free ? 40_000 : 200_000);
         const reply = await port.fetch(`http://factory/${job}`, {
           method: "POST",
           body,
@@ -340,6 +360,7 @@ export function mediaSlot(
     );
   }
 
+  const receipts = new Map<string, () => void>();
   const cached = freeFrames();
   async function serve(request: Request, job: string) {
     const body = await request.text();
@@ -387,6 +408,58 @@ export function mediaSlot(
     if (request.method !== "POST") return new Response(null, { status: 405 });
     if (job === "warm")
       return (await connect()) ? new Response(null, { status: 204 }) : busyResponse();
+    if (job === "received") {
+      receipts.get(await request.text())?.();
+      return new Response(null, { status: 204 });
+    }
+    if (job === "admitting")
+      return new Response(null, { status: admittingTurn(await request.text()) ? 204 : 404 });
+    if (job === "turn") {
+      const { turn, grant, forms, wait, clip, settings } = (await request.json()) as FreeJob;
+      const factory: WorldMedia = {
+        settings,
+        store,
+        retain(start) {
+          const work = start();
+          state.retain(work);
+          return work;
+        },
+        service: {
+          fetch(url, init) {
+            const command = new Request(url, init);
+            return serve(command, new URL(command.url).pathname.slice(1));
+          },
+        },
+      };
+      const result = renderTurn(
+        factory,
+        {
+          ...turn,
+          automatic: false,
+          presents: "both",
+          grant: async () => grant,
+          story: async () => undefined,
+        },
+        forms,
+        wait,
+        clip,
+        () =>
+          new Promise<boolean>((resolve) => {
+            // Allow one more turn budget for the caller to acknowledge inline parts.
+            const timer = setTimeout(() => {
+              receipts.delete(clip);
+              resolve(false);
+            }, 2000);
+            receipts.set(clip, () => {
+              clearTimeout(timer);
+              receipts.delete(clip);
+              resolve(true);
+            });
+          }),
+      );
+      state.retain(result);
+      return Response.json(await result);
+    }
     if (job === "paid") {
       const work = paid((await request.json()) as PaidJob);
       state.retain(work);
