@@ -164,7 +164,20 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
         ('school','principal-j-a','2027-01-01Z'),('garden','owner','2027-01-01Z'),
         ('garden','friend','2027-01-01Z')) events(w,p,d)
       ON CONFLICT DO NOTHING`;
-    await db.truth(usage);
+    // A deferred delivery can already hold membership FOR SHARE. Its meter must
+    // never wait on the visitor lock that retirement takes before membership.
+    expect(
+      (
+        await db.truth(`BEGIN; ${usage};
+      SELECT count(*) FROM pg_locks
+      WHERE pid=pg_backend_pid() AND locktype='advisory'
+        AND (classid::bigint << 32 | objid::bigint) =
+          hashtextextended(jsonb_build_array('tenant-j-a','garden','owner')::text,3395);
+      COMMIT;`)
+      )
+        .split("\n")
+        .at(-2),
+    ).toBe("0");
     const totals = `SELECT coalesce(world_id,'tenant')||'/'||
       coalesce((occurred_at AT TIME ZONE 'UTC')::date::text,'all')||'/'||
       sum((quantities->>'calls')::int) FROM clockgrove.usage_events
@@ -186,6 +199,9 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
         "SELECT string_agg(world_id,',' ORDER BY world_id) FROM clockgrove.world_memberships WHERE principal_id='principal-j-a' AND revoked_at IS NOT NULL",
       ),
     ).toBe("farm,garden");
+    await db.truth(`INSERT INTO clockgrove.usage_admission_hooks
+      (tenant_id,world_id,timeline_id,space_id,principal_id,hook_id,url)
+      VALUES ('tenant-j-a','garden','garden','square','owner','limit','https://limits.example/ask')`);
     const ownerPrompt = await request("owner");
     expect(await request("owner", ownerPrompt)).toEqual({ pending: expect.any(String) });
     expect(
@@ -193,6 +209,24 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
         "SELECT principal_id FROM clockgrove.world_memberships WHERE world_id='garden' AND revoked_at IS NOT NULL ORDER BY principal_id",
       ),
     ).toBe("owner\nprincipal-j-a");
+    await withClientTransaction(
+      client,
+      {
+        settings: {
+          "app.tenant_id": "tenant-j-a",
+          "app.principal_id": "friend",
+          "app.caller_kind": "person",
+          "app.authentication_method": "issuer-token",
+        },
+      },
+      async () => {
+        const result = await client.query(`SELECT decision,cause,hook_url,calls FROM
+        clockgrove.admit_space_usage('tenant-j-a','garden','garden','square','media','after')`);
+        expect(result.rows).toEqual([
+          { decision: "refused", cause: "usage_admission_unavailable", hook_url: null, calls: 0 },
+        ]);
+      },
+    );
     await db.truth(usage);
     await db.truth(`INSERT INTO clockgrove.usage_events
       (tenant_id,event_id,world_id,timeline_id,space_id,category,source,resource,status,

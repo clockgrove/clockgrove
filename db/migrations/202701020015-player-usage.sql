@@ -28,7 +28,9 @@ BEGIN
   IF NEW.source='run_step' THEN
     NEW.event_id := 'run_step:' || encode(sha256(convert_to(NEW.event_id,'UTF8')), 'hex');
   END IF;
-  PERFORM clockgrove.lock_visitor_admission(NEW.tenant_id,NEW.world_id,NEW.principal_id);
+  -- Deferred delivery already holds membership. Visitor admission precedes
+  -- membership in retirement, so synchronize only on the town usage lock.
+  PERFORM clockgrove.usage_admission_lock(NEW.tenant_id,NEW.world_id);
   IF clockgrove.erasing_usage(NEW.tenant_id,NEW.world_id,NEW.principal_id) THEN
     NEW.principal_id := 'system:anonymous-visitor';
     NEW.persona_id := NULL;
@@ -68,13 +70,18 @@ DECLARE
   family text[];
   subjects text[] := ARRAY[NEW.principal_id,NEW.linked_id];
 BEGIN
+  -- Drain earlier inserts before reading their attribution. Later inserts
+  -- check the pending request after this transaction commits.
+  PERFORM clockgrove.usage_admission_lock(NEW.tenant_id,NEW.world_id);
   SELECT ARRAY[NEW.world_id] || ARRAY(
     SELECT k.world_id FROM clockgrove_birth.kept_worlds k
       WHERE k.tenant_id=NEW.tenant_id AND k.town_world_id=NEW.world_id
   ) INTO family;
   UPDATE clockgrove.usage_budgets SET principal_id='system:anonymous-visitor'
     WHERE tenant_id=NEW.tenant_id AND world_id=ANY(family) AND principal_id=ANY(subjects);
-  UPDATE clockgrove.usage_admission_hooks SET principal_id='system:anonymous-visitor',url=NULL
+  -- A NULL URL disables the space's limit. Keep its configuration so an
+  -- active hook refuses admission until an authorized registrar replaces it.
+  UPDATE clockgrove.usage_admission_hooks SET principal_id='system:anonymous-visitor'
     WHERE tenant_id=NEW.tenant_id AND world_id=ANY(family) AND principal_id=ANY(subjects);
   DELETE FROM clockgrove.usage_reservations
     WHERE tenant_id=NEW.tenant_id AND world_id=ANY(family) AND principal_id=ANY(subjects);
