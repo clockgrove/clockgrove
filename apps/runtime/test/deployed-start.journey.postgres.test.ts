@@ -186,7 +186,7 @@ it("starts deployed private worlds within five database flights", async () => {
           })),
           safetyRules: ["adults-only-free-text-chat"],
         },
-        budgets: { ...staging.budgets, relay },
+        budgets: { ...staging.budgets, relay, addressRequestsPerMinute: 600 },
         disposableData: true,
         privateWorlds: { worldsPerPerson: 20, guestIdleDays: 7, personIdleDays: 7, guestLimit: 20 },
         playerWords: { allowanceMicrousd: 1000000 },
