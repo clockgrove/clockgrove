@@ -7,6 +7,7 @@ import {
 import { currentTrace } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
+import { otlpHeaders } from "./otlp-headers.js";
 
 export interface OtlpTelemetryEnvironment {
   /** OTLP/HTTP base URL; `/v1/logs`, `/v1/metrics` and `/v1/traces` are appended. */
@@ -188,24 +189,6 @@ function otlpModerationBodies(event: ModerationJudgementEvent, nowMs: number, pr
       ],
     },
   };
-}
-
-/** Parses `OTEL_EXPORTER_OTLP_HEADERS` form; throws on a pair without a name or a bad value. */
-function otlpHeaders(value: string | undefined): Headers {
-  const headers = new Headers({ "content-type": "application/json" });
-  if (value === undefined || value.trim() === "") return headers;
-  try {
-    for (const pair of value.split(",")) {
-      const at = pair.indexOf("=");
-      const name = pair.slice(0, at).trim();
-      if (at === -1 || name === "") throw new Error("Invalid OTLP headers");
-      // Headers refuses a name or value that is not a valid field, CR and LF included.
-      headers.set(name, decodeURIComponent(pair.slice(at + 1).trim()));
-    }
-  } catch {
-    throw new Error("Invalid OTLP headers");
-  }
-  return headers;
 }
 
 export function otlpExporter(environment: OtlpTelemetryEnvironment) {

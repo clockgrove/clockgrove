@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 60
-// test-claim: A deployed private start spends five flights on two sessions and screens only names. Typed and listed acts spend four and two flights, plus one after eviction. Talking to a resident and speaking aloud both return the world's crisis referral, even on a personal-details hold.
+// test-claim: A deployed private start spends five flights on two sessions and screens only names. Typed and listed acts spend four and two flights, plus one after eviction. Typed words also require a screening admission and settlement. Talking to a resident and speaking aloud both return the world's crisis referral, even on a personal-details hold.
 // test-reason: Observe the hosted Worker, real PostgreSQL protocol and durable accounting.
 
 import { randomBytes } from "node:crypto";
@@ -192,6 +192,7 @@ it("starts deployed private worlds within five database flights", async () => {
         playerWords: { allowanceMicrousd: 1000000 },
         modelGateway: "vercel",
         personalDetails: "on",
+        allowSwearing: true,
         bringing: {
           level: "full",
           photograph: { perVisitor: 10, worldTotal: 20 },
@@ -294,16 +295,16 @@ it("starts deployed private worlds within five database flights", async () => {
           for (const send of delays.splice(0)) send();
           calls.push(await held());
           if (failRead) return new Response(null, { status: 400 });
-          if (stopWorld)
-            await sql(`INSERT INTO clockgrove.world_modes
-              (tenant_id,world_id,timeline_id,space_id,mode,principal_id)
-              SELECT tenant_id,world_id,timeline_id,space_id,'read_only','system:world:'||world_id
-              FROM clockgrove.partition_states WHERE world_id=${literal(stopWorld)}`);
           const body = (await request.json()) as {
             questions: Record<string, { type: string; criteria?: object }>;
           };
           messages.push(JSON.stringify(body));
           const { questions } = body;
+          if (stopWorld && !("password" in questions))
+            await sql(`INSERT INTO clockgrove.world_modes
+              (tenant_id,world_id,timeline_id,space_id,mode,principal_id)
+              SELECT tenant_id,world_id,timeline_id,space_id,'read_only','system:world:'||world_id
+              FROM clockgrove.partition_states WHERE world_id=${literal(stopWorld)}`);
           if (Object.values(questions).some(({ criteria }) => criteria && "intent" in criteria)) {
             return Response.json({
               answers: Object.fromEntries(
@@ -554,8 +555,16 @@ it("starts deployed private worlds within five database flights", async () => {
             tool: "play_act",
           });
           expect(count.connections).toBeLessThanOrEqual(2);
-          expect(count.modelCalls).toBe(Number(typed));
-          expect(count.roundTrips).toBeLessThanOrEqual((typed ? 4 : 2) + Number(cold));
+          expect(count.modelCalls).toBe(typed ? 2 : 0);
+          const screening = executions.filter(
+            ({ statement }) =>
+              (statement.startsWith("SELECT act.*") && statement.includes("prepare_world_act(")) ||
+              statement.includes("settle_space_usage("),
+          );
+          expect(screening).toHaveLength(typed ? 2 : 0);
+          expect(count.roundTrips - screening.length).toBeLessThanOrEqual(
+            (typed ? 4 : 2) + Number(cold),
+          );
           if (typed) {
             expect(
               executions.filter((x) => x.statement.includes("commit_place_batch")),
@@ -604,7 +613,7 @@ it("starts deployed private worlds within five database flights", async () => {
           FROM clockgrove.streams WHERE world_id=${world} AND partition_id='harbour'`);
         const walked = await play({ token: island.token, ...walk }, "play_act");
         expect(walked.outcome?.status, walked.error).toBe("committed");
-        expect(calls).toHaveLength(1);
+        expect(calls).toHaveLength(2);
         expect(
           await sql(`SELECT count(DISTINCT xmin::text) FROM clockgrove.journal_events
           WHERE world_id=${world} AND event_type IN ('ClockPolicyChanged','time.advanced')

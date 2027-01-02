@@ -38,6 +38,7 @@ import {
   provisionOptions,
   publishWorker,
   recordDeploymentPhase,
+  reportRecipient,
   telemetrySecrets,
   tofuBounds,
   tofuDiagnostics,
@@ -90,6 +91,21 @@ const stagingKey = (key: string) => `clockgrove-test-world/staging/${key}`;
 
 it("publishes the OTLP telemetry secrets only with an https endpoint", () => {
   const endpoint = "https://otlp.example.test/otlp";
+  expect(telemetrySecrets(undefined, undefined, reportRecipient({}))).toEqual({});
+  for (const policy of [{ sharedGuests: true, privateGuests: false }, { privateGuests: true }]) {
+    const recipient = reportRecipient(policy);
+    expect(() => telemetrySecrets("", "", recipient)).toThrow(
+      "The world operator (clockgrove_migrator) receives player reports. Grafana alerts require TELEMETRY_OTLP_ENDPOINT.",
+    );
+    expect(telemetrySecrets(endpoint, "", recipient)).toEqual({
+      TELEMETRY_OTLP_ENDPOINT: endpoint,
+    });
+  }
+  for (const headers of ["secret", "Authorization=%XX", "bad name=x", "Authorization=x%0Ay"])
+    expect(() => telemetrySecrets(endpoint, headers)).toThrow(
+      "invalid TELEMETRY_OTLP_HEADERS: expected comma-separated name=value pairs",
+    );
+  expect(() => telemetrySecrets(endpoint + "?token=secret", "")).toThrow(/https URL/u);
   expect(telemetrySecrets(undefined, undefined)).toEqual({});
   expect(telemetrySecrets("", "")).toEqual({});
   expect(telemetrySecrets(endpoint, "")).toEqual({ TELEMETRY_OTLP_ENDPOINT: endpoint });
@@ -240,6 +256,19 @@ it("refuses a deployed world with models off for personal details unless it stat
   const local = await readJson(root, "infra/environments/local.json");
   expect(local.personalDetails).toBeUndefined();
   expect(environmentSchema.parse(local).environment).toBe("local");
+});
+
+it("allows swearing only when the world enables it, even with kept variables", async () => {
+  const base = await fixture();
+  const omitted = fixtureSchema.parse(base);
+  expect(omitted.allowSwearing).toBe(false);
+  const kept = { ALLOW_SWEARING: "true" };
+  expect(workerVariables(omitted, kept, true).ALLOW_SWEARING).toBe("false");
+  const disabled = fixtureSchema.parse({ ...base, allowSwearing: false });
+  expect(workerVariables(disabled, kept, true).ALLOW_SWEARING).toBe("false");
+  const enabled = fixtureSchema.parse({ ...base, allowSwearing: true });
+  expect(workerVariables(enabled, {}).ALLOW_SWEARING).toBe("true");
+  expect(fixtureSchema.safeParse({ ...base, allowSwearing: "true" }).success).toBe(false);
 });
 
 it("publishes the personal-details setting always and clears a removed judge", async () => {

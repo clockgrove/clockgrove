@@ -72,6 +72,7 @@ export class PostgreSqlVisitorModeration {
     note: string | null,
     evidence: unknown,
     requestId: string,
+    onCreated?: () => void,
   ): Promise<string> {
     const [id] = await this.call<string>(
       authorization,
@@ -80,7 +81,21 @@ export class PostgreSqlVisitorModeration {
       [personId, eventId, note, evidence, requestId],
     );
     if (!id) throw new Error("Missing report receipt");
+    if (id.startsWith("duplicate:")) return id.slice("duplicate:".length);
+    onCreated?.();
     return id;
+  }
+
+  async dispute(
+    authorization: RuntimeAuthorizationContext,
+    worldId: string,
+    kind: string,
+    id: string,
+  ): Promise<void> {
+    await this.call(authorization, worldId, "SELECT clockgrove.dispute_refusal($1,$2,$3,$4)", [
+      kind,
+      id,
+    ]);
   }
 
   /** The open player reports in the visitor queue, oldest first. */

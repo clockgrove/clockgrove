@@ -1,11 +1,13 @@
 // test-tier: 1
 // test-seconds: 2
-// test-claim: The runtime erasure request requires verified self and an exact single-player confirmation before family revocation and anonymous billing.
+// test-claim: The runtime erasure request requires verified self and an exact single-player confirmation before family revocation and anonymous billing. Signed issuer sign-out survives retries and clears delivery identity.
 // test-reason: Requires real PostgreSQL privileges, transaction-local authentication and the family retirement transaction.
 
 import { withClientTransaction } from "@clockgrove/persistence";
+import { Webhook } from "standardwebhooks";
 import { expect, it } from "vitest";
 import { createTestIssuer } from "../local/test-issuer.js";
+import { erasureHooks, sweepErasureWebhooks } from "../src/erasure-webhooks.js";
 import { requestPlayerErasure } from "../src/player-erasure.js";
 import { composeTrustedIssuers } from "../src/trusted-issuers.js";
 import { openJournalDatabase } from "./journal-request.js";
@@ -51,6 +53,19 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
     );
     const secret = crypto.randomUUID();
     const signed = await issuer.mint("one");
+    const url = "https://garden.example/end";
+    const hookSecret = "whsec_" + btoa(crypto.randomUUID());
+    const settings = {
+      TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
+      PROVIDER_ENVIRONMENT: "ci",
+      ERASURE_WEBHOOKS: JSON.stringify({ [issuer.issuer]: { url, secret: hookSecret } }),
+    };
+    const origins = new Set(["https://garden.example"]);
+    const hooks = erasureHooks(settings, origins);
+    expect(() => erasureHooks(settings, new Set())).toThrow("Invalid erasure webhook settings");
+    expect(() => erasureHooks({ ...settings, TRUSTED_ISSUERS: "[]" }, origins)).toThrow(
+      "Invalid erasure webhook settings",
+    );
     const ask = (credential: string, confirmation?: unknown) =>
       requestPlayerErasure(
         client,
@@ -59,6 +74,7 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
         { tenantId: "tenant-j-a", town: "garden" },
         credential,
         confirmation,
+        hooks,
       );
     const sql = "SELECT clockgrove.request_player_erasure('tenant-j-a',$1,$2) AS result";
     const player = "principal-j-a";
@@ -190,6 +206,8 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
     await expect(db.truth("UPDATE clockgrove.usage_events SET quantities='{}'")).rejects.toThrow(
       /immutable/,
     );
+    const lease = "SELECT clockgrove.lease_erasure_delivery() AS work";
+    expect((await client.query(lease)).rows).toEqual([{ work: null }]);
     const pending = await ask(signed, question);
     expect(await ask(signed, question)).toEqual(pending);
     expect(pending).toEqual({ pending: expect.any(String) });
@@ -199,6 +217,47 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
         "SELECT string_agg(world_id,',' ORDER BY world_id) FROM clockgrove.world_memberships WHERE principal_id='principal-j-a' AND revoked_at IS NOT NULL",
       ),
     ).toBe("farm,garden");
+    const attempts: string[] = [];
+    const sweep = () =>
+      sweepErasureWebhooks(client, hooks, async (post) => {
+        expect(post.url).toBe(url);
+        expect(new Webhook(hookSecret).verify(post.body, post.headers)).toEqual({
+          type: "player.access-ended",
+          tenantId: "tenant-j-a",
+          worldId: "garden",
+          requestId: pending.pending,
+          issuer: issuer.issuer,
+          subject: "one",
+        });
+        attempts.push(post.headers["webhook-id"]!);
+        return { status: attempts.length === 1 ? 503 : 204, body: "" };
+      });
+    const retained = () =>
+      db.truth(`SELECT count(*) FROM clockgrove.pending_player_erasures
+      WHERE delivery_subject IS NOT NULL OR delivery_issuer IS NOT NULL
+      OR delivery_due IS NOT NULL OR delivery_lease IS NOT NULL`);
+    await sweep();
+    expect(await retained()).toBe("1");
+    expect((await client.query(lease)).rows).toEqual([{ work: null }]);
+    const due =
+      "UPDATE clockgrove.pending_player_erasures SET delivery_due=now() WHERE delivery_subject IS NOT NULL";
+    await db.truth(due);
+    // A crash between leasing and posting leaves no acknowledgement.
+    const abandoned = (await client.query(lease)).rows[0] as { work: { lease: string } };
+    await db.truth(due);
+    expect(
+      (
+        await client.query("SELECT clockgrove.ack_erasure_delivery($1,$2) AS ok", [
+          pending.pending,
+          abandoned.work.lease,
+        ])
+      ).rows,
+    ).toEqual([{ ok: false }]);
+    await sweep();
+    expect(await ask(signed, question)).toEqual(pending);
+    await sweep();
+    expect(attempts).toEqual(Array(2).fill("access-ended-" + pending.pending));
+    expect(await retained()).toBe("0");
     await db.truth(`INSERT INTO clockgrove.usage_admission_hooks
       (tenant_id,world_id,timeline_id,space_id,principal_id,hook_id,url)
       VALUES ('tenant-j-a','garden','garden','square','owner','limit','https://limits.example/ask')`);
@@ -209,6 +268,7 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
         "SELECT principal_id FROM clockgrove.world_memberships WHERE world_id='garden' AND revoked_at IS NOT NULL ORDER BY principal_id",
       ),
     ).toBe("owner\nprincipal-j-a");
+    expect(await retained()).toBe("0");
     await withClientTransaction(
       client,
       {
@@ -249,6 +309,24 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
       (session_id<>principal_id OR persona_id IS NOT NULL OR run_id IS NOT NULL OR root_run_id IS NOT NULL
       OR event_id !~ '^run_step:[a-f0-9]{64}$')`),
     ).toBe("0");
+    const school = (confirmation?: unknown) =>
+      requestPlayerErasure(
+        client,
+        verifier,
+        secret,
+        { tenantId: "tenant-j-a", town: "school" },
+        signed,
+        confirmation,
+        hooks,
+      );
+    await school(await school());
+    expect(await retained()).toBe("1");
+    await db.truth(
+      "UPDATE clockgrove.pending_player_erasures SET started_at=now()-interval '24 hours' WHERE world_id='school'",
+    );
+    await sweep();
+    expect(attempts).toHaveLength(2);
+    expect(await retained()).toBe("0");
   } finally {
     await db.close();
   }

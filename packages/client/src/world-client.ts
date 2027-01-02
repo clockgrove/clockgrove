@@ -251,7 +251,7 @@ function personalDetailsOf(json: unknown): PersonalDetailsChallenge | undefined 
     string,
     unknown
   >;
-  return error === "personal-details" &&
+  return (error === "personal-details" || error === "abuse") &&
     (outcome === "confirm" || outcome === "refused") &&
     Array.isArray(kinds) &&
     kinds.every((kind) => typeof kind === "string") &&
@@ -1491,7 +1491,10 @@ export class WorldClient {
         return {
           status: "refused",
           ...help,
-          refusal: { code: "personal-details", reason: personalDetails.reason },
+          refusal: {
+            code: answer.refused === "abuse" ? "abuse" : "personal-details",
+            reason: personalDetails.reason,
+          },
           personalDetails,
         };
       return { status: "failed", ...help, refused: answer.refused };

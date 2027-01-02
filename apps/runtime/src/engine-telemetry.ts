@@ -82,6 +82,7 @@ function instruments(labels: Labels, startMs: number, endMs: number) {
     });
     // Window sums must include even a series with just one event and no counter baseline.
     if (
+      name === "clockgrove.visitor.reports" ||
       name === "clockgrove.play.calls" ||
       name === "clockgrove.model.calls" ||
       name === "clockgrove.model.cost_microusd" ||
@@ -130,6 +131,16 @@ async function send(post: Post, span: object | null, metrics: object[]) {
       }),
     );
   await Promise.all(requests.map(async (request) => (await request).body?.cancel()));
+}
+
+/** Signal a newly filed report without exposing visitors or review evidence. */
+export function observeVisitorReport(worldId: string): void {
+  background(async (post) => {
+    const time = now();
+    const { metrics, sum } = instruments({ "clockgrove.world.id": worldId }, time, time);
+    sum("clockgrove.visitor.reports", 1);
+    await send(post, null, metrics);
+  });
 }
 
 export function observePlay(event: PlayObservation): void {

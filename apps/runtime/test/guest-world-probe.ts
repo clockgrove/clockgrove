@@ -51,8 +51,16 @@ export async function guestWorldProbe(
     return "guests-not-shared";
   }
   expect(minted.status).toBe(409);
-  const claims = JSON.parse(Buffer.from(minted.token.split(".")[1], "base64url").toString());
-  expect({ aud: claims.aud, iss: claims.iss }).toEqual(issuer);
+  expect(minted.token.length).toBeLessThanOrEqual(60);
+  const inspection = await fetch(`${origin}/v1/guests/guest`, {
+    headers: { authorization: `Bearer ${minted.token}` },
+  });
+  expect(inspection.status).toBe(200);
+  const claims = (await inspection.json()) as { issuer: string; audience: string[] };
+  expect({ aud: claims.audience, iss: claims.issuer }).toEqual({
+    aud: [issuer.aud],
+    iss: issuer.iss,
+  });
 
   const { failed, value: started } = await play("play_start", {
     key,
@@ -72,6 +80,7 @@ export async function guestWorldProbe(
   const privateWorldId = world.worldId;
   try {
     expect(privateGuests).toBe(true);
+    expect(token.length).toBeLessThanOrEqual(60);
     expect(typeof privateWorldId).toBe("string");
     expect(started.entry).toBe("one");
     expect(typeof personaId).toBe("string");

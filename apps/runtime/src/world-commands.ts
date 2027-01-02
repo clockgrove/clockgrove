@@ -299,7 +299,7 @@ export interface WorldCommandInput {
    */
   readonly visitorSpaceId?: SpaceId;
   /** Roll back before anyone hears unchecked words. Only set by the worker. */
-  readonly unheardOnly?: "watched" | "players";
+  readonly unheardOnly?: "watched" | "players" | "watched-or-resident" | "players-or-resident";
   readonly audienceRevision?: bigint;
   /** The invitations such an act rewrites, refused in the same way once they have changed. */
   readonly visitorInvited?: ListedInvitations;
@@ -650,6 +650,7 @@ function undecidedAct(
       : {
           judgement: {
             call: judgeCall,
+            branch: timelineKind === "branch",
             watchedEntry: asked.watchedEntry !== false,
             ...(place && { revision: place.revision }),
             ...(asked.players && { players: asked.players }),
@@ -2072,6 +2073,7 @@ export class PostgreSqlCommandOwner {
     input: WorldCommandInput,
     principalId: import("@clockgrove/contracts").PrincipalId,
     screening?: ActScreening,
+    fresh?: import("@clockgrove/persistence").WordContext,
   ): Promise<Omit<PreparedBuiltCommand, "input" | "storedPersonaId">> {
     const { commandId, context } = input.command;
     const words = input.command.type === VISITOR_REFEREE;
@@ -2091,7 +2093,8 @@ export class PostgreSqlCommandOwner {
       !screening?.sensitive
         ? door.preparation
         : undefined;
-    if (checks) checks.used = true;
+    // Screening a fresh attempt leaves the exchange’s prepared act for the referee’s pick.
+    if (checks && !fresh) checks.used = true;
     const asked =
       prior ??
       (await askForWorldAct<WorldCommandValue>(this.client, {
@@ -2112,6 +2115,7 @@ export class PostgreSqlCommandOwner {
       return { tenantMember: true, ready: true, stored };
     }
     return {
+      ...fresh,
       ...undecidedAct(
         input.scope,
         await this.placeAsked(input.scope, principalId, asked),

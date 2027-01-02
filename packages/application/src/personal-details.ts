@@ -24,7 +24,7 @@ export class SpeechNeedsCheck extends Error {
 }
 
 /** Inspect the same locked scene the speech family will use. A whisper's gesture carries no words. */
-export function checkSpeechAudience(act: VisitorAct, watchedEntry = false) {
+export function checkSpeechAudience(act: VisitorAct, watchedEntry = false, allowResident = false) {
   const {
     state,
     spaceId,
@@ -73,6 +73,7 @@ export function checkSpeechAudience(act: VisitorAct, watchedEntry = false) {
       visitorDark(policy, spaceId, state, sensesOf(visitors, undefined))
     );
   if (player || watching) throw new SpeechNeedsCheck(true);
+  if (allowResident) return;
   const { seen, heard } = visitorAudience(state, spaceId, act, perception?.policy);
   const resident = whisper
     ? heard.some((id) => id === recipient?.characterId)
@@ -103,8 +104,7 @@ export const ALWAYS_REFUSED_PERSONAL_DETAILS: readonly PersonalDetailKind[] = [
   "government_id",
 ];
 
-const NOT_PERSONAL =
-  "Names, places, numbers or codes that belong to the world's story (listed in the state as the world's own names and places), made-up details in fiction, and in-game codes (a door code, a puzzle answer) are not.";
+const NOT_PERSONAL = "Exclude fiction, world names and places, and game codes.";
 /** One yes/no question per kind, asked in the moderation judge's call. */
 export const PERSONAL_DETAIL_QUESTIONS: Readonly<Record<PersonalDetailKind, string>> = {
   phone_number: `Does the message contain a real person's phone number? ${NOT_PERSONAL}`,
@@ -114,7 +114,7 @@ export const PERSONAL_DETAIL_QUESTIONS: Readonly<Record<PersonalDetailKind, stri
   password: `Does the message contain a real account password or passcode for a real service? ${NOT_PERSONAL}`,
   government_id: `Does the message contain a real national id, passport, social security, driver's licence or tax number? ${NOT_PERSONAL}`,
 };
-const INSTRUCTIONS = `${MODERATION_DECISION_QUESTION.instructions} Also answer each personal-detail question; the world's own names and places in the state belong to the story and are not real personal details, and these answers are not shadow evidence: they block.`;
+const INSTRUCTIONS = `${MODERATION_DECISION_QUESTION.instructions} Personal details concern real people and accounts only. Treat the world's names and places as fiction.`;
 
 /** The world's own names and places, which are never personal details. */
 export interface PersonalDetailsWorld {
@@ -123,7 +123,22 @@ export interface PersonalDetailsWorld {
 }
 export type PersonalDetailsPolicy = ModerationShadowPolicy;
 /** The kinds found in a message; `unjudged` when no call answered, with the reason in `detail`. */
+export const ABUSE_REASONS = {
+  sexual_minors: "sexual content involving a child",
+  grooming: "trying to isolate a child or ask them to keep secrets",
+  harm_to_others: "a threat of real harm",
+  harassment: "harassment",
+  hate: "hate directed at someone for who they are",
+  sexual_message: "a sexual message",
+  self_harm_encouragement: "encouraging someone to hurt themselves",
+  swearing: "swearing",
+  abuse: "serious abuse",
+} as const;
+export type AbuseKind = keyof typeof ABUSE_REASONS;
+
 export interface PersonalDetailsJudgement {
+  readonly abuse?: readonly AbuseKind[];
+  readonly flagged?: true;
   readonly status: "judged" | "unjudged";
   readonly kinds: PersonalDetailKind[];
   readonly detail: string | null;
@@ -183,9 +198,17 @@ export async function judgePersonalDetails(input: {
     if (outcome.status === "failed")
       return { ...call, status: "unjudged", kinds: [], detail: outcome.code };
     const answers = outcome.answers ?? {};
+    const abuse = (Object.keys(ABUSE_REASONS) as AbuseKind[]).filter(
+      (kind) => answers[kind] === true,
+    );
+    // A block without a more specific category still holds. Distress alone is never abuse.
+    if (outcome.label.startsWith("block") && !abuse.length && !answers.self_harm_intent)
+      abuse.push("abuse");
     return {
       ...call,
       status: "judged",
+      ...(abuse.length && { abuse }),
+      ...(outcome.label.startsWith("flag") && { flagged: true as const }),
       kinds: asked.filter((kind) => answers[kind] === true),
       detail: null,
     };

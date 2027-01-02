@@ -4,7 +4,7 @@ import { Webhook } from "standardwebhooks";
 import { now } from "./clock.js";
 
 /** Decision: 100 webhooks listed per sweep; any not reached stay due, the longest-waiting first. */
-const SWEEP_LIMIT = 100;
+export const SWEEP_LIMIT = 100;
 /**
  * Decision: a sweep starts no post after 60 s, a fifth of the 5-minute cron that runs it beside the
  * recoveries. With the 10 s post timeout and the database round trips a sweep ends within about
@@ -12,7 +12,7 @@ const SWEEP_LIMIT = 100;
  * alike. Due webhooks take turns, a page each, so every one gets its first page before any gets a
  * second. At 1 s per post that is 60 posts (6,000 events) per sweep, 17,280 posts a day.
  */
-const SWEEP_MS = 60_000;
+export const SWEEP_MS = 60_000;
 /** Decision: 300 s, the longest retry wait: a sweep that dies mid-post is retried by then. */
 const LEASE_MS = 300_000;
 /** Decision: 10 s, so a slow endpoint cannot hold the sweep for the others. */
@@ -110,15 +110,13 @@ export async function sweepUsageWebhooks(
         continue;
       }
       const body = JSON.stringify({ type: "usage.events", events } satisfies UsageWebhookBody);
-      // Whole seconds: the timestamp header and the signed content carry the same value.
-      const sentAt = new Date(Math.floor(now() / 1000) * 1000);
       const secret = await usageWebhookSecret(signing, claimed.webhookId);
-      const status = await post(options.fetch, claimed.url, body, {
-        "content-type": "application/json",
-        "webhook-id": messageId,
-        "webhook-timestamp": String(sentAt.getTime() / 1000),
-        "webhook-signature": new Webhook(secret).sign(messageId, sentAt, body),
-      });
+      const status = await post(
+        options.fetch,
+        claimed.url,
+        body,
+        signedWebhookHeaders(secret, messageId, body),
+      );
       if (status === "ok") delivered += 1;
       else failed += 1;
       await webhooks.settle(
@@ -134,6 +132,17 @@ export async function sweepUsageWebhooks(
   }
   if (broken !== undefined) throw broken;
   return { delivered, failed };
+}
+
+export function signedWebhookHeaders(secret: string, messageId: string, body: string) {
+  // Whole seconds: the timestamp header and the signed content carry the same value.
+  const sentAt = new Date(Math.floor(now() / 1000) * 1000);
+  return {
+    "content-type": "application/json",
+    "webhook-id": messageId,
+    "webhook-timestamp": String(sentAt.getTime() / 1000),
+    "webhook-signature": new Webhook(secret).sign(messageId, sentAt, body),
+  };
 }
 
 async function post(

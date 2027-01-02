@@ -106,7 +106,9 @@ type SharedLook = GuestLook & { readonly actions: readonly Fields[] };
 
 /** A personal-details answer: the command was held before anything was kept. */
 function personalDetailsHold(error: unknown) {
-  return error === "personal-details" || error === "personal-details-unavailable";
+  return (
+    error === "abuse" || error === "personal-details" || error === "personal-details-unavailable"
+  );
 }
 
 /**
@@ -616,10 +618,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const error = message(body);
     // Held for personal details: nothing was kept. The same text sent again with the confirmation
     // or correction ticket as `ticket` goes ahead (docs/protocols/personal-details.md).
-    if (error?.error === "personal-details")
+    if (error?.error === "personal-details" || error?.error === "abuse")
       return {
         status: "refused",
-        code: "personal-details",
+        code: error.error,
         outcome: error.outcome,
         kinds: error.kinds,
         reason: error.reason,
@@ -1705,6 +1707,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         refusal.error !== "sensitive-text" &&
         (refusal.error !== "world-full" || joinsCurrentWorld(name, message(args))) &&
         refusal.error !== "name-taken" &&
+        refusal.error !== "abuse" &&
         refusal.error !== "personal-details" &&
         refusal.error !== "personal-details-unavailable" &&
         refusal.error !== "player-removed"
