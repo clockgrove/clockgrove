@@ -1707,7 +1707,7 @@ export class PostgreSqlViewedSpaceReader {
 /** A selection may disappear or a continuation may cease to identify the current revision. */
 export class EntitySelectionUnavailableError extends Error {}
 
-function assertSelection(input: EntitySelectionRequest, context: TrustedExecutionContext) {
+export function assertSelection(input: BrowserScope, context: TrustedExecutionContext) {
   assertWorldCommandContext(context, input, OBSERVE_GRANT);
   if (!context.privacyCeiling.allowedCategories.includes("public_scene"))
     throw new AuthorizationRefusedError("public scene refused");

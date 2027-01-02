@@ -9,6 +9,7 @@ import {
 import {
   decodeCanonicalNode,
   encodeCanonicalNode,
+  type VoiceMode,
   type WorldModeState,
 } from "@clockgrove/contracts";
 import { guestLabel } from "@clockgrove/domain";
@@ -42,7 +43,7 @@ export function placeWords(
   words: { around: VisitorSurroundings; original?: string | null | undefined },
   resources: Look["resources"],
   introductions: readonly string[] | undefined,
-  saveWithAct: (ask: PendingAsk, mode?: WorldModeState) => void,
+  saveWithAct: (ask: PendingAsk, mode?: WorldModeState, voice?: VoiceMode) => void,
   resume?: import("@clockgrove/persistence").PendingWords,
   history?: import("@clockgrove/persistence").WordHistory,
 ): WorldCommandJournal {
@@ -91,21 +92,24 @@ export function placeWords(
             },
           };
           try {
-            return {
-              append: step({
-                ...locked,
-                ...(savedDecision?.hash && { warningActHash: savedDecision.hash }),
-                ...(decision && { refereeDecision: { ...decision, unchanged: askedAt === head } }),
-              }),
-            };
+            const append = step({
+              ...locked,
+              ...(savedDecision?.hash && { warningActHash: savedDecision.hash }),
+              ...(decision && { refereeDecision: { ...decision, unchanged: askedAt === head } }),
+            });
+            // Only a hint for overlapping the actor load. The speech step checks the listener again.
+            const chosen = (append.stableResult as { chosen?: { resident?: { id: string } } })
+              ?.chosen;
+            const voice =
+              chosen?.resident && locked.live?.thing(chosen.resident.id)?.conversationMode;
+            return { append, chosen, voice };
           } catch (error) {
             if (!(error instanceof RefereePrepared) || decision) throw error;
             return { error, players, claim, head };
           }
         });
         if (result.append) {
-          const { append } = result;
-          const chosen = (append.stableResult as { chosen?: { resident?: unknown } })?.chosen;
+          const { append, chosen, voice } = result;
           // Resident replies can save the ask outside the ordinary chosen-act batch.
           if (!chosen || chosen.resident) await playChecks()?.settlement?.finish();
           if (append.outcome === "committed" && !chosen)
@@ -115,7 +119,7 @@ export function placeWords(
             { ...append, events: [], dispatches: [] },
             decision?.answer,
           );
-          if (chosen) saveWithAct(ask, settledMode);
+          if (chosen) saveWithAct(ask, settledMode, voice);
           else await saveAsk(client, ask);
           return {
             receiptVersion: 2,
