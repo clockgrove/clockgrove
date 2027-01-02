@@ -2217,8 +2217,12 @@ export async function submitOwnedWorldCommand(
   {
     placed,
     proposingActorId,
-    place,
-  }: { placed?: boolean; proposingActorId?: string; place?: SpaceDO } = {},
+    placeFor,
+  }: {
+    placed?: boolean;
+    proposingActorId?: string;
+    placeFor?: (home: RuntimeScope) => SpaceDO | undefined;
+  } = {},
 ) {
   const { type, commandId, attribution } = input.command;
   const byActor =
@@ -2252,7 +2256,7 @@ export async function submitOwnedWorldCommand(
   const route = await runtimeRouteName("space", home.scope);
   return unwrapWorldCommandRpc(
     await callWorldOwner(() =>
-      (place ?? ownerObject(env, env.SPACE_DO, route)).submitWorldCommand(
+      (placeFor?.(home.scope) ?? ownerObject(env, env.SPACE_DO, route)).submitWorldCommand(
         {
           ...input,
           scope: home.scope,
@@ -4323,6 +4327,10 @@ function runtimeWorker(
   },
 ) {
   const { place, consume } = visit ?? {};
+  // A sentence can cross a place boundary within this turn. Only the departure
+  // owner is local. Route later reads and commands by their own resolved home.
+  const placeFor = (home: RuntimeScope) =>
+    visit?.home.spaceId === home.spaceId ? place : undefined;
   let preflight = !!visit;
   const afterTurn = visit?.afterTurn;
   const pendingLooks = visit?.looks.pendingLooks;
@@ -4430,7 +4438,8 @@ function runtimeWorker(
   const privateWorlds = privateWorldsPort(
     (operation) => withHyperdrivePostgreSqlClient(connection, operation),
     async (scope, recovered) => {
-      const stub = place ?? ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
+      const stub =
+        placeFor(scope) ?? ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
       if (stub.attend === undefined) throw new Error("the world's clock is unavailable");
       await stub.attend(scope, recovered);
     },
@@ -4438,7 +4447,7 @@ function runtimeWorker(
       const route = await runtimeRouteName("space", scope);
       unwrapWorldCommandRpc(
         await callWorldOwner(() =>
-          (place ?? ownerObject(env, env.SPACE_DO, route)).liveThrough!(
+          (placeFor(scope) ?? ownerObject(env, env.SPACE_DO, route)).liveThrough!(
             scope,
             context,
             currentTrace()?.traceId,
@@ -4468,7 +4477,7 @@ function runtimeWorker(
       const route = await runtimeRouteName("space", scope);
       if (place && route === observedPlace) return;
       const rest = await callWorldOwner(() =>
-        (place ?? ownerObject(env, env.SPACE_DO, route)).mayRest!(scope, measuringPlay()),
+        (placeFor(scope) ?? ownerObject(env, env.SPACE_DO, route)).mayRest!(scope, measuringPlay()),
       );
       includeOwnerMetrics(rest);
       if (rest.rested) {
@@ -5124,7 +5133,7 @@ function runtimeWorker(
                   ? false
                   : undefined,
               visit?.confirm,
-              revision === true && visit
+              revision === true && visit && placeFor(scope)
                 ? (visit.currentRevision(scope) ?? (current ? "admitted" : undefined))
                 : undefined,
             )),
@@ -5361,12 +5370,12 @@ function runtimeWorker(
         submitUnheard: (input, context, placed) =>
           submitOwnedWorldCommand(env, input, context, {
             ...(placed && { placed }),
-            ...(place && { place }),
+            placeFor,
           }),
         submit: (input, context, placed) =>
           submitOwnedWorldCommand(env, input, context, {
             ...(placed && { placed }),
-            ...(place && { place }),
+            placeFor,
           }),
         plainLine: (scope, context, actorId) => {
           const door = playDestination(scope, context.principalId);

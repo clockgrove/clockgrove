@@ -48,6 +48,11 @@ and continues with the original numbering and limit. Retry an unanswered call wi
 the same key and arguments. Completed acts are never repeated. Without a key,
 look first to avoid repeating an act. Use separate keys for separate data actions.
 
+A gesture can precede another act. A move between places continues there and
+returns the new token for subsequent calls. A personal-details ticket resumes
+the held step when sent with the original sentence. Send a pending step’s
+`retry` alone to recover its result and continue with the remaining words.
+
 Acts include `listen` and `touch` (feel for things, returning names and handles in `outcome.found`),
 `put` and `take-out` (pass `objectId` and `containerId`), `light` and `extinguish` (pass the light’s ID as `target`), `go`, `say`, `emote`, `whisper`, `attempt`, `wait`;
 [`talk`](../../guest-talk.md); [`examine`](../../../../packages/kernel/docs/examining.md);

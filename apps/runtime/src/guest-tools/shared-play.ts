@@ -1608,7 +1608,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         !(leaveId && message(answered.outcome)?.status === "committed")
       )
         await attach(entering ? (answered.token ?? given.token) : given.token, answered);
-      const passed = await withPassage(context, String(given.token), answered);
+      const passed = await withPassage(context, String(answered.token ?? given.token), answered);
       // Whoever goes to another place played nothing.
       const { result: opened, shown } =
         opens && passed === answered
@@ -1635,12 +1635,17 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           turnMedia: "available",
           clip: undefined,
         });
-      const turn = await visitorTurn(context.shared, String(given.token), result, {
-        fresh,
-        turnMedia: clip ? "radio" : (turnMedia ?? (turns ? "preferred" : undefined)),
-        clip,
-        presents,
-      });
+      const turn = await visitorTurn(
+        context.shared,
+        String(answered.token ?? given.token),
+        result,
+        {
+          fresh,
+          turnMedia: clip ? "radio" : (turnMedia ?? (turns ? "preferred" : undefined)),
+          clip,
+          presents,
+        },
+      );
       const { [MADE]: made, ...said } = result as Fields & { [MADE]?: ShownFile[] };
       const citeAnswer = (fields: Fields) => {
         for (const key of ["items", "latest"]) {
