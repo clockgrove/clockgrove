@@ -498,6 +498,10 @@ DECLARE
   v_command_id text := p_request->>'commandId';
   v_receipt_bytes bytea := p_command_bytes;
   v_sealed boolean := false;
+  v_words text;
+  v_fields jsonb;
+  v_recipient text;
+  v_undo text;
   v_existing boolean;
   v_request_hash text := 'sha256:' || encode(sha256(p_command_bytes), 'hex');
   v_timeline text := p_request#>>'{target,timelineId}';
@@ -632,6 +636,29 @@ BEGIN
              AND k.principal_id=clockgrove.runtime_principal_id()) THEN
       RAISE EXCEPTION 'Sealed player command required' USING ERRCODE='42501';
     END IF;
+    -- Only the undo category survives the envelope. Bind Talk to this command
+    -- and resident without storing the addressed identifier or any speech.
+    IF v_outcome = 'allow' THEN
+      v_words := convert_from(p_command_bytes, 'UTF8');
+      SELECT jsonb_object_agg(field->>0,field->1) INTO v_fields
+        FROM jsonb_array_elements(v_words::jsonb #> '{1,1}') root
+        CROSS JOIN LATERAL jsonb_array_elements(root #> '{1,1}') field
+        WHERE root->>0 = 'command' AND root #>> '{1,0}' = 'record';
+      v_undo := CASE
+        WHEN strpos(v_words, '["action",["record",[["kind",["string","undo') > 0 THEN 'skip'
+        WHEN v_fields #>> '{type,1}' IN ('visitor.join','visitor.leave') THEN 'entry'
+        WHEN v_words ~ '\["kind",\["string","game-(orders|choose|withdraw)"\]\]' THEN 'secret'
+        WHEN v_fields #>> '{type,1}' = 'visitor.answer' THEN 'answer'
+        ELSE 'act' END;
+      SELECT (field #> '{1,1}')::text INTO v_recipient
+        FROM jsonb_array_elements(CASE WHEN v_fields #>> '{payload,0}' = 'record' THEN v_fields #> '{payload,1}' END) field
+        WHERE field #>> '{1,0}' = 'string' AND field->>0 = CASE v_fields #>> '{type,1}'
+          WHEN 'visitor.say' THEN 'actorId'
+          WHEN 'visitor.sound' THEN 'characterId' END;
+      IF v_recipient IS NOT NULL AND v_undo = 'act' THEN
+        v_undo := 'talk:' || encode(sha256(convert_to(v_command_id || v_recipient, 'UTF8')), 'hex');
+      END IF;
+    END IF;
   ELSIF p_request ? 'sealedCommand' THEN
     RAISE EXCEPTION 'Unexpected sealed command' USING ERRCODE='22023';
   END IF;
@@ -646,10 +673,10 @@ BEGIN
   -- Create/wait for and lock the receipt; compare exact bytes. A decided command returns its stored
   -- outcome without recording another decision.
   INSERT INTO clockgrove.command_receipts (
-    tenant_id, command_id, request_hash, command_bytes, command_sealed, target_address, status, provenance,
+    tenant_id, command_id, request_hash, command_bytes, command_sealed, sealed_undo, target_address, status, provenance,
     attribution, action_id, correlation_id, causation_id, expected, routed_space_id
   ) VALUES (
-    v_tenant, v_command_id, v_request_hash, v_receipt_bytes, v_sealed, p_request->'target', 'pending',
+    v_tenant, v_command_id, v_request_hash, v_receipt_bytes, v_sealed, v_undo, p_request->'target', 'pending',
     'attributed', v_attribution, v_attribution->>'causalRootActionId',
     p_request->>'correlationId', p_request->>'causationId', p_request->'expected', v_primary_space
   ) ON CONFLICT ON CONSTRAINT command_receipts_pkey DO NOTHING;
@@ -2023,6 +2050,7 @@ CREATE FUNCTION clockgrove.preserve_command_request() RETURNS trigger
     AS $$
 BEGIN
   IF NEW.command_sealed IS DISTINCT FROM OLD.command_sealed
+     OR NEW.sealed_undo IS DISTINCT FROM OLD.sealed_undo
      OR NEW.request_hash IS DISTINCT FROM OLD.request_hash
      OR NEW.command_bytes IS DISTINCT FROM OLD.command_bytes
      OR NEW.target_address IS DISTINCT FROM OLD.target_address THEN
@@ -2142,6 +2170,7 @@ CREATE TABLE clockgrove.command_receipts (
     character_dispatch jsonb,
     character_answer jsonb,
     command_sealed boolean DEFAULT false NOT NULL,
+    sealed_undo text CHECK (command_sealed OR sealed_undo IS NULL),
     CONSTRAINT command_receipts_committed_at_shape CHECK (((status = ANY (ARRAY['committed'::text, 'rejected'::text])) = (committed_at IS NOT NULL))),
     CONSTRAINT command_receipts_failed_at_shape CHECK (((status = 'failed'::text) = (failed_at IS NOT NULL))),
     CONSTRAINT command_receipts_provenance_check CHECK (provenance = 'attributed'),

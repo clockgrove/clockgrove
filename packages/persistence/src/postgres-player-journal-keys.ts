@@ -53,6 +53,7 @@ export class PostgreSqlPlayerJournalKeys {
     command: CommandId,
     bytes: Uint8Array,
     denied: boolean,
+    purpose: "submit" | "answer" = "submit",
   ): Promise<string | undefined> {
     const scope = [player.tenantId, player.worldId, command];
     const eligible = await this.client.query(
@@ -77,6 +78,8 @@ export class PostgreSqlPlayerJournalKeys {
         throw new CommandIdempotencyInvariantError(command);
       return Buffer.from(row.command_bytes).toString("hex");
     }
+    // A late answer can authenticate a pending receipt, never start a new command.
+    if (purpose === "answer") throw new CommandIdempotencyInvariantError(command);
     const sealed = await sealArtifact(
       await this.writingKey(player),
       commandContext(command),

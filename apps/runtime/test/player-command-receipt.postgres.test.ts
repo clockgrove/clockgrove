@@ -1,13 +1,17 @@
 // test-tier: 1
 // test-seconds: 2
-// test-claim: A sealed visitor receipt survives concurrent retries and stops answering when its original key is gone.
+// test-claim: A sealed visitor receipt survives concurrent retries and stops answering when its original key is gone. Undo groups Talk without that key and late answers cannot revive it.
 // test-reason: Exercises begin_command, membership RLS and immutable receipt storage across PostgreSQL connections.
 import { ArtifactDecryptionError, type JournalExecuteRequest } from "@clockgrove/application";
 import { CommandIdempotencyInvariantError } from "@clockgrove/contracts";
+import { canonicalBytes } from "@clockgrove/kernel";
 import {
+  encodeRequest,
   PostgreSqlJournal,
+  PostgreSqlPlayerJournalKeys,
   PostgreSqlWorldCommandJournal,
   WebCryptoKeyring,
+  withClientTransaction,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { journalRequest, openJournalDatabase } from "./journal-request.js";
@@ -46,7 +50,7 @@ it("authenticates the original player command before releasing a retry", async (
       commandBytes,
     } = request;
     const first = db.clients[0]!;
-    const submit = (index: number, input = request, keys = true) =>
+    const journal = (index: number, keys = true) =>
       new PostgreSqlWorldCommandJournal(
         db.clients[index]!,
         undefined,
@@ -59,7 +63,9 @@ it("authenticates the original player command before releasing a retry", async (
         undefined,
         undefined,
         keys ? ring : undefined,
-      ).executeWorldCommand(input, () => {
+      );
+    const submit = (index: number, input = request, keys = true) =>
+      journal(index, keys).executeWorldCommand(input, () => {
         throw new Error("denied command reached kernel");
       });
     await expect(submit(0, request, false)).rejects.toMatchObject({ code: "42501" });
@@ -99,7 +105,98 @@ it("authenticates the original player command before releasing a retry", async (
     await expect(
       submit(0, { ...request, commandBytes: new TextEncoder().encode("the hidden rose") }),
     ).rejects.toBeInstanceOf(CommandIdempotencyInvariantError);
+    await db.truth(`INSERT INTO clockgrove.undo_lines(tenant_id,world_id,timeline_id) VALUES ('tenant-j-a','town','live');
+      INSERT INTO clockgrove.timeline_partitions(tenant_id,world_id,timeline_id,partition_id,space_id,routing_epoch)
+        VALUES ('tenant-j-a','town','live','partition-j-a','space-j-a',7);
+      INSERT INTO clockgrove.streams(tenant_id,world_id,timeline_id,partition_id,space_id,stream_id)
+        VALUES ('tenant-j-a','town','live','partition-j-a','space-j-a','stream-j-a');
+      INSERT INTO clockgrove.partition_states(tenant_id,world_id,timeline_id,partition_id,space_id,revision,covered_head_sequence,simulation_time,document_version,document,document_hash,state_hash)
+        VALUES ('tenant-j-a','town','live','partition-j-a','space-j-a',0,0,0,3,'[]',repeat('0',64),repeat('0',64))`);
+    const pending = async (id: string, type: string, payload: object) => {
+      const act = journalRequest("a", id, "public_scene", ["public_scene"]);
+      Object.assign(act.command, { type, payload, target: request.command.target });
+      Object.assign(act.authorityDecision, { worldId: "town", timelineId: "live" });
+      if (id === "talk") {
+        act.command.commandId = "guest-talk:1:said";
+        act.authorityDecision.commandId = act.command.commandId;
+        Object.assign(act.command.attribution as object, { personaId: "persona" });
+        act.authorityDecision.attribution = act.command.attribution;
+      }
+      act.events = [];
+      act.dispatches = [];
+      act.commandBytes = canonicalBytes({
+        schemaVersion: 1,
+        command: act.command,
+        principalId: authorization.principalId,
+      });
+      const input = act as unknown as JournalExecuteRequest;
+      await withClientTransaction(first, { authorization }, async () => {
+        const sealedCommand = await new PostgreSqlPlayerJournalKeys(first, ring).prepareCommand(
+          { ...authorization, worldId: input.command.target.worldId },
+          input.command.commandId,
+          input.commandBytes,
+          false,
+        );
+        await first.query("SELECT clockgrove.begin_command($1,$2)", [
+          input.commandBytes,
+          encodeRequest(input, { visitor: true, aggregate: true, sealedCommand }),
+        ]);
+      });
+      return input;
+    };
+    const talk = await pending("talk", "visitor.say", {
+      actorId: "keeper",
+      words: "the secret fern",
+    });
+    const join = await pending("entry", "visitor.join", {});
+    await pending("secret", "visitor.act", { action: { kind: "game-orders" } });
+    await pending("skip", "visitor.act", { action: { kind: "undo" } });
+    await db.truth(`INSERT INTO clockgrove.authority_decisions(tenant_id,authority_decision_id,command_id,outcome,world_id,timeline_id,action_id,attribution,inputs)
+      SELECT tenant_id, 'decision-'||command_id, command_id,'allow','town','live',action_id,attribution,'{"principalId":"principal-j-a"}'
+      FROM clockgrove.command_receipts WHERE status='pending';
+      UPDATE clockgrove.command_receipts SET referee_dispatch='{"principalId":"principal-j-a"}',character_dispatch='{"principalId":"principal-j-a"}' WHERE status='pending'`);
+    expect(
+      await db.truth(`SELECT string_agg(command_id||':'||entry||':'||secret,',' ORDER BY command_id)
+      FROM clockgrove.undo_points WHERE timeline_id='live'`),
+    ).toBe("command-entry:true:false,command-secret:false:true,guest-talk:1:said:false:false");
+    expect(
+      await db.truth(`SELECT sealed_undo = 'talk:' || encode(sha256(convert_to('guest-talk:1:said"keeper"','UTF8')),'hex')
+      FROM clockgrove.command_receipts WHERE command_id='guest-talk:1:said'`),
+    ).toBe("t");
+    const answer = { ok: false, reason: "unavailable" } as const;
+    await expect(journal(0, false).recordRefereeAnswer(talk, answer)).rejects.toThrow(
+      "Missing referee dispatch",
+    );
+    await expect(
+      journal(0).recordRefereeAnswer({ ...talk, commandBytes }, answer),
+    ).rejects.toBeInstanceOf(CommandIdempotencyInvariantError);
+    await journal(0).recordRefereeAnswer(talk, answer);
+    await journal(0).recordRefereeAnswer(talk, { gameCharacters: [], revision: "0" });
+    expect(
+      await db.truth(
+        `SELECT referee_answer->>'reason'||':'||(character_answer->>'revision') FROM clockgrove.command_receipts WHERE command_id='guest-talk:1:said'`,
+      ),
+    ).toBe("unavailable:0");
     await db.truth("DELETE FROM clockgrove.player_journal_keys WHERE world_id='town'");
+    await db.truth(`UPDATE clockgrove.command_receipts SET status='committed',committed_at=statement_timestamp(),
+        authority_decision_id='decision-'||command_id WHERE command_id='guest-talk:1:said';
+      SET session_replication_role = replica;
+      INSERT INTO clockgrove.channel_bindings (tenant_id,world_id,timeline_id,principal_id,session_id,channel,thread_id)
+        SELECT 'tenant-j-a','town','live','principal-j-a',actor,'default','aloud:'||actor FROM unnest(ARRAY['keeper','baker']) actor`);
+    expect(
+      await db.truth(`SELECT string_agg(clockgrove.act_of_turn(jsonb_populate_record(NULL::clockgrove.conversation_turn_fibers,
+        '{"tenant_id":"tenant-j-a","world_id":"town","timeline_id":"live","principal_id":"principal-j-a","persona_id":"persona","message_id":"guest-talk:1"}'::jsonb
+        || jsonb_build_object('actor_id',actor,'session_id',actor))),',' ORDER BY actor)
+      FROM unnest(ARRAY['keeper','baker']) actor`),
+    ).toBe("baker/guest-talk:1,guest-talk:1:said");
+    await expect(journal(0).recordRefereeAnswer(join, answer)).rejects.toBeInstanceOf(
+      CommandIdempotencyInvariantError,
+    );
+    expect(
+      await db.truth(
+        "SELECT referee_answer IS NULL FROM clockgrove.command_receipts WHERE command_id='command-entry'",
+      ),
+    ).toBe("t");
     expect(await read()).toBeUndefined();
     expect(await bytes()).toBeUndefined();
     await expect(submit(0)).rejects.toBeInstanceOf(CommandIdempotencyInvariantError);
