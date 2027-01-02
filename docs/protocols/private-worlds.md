@@ -170,7 +170,11 @@ who has entered it. For a member the bearer authenticates each call. The returne
 step-outs and journeys between places. Reading a recap or notebook counts as a visit without clearing unread events.
 A choice or guest pass resumes at the current place, including after following another player. Leaving, removal and surrender take worlds off the list. Only companions a look reveals
 are named. Use `play_join` with the listed `worldName` to return. Each world's three words
-derive from its identity. A limit refusal also pairs each kept world's name with its ID for give-up. Members also have `world_start`, `world_enter`, `world_invite` and `play_remove`, which take
+derive from its identity. Introduce the world by `title` when present. The private
+`worldNamePurpose` labels `worldName` as a lookup key. Mention the three words only to
+save or find that world again. The first suggestion in `howTo` comes from the game's
+`about`, then the opening, then an available conversation, exit or examination.
+A limit refusal also pairs each kept world's name with its ID for give-up. Members also have `world_start`, `world_enter`, `world_invite` and `play_remove`, which take
 the HTTP fields.
 
 ## Who is there

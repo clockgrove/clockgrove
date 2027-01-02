@@ -7,6 +7,7 @@ import { PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
 import { historyClient } from "../play-caller.js";
 import type { deletionReceipt } from "../player-history.js";
 import { accepted } from "./accepted.js";
+import { introduction } from "./game-goals.js";
 import { lookActs } from "./look-acts.js";
 import { playedActs } from "./played-acts.js";
 import type { GuestToolContext } from "./registry.js";
@@ -181,12 +182,26 @@ export async function tell(
           act.push(choice);
     }
     const { actions: _actions, ...look } = seen ?? {};
-    if (typeof told.howTo === "string") {
+    if (
+      typeof told.howTo === "string" &&
+      told.opening === undefined &&
+      seen &&
+      !introduction(seen, told.goals).about
+    ) {
       const targets = new Set(
         act.filter(({ kind }) => kind === "examine").map(({ target }) => target),
       );
       const first = list(look.things).find(({ id }) => targets.has(id));
-      if (first) told.howTo += ` Try examining ${first.name} first.`;
+      const person = list(look.residents).find(({ id }) =>
+        offered.some(({ kind, personId }) => kind === "talk" && id === personId),
+      );
+      const way = act.find(({ kind }) => kind === "go");
+      const suggestion = person
+        ? `talking to ${person.name}`
+        : way
+          ? `going ${way.exit}`
+          : first && `examining ${first.name}`;
+      if (suggestion) told.howTo = `Try ${suggestion} first. ${told.howTo}`;
     }
     const answer = {
       ...told,

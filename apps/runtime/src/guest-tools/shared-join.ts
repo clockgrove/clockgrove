@@ -1,6 +1,6 @@
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
 import { admissionChecks, playChecks } from "../play-caller.js";
-import { gameGoals, goalsOf } from "./game-goals.js";
+import { gameGoals, goalsOf, introduction } from "./game-goals.js";
 import { lookForPlay } from "./play.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, message } from "./schema.js";
@@ -68,6 +68,7 @@ export async function join(
           token,
           world: scope,
           as: "watch",
+          title: introduction(look, undefined).title,
           narrator: look.narrator ?? null,
           look,
           ...(await perceptions(token, scope)),
@@ -118,6 +119,7 @@ export async function join(
     );
     const games = entered && playChecks()?.joinGames;
     const playing = games ? goalsOf(games) : await gameGoals(shared.observe, token, scope);
+    const { title, about } = introduction(look, playing.goals);
     const question = message(look.condition)?.harmQuestion;
     const { opening, ...unread } = await perceptions(token, scope, entered ? look : undefined, {
       entering: true,
@@ -132,6 +134,7 @@ export async function join(
             .catch((): Fields => ({}))));
     if (entered && checks) checks.joined = false;
     return {
+      ...(title && { title }),
       ...(opening !== undefined && { opening }),
       token,
       personaId: admitted.personaId,
@@ -144,6 +147,7 @@ export async function join(
       ...("steppedOutBy" in joined && { steppedOutBy: joined.steppedOutBy }),
       narrator: look.narrator ?? null,
       howTo:
+        (about ? about + " " : typeof opening === "string" ? opening + " " : "") +
         "Look around to see the people, things and exits here. Wait to hear what happens next. You can also greet everyone, whisper to one person or take a listed exit." +
         (typeof question === "string" ? " " + question : ""),
       look,

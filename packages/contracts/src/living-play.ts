@@ -875,6 +875,8 @@ const view = {
   token: maybe(string),
 };
 const joined = {
+  title: maybe(string),
+  worldNamePurpose: maybe(string),
   over: maybe(string),
   gameOver: maybe(string),
   ...view,

@@ -57,6 +57,8 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
         return reply.value;
       }
       function first(answer: Record<string, unknown>) {
+        expect(answer.title).toBe("Town race");
+        expect(answer.howTo).toMatch(/^Find the finish before the others\./u);
         expect(answer.opening).toBe(opening);
         expect(answer.look).toBeDefined();
         expect(Object.keys(answer).indexOf("opening")).toBeLessThan(
@@ -80,6 +82,7 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
       first(town);
       const home = await play("play_start", { token: town.token, time: "play", name: "Robin" });
       first(home);
+      expect(home.worldNamePurpose).toBe("Use these three words to find this private world again.");
       expect(home.goals).toEqual([goal]);
       expect(home.look.you).toEqual({ id: home.personaId, name: "Robin", kind: "visitor" });
       expect(home.time.moves).toBe("play");
@@ -87,6 +90,8 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
       expect(await play("play_look", host)).not.toHaveProperty("opening");
       const friend = await play("play_join", { invitation: home.invitation, name: "Ash" });
       first(friend);
+      expect(friend.worldName).toBe(home.worldName);
+      expect(friend.worldNamePurpose).toBe(home.worldNamePurpose);
       expect(friend.personaId).not.toBe(home.personaId);
       for (const [player, name] of [
         [home, "Robin"],
