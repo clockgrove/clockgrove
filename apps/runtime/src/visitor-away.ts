@@ -287,7 +287,8 @@ export async function readVisitorAway(read: SightedRead): Promise<AwayAccount | 
       });
     }
   }
-  const acts = await Promise.all(places.map((place) => lastAct(read, place)));
+  const acts: Awaited<ReturnType<typeof lastAct>>[] = [];
+  for (const place of places) acts.push(await lastAct(read, place));
   const since = acts.reduce<bigint | undefined>(
     (last, act) => (act && (last === undefined || act.at > last) ? act.at : last),
     undefined,

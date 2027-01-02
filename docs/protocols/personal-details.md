@@ -6,6 +6,10 @@ fixed rule decides what happens to a hit. The code is in `packages/application`.
 
 ## What is judged
 
+For visitor commands the runtime omits field names defined by the command. Unknown keys
+and keys in open records count as caller text. An unnamed start needs no judgement.
+A named start may load the place while the judge works. Only a cleared join can commit.
+
 Six kinds:
 
 - `phone_number`, `home_address`, `email`, `full_name`: confirmable.

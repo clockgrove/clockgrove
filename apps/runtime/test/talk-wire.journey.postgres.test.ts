@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, check sanctions and mutes when accepting, and reserve wake evidence after model admission.
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, check sanctions and mutes when accepting, reuse the claimed prompt, and reserve wake evidence after model admission.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +11,7 @@ import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { startWorld } from "./guest-shared-world.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
-import { type RoundTrip, wire } from "./world-owner/round-trips.js";
+import { quietWire, type RoundTrip, wire } from "./world-owner/round-trips.js";
 
 it("counts the resident owner on first and later talks", async ({ onTestFinished }) => {
   const work = await mkdtemp(join(tmpdir(), "talk-wire-"));
@@ -50,6 +50,7 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
     try {
       const { token } = (await call("play_join")).value;
       for (const key of ["first", "later"]) {
+        await quietWire(trips);
         trips.length = executions.length = logs.length = roundTrips = 0;
         measuring = true;
         const { error, value } = await call("play_act", {
@@ -79,7 +80,17 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         const accepting = prior.slice(boundary + 1).join("\n");
         expect.soft(accepting).toContain("clockgrove.principal_turn_sanction(");
         expect.soft(executions[insert]?.statement).toContain("clockgrove.actor_muted(");
-        expect.soft(position("reserve_turn_model_step")).toBeGreaterThan(0);
+        const claim = executions.findIndex(({ statement }) =>
+          statement.includes("lease_epoch = lease_epoch + 1"),
+        );
+        expect(claim).toBeGreaterThan(insert);
+        const reserve = position("reserve_turn_model_step");
+        expect(reserve).toBeGreaterThan(claim);
+        expect
+          .soft(executions.slice(claim + 1, reserve).map(({ statement }) => statement))
+          .not.toContainEqual(
+            expect.stringMatching(/SELECT\s+prompt_artifact_id[^;]+FROM clockgrove\.agent_runs/iu),
+          );
         expect.soft(position("admit_usage")).toBeGreaterThan(position("reserve_turn_model_step"));
         expect.soft(position("reserve_wake_triage")).toBeGreaterThan(position("admit_usage"));
         expect

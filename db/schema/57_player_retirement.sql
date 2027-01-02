@@ -60,7 +60,13 @@ BEGIN
         RAISE EXCEPTION 'Request player erasure in the town that started this world.';
       END IF;
       PERFORM clockgrove.lock_visitor_admission(t,town,player);
-      subjects := clockgrove.visitor_principals(t,town,player);
+      -- A retry must still retire both identities after cleanup removes the claim.
+      SELECT array_remove(ARRAY[e.principal_id,e.linked_id],NULL) INTO subjects
+        FROM clockgrove.pending_player_erasures e
+        WHERE e.tenant_id=t AND e.world_id=town AND player IN (e.principal_id,e.linked_id);
+      IF NOT FOUND THEN
+        subjects := clockgrove.visitor_principals(t,town,player);
+      END IF;
 
       -- Private birth only permits a town as parent. Include former players
       -- and watchers even when no current membership would identify them.

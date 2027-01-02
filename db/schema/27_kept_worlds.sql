@@ -321,6 +321,7 @@ BEGIN
   d63 AS (DELETE FROM clockgrove.graph_proposals WHERE tenant_id = t AND world_id = ANY (doomed)),
   d64 AS (DELETE FROM clockgrove.graph_provider_refusals WHERE tenant_id = t AND request_id IN (SELECT request_id FROM clockgrove.ingestion_requests WHERE tenant_id = t AND world_id = ANY (doomed))),
   d_player_attempt_words AS (DELETE FROM clockgrove.player_attempt_words WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d_pending_player_erasures AS (DELETE FROM clockgrove.pending_player_erasures WHERE tenant_id = t AND world_id = ANY (doomed)),
   d_player_history AS (DELETE FROM clockgrove.player_history WHERE tenant_id = t AND world_id = ANY (doomed)),
   d_player_journal_keys AS (DELETE FROM clockgrove.player_journal_keys WHERE tenant_id = t AND world_id = ANY (doomed)),
   d_player_mutes AS (DELETE FROM clockgrove.player_mutes WHERE tenant_id = t AND world_id = ANY (doomed)),

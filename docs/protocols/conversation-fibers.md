@@ -73,6 +73,14 @@ A unique index allows one open turn per session. A different message sent meanwh
 
 ## Leases, attempts and recovery
 
+The owner receives the prepared input and prompt once, after the claim commits. The claim reads
+the journaled prefix of the last sourced reply under the media and session locks and records the
+dependency before releasing them. The owner adds any checkpointed research evidence to that
+prompt. A later model step reads the durable prompt again to include new tool results.
+If input preparation fails unexpectedly after commit, the owner closes the claimed run as
+`abandoned` with `attempt_failed` and leaves the turn open for retry.
+Plaintext stays separate from the fiber and its checkpoint notifications.
+
 Each claim bumps `lease_epoch` and `attempt`. Every checkpoint and the commit are fenced by the epoch
 and the phase the holder last saw. When the fence fails, a cancel or newer claim has overtaken the
 holder, and it stops. A fenced-out commit rolls back, messages included.

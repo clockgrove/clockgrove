@@ -410,6 +410,13 @@ export function journalOf({ world, fixture }: Pick<World, "world" | "fixture">) 
       read(
         "SELECT event_type AS type,command_id AS command,payload FROM clockgrove.events ORDER BY journal_position",
       ),
+    /** Whether the rules of a join ran: a join at the world's own place answers before they do. */
+    ruled: async () =>
+      (
+        await read(
+          "SELECT EXISTS (SELECT FROM clockgrove.events WHERE starts_with(command_id,'trusted:rule:')) AS ran",
+        )
+      )[0]!.ran as boolean,
     head: async () => (await journal({})).journalHead,
     replays: async (spaceId = world.scope.spaceId) => {
       let replay: Record<string, any>;

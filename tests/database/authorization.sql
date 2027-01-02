@@ -299,6 +299,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'earlier_places', 'none'),
   ('clockgrove', 'player_attempt_words', 'participant_read'),
   ('clockgrove', 'player_history', 'journal_append'),
+  ('clockgrove', 'pending_player_erasures', 'none'),
   ('clockgrove', 'player_journal_keys', 'journal_append'),
   ('clockgrove', 'hint_requests', 'none'),
   ('clockgrove', 'hint_rulings', 'none'),

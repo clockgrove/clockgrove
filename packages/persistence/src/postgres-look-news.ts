@@ -124,7 +124,8 @@ export function deliverLook(delivery: LookDelivery, load: boolean, watching: boo
         AND n<=consumed-CASE WHEN prior IS NULL THEN 1 ELSE 0 END
         AND NOT EXISTS(SELECT FROM clockgrove.taken_back gone WHERE gone.tenant_id=$1 AND gone.timeline_id=$3
           AND gone.partition_id=cut.partition_id AND gone.after_sequence<n AND gone.through_sequence>=n)) AS first
-      FROM cut WHERE consumed<last
+      -- A first arrival can hear a warning on the join event itself.
+      FROM cut WHERE consumed<last OR (prior IS NULL AND consumed=last AND (${news}->>'entering')::boolean)
     )
     SELECT place.*, EXISTS(SELECT FROM admitted) AS recorded, (SELECT opening FROM cut) AS opening,(SELECT prior IS NULL AND NOT ${watching} FROM cut) AS at_join,
       (SELECT consumed::text FROM cut) AS consumed,
