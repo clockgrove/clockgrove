@@ -1448,14 +1448,20 @@ After [Grafana Cloud setup](../adr/clockgrove-adr-otlp-json-exporter.md#grafana-
 mimirtool rules load ops/grafana/alerts.yml
 ```
 
-The group includes two play alerts per world. Configure the OTLP endpoint below and route
+The group includes visitor report and play alerts per world. Configure the OTLP endpoint below and route
 the group through the stack's notification policy. To tune a deployment, copy the
 `ops/grafana` directory and edit the four `vector(...)` settings in its `alerts.yml`.
 Use the same filename and group when loading the copy so it replaces the defaults.
 Run `promtool test rules ops/grafana/alerts.test.yml` to check the shipped settings.
 Adapt the sample expectations in your copy if you change them.
 
-Both alerts need at least five answers (`clockgrove_play_min_calls`) in 15 minutes.
+Route **ClockgroveVisitorReport** to the deployment operator. One new report in the last
+15 minutes fires the alert for its world. Further reports keep it active until 15 minutes
+after the last sample. The runtime emits `clockgrove_visitor_reports_event` once on insert,
+with only the world ID. Retries add no sample. Check the private review queue for details.
+Delivery is best effort, so check the queue even when alerts are quiet.
+
+Both play alerts need at least five answers (`clockgrove_play_min_calls`) in 15 minutes.
 Keep this above one. Missing samples cannot prove availability.
 
 - **ClockgrovePlayFailed** fires for at least two failures (`clockgrove_play_min_failures`)
