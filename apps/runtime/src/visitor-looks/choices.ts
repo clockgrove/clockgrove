@@ -5,6 +5,7 @@ import { livingLook } from "../visitor-look.js";
 import { harmActs } from "./care-acts.js";
 import type { Look, OpenAct, SightedRead } from "./family.js";
 import { peopleHere, recognisedLook } from "./people.js";
+import { lookFamilies } from "./registered.js";
 import { withVisitorSnapshot } from "./way-back.js";
 
 type Candidate = Pick<VisitorOffer, "act" | "type" | "payload"> &
@@ -12,6 +13,8 @@ type Candidate = Pick<VisitorOffer, "act" | "type" | "payload"> &
 
 /** Attempts the menu leaves out of a dark place: listing one would tell what is fastened there. */
 const darkAttempts = ["force", "fasten", "unfasten"];
+
+const sceneForms = lookFamilies.flatMap((family) => family.sceneForms ?? []);
 
 const orderActs = new Set(["visitor.question", "visitor.detain", "visitor.hear"]);
 
@@ -87,6 +90,9 @@ export async function choices(
   const people = (await peopleHere(look)).map(read.person);
   const withheld = lighting.light === "dark" ? darkAttempts : [];
   const kinds = new Set(acts.map((a) => a.kind));
+  const offered = ({ act, unseen }: VisitorOffer) => {
+    if (!unseen && sceneForms.includes(act.kind)) kinds.add(act.kind);
+  };
   const extra: Candidate[] = [];
   const add = (act: Candidate["act"], type: string, fields: object) =>
     extra.push({ act, type, payload: { schemaVersion: 1, ...fields } });
@@ -204,7 +210,14 @@ export async function choices(
     (request, locked, installed, behavior) =>
       visitorChoices(
         [request, { ...locked, canRestore: restore.length > 0 }, installed, behavior],
-        { people, shown, extra, available, refusedSense: (act) => refusedSenses.push(act) },
+        {
+          people,
+          shown,
+          extra,
+          available,
+          offered,
+          refusedSense: (act) => refusedSenses.push(act),
+        },
       ),
     "own",
   );
@@ -217,6 +230,7 @@ export async function choices(
       : [],
   );
   return {
+    forms: sceneForms.filter((kind) => kinds.has(kind)).map((kind) => ({ kind })),
     useChoices,
     ready: ready.map(played),
     needs:

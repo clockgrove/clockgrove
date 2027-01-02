@@ -1429,7 +1429,9 @@ export class PostgreSqlCommandOwner {
       undo: undo && !watching && present,
       // No act brings anyone back to a world its game's ending stopped.
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
-      acts: watching ? [] : [...acts, ...(restore ? [{ kind: "restore" }] : [])],
+      acts: watching
+        ? []
+        : [...acts, ...(judged?.forms ?? []), ...(restore ? [{ kind: "restore" }] : [])],
     };
   }
 

@@ -111,9 +111,13 @@ it("uses one call for a small menu", async ({ onTestFinished }) => {
     time: "play",
     refereeScript: { [unrelated]: { kind: "none" }, "Go north": { kind: "act", act: moveNorth } },
   });
-  const { token } = (await call("play_join")).value;
+  const { token, may } = (await call("play_join")).value;
+  expect([...may.inputs, ...may.act].map(({ kind }) => kind)).not.toContain("own-claim");
   const play = async (words: string) => (await call("play_act", { token, words })).value.outcome;
-  expect(await play(unrelated)).toMatchObject({ status: "refused", code: "no-effect" });
+  const refusal = await play(unrelated);
+  expect(refusal).toMatchObject({ status: "refused", code: "no-effect" });
+  expect(refusal.reason).toContain("You could");
+  expect(refusal.reason).not.toContain("as your own");
   expect(await play("Go north")).toMatchObject({ status: "committed", ruling: { act: moveNorth } });
   expect(
     await adminSql(
