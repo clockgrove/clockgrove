@@ -2,9 +2,11 @@
 // test-seconds: 1
 // test-claim: A play_* answer keeps the act's outcome whatever the reads after it do, says how time moves while the
 //   world is still catching up, and offers the acts the world would take, one it never judged and trades without a
-//   plot too. A place's turn that waits forever ends at its deadline and names the step it waits on.
-import { encodeCanonicalNode } from "@clockgrove/contracts";
+//   plot too. A pending confirmed use resumes the sentence after repeated retries.
+//   A place's turn that waits forever ends at its deadline and names the step it waits on.
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
+import { attemptSpeech } from "../src/attempt-envelope.js";
 import { placeReads } from "../src/guest-citations.js";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { playStep, unstalled } from "../src/play-metrics.js";
@@ -23,8 +25,11 @@ const committed = encodeCanonicalNode({
 const refused = () => Response.json({ error: "world_catching_up" }, { status: 503 });
 
 /** One `play_act` in a world whose routes answer as `routes` says, by operation name or final path segment. */
-async function act(routes: Record<string, () => Response>) {
-  const answers: Record<string, () => Response> = {
+async function act(
+  routes: Record<string, (request: Request) => Response>,
+  input: Record<string, unknown> = { action: { kind: "say", text: "Up we go." } },
+) {
+  const answers: typeof routes = {
     commandContext: () =>
       Response.json({
         worldMembershipId: "m",
@@ -50,19 +55,25 @@ async function act(routes: Record<string, () => Response>) {
         method: "tools/call",
         params: {
           name: "play_act",
-          arguments: { token: "ada", action: { kind: "say", text: "Up we go." } },
+          arguments: { token: "ada", ...input },
         },
       }),
     }),
     {
       ownOrigin: "https://world.example",
       retrySecret: "a-retry-secret-of-thirty-two-bytes",
-      games: async () => Response.json({ scope }),
+      games: async (request) => {
+        if (!request.url.endsWith("/guest-actions")) return Response.json({ scope });
+        const { answer } = (await request.json()) as { answer?: string };
+        return Response.json(
+          answer ? { state: "answer", answer } : { state: "run", holder: "one", operation: "one" },
+        );
+      },
       runtime: async (request) =>
-        answers[placeReads.get(request) ?? request.url.split("/").at(-1)!]!(),
+        answers[placeReads.get(request) ?? request.url.split("/").at(-1)!]!(request),
     },
   );
-  await vi.advanceTimersByTimeAsync(60_000);
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(60_000);
   const { result } = (await ((await answering) as Response).json()) as {
     result: { isError?: boolean; structuredContent: Record<string, unknown> };
   };
@@ -304,4 +315,46 @@ it("ends a place's turn that waits forever and names what it waits on", async ()
   expect(await turn).toEqual({ stalled: ["database"] });
   expect(await unstalled(40_000, async () => "answer")).toBe("answer");
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("continues after a pending confirmed use is recovered by retry alone", async () => {
+  const words = "Open the chart then go north";
+  const warning = await act(
+    {
+      commands(request) {
+        attemptSpeech.get(request)!.nextAct = words.indexOf("go north");
+        return Response.json(
+          encodeCanonicalNode({
+            commandId: "chart:act",
+            events: [],
+            value: {
+              status: "refused",
+              refusal: { code: "confirmation-required", reason: "Open it?" },
+              ruling: { act: { kind: "use", use: "unroll", targetId: "desk" } },
+            },
+          }),
+        );
+      },
+    },
+    { words },
+  );
+  const { confirm } = warning.outcome as { confirm: string };
+  const unavailable = { commands: () => Response.json({ error: "unavailable" }, { status: 503 }) };
+  const pending = await act(unavailable, { words, confirm });
+  const again = await act(unavailable, { retry: (pending.outcome as { retry: string }).retry });
+  const commands = vi.fn((_request: Request) => Response.json(committed));
+  const recovered = await act({ commands }, { retry: (again.outcome as { retry: string }).retry });
+  expect(recovered.results).toMatchObject([
+    { position: 1, words: "Open the chart then", outcome: { status: "committed" } },
+    { position: 2, words: "go north", outcome: { status: "committed" } },
+  ]);
+  const sent = await Promise.all(
+    commands.mock.calls.map(async ([request]) =>
+      decodeCanonicalNode(((await request.json()) as { command: unknown }).command),
+    ),
+  );
+  expect(sent).toMatchObject([
+    { payload: { use: "unroll", confirmCommandId: "chart:act" } },
+    { type: "visitor.referee", payload: { action: "go north" } },
+  ]);
 });

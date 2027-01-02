@@ -114,7 +114,10 @@ class PlayChecks {
 export const visitorQuestion = new AsyncLocalStorage<VisitorQuestion>();
 const exchange = new AsyncLocalStorage<{ checks?: PlayChecks }>();
 export type PlayHints = Array<() => Promise<unknown>>;
-export const turnHints = new AsyncLocalStorage<{ pending?: PlayHints }>();
+export const turnHints = new AsyncLocalStorage<{
+  pending?: PlayHints;
+  flush: () => Promise<void>;
+}>();
 
 export function deferPlayHint(send: () => Promise<unknown>): boolean {
   const hints = turnHints.getStore()?.pending;

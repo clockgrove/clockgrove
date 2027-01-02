@@ -30,6 +30,7 @@ DECLARE
   subjects text[];
   family text[];
   undo_key bigint;
+  busy_member tid;
   child record;
   evidence record;
   deferred boolean := false;
@@ -82,6 +83,24 @@ BEGIN
         family := array_append(family,child.world_id);
       END LOOP;
 
+      -- A sealing writer holds its membership FOR SHARE before it takes the
+      -- world FOR SHARE. Probe without waiting while we hold the world. The
+      -- two scans share a snapshot, so only a locked tuple can be missing.
+      WITH members AS (
+        SELECT m.ctid AS id FROM clockgrove.world_memberships m
+        WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects)
+          AND clockgrove.membership_in_force(m)
+      ), acquired AS (
+        SELECT live.ctid AS id FROM clockgrove.world_memberships live JOIN members ON members.id=live.ctid
+        WHERE clockgrove.membership_in_force(live)
+        FOR NO KEY UPDATE OF live SKIP LOCKED
+      )
+      SELECT members.id INTO busy_member FROM members LEFT JOIN acquired USING (id)
+      WHERE acquired.id IS NULL LIMIT 1;
+      IF FOUND THEN
+        RAISE EXCEPTION 'Membership in use' USING ERRCODE='CG570';
+      END IF;
+
       -- Drain every membership before destroying any key. DELETE then sees
       -- first contributions that committed while the UPDATE was waiting.
       UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp()
@@ -105,7 +124,16 @@ BEGIN
         END IF;
       END LOOP;
       EXIT;
-    EXCEPTION WHEN SQLSTATE 'CG569' THEN
+    EXCEPTION WHEN SQLSTATE 'CG570' THEN
+      -- Family locks have rolled back. Wait for just this tuple, then
+      -- release it too before retrying in family order with a fresh snapshot.
+      BEGIN
+        PERFORM FROM clockgrove.world_memberships busy WHERE busy.ctid=busy_member
+          AND clockgrove.membership_in_force(busy) FOR NO KEY UPDATE;
+        RAISE EXCEPTION 'Retry family' USING ERRCODE='CG571';
+      EXCEPTION WHEN SQLSTATE 'CG571' THEN NULL;
+      END;
+    WHEN SQLSTATE 'CG569' THEN
       PERFORM pg_advisory_xact_lock_shared(undo_key);
     END;
   END LOOP;
