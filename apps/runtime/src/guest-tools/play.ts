@@ -1,8 +1,10 @@
 // The tools that play any world (issue 2187): a town, a private world and a game in either. Each
 // says in every answer how time moves in
 // the world and what the player may do there.
+
 import type { LivingInputs } from "@clockgrove/contracts/client";
 import { PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
+import { historyClient } from "../play-caller.js";
 import type { deletionReceipt } from "../player-history.js";
 import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
@@ -125,8 +127,18 @@ export async function tell(
   const seen = message(result.look);
   try {
     const scope = await shared.authorizedScope(token);
+    const menu =
+      seen ??
+      (historyClient.getStore()
+        ? message(
+            await lookForPlay(shared, token, scope).catch((error: unknown) => {
+              if (shared.refusalOf(error)?.status !== 409) throw error;
+              return undefined;
+            }),
+          )
+        : undefined);
     const world =
-      (fresh && seen ? takeWorld(shared, seen, token, scope) : undefined) ??
+      (fresh && menu ? takeWorld(shared, menu, token, scope) : undefined) ??
       (await shared.observe(WORLD_ROUTE, token, scope, {}, receipt));
     // A look would wait as long again.
     const catchingUp = message(result.unobserved)?.error === CATCHING_UP;
@@ -134,7 +146,7 @@ export async function tell(
     const offered =
       stopped || catchingUp || world.assists === false
         ? []
-        : await openActs(shared, token, scope, world, fresh ? seen : undefined, receipt);
+        : await openActs(shared, token, scope, world, fresh ? menu : undefined, receipt);
     const act = offered.filter(({ kind }) => kind === "wait");
     // A stepped-out visitor sees no targets. A one-minute wait is the shortest
     // timed command and also works in worlds that declare no rousing events.

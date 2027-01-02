@@ -1,3 +1,4 @@
+import { InMemoryRuntimeLogger } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { vi } from "vitest";
@@ -65,9 +66,11 @@ export async function liveRuntime({
     personaId: decodeOpaqueId(`${name}-persona`, "WorldPersonaId"),
     grants: grants.map((grant) => decodeOpaqueId(grant, "GrantRef")),
   });
+  const logger = new InMemoryRuntimeLogger();
   injectRuntimeComposition(
     () =>
       ({
+        logger,
         authentication: {
           mapping: { resolvePrincipal: async () => principalId },
           workspace: {
@@ -92,6 +95,7 @@ export async function liveRuntime({
   vi.stubGlobal("fetch", async () => new Response(""));
   const token = await issuer.mint("player");
   return {
+    logger,
     /** Gives the principal, or `who`, a membership of the one room. */
     async join(
       spaceId: string,
@@ -110,7 +114,8 @@ export async function liveRuntime({
     },
     /** What the Worker answers a request that names the room. */
     async ask(path: string, spaceId: string, body: object): Promise<[number, unknown]> {
-      const versioned = path === "causal-chain" ? { schemaVersion: 1 } : { version: 1 };
+      const versioned =
+        path === "causal-chain" || path === "commands" ? { schemaVersion: 1 } : { version: 1 };
       const response = await entry.fetch(
         new Request(`http://runtime.test/v1/runtime/${path}`, {
           method: "POST",

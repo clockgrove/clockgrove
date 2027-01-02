@@ -29,6 +29,7 @@ import {
   type RuntimeLogIds,
   type RuntimeLogOutcome,
   type RuntimeResponseCode,
+  rejectionCode,
   runtimeLogRecord,
   type SafetyRuleName,
   SpeechNeedsCheck,
@@ -810,7 +811,7 @@ export class RuntimeWorker {
         traceId: currentTrace()?.traceId,
         authorization: note.authorization,
         outcome: note.outcome ?? (note.code === undefined ? undefined : CODE_OUTCOMES[note.code]),
-        code: note.code,
+        code: note.outcome === "rejected" ? note.rejection : note.code,
         status: response.status,
         routingEpoch: note.routingEpoch === undefined ? undefined : Number(note.routingEpoch),
         revision: note.revision === undefined ? undefined : Number(note.revision),
@@ -2512,6 +2513,7 @@ function worldResult(
   visitor?: WorldCommandInput["command"],
 ): Response {
   note.outcome = replayed ?? result.outcome;
+  if (note.outcome === "rejected") note.rejection = rejectionCode(result);
   if (result.value.status === "committed") note.revision = result.value.revision;
   const { ask: _ask, ...publicResult } = result as WorldCommandResult & { ask?: Ask };
   const visible = {

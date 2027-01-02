@@ -144,6 +144,7 @@ import {
   WebCryptoKeyring,
   WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
+  withHistorySnapshot,
   withTrace,
   withVisitorSnapshot,
 } from "@clockgrove/persistence";
@@ -255,6 +256,7 @@ import {
   type RuntimeStatePorts,
 } from "./inspector.js";
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
+import { KeptLooks } from "./kept-looks.js";
 import type { GuestBucket } from "./living-guests.js";
 import { storeLivingReport } from "./living-reports.js";
 import {
@@ -264,7 +266,7 @@ import {
 } from "./local-clock.js";
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
-import { readMcpPrefix } from "./mcp-file.js";
+import { admissionCall, readMcpPrefix } from "./mcp-file.js";
 import { checkSlot, containerFactory, type FactoryState, mediaSlot } from "./media-container.js";
 import { finishDue, type MediaGonePorts, resumeWithdrawals } from "./media-gone.js";
 import { mediaSearchIndex } from "./media-search-index.js";
@@ -314,6 +316,7 @@ import {
   admissionChecks,
   withPlayCalls as bindPlayCalls,
   deferPlayHint,
+  historyClient,
   playAdmission,
   playDestination,
   playRoute,
@@ -321,6 +324,7 @@ import {
   withPlayAdmission,
 } from "./play-caller.js";
 import {
+  actorModelProgress,
   capturePlayMetrics,
   collectingPlayMetrics,
   countPlay,
@@ -328,6 +332,7 @@ import {
   measuredOwner,
   measuringPlay,
   playStep,
+  playWorld,
   recordDoor,
 } from "./play-metrics.js";
 import {
@@ -1880,7 +1885,7 @@ export function composeTurnOwners(
   return {
     talk: async (actorId, participant, context, request) => {
       const actor = await owner(request.scope, actorId);
-      const args: Parameters<ActorAgentDO["talk"]> = [
+      const args = [
         request.scope,
         context,
         participant,
@@ -1888,9 +1893,11 @@ export function composeTurnOwners(
         request,
         currentTrace()?.traceId,
         currentTrace()?.spanId,
-      ];
+      ] satisfies Parameters<ActorAgentDO["talk"]>;
       if (!collectingPlayMetrics() || !actor.playTalk) return actor.talk(...args);
-      const result = await actor.playTalk(...args);
+      const progress = actorModelProgress();
+      const result = await actor.playTalk(...args, progress.update);
+      progress.finish();
       includeOwnerMetrics(result);
       return new Response(result.frame ?? "").body!;
     },
@@ -2205,6 +2212,20 @@ async function atHome(
     : { scope: { ...scope, spaceId }, context: { ...context, spaceId } };
 }
 
+// Admission can prepare a command against the owning place while its input
+// still names a room in that place. Keep the room for the command envelope.
+function commandHome(
+  env: RuntimeEnvironment,
+  scope: RuntimeScope,
+  context: TrustedContext,
+  placed?: boolean,
+) {
+  const home = playDestination(scope, context.principalId)?.home;
+  return placed && (!home || home === scope.spaceId)
+    ? { scope, context }
+    : atHome(env, scope, context);
+}
+
 /**
  * Hands a world command to the owner of the place it names, whose name is worked out from that place
  * alone: no object for the whole world is asked. Only a branch's space may have to be made first.
@@ -2252,7 +2273,7 @@ export async function submitOwnedWorldCommand(
     scope = { ...scope, spaceId };
   }
   const room = scope.spaceId;
-  const home = placed ? { scope, context } : await atHome(env, scope, context);
+  const home = await commandHome(env, scope, context, placed);
   const route = await runtimeRouteName("space", home.scope);
   return unwrapWorldCommandRpc(
     await callWorldOwner(() =>
@@ -3059,7 +3080,7 @@ async function doorRequest(
       if (!request?.body) return;
       checks.prefix = await readMcpPrefix(request.body, WORLD_MCP_MAX_REQUEST_BYTES);
       bytes = checks.prefix.byteLength;
-      const call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(checks.prefix));
+      const call = admissionCall(checks.prefix);
       ({ token = "world" } = call?.params?.arguments ?? {});
       if (
         call?.method === "tools/call" &&
@@ -3900,6 +3921,7 @@ function defaultRuntimeComposition(
             },
           };
       }
+      if (checks) playWorld(target?.scope.worldId);
       return lookup(issuer, subject, target);
     };
     identityLinking = {
@@ -4113,6 +4135,7 @@ export function visitPlace(
           watchers: true,
         });
         const { scope, context } = await atHome(env, identified.scope, caller);
+        playWorld(scope.worldId);
         route = await runtimeRouteName("space", scope);
         const checks = admissionChecks();
         const answered =
@@ -4469,6 +4492,21 @@ function runtimeWorker(
    * Before a visitor's read: a private world that may have rested lives through that time first. With
    * its owner out of reach a world is read as it stands, unless a private one has work due.
    */
+  // Only the history projections join this client. Admission, charging and
+  // clock catch-up must finish outside the snapshot.
+  const historyOwner = <T>(read: (owner: PostgreSqlCommandOwner) => Promise<T>) => {
+    const client = historyClient.getStore();
+    return client
+      ? read(
+          new PostgreSqlCommandOwner(
+            client,
+            undefined,
+            undefined,
+            composeWorldOwnerReader(env, client),
+          ),
+        )
+      : withCommandOwner(connection, read);
+  };
   let observedPlace: string | undefined;
   const livedThrough = async (asked: RuntimeScope, caller: TrustedContext) => {
     if (asked.timelineId.startsWith("branch:")) return;
@@ -5061,6 +5099,21 @@ function runtimeWorker(
           // A joined snapshot taken during a deferred write may be stale even if
           // that write finishes before rendering. Compare on the locked row then.
           comparisonPending ||= !!pendingLooks?.has(context.principalId);
+          if (historyClient.getStore() && !remember && !news && !targets) {
+            return historyOwner((owner) =>
+              owner.look(
+                scope,
+                context,
+                new KeptLooks(() => undefined),
+                hasMemberPlay(env),
+                undefined,
+                undefined,
+                undefined,
+                onWorld,
+                onLeader,
+              ),
+            );
+          }
           // A sequence continuing across a passage needs the arrival check on
           // the destination owner before it can ask for that player's next menu.
           const local = placeFor(scope);
@@ -5116,11 +5169,22 @@ function runtimeWorker(
           const { scope, context } = await atHome(env, asked, caller);
           if (revision !== "stored" && scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          const checks = admissionChecks();
+          if (checks && !history && revision === false && !historyClient.getStore()) {
+            checks.historyRead = async (project) => {
+              await livedThrough(scope, context);
+              return withHyperdrivePostgreSqlClient(connection, (client) =>
+                withHistorySnapshot(client, worldAuthorization(context), (scoped) =>
+                  historyClient.run(scoped, project),
+                ),
+              );
+            };
+          }
           const current = revision === true && (await livedThrough(scope, context)) === "current";
           const first = preflight && !admissionChecks()?.joined && !history && revision === false;
           if (first) preflight = false;
           const forWords = first && visit?.words && !scope.timelineId.startsWith("branch:");
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => ({
+          return historyOwner(async (owner) => ({
             ...(await owner.visitorContext(
               scope,
               context,
@@ -5168,8 +5232,8 @@ function runtimeWorker(
           const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
-          await livedThrough(scope, context);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => ({
+          if (!historyClient.getStore()) await livedThrough(scope, context);
+          return historyOwner(async (owner) => ({
             ...(await owner.visitorMap(scope, context)),
             spaceId: asked.spaceId,
           }));
@@ -5214,10 +5278,8 @@ function runtimeWorker(
           const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
-          await livedThrough(scope, context);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorGames(scope, context),
-          );
+          if (!historyClient.getStore()) await livedThrough(scope, context);
+          return historyOwner((owner) => owner.visitorGames(scope, context));
         },
         visitorHintHistory: async (asked, caller, before) => {
           const { scope, context } = await atHome(env, asked, caller);
@@ -5255,9 +5317,7 @@ function runtimeWorker(
           const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorWorld(scope, context),
-          );
+          return historyOwner((owner) => owner.visitorWorld(scope, context));
         },
         visitorTurn: async (asked, caller, painting) => {
           const { scope, context } = await atHome(env, asked, caller);
@@ -5287,8 +5347,8 @@ function runtimeWorker(
           const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
-          await livedThrough(scope, context);
-          return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          if (!historyClient.getStore()) await livedThrough(scope, context);
+          const project = (client: PostgreSqlClient) =>
             readNotebook(
               client,
               composeWorldOwnerReader(env, client),
@@ -5296,8 +5356,13 @@ function runtimeWorker(
               scope,
               context,
               query,
-            ),
-          );
+            );
+          const current = historyClient.getStore();
+          return current
+            ? project(current)
+            : withHyperdrivePostgreSqlClient(connection, (client) =>
+                withHistorySnapshot(client, worldAuthorization(context), project),
+              );
         },
         playerMentions: async (asked, caller) => {
           const { scope, context } = await atHome(env, asked, caller);
@@ -5311,19 +5376,26 @@ function runtimeWorker(
         // A shared guest plays only the live timeline it was admitted to.
         guestPerceptions: async (asked, caller, again, history) => {
           const { scope, context } = await atHome(env, asked, caller);
-          if (!again || !("peek" in again && again.stored)) await livedThrough(scope, context);
+          if (!historyClient.getStore() && (!again || !("peek" in again && again.stored)))
+            await livedThrough(scope, context);
+          const project = (client: PostgreSqlClient) =>
+            readGuestPerceptions(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeArtifactStore(env, client),
+              scope,
+              context,
+              again,
+              history,
+              env.WORLD_MEDIA,
+            );
+          const current = historyClient.getStore();
+          if (current) return project(current);
           const read = () =>
-            withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-              readGuestPerceptions(
-                client,
-                composeWorldOwnerReader(env, client),
-                composeArtifactStore(env, client),
-                scope,
-                context,
-                again,
-                history,
-                env.WORLD_MEDIA,
-              ),
+            withHyperdrivePostgreSqlClient(connection, (connection) =>
+              again && "latest" in again
+                ? withHistorySnapshot(connection, worldAuthorization(context), project)
+                : project(connection),
             );
           return consume && (!again || "entering" in again) ? consume(read) : read();
         },
@@ -5355,7 +5427,7 @@ function runtimeWorker(
           const { scope } = input;
           if (!placed && scope.timelineId.startsWith("branch:"))
             throw new AuthorizationRefusedError("branch command required");
-          const home = placed ? { scope, context } : await atHome(env, scope, context);
+          const home = await commandHome(env, scope, context, placed);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.previewVisitor(
               {

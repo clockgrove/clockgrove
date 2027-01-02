@@ -232,6 +232,7 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
       );
       expect(strip.content[0]).toEqual({
         type: "text",
+        _meta: { alt: captions[1] },
         text: "Picture description: " + captions[1],
       });
       expect(JSON.parse(input).chain.moments).toEqual(captions.map((caption) => ({ caption })));

@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 // @ts-expect-error -- repository-local Node runner has no declarations.
 import { frameLimit, isJob, jobTimeout, runCheck, runMedia } from "../../media-factory/runner.mjs";
+import { makingCause } from "../src/media-failure.js";
 import { freeFrames, mediaRetrySeconds } from "../src/world-media.js";
 import type { localSpend } from "./spend.js";
 
@@ -9,6 +10,11 @@ type Command = (
   input: Buffer,
   options: { signal: AbortSignal; gatewayKey?: string; ready?: () => void },
 ) => Promise<Buffer>;
+
+function logFailure(job: string, cause: unknown) {
+  if (job === "paint" || job === "draw")
+    console.warn(JSON.stringify({ event: "picture-failed", reason: makingCause(cause) }));
+}
 
 /** Private service binding, never a player route. Allow two free pairs alongside the existing single-job interface. */
 export function localMedia(
@@ -23,15 +29,18 @@ export function localMedia(
     const job = new URL(request.url).pathname.slice(1);
     if (request.method !== "POST" || !isJob(job)) return refuse(404);
     const free = request.headers.has("x-view") && (job === "draw" || job === "sound");
-    if (busy || freeJobs >= 4 || (!free && freeJobs > 0))
+    if (busy || freeJobs >= 4 || (!free && freeJobs > 0)) {
+      logFailure(job, "busy");
       return new Response(null, {
         status: 503,
         headers: { "Retry-After": String(mediaRetrySeconds) },
       });
+    }
     return run(request, job, free);
   };
   async function run(request: Request, job: string, free: boolean) {
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(jobTimeout)]);
+    const timeout = AbortSignal.timeout(jobTimeout);
+    const signal = AbortSignal.any([request.signal, timeout]);
     const deadline = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     function release() {
@@ -67,7 +76,12 @@ export function localMedia(
       // Drain and validate the binding request even on a hit so its connection can be reused.
       const execute = async () => {
         const settle = paid ? account?.spend.reserveMedia(input.limitMicrousd) : undefined;
-        if (paid && !settle) return refuse(402);
+        if (paid && !settle) {
+          logFailure(job, account ? "budget" : "not-configured");
+          return account
+            ? refuse(402)
+            : new Response(null, { status: 402, headers: { "x-media-failure": "not-configured" } });
+        }
         // The free command's work once its modules and input are loaded. Decision: 5 s, half of the 10 s
         // a turn waits per form, because mixing a clip takes about 1 s and passed 2 s on a busy host.
         // Paid work continues to settlement even after the turn has answered.
@@ -95,14 +109,23 @@ export function localMedia(
         const headers = { "content-type": "application/octet-stream", "cache-control": "no-store" };
         const output = await result;
         const end = output.indexOf(10);
-        if (end < 0) return refuse(502);
-        if (settle) settle(JSON.parse(output.toString("utf8", 0, end)).spentMicrousd);
+        if (end < 0) throw new Error("Missing media header");
+        if (settle || job === "draw") {
+          const header = JSON.parse(output.toString("utf8", 0, end));
+          settle?.(header.spentMicrousd);
+          const cause = header.providerRefusal ?? header.checkFailure ?? header.why ?? header.error;
+          if (cause) logFailure(job, cause);
+          if (Array.isArray(header.panels))
+            for (const panel of header.panels) if (panel?.why) logFailure(job, panel.why);
+        }
         return new Response(new Uint8Array(output), { headers });
       };
       return await (free ? cached(request, execute) : execute());
     } catch {
       // Once admitted, a lost or unreadable bill leaves the full charge in place.
-      return refuse(deadline.signal.aborted ? 504 : 502);
+      const expired = deadline.signal.aborted || timeout.aborted;
+      logFailure(job, expired ? "timeout" : "failed");
+      return refuse(expired ? 504 : 502);
     } finally {
       release();
     }

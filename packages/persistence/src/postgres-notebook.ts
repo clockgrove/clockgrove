@@ -1,4 +1,8 @@
-import type { RuntimeAuthorizationContext, StoredEvent } from "@clockgrove/application";
+import {
+  type RuntimeAuthorizationContext,
+  type StoredEvent,
+  visitorCommandGrant,
+} from "@clockgrove/application";
 import {
   decodeOpaqueId,
   type SpaceId,
@@ -10,9 +14,91 @@ import {
   type PostgreSqlClient,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { authorizeReader, lineage, withVisitorEvidence } from "./postgres-visitors.js";
+import {
+  assertReader,
+  authorizeReader,
+  decodeBrought,
+  decodeHeard,
+  lineage,
+  withVisitorEvidence,
+} from "./postgres-visitors.js";
 
 type VisitorScope = Parameters<typeof authorizeReader>[2];
+
+/** Listener admission is per body, even when one player has stayed in many places.
+ * Restrict private evidence in SQL to the admitted listener, as visitorHeard does. */
+export async function stayListeners(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<VisitorScope, "tenantId" | "worldId" | "timelineId">,
+  visits: readonly VisitorScope[],
+) {
+  assertReader(authorization, scope);
+  if (scope.timelineId.startsWith("branch:")) throw new Error("Expected live stays");
+  const key = (v: VisitorScope) =>
+    JSON.stringify([v.partitionId, v.spaceId, v.worldMembershipId, v.personaId]);
+  const bodies = [...new Map(visits.map((v) => [key(v), v])).values()];
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    withVisitorEvidence(client, authorization, () =>
+      client.query(
+        `WITH listeners AS MATERIALIZED (
+      SELECT * FROM jsonb_to_recordset($4) AS l(n int,part text,room text,member text,persona text)
+      WHERE clockgrove.visitor_authorized($1,$2,$3,part,room,member,persona,NULL,NULL,$5))
+    SELECT n,e.partition_sequence::text AS sequence,e.simulation_time::text AS "simulationTime",
+      e.event_id AS "eventId", e.command_id AS "commandId",e.attribution,e.event_type AS type,e.payload,
+      e.payload_hash AS "payloadHash",e.principal_id=clockgrove.runtime_principal_id()
+        AND e.attribution->>'worldMembershipId'=member AND e.attribution->>'personaId'=persona AS mine
+    FROM listeners LEFT JOIN clockgrove.events e ON
+      (e.tenant_id,e.world_id,e.timeline_id,e.partition_id,e.space_id)=($1,$2,$3,part,room)
+      AND (e.event_type='visitor.brought' OR (e.event_type='visitor.hearing'
+        AND e.payload->>'principalId'=clockgrove.runtime_principal_id()
+        AND e.payload->>'worldMembershipId'=member AND e.payload->>'personaId'=persona))
+    ORDER BY n,e.partition_sequence`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          JSON.stringify(
+            bodies.map((v, n) => ({
+              n,
+              part: v.partitionId,
+              room: v.spaceId,
+              member: v.worldMembershipId,
+              persona: v.personaId,
+            })),
+          ),
+          visitorCommandGrant("visitor.join"),
+        ],
+      ),
+    ),
+  );
+  const found = new Map<
+    string,
+    {
+      heard: ReturnType<typeof decodeHeard>[number][];
+      mine: Set<string>;
+      brought: ReturnType<typeof decodeBrought>;
+    }
+  >();
+  for (const row of rows as {
+    n: number;
+    type: string | null;
+    mine: boolean;
+    payload: { objectId: string };
+  }[]) {
+    const body = bodies[row.n]!;
+    const id = key(body);
+    const item = found.get(id) ?? { heard: [], mine: new Set<string>(), brought: [] };
+    if (row.type === "visitor.hearing")
+      item.heard.push(...decodeHeard([row], { ...body, principalId: authorization.principalId }));
+    if (row.type === "visitor.brought") {
+      item.brought.push(...decodeBrought([row.payload]));
+      if (row.mine) item.mine.add(row.payload.objectId);
+    }
+    found.set(id, item);
+  }
+  return (body: Parameters<typeof authorizeReader>[2]) => found.get(key(body));
+}
 
 /** A choice can precede an act with a different command id or leave no scene event at all.
  * Read the author's decision, and resolve writing only from the surviving mark. */
@@ -259,34 +345,50 @@ const VISITS = 16;
  * The caller's last visits to `spaceId` that began after `after` and no later than `through`, newest
  * first: from the event that brought them in, through the one before their next move or `through`.
  */
-export function visitorVisits(
+export function visitsToRooms(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  rooms: readonly string[],
+  after: bigint,
+  through: bigint,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { values } = await authorizeReader(client, authorization, scope);
+    const { rows } = await client.query(
+      `WITH visits AS (SELECT partition_sequence AS sequence, payload,
+                      lead(partition_sequence) OVER (ORDER BY partition_sequence) AS next
+                 ${lineage} AND event_type='VisitorTransition'
+                 AND principal_id=clockgrove.runtime_principal_id()
+                 AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
+                 AND partition_sequence>$11::bigint AND partition_sequence<=$12::bigint),
+        ranked AS (SELECT payload->>'spaceId' AS room,sequence, next,
+          row_number() OVER(PARTITION BY payload->>'spaceId' ORDER BY sequence DESC) AS rank
+          FROM visits WHERE payload->>'spaceId'=ANY($10::text[]) AND payload->>'kind'<>'left'
+          AND payload->>'crossing' IS DISTINCT FROM 'departs')
+        SELECT room,sequence::text AS "from",coalesce(next-1,$12::bigint)::text AS through
+          FROM ranked WHERE rank<=${VISITS} ORDER BY rank`,
+      [...values, rooms, after.toString(), through.toString()],
+    );
+    return (rows as { room: string; from: string; through: string }[]).map((visit) => ({
+      room: visit.room,
+      from: BigInt(visit.from),
+      through: BigInt(visit.through),
+    }));
+  });
+}
+
+export async function visitorVisits(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
   spaceId: string,
   after: bigint,
   through: bigint,
-): Promise<readonly { readonly from: bigint; readonly through: bigint }[]> {
-  return withClientTransaction(client, { authorization }, async () => {
-    const { values } = await authorizeReader(client, authorization, scope);
-    const { rows } = await client.query(
-      `SELECT sequence::text AS "from", coalesce(next - 1, $12::bigint)::text AS through
-         FROM (SELECT partition_sequence AS sequence, payload,
-                      lead(partition_sequence) OVER (ORDER BY partition_sequence) AS next
-                 ${lineage} AND event_type='VisitorTransition'
-                 AND principal_id=clockgrove.runtime_principal_id()
-                 AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
-                 AND partition_sequence>$11::bigint AND partition_sequence<=$12::bigint) visits
-        WHERE payload->>'spaceId'=$10 AND payload->>'kind'<>'left'
-          AND payload->>'crossing' IS DISTINCT FROM 'departs'
-        ORDER BY sequence DESC LIMIT ${VISITS}`,
-      [...values, spaceId, after.toString(), through.toString()],
-    );
-    return (rows as { from: string; through: string }[]).map((visit) => ({
-      from: BigInt(visit.from),
-      through: BigInt(visit.through),
-    }));
-  });
+) {
+  return (await visitsToRooms(client, authorization, scope, [spaceId], after, through)).map(
+    ({ from, through }) => ({ from, through }),
+  );
 }
 
 /** Where the events `eventIds` stand, of those in play after `after`. */

@@ -71,8 +71,11 @@ function checkProjection(client: PostgreSqlClient, authority?: RuntimeAuthorizat
   if (!projection) return false;
   if (
     !authority ||
-    JSON.stringify(authorizationStatement(authority)) !==
-      JSON.stringify(authorizationStatement(projection))
+    authority.tenantId !== projection.tenantId ||
+    authority.principalId !== projection.principalId ||
+    authority.callerKind !== projection.callerKind ||
+    authority.authentication?.method !== projection.authentication?.method ||
+    JSON.stringify(authority.privacyCeiling) !== JSON.stringify(projection.privacyCeiling)
   )
     throw new Error("Visitor snapshot authority changed");
   return true;
@@ -83,19 +86,71 @@ export function withVisitorSnapshot<T>(
   authorization: RuntimeAuthorizationContext,
   read: (scoped: PostgreSqlClient) => Promise<T>,
 ) {
+  return visitorSnapshot(client, authorization, read);
+}
+
+type OptionalReport = <R>(report: () => Promise<R>) => Promise<R | undefined>;
+
+/** History and news may race another device's cursor write. Restart the entire
+ * projection from a fresh cut, including its membership checks. Only database
+ * work and repeatable reads belong here. Allow one retry each for a look and
+ * a simultaneous feed acknowledgement, then surface persistent contention. */
+export async function withHistorySnapshot<T>(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  read: (scoped: PostgreSqlClient, optional: OptionalReport) => Promise<T>,
+) {
+  for (let retries = 0; ; retries++) {
+    try {
+      return await visitorSnapshot(client, authorization, read);
+    } catch (error) {
+      if (retries >= 2 || (error as { code?: unknown } | null)?.code !== "40001") throw error;
+    }
+  }
+}
+
+function visitorSnapshot<T>(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  read: (scoped: PostgreSqlClient, optional: OptionalReport) => Promise<T>,
+) {
   return withClientTransaction(
     client,
     { authorization, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ" },
     async () => {
+      // A route may translate a database error into a refusal or omit a
+      // decoration. Preserve the first failure even if cleanup raises 25P02.
+      let failure: unknown;
       const scoped: PostgreSqlClient = {
         query(sql, values) {
           if (!projections.has(scoped)) throw new Error("Closed visitor snapshot");
-          return client.query(sql, values);
+          return client.query(sql, values).catch((error: unknown) => {
+            failure ??= error;
+            throw error;
+          });
         },
       };
       projections.set(scoped, authorization);
       try {
-        return await read(scoped);
+        const value = await read(scoped, async (report) => {
+          if (failure) throw failure;
+          await client.query("SAVEPOINT away_report");
+          try {
+            const result = await report();
+            if (failure) throw failure;
+            return result;
+          } catch {
+            // COMMIT releases the savepoint on success. Recovery must
+            // itself succeed before the joining look can be delivered.
+            await client.query("ROLLBACK TO SAVEPOINT away_report");
+            failure = undefined;
+            return undefined;
+          }
+        });
+        if (failure) throw failure;
+        return value;
+      } catch (error) {
+        throw failure ?? error;
       } finally {
         projections.delete(scoped);
       }
@@ -175,6 +230,36 @@ export async function withClientTransaction<T>(
   operation: () => Promise<T>,
 ): Promise<T> {
   if (inFlight.has(client)) throw new ConcurrentClientTransactionError();
+  const projection = projections.get(client);
+  const authority = options.authorization;
+  // Scene readers may retain the same credentials or drop them when narrowing.
+  // Restore the outer settings before another projection uses the connection.
+  if (
+    projection &&
+    authority &&
+    ((!authority.callerKind && !authority.authentication) ||
+      (authority.callerKind === projection.callerKind &&
+        authority.authentication?.method === projection.authentication?.method &&
+        JSON.stringify(authority.privacyCeiling) !== JSON.stringify(projection.privacyCeiling))) &&
+    authority.tenantId === projection.tenantId &&
+    authority.principalId === projection.principalId &&
+    authority.privacyCeiling.allowedCategories.length === 1 &&
+    authority.privacyCeiling.allowedCategories[0] === "public_scene" &&
+    projection.privacyCeiling.allowedCategories.includes("public_scene") &&
+    !options.settings
+  ) {
+    inFlight.add(client);
+    try {
+      await installAuthorization(client, authority);
+      try {
+        return await operation();
+      } finally {
+        await installAuthorization(client, projection);
+      }
+    } finally {
+      inFlight.delete(client);
+    }
+  }
   if (checkProjection(client, options.authorization)) {
     if (options.settings) throw new Error("Visitor snapshot settings changed");
     inFlight.add(client);

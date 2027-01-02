@@ -129,7 +129,7 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
       ),
     );
   const empty = await why(chair);
-  const unseen = { reason: "You didn't see any changes." };
+  const unseen = { reasonCode: "nothing", reason: "You didn't see any changes." };
   expect(await empty.strip).toEqual(unseen);
   await play(away, { kind: "go", exit: "north" });
   await play(actor, hit);
@@ -231,11 +231,15 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
   });
   const failed = await why(desk);
   expect(failed.captions).toEqual([crack, gap, crack, broken, fall]);
-  expect(await failed.strip).toEqual({ reason: expect.stringContaining("unavailable") });
+  expect(await failed.strip).toEqual({
+    reasonCode: "unavailable",
+    reason: expect.stringContaining("unavailable"),
+  });
   const spent = await why(chair, actor);
   expect(spent.captions).toHaveLength(4);
   expect(await spent.strip).toEqual({
-    reason: expect.stringContaining("used up its media budget"),
+    reasonCode: "depleted",
+    reason: expect.stringContaining("none left for now"),
   });
   expect(await (await why(chest)).strip).toEqual(six);
   expect(inputs).toHaveLength(5);

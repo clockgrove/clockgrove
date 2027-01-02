@@ -415,98 +415,66 @@ export class PostgreSqlConversationStore implements ConversationStore {
     participant: ConversationParticipant,
     input: OpenConversation,
   ): Promise<ConversationSession> {
-    let sessionId = this.newSessionId();
+    const candidate = this.newSessionId();
     const channel = input.channel ?? DEFAULT_CHANNEL;
-    const threadId = input.threadId ?? sessionId;
-    let created = false;
+    const threadId = input.threadId ?? candidate;
     const { tenantId, worldId, timelineId, spaceId } = input.scope;
-    await this.transaction(participant, async () => {
-      try {
-        await this.client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+    if (tenantId !== participant.tenantId)
+      throw new ConversationRefusedError("conversation_not_found");
+    const { principalId, personaId } = participant;
+    let row: Row;
+    try {
+      const result = await authorizedRead(
+        this.client,
+        participant,
+        `WITH guest AS MATERIALIZED (
+           SELECT CASE WHEN $11::text IS NOT NULL
+             THEN set_config('app.heard_guest_event',$11,true) END
+         )
+         SELECT clockgrove.talk_open(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$12) AS opened FROM guest`,
+        [
+          worldId,
+          timelineId,
+          spaceId,
+          principalId,
+          personaId,
+          candidate,
+          input.actorId,
+          input.voiceMode,
+          channel,
+          threadId,
+          threadId === ALOUD_THREAD + input.actorId ? (input.heardEventId ?? null) : null,
           JSON.stringify([
             "channel-thread",
-            tenantId,
+            input.scope.tenantId,
             worldId,
             timelineId,
-            participant.principalId,
+            principalId,
             channel,
             threadId,
           ]),
-        ]);
-        const binding = await this.client.query(
-          `SELECT s.session_id, s.actor_id, s.state FROM clockgrove.channel_bindings b
-             JOIN clockgrove.conversation_sessions s USING (tenant_id, world_id, timeline_id, session_id)
-            WHERE b.tenant_id=$1 AND b.world_id=$2 AND b.timeline_id=$3 AND b.principal_id=$4
-              AND b.thread_id=$6 AND b.channel=$5`,
-          [tenantId, worldId, timelineId, participant.principalId, channel, threadId],
-        );
-        if (binding.rows[0] !== undefined) {
-          const bound = binding.rows[0] as Row;
-          if (bound.actor_id !== input.actorId || bound.state === "deleted")
-            throw new ConversationRefusedError("channel_thread_reused");
-          sessionId = String(bound.session_id);
-          return;
-        }
-        if (input.heardEventId && threadId === ALOUD_THREAD + input.actorId)
-          await this.client.query("SELECT set_config('app.heard_guest_event', $1, true)", [
-            input.heardEventId,
-          ]);
-        // The participant set first: the session's policy admits only a participant's session.
-        await this.client.query(
-          `INSERT INTO clockgrove.conversation_participants (
-             tenant_id, session_id, principal_id, persona_id
-           ) VALUES ($1, $2, $3, $4)`,
-          [tenantId, sessionId, participant.principalId, participant.personaId],
-        );
-        const inserted = await this.client.query(
-          `INSERT INTO clockgrove.conversation_sessions (
-             tenant_id, session_id, world_id, timeline_id, partition_id, space_id, actor_id,
-             voice_mode, channel
-           ) SELECT tenant_id, $5, world_id, timeline_id, partition_id, space_id, $6, $7, $8
-               FROM clockgrove.timeline_partitions
-              WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4
-              LIMIT 1
-           RETURNING session_id`,
-          [
-            tenantId,
-            worldId,
-            timelineId,
-            spaceId,
-            sessionId,
-            input.actorId,
-            input.voiceMode,
-            channel,
-          ],
-        );
-        if (inserted.rows.length !== 1)
-          throw new ConversationRefusedError("conversation_not_found");
-        // A bound thread was returned above. Only a new session needs admission; a refusal
-        // rolls back the participant and session together with their binding.
-        if (!(await admitPreviewActivity(this.client, input.scope)))
-          throw new BranchRefusedError("branch_stopped");
-        await this.client.query(
-          `INSERT INTO clockgrove.channel_bindings
-            (tenant_id, world_id, timeline_id, principal_id, session_id, channel, thread_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-          [tenantId, worldId, timelineId, participant.principalId, sessionId, channel, threadId],
-        );
-        created = true;
-      } catch (error) {
-        if ((error as { code?: unknown }).code === "23505")
-          throw new ConversationRefusedError("channel_thread_reused");
-        if ((error as { code?: unknown }).code === "CG023")
-          throw new ConversationRefusedError("conversation_not_active");
-        if ((error as { code?: unknown }).code === "CG021")
-          throw new ConversationRefusedError("conversation_limit_reached");
-        // The actor stands in another space, or in none the caller reaches (issue 1236).
-        if ((error as { code?: unknown }).code === "P0002")
-          throw new ConversationRefusedError("conversation_not_found");
-        throw error;
-      }
-    });
-    if (created && input.title !== undefined)
-      return this.title(participant, input.scope, sessionId, input.title);
-    return this.session(participant, (await this.stored(participant, input.scope, sessionId)).row);
+        ],
+      );
+      row = (result.rows[0] as Row).opened as Row;
+    } catch (error) {
+      if ((error as { code?: unknown }).code === "CGB01")
+        throw new BranchRefusedError("branch_stopped");
+      if ((error as { code?: unknown }).code === "23505")
+        throw new ConversationRefusedError("channel_thread_reused");
+      if ((error as { code?: unknown }).code === "CG023")
+        throw new ConversationRefusedError("conversation_not_active");
+      if ((error as { code?: unknown }).code === "CG021")
+        throw new ConversationRefusedError("conversation_limit_reached");
+      // The actor stands in another space, or in none the caller reaches (issue 1236).
+      if ((error as { code?: unknown }).code === "P0002")
+        throw new ConversationRefusedError("conversation_not_found");
+      throw error;
+    }
+    if (row.actor_id !== input.actorId || row.state === "deleted")
+      throw new ConversationRefusedError("channel_thread_reused");
+    if (row.created === true && input.title !== undefined)
+      return this.title(participant, input.scope, candidate, input.title);
+    return this.session(participant, row);
   }
 
   async list(

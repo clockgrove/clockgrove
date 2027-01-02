@@ -40,7 +40,7 @@ export async function recollection(
   };
   const reply = (content: readonly object[]) => ({ ok: true, answer: { version: 1, content } });
   const text = (text: string) => ({ type: "text", text });
-  const off = text("Media is off.");
+  const off = { ...text("Media is off."), _meta: { reason: "off" } };
   const account = async (gameId: unknown) => {
     const id = string(gameId, "gameId");
     const games = await reads?.visitorGames?.(scope, context);

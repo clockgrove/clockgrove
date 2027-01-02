@@ -170,6 +170,65 @@ interface Step {
   readonly character?: true;
 }
 
+it("spares a traveller's batch neighbours and queued acts during arrival", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const place = await visitorFixture(fixture);
+    const traveller = await addVisitor(place, "traveller");
+    // Force the arrival guard's SQLSTATE on this unjoined visitor's refusal, even on a lone retry.
+    await place.sql(`CREATE FUNCTION clockgrove.test_transit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'in transit' USING ERRCODE='CG043'; END $$;
+      CREATE TRIGGER test_transit BEFORE INSERT OR UPDATE ON clockgrove.command_receipts
+      FOR EACH ROW WHEN (NEW.command_id='early' AND NEW.status='rejected')
+      EXECUTE FUNCTION clockgrove.test_transit()`);
+    await withClient(fixture.environment, async (client) => {
+      const join = Promise.withResolvers<void>();
+      const write = Promise.withResolvers<void>();
+      const writing = Promise.withResolvers<void>();
+      const batches: string[][] = [];
+      const journal = new PostgreSqlPlaceJournal((work) => work(client), {
+        ownerGeneration: 0n,
+        testHooks: {
+          beforeWrite: async (ids) => {
+            batches.push([...ids]);
+            if (ids.includes("join")) await join.promise;
+            if (ids.includes("early")) {
+              writing.resolve();
+              await write.promise;
+            }
+          },
+        },
+      });
+      const answers: Promise<WorldCommandResult>[] = [];
+      const queue = async (key: string) => {
+        const stepped = Promise.withResolvers<void>();
+        const answer = place.submit(
+          key,
+          key === "join" ? undefined : { text: key },
+          null,
+          key === "early" ? traveller : place.identity,
+          key === "join" ? undefined : "visitor.say",
+          undefined,
+          journal.forAct({ stepped: () => stepped.resolve() }),
+        );
+        answers.push(answer);
+        await Promise.race([stepped.promise, answer]);
+      };
+      await queue("join");
+      await queue("early");
+      await queue("beside");
+      join.resolve();
+      await writing.promise;
+      await queue("behind");
+      write.resolve();
+      const [joined, early, beside, behind] = await Promise.allSettled(answers);
+      expect(batches[1]).toEqual(["early", "beside"]);
+      expect(early).toMatchObject({ status: "rejected", reason: { code: "CG043" } });
+      for (const answer of [joined, beside, behind])
+        expect(answer).toMatchObject({ status: "fulfilled", value: { outcome: "committed" } });
+    });
+  });
+});
+
 it("batches visitor acts and what they sense, with the rows today's journal writes, and reads a revoked listener again", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await withDisposableDatabase(async (expectedFixture: DatabaseFixture) => {
