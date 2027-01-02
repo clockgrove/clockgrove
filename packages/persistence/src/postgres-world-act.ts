@@ -1,24 +1,39 @@
 import {
+  type KeyEncryptionKeys,
   NO_PRIVACY_CEILING,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationScope,
   type StoredJournalOutcome,
 } from "@clockgrove/application";
-import type { CommandId, PrincipalId, WorldModeState } from "@clockgrove/contracts";
+import {
+  type CommandId,
+  CommandIdempotencyInvariantError,
+  type PrincipalId,
+  type WorldModeState,
+} from "@clockgrove/contracts";
 import type { PlayerMention } from "./postgres-actor-documents.js";
 import { decodeStoredOutcome } from "./postgres-journal.js";
 import { heldContent, type PackIdentity } from "./postgres-pack-content.js";
+import { PostgreSqlPlayerJournalKeys } from "./postgres-player-journal-keys.js";
 import { wordWarningSql } from "./postgres-referee.js";
-import { type PostgreSqlClient, withClientStatement } from "./postgres-transaction.js";
+import {
+  type PostgreSqlClient,
+  withClientStatement,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
 import {
   PostgreSqlWorldOwnerReader,
   routeOf,
   type WorldOwnerRoute,
 } from "./postgres-world-owner.js";
+import { sha256Hex } from "./r2-bucket.js";
 
 /** Who asks what for one world act. */
 export interface WorldActQuestion {
+  readonly playerAccess?:
+    | (() => Promise<{ authorization: RuntimeAuthorizationContext; keys: KeyEncryptionKeys }>)
+    | undefined;
   readonly words?: boolean;
   readonly confirm?: string;
   readonly scope: RuntimeAuthorizationScope;
@@ -128,8 +143,12 @@ export async function askForWorldAct<TResult>(
       CASE WHEN act.tenant_member AND act.status IS NULL THEN
         CASE WHEN $12::text IS NOT NULL THEN (${wordWarningSql("$12")})
         ELSE (SELECT jsonb_build_object('prepared',referee_dispatch->'prepared','answer',referee_answer)
+            || CASE WHEN command_sealed THEN jsonb_build_object(
+              'sealed',encode(command_bytes,'hex'),'digest',request_hash) ELSE '{}'::jsonb END
            FROM clockgrove.command_receipts
-          WHERE tenant_id=$1 AND command_id=$7 AND command_bytes=$8 AND status='pending'
+          WHERE tenant_id=$1 AND command_id=$7 AND status='pending'
+            AND CASE WHEN command_sealed THEN request_hash='sha256:'||encode(sha256($8::bytea),'hex')
+                     ELSE command_bytes=$8 END
             AND referee_dispatch->>'principalId'=$5) END END AS pending_words`
            : ""
        }
@@ -160,8 +179,70 @@ export async function decodeWorldAct<TResult>(
   value: unknown,
 ): Promise<WorldActAnswer<TResult>> {
   const { scope, principalId } = question;
-  const row = record(value, "world act preparation");
+  const row = { ...record(value, "world act preparation") };
   if (row.tenant_member !== true) return { tenantMember: false };
+  // The play door only consumes fresh acts. A sealed retry needs the original
+  // player key even if the stored result already decides the entire act.
+  const pending =
+    row.pending_words == null ? undefined : record(row.pending_words, "pending words");
+  if (row.sealed_hash != null || row.needed_sealed_hash != null || pending?.sealed != null) {
+    const access = await question.playerAccess?.();
+    if (
+      !access ||
+      access.authorization.tenantId !== scope.tenantId ||
+      access.authorization.principalId !== principalId
+    ) {
+      const id = question.commandId ?? question.neededCommandId;
+      if (!id) throw new TypeError("Missing sealed command id");
+      throw new CommandIdempotencyInvariantError(id);
+    }
+    const { authorization, keys } = access;
+    const journalKeys = new PostgreSqlPlayerJournalKeys(client, keys);
+    await withClientTransaction(client, { authorization }, async () => {
+      async function open(
+        id: CommandId | undefined,
+        envelope: unknown,
+        digest: unknown,
+        expected?: Uint8Array,
+      ) {
+        if (!id) throw new TypeError("Missing sealed command id");
+        const bytes = bytesOf(envelope);
+        const original = bytes.length
+          ? await journalKeys.openCommand({ ...authorization, worldId: scope.worldId }, id, bytes)
+          : undefined;
+        if (
+          !original ||
+          digest !== "sha256:" + (await sha256Hex(original)) ||
+          (expected && !Buffer.from(original).equals(expected))
+        ) {
+          throw new CommandIdempotencyInvariantError(id);
+        }
+        return original;
+      }
+      if (row.sealed_hash != null)
+        row.command_bytes = await open(
+          question.commandId,
+          row.command_bytes,
+          row.sealed_hash,
+          question.commandBytes,
+        );
+      if (row.needed_sealed_hash != null)
+        row.needed_command_bytes = await open(
+          question.neededCommandId,
+          row.needed_command_bytes,
+          row.needed_sealed_hash,
+        );
+      if (pending?.sealed != null) {
+        await open(
+          question.commandId,
+          Buffer.from(text(pending, "sealed"), "hex"),
+          pending.digest,
+          question.commandBytes,
+        );
+        row.pending_words = { prepared: pending.prepared, answer: pending.answer };
+      }
+    });
+  }
   const identity =
     row.installation == null ? undefined : record(row.installation, "act installation");
   const installation = identity && {

@@ -155,7 +155,7 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
       "This world has spent what it allows for free-form words for now. Named actions still work; try one of the actions look lists.",
     ),
   ]);
-  // The failed call reserves the full lighthouse menu, including the Cistern look, solo claims, resident shove and unnamed destinations.
+  // The failed call reserves the full lighthouse menu, including the Cistern look, resident shove and unnamed destinations.
   // The referee spent the $0.0005 the gateway reported for one ruled call. The failed call and the
   // ruled call the gateway gave token counts but no cost for are counted as unpriced: the failed
   // call's whole $0.001873 reservation and the other's $0.00006 tariff estimate hold only against

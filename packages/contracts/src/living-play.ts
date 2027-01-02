@@ -1131,7 +1131,7 @@ export const livingWithdrawal = fields({
   withdrawn: flag,
 });
 
-/** A radio play collected by its id: the clip itself follows the answer as content. */
+/** Turn media collected by id follows the answer as content. */
 export const livingClip = fields({ clip: maybe(string), available: maybe(list(string)) });
 
 export const compositeDisclosure = fields({

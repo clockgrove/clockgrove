@@ -14,6 +14,7 @@ import {
   READ_CONVERSATION_ROUTES,
 } from "../../conversations.js";
 import { OBSERVE_GRANT } from "../../inspector.js";
+import { personalDetailsSeen } from "../../personal-details.js";
 import { refuseOnlooker } from "../../world-commands.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
 import {
@@ -139,9 +140,7 @@ async function conversation(
     const heard = conversationHeard(route, body);
     const held = (await acceptedTalk(server, route, body, call.scope, participant))
       ? undefined
-      : await server.personalDetails(heard, call.scope, context, note, request, {
-          audience: "private",
-        });
+      : await server.personalDetails(heard, call.scope, context, note, request);
     if (held !== undefined) {
       // No actor turn will run the normal Talk check for a held message.
       const text = heard[0];
@@ -158,15 +157,12 @@ async function conversation(
           .catch(() => undefined),
       );
     }
-    const titleHeld = await server.personalDetails(
-      conversationTitle(route, body),
-      call.scope,
+    personalDetailsSeen({
+      port: server.bindings.personalDetails,
+      texts: conversationTitle(route, body),
+      scope: call.scope,
       context,
-      note,
-      request,
-      { audience: "solo" },
-    );
-    if (titleHeld) return titleHeld;
+    });
     const stores = server.bindings.conversations;
     if (stores === undefined) {
       note.outcome = "unavailable";

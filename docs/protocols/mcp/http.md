@@ -159,8 +159,8 @@ processed cursor. The [reader](../../../apps/runtime/src/guest-perceptions.ts) a
 `{events:[{eventId,timestamp,data}],cursor,truncated,hasMore}`. Read again while
 `hasMore`. Look again after truncation.
 
-- `visitor.perception` and `visitor.outcome` start live and deliver at most one item
-  or private outcome per page. Their cursors follow that player across places.
+- `visitor.perception`, `visitor.media` and `visitor.outcome` start live and deliver at most one item,
+  media handle or private outcome per page. Their cursors follow that player across places.
 - `visitor.speech`, `visitor.arrived`, `visitor.left` and `visitor.place` follow audible
   speech, people and place changes. Their cursors belong to that membership and scope.
 

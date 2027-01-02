@@ -64,6 +64,8 @@ export async function checkLivingTypes(client: Client, initial: InitialLook, end
         (field) => field !== "gameId" || !["news", "make_pass"].includes(name),
       );
       if (["play_start", "play_join", "play_worlds"].includes(name)) fields.push("guest");
+      // This world has no painter, so it lists no comic.
+      if (name === "play_why") fields.push("strip");
       return `${name}: ${fields.map((field) => JSON.stringify(field)).join("|")}`;
     });
   expect(inputs.length).toBe(Object.keys(livingAnswers).length);
@@ -108,7 +110,7 @@ export async function checkLivingTypes(client: Client, initial: InitialLook, end
     const same: Equal<Action,Registered> = true;
     const listed: Listed extends Action ? true : false = true;
     const fields: Equal<{[K in keyof LivingInputs]: keyof LivingInputs[K]}, {${inputs.join(";")}}> = true;
-    const shown: Equal<LivingTurnMedia, ${media.enum.map((one) => JSON.stringify(one)).join("|")}> = true;
+    const shown: Equal<Exclude<LivingTurnMedia, "painting"|"strip">, ${media.enum.map((one) => JSON.stringify(one)).join("|")}> = true;
     play.act("token", {words:"Climb down.",confirm:"warned",turnMedia:"painting",presents:"pictures"});
     // @ts-expect-error an action holds its own confirm
     play.act("token", {action:{kind:"wait"},confirm:"warned"});

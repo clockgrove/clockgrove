@@ -611,16 +611,6 @@ function personalDetailsPort<
   };
   return {
     policy,
-    allowSwearing: env.ALLOW_SWEARING === "true",
-    dispute: (scope, context, kind, id) =>
-      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-        new PostgreSqlVisitorModeration(client).dispute(
-          authorization(scope, context),
-          scope.worldId,
-          kind,
-          id,
-        ),
-      ),
     optOut: env.PERSONAL_DETAILS === "opt-out",
     secret: env.RUNTIME_SIGNING_SECRET ?? "",
     deferObservation: deferPlayHint,
@@ -1619,6 +1609,16 @@ function keyringOf(secret: string): Promise<WebCryptoKeyring> {
 /** What seals the addresses storytellers register for news; without a keyring none can. */
 export const newsKeys = ({ ARTIFACT_KEYRING }: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING">) =>
   ARTIFACT_KEYRING === undefined ? undefined : () => keyringOf(ARTIFACT_KEYRING);
+
+function playerJournalAccess(env: RuntimeEnvironment, authorize?: () => Promise<TrustedContext>) {
+  const secret = env.ARTIFACT_KEYRING;
+  return secret && authorize
+    ? async () => ({
+        authorization: worldAuthorization(await authorize()),
+        keys: await keyringOf(secret),
+      })
+    : undefined;
+}
 
 /** The same encrypted private store used by conversations and deterministic policy evidence. */
 export async function composePrivateArtifactStore(
@@ -2839,7 +2839,6 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
    * Personal details in heard text (issue 1889): "on", the default, holds them; "opt-out" lets the
    * confirmable kinds through. Published by the world's environment manifest in a later part.
    */
-  readonly ALLOW_SWEARING?: string;
   readonly PERSONAL_DETAILS?: string;
   /** The live crisis-referral judge's configuration (issue 268); absent, no message is judged. */
   readonly CRISIS_REFERRAL_CONFIG?: string;
@@ -5537,7 +5536,7 @@ function runtimeWorker(
             );
           return consume && (!again || "entering" in again) ? consume(read) : read();
         },
-        prepare: (input, principalId, screening) => {
+        prepare: (input, principalId, screening, authorize) => {
           const fresh =
             input.freshWords &&
             words &&
@@ -5553,7 +5552,13 @@ function runtimeWorker(
           if (fresh && !screening?.judgeCall)
             return Promise.resolve({ tenantMember: true, ready: true, ...fresh });
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.prepare(input, principalId, screening, fresh),
+            owner.prepare(
+              input,
+              principalId,
+              screening,
+              fresh,
+              playerJournalAccess(env, authorize),
+            ),
           );
         },
         deny: (input, principalId, denial) =>
@@ -5562,9 +5567,16 @@ function runtimeWorker(
             (owner) => owner.deny(input, principalId, denial),
             analyticsEngineMetrics(env.METRICS),
           ),
-        prepareBuilt: (scope, principalId, commandId, build, options) =>
+        prepareBuilt: (scope, principalId, commandId, build, options, authorize) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.prepareBuilt(scope, principalId, commandId, build, options),
+            owner.prepareBuilt(
+              scope,
+              principalId,
+              commandId,
+              build,
+              options,
+              playerJournalAccess(env, authorize),
+            ),
           ),
         previewVisitor: async (input, context, placed) => {
           const { scope } = input;

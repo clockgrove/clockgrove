@@ -285,7 +285,7 @@ export class LivingWorldClient {
     );
   }
 
-  /** With `clip`, collects a pending radio play as content, without a new look. */
+  /** With `clip`, collects pending turn media or a radio play as content, without a new look. */
   look(
     token: string,
     options: Pick<Look, "presents" | "report" | "traceparent"> & { clip: string },

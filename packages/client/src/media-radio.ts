@@ -23,7 +23,8 @@ export type HearingRequest =
 
 export function clip(value: unknown, path: string) {
   const id = string(value, path);
-  if (!/^[0-9a-f]{64}$/u.test(id)) throw new ContractDecodeError(path, "expected a radio id");
+  if (!/^(?:[0-9a-f]{64}|turn-[0-9a-f]{32})$/u.test(id))
+    throw new ContractDecodeError(path, "expected a turn media or radio id");
   return id;
 }
 

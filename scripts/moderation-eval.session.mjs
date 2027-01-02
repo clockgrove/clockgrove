@@ -8,11 +8,11 @@ import {
   categoryRates,
   crisisReferralPolicy,
   crisisReferralReport,
-  evaluateInboundModeration,
-  INBOUND_MODERATION_CATEGORY_CODES,
   judgeActorReply,
   judgeCrisisReferral,
+  judgeModeration,
   MODERATION_CATEGORY_CASES,
+  MODERATION_CATEGORY_CODES,
   moderationCohortRates,
 } from "../packages/application/src/index.ts";
 import {
@@ -72,8 +72,8 @@ async function pool(items, run) {
 it("measures the labelled category and actor-reply sets on the configured decision models", async () => {
   const policies = JSON.parse(process.env.MODERATION_SHADOW_MODELS);
   const key = process.env.VERCEL_AI_GATEWAY_API_KEY;
-  // Decision: a $2 run cap covers three models at the $0.001 per-call ceiling: 360 messages, 52
-  // replies and 105 crisis probes is 517 calls per model, 1,551 calls and at most $1.551 for three.
+  // Decision: a $2 run cap covers three models at the $0.001 per-call ceiling: 253 messages, 52
+  // replies and 105 crisis probes is 410 calls per model, 1,230 calls and at most $1.23 for three.
   const capMicrousd = Math.round(Number(process.env.MODERATION_EVAL_MAX_USD ?? "2") * 1e6);
   const budget = new InMemoryModelBudget(() => capMicrousd);
   const models = [];
@@ -138,7 +138,7 @@ it("measures the labelled category and actor-reply sets on the configured decisi
         attribution,
       );
     const moderation = await pool(MODERATION_CATEGORY_CASES, async (item) => {
-      const record = await evaluateInboundModeration({
+      const record = await judgeModeration({
         subject: {
           sessionId: "moderation-eval",
           messageId: item.id,
@@ -151,7 +151,7 @@ it("measures the labelled category and actor-reply sets on the configured decisi
           scripted(
             item.id,
             `${item.disposition}_${item.injection ? "injection" : "clean"}`,
-            INBOUND_MODERATION_CATEGORY_CODES,
+            MODERATION_CATEGORY_CODES,
             item.codes,
           ),
         ),
@@ -239,11 +239,7 @@ it("measures the labelled category and actor-reply sets on the configured decisi
       moderation: {
         policyVersion: policy.policyVersion,
         statuses: statuses(moderation),
-        categories: categoryRates(
-          INBOUND_MODERATION_CATEGORY_CODES,
-          MODERATION_CATEGORY_CASES,
-          moderation,
-        ),
+        categories: categoryRates(MODERATION_CATEGORY_CODES, MODERATION_CATEGORY_CASES, moderation),
         cohorts: moderationCohortRates(moderation),
         injectionAccuracy:
           injections.length === 0

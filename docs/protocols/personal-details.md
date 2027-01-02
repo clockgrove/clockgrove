@@ -32,20 +32,8 @@ instructions. The world's names and places tell the judge what belongs to the st
 Without a decider, or when the call fails or throws, the judgement is `unjudged` with the reason
 in `detail`. The call withholds its evidence: the message never enters the decision history.
 
-The same call checks player messages for abuse. Threats to real people, harassment, identity-based
-hate, sexual messages, encouragement of self-harm, sexual content about children, grooming and
-swearing block delivery to players. A block without a specific kind also holds the message.
-Insults and expressions of distress are flagged and delivered. The crisis referral is unchanged.
-Game violence, story dialogue and agreed duel taunts are judged in context.
-A completed `cant_tell` still uses every named answer. Scripted say and living reports are private.
-When only a resident hears a line with both a player block and a personal detail, the sender gets
-the personal-detail verdict. Confirmation keeps the player block and checks the audience again.
-Only `allowSwearing: true` in the deployment manifest relaxes the swearing check.
-
-The sender alone gets `422 { error: "abuse", outcome: "refused", kinds, reason, correction }`.
-A correction sent like a personal-detail correction opens a private `moderation_reports` entry
-with the kind and no text. The ticket carries a random dispute ID for deduplication. The refusal
-stands and has no confirmation. Personal-detail opt-out does not waive abuse checks.
+These six answers block. The moderation disposition and harm codes from the same call stay
+shadow.
 
 ## The verdict
 
@@ -86,15 +74,14 @@ authorization records no denial while its text would be judged, heard or not: th
 plain refusal, so unjudged text is never kept. A retry of a Talk message its session already
 accepted is not judged again: it joins or resumes its turn.
 
-When the judge holds speech or an emote, the owner checks under the action lock whether
-another player can receive it. A private line can go ahead despite abuse except for sexual
-content about children. A whisper's
+Speech and emotes with no audience, including whispers with no listener, are checked after the
+response. The owner checks the audience under the action lock. With a listener it rolls back
+before the judge runs. A whisper's
 gesture does not give a bystander its words. Watchers count at the entry place. Other observers without a body count in each room where their membership lets them read the scene, even when several rooms share a partition. If the judge cannot answer during [guest talk](guest-talk.md)
 and no other player would hear, the resident gives the authored line and the guest's words are dropped.
 
-A sender-only conversation title, a `visitor.referee` attempt and a `visitor.sense` wait for the
-same child protection check before storage. Private Talk has the same abuse rule and keeps its
-personal-detail check. An attempt whose words
+Text only its sender sees does not wait: a conversation title, a `visitor.referee` attempt and a
+`visitor.sense` are judged in the background, kept alive past the response. An attempt whose words
 become speech is then judged as that speech, before anyone hears it. Their caller-made IDs
 not in the generated form still wait: the command ID names what others are delivered. A hit logs one line,
 `personal-details-seen`, with the world, the principal and the kinds, never the text.
