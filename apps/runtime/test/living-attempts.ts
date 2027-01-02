@@ -25,7 +25,7 @@ const behavior = behaviorPolicyOf(policies)!;
 const contentHash = "bellwater";
 // Each sentence starts at the same point in its scene. A carried thing travels with its holder.
 // Run the command up to the journal's normal handoff to the model, without settling its choice.
-export async function prepare(scene: string, action: string, index: number) {
+export async function prepare(scene: string, action: string, index: number, hooksAtWell = false) {
   const spaceId = decodeOpaqueId("bellwater." + (scene === "hut" ? "base" : scene), "SpaceId");
   const request = fixtureRequest(
     {
@@ -58,7 +58,11 @@ export async function prepare(scene: string, action: string, index: number) {
         : [lantern, decodeOpaqueId("bellwater.key", "ObjectId")];
   const state = createWorldState({
     ...birth.state,
-    entities: birth.state.entities.map((e) => (held.includes(e.objectId) ? { ...e, spaceId } : e)),
+    entities: birth.state.entities.map((e) =>
+      held.includes(e.objectId) || (hooksAtWell && e.objectId === "bellwater.hooks")
+        ? { ...e, spaceId }
+        : e,
+    ),
   });
   const command = {
     ...request.command,

@@ -276,16 +276,13 @@ export const movingFamily: VisitorFamily<"moving"> = {
     return [
       ...exits
         .filter(({ name }) => !blocked.has(name))
-        .map(({ name, description }) =>
-          offer(
-            { kind: "move", exit: name },
-            `take the way called ${name}, ${description}`,
-            VISITOR_MOVE,
-            {
-              exit: name,
-            },
-          ),
-        ),
+        .map(({ name, description }) => {
+          const says = `take the way called ${name}, ${description}`;
+          return {
+            ...offer({ kind: "move", exit: name }, says, VISITOR_MOVE, { exit: name }),
+            suggestion: says,
+          };
+        }),
       ...(words && visitorDark(policy, spaceId, state, act.senses)
         ? [
             {

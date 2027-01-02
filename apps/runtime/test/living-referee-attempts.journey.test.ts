@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 4
-// test-claim: All 63 attempts reach living Bellwater's referee question in three languages.
+// test-claim: All 67 attempts reach living Bellwater's referee question in three languages.
 //   Score the chosen act and stop before a call could exceed the run's allowance. Accept a cold reply and bound silence.
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -15,7 +15,7 @@ import { decisionWords, listQuestion } from "../src/visitor-referee.js";
 import { prepare } from "./living-attempts.js";
 
 type Act = Readonly<Record<string, unknown>>;
-type Attempt = { scene: string; lang: string; text: string; orders?: true; living: Act };
+type Attempt = { scene: string; lang: string; text: string; orders?: true; living: Act | Act[] };
 const { attempts } = JSON.parse(
   await readFile(new URL("./referee-attempts.json", import.meta.url), "utf8"),
 ) as { attempts: Attempt[] };
@@ -39,7 +39,9 @@ async function question({ scene, text, living }: Attempt, index: number) {
     if (!label) throw new Error("Missing offer for " + text + ": " + JSON.stringify(wanted));
     return label;
   };
-  return { asked, act, labelFor, expected: labelFor(living) };
+  const accepted = Array.isArray(living) ? living : [living];
+  const labels = accepted.map(labelFor);
+  return { asked, act, labelFor, accepted, expected: labels.at(-1)! };
 }
 
 type Question = Awaited<ReturnType<typeof question>>;
@@ -70,7 +72,7 @@ async function run(questions: Question[], adapter: DecisionAdapter, limit = allo
         const reply = await call.send();
         budget.settle(reservation, reply.record.costMicrousd ?? call.ceilingMicrousd);
         const picked = reply.status === "completed" ? act(reply.labels.q!) : undefined;
-        const hit = isDeepStrictEqual(picked, living);
+        const hit = questions[index]!.accepted.some((choice) => isDeepStrictEqual(picked, choice));
         results[index] = {
           lang,
           hit,
@@ -91,6 +93,21 @@ async function run(questions: Question[], adapter: DecisionAdapter, limit = allo
     microusd: budget.spentMicrousd(scope),
   };
 }
+
+it("requires a matching act even with brace, put and use on offer", async () => {
+  const request = await prepare("well", "Shine the lantern into the crack.", 0, true);
+  const asked = listQuestion(request)!;
+  expect(request.menu.acts.map(({ act }) => act.kind)).toEqual(
+    expect.arrayContaining(["brace", "put", "use"]),
+  );
+  const { instructions } = asked.questions.q;
+  expect(instructions).toContain("Choose an act only if the words describe that act.");
+  expect(instructions).toContain(
+    "Aiming a light or looking somewhere is not moving, wedging or putting a thing.",
+  );
+  expect(instructions).toContain("Prefer a matching look or light act");
+  expect(asked.proposal("none")).toEqual({ kind: "none" });
+});
 
 it("uses a cold answer after 9 s and times out a silent words provider at 12 s", async () => {
   const questions = await Promise.all(attempts.slice(0, 2).map(question));
@@ -136,7 +153,7 @@ it(
   "scores living visitor choices in English, Spanish and German under one spending cap",
   async () => {
     const questions = await Promise.all(attempts.map(question));
-    expect(questions).toHaveLength(63);
+    expect(questions).toHaveLength(67);
     if (live) {
       const key = process.env.VERCEL_AI_GATEWAY_API_KEY;
       if (!key) throw new Error("Live attempts require VERCEL_AI_GATEWAY_API_KEY");
@@ -165,11 +182,11 @@ it(
       },
     };
     const report = await run(questions, adapter);
-    expect(calls).toBe(63);
+    expect(calls).toBe(67);
     expect(report.failures).toEqual([]);
-    expect(report.microusd).toBe(63 * 20);
-    expect(report.overall).toBe("57/63");
-    expect(report.languages).toEqual(["en 19/21", "es 19/21", "de 19/21"]);
+    expect(report.microusd).toBe(67 * 20);
+    expect(report.overall).toBe("61/67");
+    expect(report.languages).toEqual(["en 23/25", "es 19/21", "de 19/21"]);
     expect(report.misses).toHaveLength(6);
     expect(report.misses[0]).toBe(
       'en Go back to the hermit\'s hut. expected {"kind":"move","exit":"hut"} picked {"kind":"listen"}',
@@ -185,8 +202,8 @@ it(
     const first = model.plan(questions[0]!.asked);
     if (!first || "code" in first) throw new Error("Unpriced first question");
     const stopped = await run(questions, adapter, first.ceilingMicrousd);
-    expect(stopped.failures).toEqual(Array(62).fill("budget"));
-    expect(calls).toBe(64);
+    expect(stopped.failures).toEqual(Array(66).fill("budget"));
+    expect(calls).toBe(68);
   },
   live ? 600_000 : undefined,
 );

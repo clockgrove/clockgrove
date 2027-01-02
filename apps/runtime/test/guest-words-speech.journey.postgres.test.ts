@@ -27,6 +27,8 @@ const excerpts = [
   ["tell Bettany: 👍", "4", "4", "👍"],
 ] as const;
 const script = {
+  "what do I do now": { kind: "none" },
+  "what should I do?": { kind: "none" },
   ...Object.fromEntries(
     excerpts.map(([words, first, last]) => [
       words,
@@ -89,6 +91,8 @@ it("reports a question, extracts a line and keeps a greeting through play_act", 
       [indirect, report, day],
       [introduced, "the gate is open", gate],
       [greeting, greeting, morning],
+      ["what do I do now", "what do I do now", morning],
+      ["what should I do?", "what should I do?", morning],
     ] as const) {
       const { outcome } = (await call("play_act", { token, words })).value;
       expect(outcome).toMatchObject({

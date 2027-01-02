@@ -215,7 +215,10 @@ export const usingFamily: VisitorFamily<"using"> = {
         : [undefined];
       return tools.map((tool) => {
         const action = { use: rule.name, targetId, ...(tool && { toolId: tool.id }) };
-        return offer({ kind: "use", ...action }, rule.before, VISITOR_USE, action);
+        return {
+          ...offer({ kind: "use", ...action }, rule.before, VISITOR_USE, action),
+          suggestion: rule.before,
+        };
       });
     }),
     ...things.flatMap((tool) =>
@@ -224,12 +227,15 @@ export const usingFamily: VisitorFamily<"using"> = {
           target === tool || !usableProperty(act.state, target.item, "targetUses")?.includes(use)
             ? []
             : [
-                offer(
-                  { kind: "use", toolId: tool.id, targetId: target.id, use },
-                  `${use} ${target.name} with ${tool.name}`,
-                  VISITOR_USE,
-                  { toolId: tool.id, targetId: target.id, use },
-                ),
+                {
+                  ...offer(
+                    { kind: "use", toolId: tool.id, targetId: target.id, use },
+                    `${use} ${target.name} with ${tool.name}`,
+                    VISITOR_USE,
+                    { toolId: tool.id, targetId: target.id, use },
+                  ),
+                  suggestion: `${use} ${target.name} with ${tool.name}`,
+                },
               ],
         ),
       ),

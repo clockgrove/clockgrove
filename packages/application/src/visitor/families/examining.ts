@@ -117,10 +117,13 @@ export const examiningFamily: VisitorFamily<"examining"> = {
         if (!result.ok) return [];
         return result.choices.map((sense) => {
           const verb = sense === "look" ? "look at" : sense === "listen" ? "listen to" : sense;
-          return offer({ kind: "examine", target, sense }, `${verb} ${name}`, VISITOR_EXAMINE, {
-            target,
-            sense,
-          });
+          const listed = offer(
+            { kind: "examine", target, sense },
+            `${verb} ${name}`,
+            VISITOR_EXAMINE,
+            { target, sense },
+          );
+          return sense === "look" ? { ...listed, suggestion: listed.says } : listed;
         });
       });
       return [

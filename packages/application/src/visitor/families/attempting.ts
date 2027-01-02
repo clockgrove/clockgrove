@@ -11,6 +11,7 @@ import {
   createWorldState,
   discoveryNeedSenses,
   type LifecyclePolicy,
+  samePerson,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -312,7 +313,7 @@ function optionsOf({ request, pair, effects }: Prepared): string {
   const { spaceId, offers = [], menu } = request;
   const listed = [
     ...(effects ?? offers),
-    ...(menu?.acts ?? []).map(({ hint: _, ...act }) => act),
+    ...(menu?.acts ?? []).map(({ hint: _, suggestion: _suggestion, ...act }) => act),
   ].map((option) => encodeCanonicalNodeJson(option));
   return sha256Hex(
     new TextEncoder().encode(encodeCanonicalNodeJson([spaceId, pair ?? null, listed.sort()])),
@@ -435,6 +436,12 @@ function placeEnquiry(menu: VisitorWordsMenu, action: string) {
   return menu.acts.find(({ act }) => act.kind === "examine" && act.target === "here" && !act.sense);
 }
 
+function asksForDirection(action: string) {
+  return /^what (?:do|should|can) i do(?: now| next| here)?[?.!]*$/iu.test(
+    action.trim().replace(/\s+/gu, " "),
+  );
+}
+
 /** What the model chose of a words menu: an act of the list, or none. A strike or find is neither. */
 function chosenOf(
   { request }: Prepared,
@@ -445,6 +452,13 @@ function chosenOf(
   if (!menu || reply.status !== "completed") return undefined;
   const { proposal } = reply.value;
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
+  // A standalone request for direction is a direct line, even after a previous act.
+  if (asksForDirection(request.action)) {
+    const listeners = menu.acts.filter(({ resident, whole }) => resident && whole);
+    if (listeners.length !== 1) return "none";
+    const { whole: _, ...talk } = listeners[0]!;
+    return { ...talk, payload: { ...talk.payload, text: request.action } };
+  }
   if (proposal.kind === "none") return placeEnquiry(menu, request.action) ?? "none";
   if (proposal.kind === "which" && "offers" in proposal && Array.isArray(proposal.offers)) {
     const names = new Set<string>();
@@ -515,13 +529,23 @@ const unfit = ({ offer, operands }: Unfit) =>
 const SUGGESTED = 4;
 
 /** The refusal of words that fit no act, naming a few of different kinds that are open now. */
-function fitsNone({ acts }: VisitorWordsMenu) {
+function fitsNone({ acts }: VisitorWordsMenu, guidance?: VisitorAct) {
   const kinds = new Map<string, string>();
-  for (const { act, says, unseen, everywhere, ending, refusal } of acts)
-    if (!unseen && !everywhere && !ending && !refusal && !kinds.has(act.kind))
-      kinds.set(act.kind, says);
+  for (const { act, suggestion, unseen, everywhere, ending, refusal } of acts)
+    if (suggestion && !unseen && !everywhere && !ending && !refusal && !kinds.has(act.kind))
+      kinds.set(act.kind, suggestion);
   const open = inWords([...kinds.values()].slice(0, SUGGESTED), "or");
-  const reason = "Nothing you can do here matches that.";
+  const goals = guidance
+    ? (guidance.state.games?.open ?? []).flatMap(({ game, players }) => {
+        if (!players.some((player) => player.status === "playing" && samePerson(player, guidance)))
+          return [];
+        const declared = guidance.policy.games?.find(({ id }) => id === game);
+        return declared ? [`${declared.name}: ${declared.about}`] : [];
+      })
+    : [];
+  const reason = guidance
+    ? goals.join(" ") || "Look around to see what’s here."
+    : "Nothing you can do here matches that.";
   return refused({
     code: "no-effect",
     reason: open ? `${reason} You could ${open}.` : reason,
@@ -1149,7 +1173,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       if (chosen === "none" || "alternatives" in chosen)
         return {
           ...(chosen === "none"
-            ? fitsNone(menu!)
+            ? fitsNone(menu!, asksForDirection(action) ? act : undefined)
             : refused({
                 code: "no-effect",
                 reason: `Which do you mean: ${inWords(chosen.alternatives, "or")}?`,
