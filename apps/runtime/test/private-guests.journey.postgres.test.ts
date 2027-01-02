@@ -14,21 +14,35 @@ it("keeps private play, invitations, passes and page reloads outside town", asyn
 }) => {
   const start = await guestWorlds(onTestFinished);
   const { call, world, client } = await start("private", true, undefined, {
-    policy: { sharedGuests: false, privateGuests: true, livingOnly: true },
+    policy: {
+      sharedGuests: false,
+      privateGuests: true,
+      livingOnly: true,
+      title: "The Lantern",
+      opening: "Talk to the keeper about the lamp.",
+      description: "Keep the light burning.",
+    },
+  });
+  expect(client.getServerVersion()).toMatchObject({
+    title: "The Lantern",
+    description: "Keep the light burning.",
   });
   expect(await call("play_join")).toMatchObject(closed);
   const mine = await call("play_start");
   expect(mine.error, mine.value.error).toBe(false);
   const { token, world: scope, personaId } = mine.value;
   expect(scope.worldId).not.toBe(world.scope.worldId);
+  expect(mine.value.howTo).toMatch(/^Talk to the keeper about the lamp\./u);
+  expect(mine.value.title).toBe("The Lantern");
   const { worldName } = mine.value;
+  expect(worldName.split(" ")).toHaveLength(3);
   expect(await call("play_worlds", { token })).toMatchObject({
     error: false,
     value: { private: true, worlds: [{ name: worldName, worldId: scope.worldId }] },
   });
   expect(await call("play_join", { token, worldName })).toMatchObject({
     error: false,
-    value: { world: scope, personaId },
+    value: { world: scope, personaId, title: "The Lantern", worldName },
   });
   const invite = await call("play_invite", { token });
   expect(invite.error).toBe(false);

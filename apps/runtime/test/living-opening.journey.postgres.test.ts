@@ -24,6 +24,7 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const pack = await packWith(join(import.meta.dirname, "../../../worlds/tallowmere"), work, {
       visitors: (policy) => {
+        policy.title = "Tallowmere";
         const race = {
           name: "Town race",
           about: "Find the finish before the others.",
@@ -57,6 +58,8 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
         return reply.value;
       }
       function first(answer: Record<string, unknown>) {
+        expect(answer.title).toBe("Tallowmere");
+        expect(answer.howTo).toMatch(/^Find the finish before the others\./u);
         expect(answer.opening).toBe(opening);
         expect(answer.look).toBeDefined();
         expect(Object.keys(answer).indexOf("opening")).toBeLessThan(
@@ -80,6 +83,7 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
       first(town);
       const home = await play("play_start", { token: town.token, time: "play", name: "Robin" });
       first(home);
+      expect(home.worldNamePurpose).toBe("Use these three words to find this private world again.");
       expect(home.goals).toEqual([goal]);
       expect(home.look.you).toEqual({ id: home.personaId, name: "Robin", kind: "visitor" });
       expect(home.time.moves).toBe("play");
@@ -87,6 +91,8 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
       expect(await play("play_look", host)).not.toHaveProperty("opening");
       const friend = await play("play_join", { invitation: home.invitation, name: "Ash" });
       first(friend);
+      expect(friend.worldName).toBe(home.worldName);
+      expect(friend.worldNamePurpose).toBe(home.worldNamePurpose);
       expect(friend.personaId).not.toBe(home.personaId);
       for (const [player, name] of [
         [home, "Robin"],
@@ -97,6 +103,7 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
       }
       for (const { token } of [town, home, friend]) {
         const back = await play("play_join", { token });
+        expect(back.title).toBe("Tallowmere");
         expect(back).not.toHaveProperty("opening");
         expect(back.goals).toEqual([goal]);
         expect((await play("play_recap", { token })).opening).toBe(opening);

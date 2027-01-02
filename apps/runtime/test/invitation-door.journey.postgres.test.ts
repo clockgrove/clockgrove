@@ -142,6 +142,11 @@ it("refuses new invitations when play stops and tells a late arrival", async ({
   });
   expect(await call("play_join", { invitation })).toMatchObject({
     error: false,
-    value: { over: "game-1", gameOver: "This world’s game has ended." },
+    value: {
+      title: "Five minutes",
+      over: "game-1",
+      gameOver: "This world’s game has ended.",
+      howTo: "This world’s game has ended.",
+    },
   });
 });

@@ -10,9 +10,9 @@ export const frameLimit = 32 * 1024 * 1024;
 // RADIO_DEADLINE_MS plus the same ten seconds of overhead as the radio client.
 export const jobTimeout = 190_000;
 // A child can write arbitrary stderr. Forward only fixed painting diagnostics.
-const fact = "form|light|pieces|kind|words|states|holder|number|sample";
+const fact = "form|light|lit|pieces|kind|words|states|holder|number|sample";
 const value =
-  "valid|unexpected|missing|known|cant-tell|daylight|illuminated|dark|place|way|thing|person|absent|present|different|-?[0-9]+";
+  "valid|unexpected|missing|known|cant-tell|true|false|daylight|illuminated|dark|place|way|thing|person|absent|present|different|-?[0-9]+";
 const refusal = new RegExp(
   `^clockgrove-media: painting refused fact=(?:${fact}) expected=(?:${value}) read=(?:${value})$`,
   "u",

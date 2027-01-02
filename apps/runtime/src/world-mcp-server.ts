@@ -493,6 +493,9 @@ export async function answerStatelessMcp(
   build: (server: McpServer, fail: (text: string) => void) => void,
   info: {
     readonly name: string;
+    readonly guest?: true;
+    readonly title?: string;
+    readonly description?: string;
     readonly instructions: string;
     readonly poll?: boolean;
     readonly webhook?: true | ((request: Request) => Promise<Response>);
@@ -510,7 +513,7 @@ export async function answerStatelessMcp(
     const eventName = params?.name;
     const visitorEvent = typeof eventName === "string" && eventName.startsWith("visitor.");
     const call = { method: String(method), name: eventName, arguments: params?.arguments };
-    const guestVisitor = info.name === "clockgrove-world-guest" && visitorEvent;
+    const guestVisitor = info.guest === true && visitorEvent;
     if (
       !visitorEvent &&
       typeof info.webhook === "function" &&
@@ -553,7 +556,12 @@ export async function answerStatelessMcp(
     const handler = createMcpHandler(
       () => {
         const server = new McpServer(
-          { name: info.name, version: "1.0.0" },
+          {
+            name: info.name,
+            version: "1.0.0",
+            ...(info.title && { title: info.title }),
+            ...(info.description && { description: info.description }),
+          },
           {
             instructions: info.instructions,
             ...((events || info.apps) && {
