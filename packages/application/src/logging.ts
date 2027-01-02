@@ -285,7 +285,7 @@ export function rejectionCode(result: import("./world-command/types.js").WorldCo
       : value.status === "denied"
         ? value.reasonCode
         : undefined;
-  if (code && /^[a-zA-Z0-9_.-]+$/u.test(code)) return code as RejectionCode;
+  return code && /^[a-zA-Z0-9_.-]+$/u.test(code) ? (code as RejectionCode) : undefined;
 }
 
 /** Every field a record may carry besides its event, level and time. Closed values only. */
