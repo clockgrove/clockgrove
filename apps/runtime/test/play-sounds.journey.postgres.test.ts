@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 import { RADIO } from "../../media-factory/test/radio-fixtures.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { collectRadio } from "./whole-turn.js";
 
 it("speaks the change and sounds only the visitor's performed acts", async () => {
   const stopped = "The hum stops. Why? Even the gulls are quiet.";
@@ -33,15 +34,7 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
           presents: "sound",
         });
         const world = inputs.at(-1)!.world;
-        if (result.clip) {
-          await expect
-            .poll(
-              async () =>
-                (await tool("play_look", { token: player, clip: result.clip, presents: "sound" }))
-                  .clip,
-            )
-            .toBeUndefined();
-        }
+        await collectRadio(tool, player, result.clip);
         const parts = mixes.slice(start);
         return { result, world, parts, effects: parts.filter(({ role }) => role === "effect") };
       };
@@ -172,10 +165,7 @@ it("keeps the world's effects and background out of a sight-only visitor's clip"
       expect(world).toMatchObject({ withoutHearing: true, heard: [] });
       expect(world.performed).toBeUndefined();
       expect(world.lines).toEqual([]);
-      if (lit.clip)
-        await expect
-          .poll(async () => (await tool("play_look", { token, clip: lit.clip })).clip)
-          .toBeUndefined();
+      await collectRadio(tool, token, lit.clip);
       expect(mixes).toEqual([]);
     },
     { holdMediaTime: true, factory, hum: true, effects: true, hearing: false },

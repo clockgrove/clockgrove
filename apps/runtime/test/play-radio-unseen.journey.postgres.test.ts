@@ -7,6 +7,7 @@ import { decodeWorldPerceptions } from "../../../packages/client/src/index.js";
 import { RADIO } from "../../media-factory/test/radio-fixtures.js";
 import { guestWorlds } from "./guest-shared-world.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { collectRadio } from "./whole-turn.js";
 
 it("matches silent and custom latch sounds without sight", async ({ onTestFinished }) => {
   const { factory, mixes } = recordedFactory({
@@ -46,13 +47,7 @@ it("matches silent and custom latch sounds without sight", async ({ onTestFinish
     expect(value.outcome).toMatchObject({ status: "committed", performed: { kind } });
   }
   const { value } = await call("play_look", { token, turnMedia: "radio", presents: "sound" });
-  if (value.clip)
-    await expect
-      .poll(
-        async () =>
-          (await call("play_look", { token, clip: value.clip, presents: "sound" })).value.clip,
-      )
-      .toBeUndefined();
+  await collectRadio(call, token, value.clip);
   expect(JSON.stringify(value.items)).toContain("You hear a latch move.");
   expect(JSON.stringify(value.items)).not.toContain("north");
   const cues = decodeWorldPerceptions(value).flatMap((item) => item.doorSound ?? []);

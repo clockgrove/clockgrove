@@ -49,3 +49,20 @@ export async function wholeTool(
   });
   return [first!, ...all];
 }
+
+/** A radio clip carries only sound. Both guest harnesses read it as the
+ * original listener and keep the action's result for the caller. */
+export async function collectRadio(
+  call: (name: string, args: Body) => Promise<Body>,
+  token: string,
+  clip?: string,
+) {
+  if (!clip) return;
+  expect(clip).toMatch(/^[a-f0-9]{64}$/u);
+  await expect
+    .poll(async () => {
+      const reply = await call("play_look", { token, clip, presents: "sound" });
+      return (reply.value ?? reply).clip;
+    })
+    .toBeUndefined();
+}

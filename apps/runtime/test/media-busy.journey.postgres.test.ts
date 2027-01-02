@@ -10,7 +10,7 @@ import { localMedia } from "../local/media.js";
 import type { RuntimeScope } from "../src/types.js";
 import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
-import { holdMediaTime, inlineParts } from "./media-time.js";
+import { holdMediaTime } from "./media-time.js";
 import { startPrivateWorld } from "./private-world-fixture.js";
 import { withClient } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
@@ -70,7 +70,6 @@ it("reports busy with a retry time for ambience, radio and collection without co
             },
           ],
         });
-        inlineParts();
         expect(await worldTurn(media, turn, "sound")).toEqual(busy("Sound clip"));
         expect(await worldTurn(media, turn, "radio")).toEqual(busy("Radio play"));
         const moment = () =>

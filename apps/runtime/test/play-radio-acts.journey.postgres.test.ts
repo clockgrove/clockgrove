@@ -15,6 +15,7 @@ import { RADIO } from "../../media-factory/test/radio-fixtures.js";
 import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { act } from "./guest-word-case.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { collectRadio } from "./whole-turn.js";
 
 const lamp = "beacon.glass";
 const hammer = "beacon.hammer";
@@ -96,13 +97,7 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
         presents: "sound",
       });
       expect(value.outcome, words).toMatchObject({ status: "committed" });
-      if (value.clip)
-        await expect
-          .poll(
-            async () =>
-              (await call("play_look", { token, clip: value.clip, presents: "sound" })).value.clip,
-          )
-          .toBeUndefined();
+      await collectRadio(call, token, value.clip);
       expect(
         mixes
           .slice(start)

@@ -6,6 +6,7 @@
 import { expect, it } from "vitest";
 import { lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { collectRadio } from "./whole-turn.js";
 
 it("speaks the player's own names for handles in outcomes and other players' acts", async () => {
   const { factory, inputs, mixes } = recordedFactory({
@@ -39,13 +40,7 @@ it("speaks the player's own names for handles in outcomes and other players' act
       });
       expect(said.outcome.text).toContain(text);
       expect(said.look.people).toEqual([]);
-      if (said.clip)
-        await expect
-          .poll(
-            async () =>
-              (await tool("play_look", { token, clip: said.clip, presents: "sound" })).clip,
-          )
-          .toBeUndefined();
+      await collectRadio(tool, token, said.clip);
       const lines = mixes.flatMap(({ words }) => (words ? [words] : []));
       expect(said.items).toContainEqual(
         expect.objectContaining({ text: "It is your turn in Table." }),

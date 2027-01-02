@@ -6,6 +6,7 @@
 import { expect, it } from "vitest";
 import { lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { collectRadio } from "./whole-turn.js";
 
 it("sounds witnessed doors and lids once, including reversals and world openings", async () => {
   const target = "beacon.lamp";
@@ -28,20 +29,7 @@ it("sounds witnessed doors and lids once, including reversals and world openings
           presents: "sound",
         });
         const world = inputs.at(-1)!.world;
-        if (result.clip) {
-          await expect
-            .poll(
-              async () =>
-                (
-                  await tool("play_look", {
-                    token: other.token,
-                    clip: result.clip,
-                    presents: "sound",
-                  })
-                ).clip,
-            )
-            .toBeUndefined();
-        }
+        await collectRadio(tool, other.token, result.clip);
         return { world, effects: mixes.slice(start).filter(({ role }) => role === "effect") };
       };
       // A request the app cannot play produces no radio clip to carry the cue.

@@ -10,6 +10,7 @@ import { member } from "./account-tools.js";
 import { lighthouseWorld } from "./lighthouse-world.js";
 import { mediaClock } from "./media-time.js";
 import { recordedFactory } from "./recorded-factory.js";
+import { wholeTurn } from "./whole-turn.js";
 
 it("serves a player's picture and sound only to that player", async () => {
   const issuer = {
@@ -49,7 +50,11 @@ it("serves a player's picture and sound only to that player", async () => {
       expect(JSON.stringify(friend)).not.toContain(subject);
       expect(friend.look.people).toContainEqual({ name: "Ada", kind: "visitor", id: personaId });
       const seen = await play("play_look", { token, turnMedia: "both", presents: "both" });
-      expect(seen.blocks).toContainEqual(
+      const blocks = await wholeTurn({ clip: seen.clip, content: seen.blocks }, async (clip) => {
+        const more = await play("play_look", { token, clip, presents: "both" });
+        return { clip: more.clip, content: more.blocks };
+      });
+      expect(blocks).toContainEqual(
         expect.objectContaining({ type: "image", mimeType: "image/png" }),
       );
       expect(inputs[0]?.answer.guestId).toBe(personaId);
@@ -91,7 +96,6 @@ it("serves a player's picture and sound only to that player", async () => {
     },
     {
       clock,
-      inline: true,
       factory,
       uploads: true,
       hum: true,

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
-import { build } from "esbuild";
+import { build, type Plugin } from "esbuild";
 import { expect, type OnTestFinishedHandler, vi } from "vitest";
 import { livingRefusalCodes } from "../../../packages/client/src/living-refusals.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
@@ -83,6 +83,25 @@ export const line = (id: string, text: string, kind = "say") => ({
   text,
 });
 
+// Scope the timer binding to world-media. Keep the production implementation
+// intact and observe its factory through the test wrapper.
+const mediaTimers: Plugin = {
+  name: "media-timers",
+  setup(builder) {
+    builder.onResolve({ filter: /\/world-media\.js$/ }, ({ importer }) =>
+      importer.endsWith("/media-time-worker.ts")
+        ? undefined
+        : { path: join(import.meta.dirname, "media-time-worker.ts") },
+    );
+    builder.onLoad({ filter: /\/src\/world-media\.ts$/ }, async ({ path }) => ({
+      loader: "ts",
+      contents:
+        'import { mediaTimeout as setTimeout } from "../test/media-time-worker.js";\n' +
+        (await readFile(path, "utf8")),
+    }));
+  },
+};
+
 // The run's one build of the local Worker, or a bundle without a Wrangler deploy dry run.
 export async function buildWorker(
   work: string,
@@ -94,7 +113,7 @@ export async function buildWorker(
   return build({
     entryPoints: [join(import.meta.dirname, "../local/world-entry.ts")],
     ...(clock && {
-      inject: [join(import.meta.dirname, "media-time-worker.ts")],
+      plugins: [mediaTimers],
       define: { INLINE_PARTS: String(!!clock.inline), CONTROLLED: String(!!clock.controlled) },
     }),
     outfile,

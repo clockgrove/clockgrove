@@ -15,7 +15,7 @@ import { containerFactory, type FactoryState, mediaSlot } from "../src/media-con
 import type { RuntimeScope } from "../src/types.js";
 import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
-import { holdMediaTime, inlineParts } from "./media-time.js";
+import { holdMediaTime } from "./media-time.js";
 import { art, recordedFactory } from "./recorded-factory.js";
 import { withClient } from "./world-fixture.js";
 import { enablePreviewInspection } from "./world-owner/authoring.js";
@@ -261,9 +261,22 @@ it("plans private slots and settles a painting after the caller disconnects", as
       grant: async () => ({ allowed, granted: allowed }),
     };
     const callerMedia = { ...media, retain: <T>(start: () => Promise<T>) => start() };
-    holdMediaTime(true);
-    inlineParts(true);
-    const mixed = await worldTurn(callerMedia, both, "both");
+    const clock = holdMediaTime();
+    const picture = Promise.withResolvers<void>();
+    const retain = state.retain;
+    state.retain = (work) => {
+      retain(work);
+      void work.then((part: unknown) => {
+        if (part && typeof part === "object" && "form" in part && part.form === "pictures")
+          picture.resolve();
+      });
+    };
+    const answering = worldTurn(callerMedia, both, "both");
+    await picture.promise;
+    clock.expire();
+    const mixed = await answering;
+    state.retain = retain;
+    clock.restore();
     expect(mixed.clip).toMatch(/^turn-/u);
     expect(mixed.content.at(-2)?.type).toBe("image");
     sound.resolve();
