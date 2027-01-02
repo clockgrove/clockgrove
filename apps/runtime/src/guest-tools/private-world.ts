@@ -150,7 +150,7 @@ export async function enterWorld(
         })),
       };
     const scope = await shared.authorizedScope(bound);
-    const look = await shared.lookAt(bound, scope);
+    const look = await shared.lookAt(bound, scope, { joining: true });
     return {
       world,
       as,

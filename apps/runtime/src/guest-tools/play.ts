@@ -31,7 +31,7 @@ export async function lookForPlay(
   shared: Pick<SharedPlay, "lookAt">,
   token: string,
   scope: Fields,
-  placeId?: string,
+  placeId?: string | { joining: true },
   entering?: boolean,
   includeEffect?: (id: unknown) => boolean,
   held?: Parameters<SharedPlay["lookAt"]>[7],

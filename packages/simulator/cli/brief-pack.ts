@@ -123,7 +123,12 @@ function visitorPolicy(brief: NamedBrief) {
   const entity = (thing: { id: string; sentence: string }, id: string, kind: string) => {
     things.set(thing.id, id);
     const label = named(thing.id, kind);
-    return { id, name: label, description: thing.sentence.trim() || `${label} is here.` };
+    return {
+      id,
+      name: label,
+      ...(kind === "Resident" ? { proper: true } : { article: "the" }),
+      description: thing.sentence.trim() || `${label} is here.`,
+    };
   };
   const entities = [
     ...brief.actors.map((entry, index) => entity(entry, actorId(index), "Resident")),

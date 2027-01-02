@@ -8,6 +8,7 @@ import {
   THING_FACTS,
 } from "./facts.js";
 import { array, compareText, exact, identity, isRecord, text } from "./validation/shape.js";
+import { type NameReading, readNameReading } from "./visitor-policy.js";
 
 export const WORLD_GENERATOR_TYPE = "clockgrove.world-generator";
 
@@ -32,7 +33,7 @@ export interface RoomPart {
 }
 
 /** A thing part: an entity the generator may place, an actor of `archetype`. */
-export interface ThingPart {
+export interface ThingPart extends NameReading {
   readonly id: string;
   readonly name: string;
   readonly description: string;
@@ -134,12 +135,13 @@ function room(value: unknown, path: string, seen: Set<string>): RoomPart {
 function item(value: unknown, path: string, seen: Set<string>): ThingPart {
   return readTogether<ThingPart>((attempt, report) => {
     const needed = ["id", "name", "description", "archetype", "facts"];
-    const record = exact(value, needed, [], path, "INVALID_POLICY", report);
+    const record = exact(value, needed, ["article", "proper"], path, "INVALID_POLICY", report);
     const words = (key: string) =>
       attempt(() => text(record[key], `${path}.${key}`, "INVALID_POLICY"));
     return {
       id: attempt(() => partId(record.id, `${path}.id`, seen)),
       name: words("name"),
+      ...readNameReading(record, path, report),
       description: words("description"),
       archetype: attempt(() => identity(record.archetype, `${path}.archetype`)),
       facts: attempt(() => facts(record.facts, `${path}.facts`, "thing")),

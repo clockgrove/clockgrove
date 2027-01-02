@@ -50,6 +50,10 @@ genesis scenario that checks the opening clock and saves it with its matching go
 reference for `pack check`. The command runs the check on the staged files, returns
 its result and saves the directory only on success. Supply a fresh output path for each edit.
 
+`pack validate`, `pack check`, `pack build` and `world check` report visitor entities missing
+a [sentence form](../../world-pack-sdk/docs/visitor-policy/names.md) in a single advisory
+`MISSING_ARTICLE` entry in `result.findings`. The check still succeeds.
+
 `clockgrove pack check --pack <directory>` runs the simulator's
 [external pack checks](../../simulator/docs/conformance.md#installed-conformance) on one source pack.
 Staging bundles the worker with esbuild. Running it requires the optional peer `wrangler@4.176.0`

@@ -117,7 +117,7 @@ run with, needing no kernel run:
 
 | Directory under `worlds/` | Pack |
 | --- | --- |
-| `fixture` | `clockgrove.test-world@1.7.0` |
+| `fixture` | `clockgrove.test-world@1.9.0` |
 | `fixture/personality` | `clockgrove.personality-hall@1.0.0` |
 | `fixture/reference` | `clockgrove.fixture-hall@1.8.0` |
 | `fixture/routines` | `fixture.routines@1.1.0` |
@@ -125,7 +125,7 @@ run with, needing no kernel run:
 | `playground` | `clockgrove.playground@1.1.0` |
 | `routine-household` | `fixture.routine-household@1.0.0` |
 | `tallowmere` | `clockgrove.tallowmere@1.3.0` |
-| `wickerfold` | `sample.wickerfold@1.1.0` |
+| `wickerfold` | `sample.wickerfold@1.3.0` |
 
 ### Personality-free controls
 
