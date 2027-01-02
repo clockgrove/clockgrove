@@ -4241,9 +4241,9 @@ END;
 $$;
 ROLLBACK;
 
--- Belief revisions (0095): only the world's system principal records BeliefRevised at version 2,
--- citing an allowed decision of its own world whatever ceiling that decision ran under; the 0088
--- writer route no longer admits a belief revision for any principal. The actor_beliefs projection is
+-- Belief revisions: only the world's system principal records BeliefRevised at version 2,
+-- citing an allowed decision of its own world whatever ceiling that decision ran under.
+-- The general cognitive event policy excludes belief revisions. The actor_beliefs projection is
 -- private_cognition, written and moved only by that principal beside a revision this same transaction
 -- inserted, only forward, and never deleted.
 BEGIN;
@@ -4284,8 +4284,8 @@ BEGIN
       WHERE tenant_id = 'tenant-a' AND command_id = 'command-a';
   END LOOP;
 
-  -- The seeded command-a decision is principal-a's own, allowed under a private_cognition ceiling:
-  -- before 0095 the writer policy admitted a belief revision citing it.
+  -- The seeded command-a decision is principal-a's own. Its private_cognition
+  -- ceiling does not authorize that principal to record a belief revision.
   FOR attempt IN SELECT * FROM (VALUES
     ('world principal', 'system:world:world-a', 'command-public', 2, 'inserted'),
     ('world principal, version 3', 'system:world:world-a', 'command-public', 3, 'insufficient_privilege'),
@@ -5068,7 +5068,7 @@ ROLLBACK;
 
 -- Relationship revisions (issue 542): only the world's system principal records RelationshipRevised at
 -- version 1, citing an allowed decision of its own world whatever ceiling that decision ran under; the
--- 0088 writer route admits no relationship revision for any principal. The actor_relationships
+-- general cognitive event policy admits no relationship revision for any principal. The actor_relationships
 -- projection is private_cognition, written and moved only by that principal beside a revision this
 -- same transaction inserted, only forward, never off its key, counterpart or type, and never deleted.
 -- Relationship reads are also world-scoped (runtime_world_cognition_reader): the world's system
@@ -5113,7 +5113,7 @@ BEGIN
   END LOOP;
 
   -- The seeded command-a decision is principal-a's own, allowed under a private_cognition ceiling:
-  -- the 0088 writer policy admits other cognitive types citing it, never this one.
+  -- the general cognitive event policy admits other cognitive types citing it, never this one.
   FOR attempt IN SELECT * FROM (VALUES
     ('world principal', 'system:world:world-a', full_ceiling, 'command-public', 1, 'good', 'inserted'),
     ('world principal, version 2', 'system:world:world-a', full_ceiling, 'command-public', 2, 'good', 'insufficient_privilege'),
@@ -5864,7 +5864,7 @@ BEGIN
   IF (SELECT count(*) FROM clockgrove.cognitive_search WHERE event_id = 'memory-x-pending') <> 1 THEN
     RAISE EXCEPTION 'the world''s system principal did not index its own event';
   END IF;
-  -- The rebuild from the journal (0098's backfill) holds exactly the rows the writer wrote: never the
+  -- The rebuild from the journal holds exactly the rows the writer wrote: never the
   -- episode principal-a appended itself, which the writer refused above.
   IF EXISTS (SELECT 1 FROM clockgrove.cognitive_search_journal WHERE event_id = 'memory-x-own')
      OR (SELECT array_agg(event_id ORDER BY event_id) FROM clockgrove.cognitive_search_journal

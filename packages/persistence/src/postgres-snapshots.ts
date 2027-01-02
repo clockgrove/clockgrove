@@ -189,7 +189,7 @@ export function committedPartitionOf(
 }
 
 /**
- * PartitionSnapshotStore over `clockgrove.snapshots` (migration 0013). Each call is one short authorized
+ * PartitionSnapshotStore over `clockgrove.snapshots`. Each call is one short authorized
  * transaction under RLS, never inside a journal transaction; rows are only appended, and a snapshot's
  * cognition record only by the transaction that appends its row.
  */
@@ -385,7 +385,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
   }
 
   /**
-   * Up to `limit` partitions due for a snapshot (migration 0030): no compatible one yet, or the head
+   * Up to `limit` partitions due for a snapshot: no compatible one yet, or the head
    * at least `interval` events past the latest compatible one; least recently attempted first, then
    * most behind. Listing them stamps each as attempted. Each comes with its world's system principal
    * and a `public_scene` ceiling, the class of snapshots and of the events they copy.
@@ -399,7 +399,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
       readonly scope: WorldPartitionScope;
     }[]
   > {
-    // The current compatibility set but the pack hash, which 0030 takes from each world's installation.
+    // snapshot_due_partitions adds the pack hash from each world's installation.
     const { packContentHash: _pack, ...current } = snapshotCompatibility("");
     return withClientTransaction(this.client, {}, async () => {
       const result = await this.client.query(

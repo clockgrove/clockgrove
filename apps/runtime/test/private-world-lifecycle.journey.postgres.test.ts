@@ -139,7 +139,7 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   const owners = () => Promise.all(names.map((name) => fixture!.spaceStorage(name)));
   expect((await owners()).some((owner) => owner.keys > 0)).toBe(true);
   expect(retained()).toEqual({ answers: 1, passes: 2 });
-  // A placement made before the upgrade has no corresponding seat history.
+  // Expiry must cover the current placement even when its seat has no cleanup row.
   const seat = "00000000-0000-4000-8000-000000000001";
   const [tenant, world, timeline, space] = spaces[0]!;
   await sql(`INSERT INTO clockgrove.owner_placements
