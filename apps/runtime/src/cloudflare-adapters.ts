@@ -6985,6 +6985,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       respond: this.responder(),
       prepare: this.preparer(),
       research: this.research(),
+      readyModelStep: async (participant, fiber, limits) => {
+        const withheld = this.#providerTimeline?.kind === "branch";
+        const result = await this.stores()((store) =>
+          store.readyModelStep!(participant, fiber, limits, withheld),
+        );
+        if (typeof result === "string") return result;
+        return admitSpend(
+          this.stores(),
+          this.admissionFetch(),
+          () => this.environment.USAGE_WEBHOOK_SECRET,
+          participant,
+          fiber,
+          "model_call",
+          undefined,
+          "run_step",
+          withheld,
+          result,
+        );
+      },
       grants: (participant, fiber) =>
         this.grants(participant, fiber.scope, fiber.actorId, fiber.sessionId, spokenTurn(fiber)),
       submitCommand: (participant, fiber, proposal, call) =>
