@@ -76,6 +76,8 @@ async function save(
 
 it("checks local pairs and serves only matching scenes from the selected release", async () => {
   const { factory, inputs } = recordedFactory();
+  const { sound, speech, check } = factory.mediaFactory.paid.making;
+  const paid = { ...factory.mediaFactory.paid, making: { sound, speech, check } };
   const bucket = "lighthouse-scene-assets";
   const objects = new Map<string, Buffer>();
   const plans: Body[] = [];
@@ -136,12 +138,28 @@ it("checks local pairs and serves only matching scenes from the selected release
       {
         uploads: false,
         ...(version === "local" && {
-          factory: { ...factory, mediaFactory: { paid: factory.mediaFactory.paid } },
+          factory: { ...factory, mediaFactory: { paid } },
         }),
         paintings: async (pack) => {
           if (version === "local") {
-            const key = await save(pack, hall);
+            const custom = await save(pack, hall, original, "studio/ink");
             const findKey = await save(pack, found, replacement);
+            const local = await files.sceneAssets(await files.sceneInputs(pack, { paid }));
+            const audio = await deploy.planFactory(
+              { mediaFactory: { paid, maxInstances: 1 } },
+              {
+                secrets: [{ name: "VERCEL_AI_GATEWAY_API_KEY", consumer: "runtime/model-gateway" }],
+              },
+              { VERCEL_AI_GATEWAY_API_KEY: crypto.randomUUID() },
+              root,
+              pack,
+            );
+            expect(audio.plan.reports).toEqual([
+              "Lighthouse hall " + findKey + " no longer in the pack's list",
+            ]);
+            expect(audio.settings.shipped).toBeDefined();
+            expect(local.settings.shipped).toBeDefined();
+            const key = await save(pack, hall);
             const file = join(pack, "picture/scenes", key + ".png");
             await writeFile(file, "damaged");
             const plan = () => deploy.planFactory({}, {}, {}, root, pack);
@@ -180,7 +198,6 @@ it("checks local pairs and serves only matching scenes from the selected release
               pack,
             );
             expect(stale.plan.reports).toContain("Lighthouse hall " + key + " out of date");
-            const local = await files.sceneAssets(await files.sceneInputs(pack));
             const goldens = join(pack, "playtest-goldens");
             await mkdir(goldens);
             const text = "Count the tiles.";
@@ -221,7 +238,7 @@ it("checks local pairs and serves only matching scenes from the selected release
               const deployment = await plan();
               expect(deployment.plan.reports.sort()).toEqual(
                 [
-                  ...[old, recipe].map((k) => "Lighthouse hall " + k + " out of date"),
+                  ...[custom, old, recipe].map((k) => "Lighthouse hall " + k + " out of date"),
                   ...gone.map((k) => "Lighthouse hall " + k + " no longer in the pack's list"),
                 ].sort(),
               );

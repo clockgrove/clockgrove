@@ -64,6 +64,7 @@ export interface GuestBucket {
 }
 
 export interface GuestEnvironment extends RequestAdmissionEnvironment {
+  readonly WORLD_MEDIA?: string;
   readonly RUNTIME_ORIGIN?: string;
   readonly ASSETS_BUCKET?: GuestBucket;
   /** The digest of the definition this Worker version serves; unset, it serves none. */
