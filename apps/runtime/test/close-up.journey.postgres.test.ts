@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { pictureSettings } from "../../../infra/media-factory.js";
+import { command } from "../../media-factory/src/command.js";
 import type { RuntimeScope } from "../src/types.js";
 import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
@@ -33,17 +34,17 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       },
       service: {
         async fetch(url, init) {
-          const draw = String(url).endsWith("/draw");
-          if (!draw) {
-            paints++;
-            if (!JSON.parse(String(init?.body)).qualifiedReader) readings.push(art.readings.board);
-            readings.push(reading);
-          }
-          const frame = await factory.mediaCommand(
-            draw ? "draw" : "paint",
-            Buffer.from(String(init?.body)),
-            { gatewayKey: randomUUID(), signal: new AbortController().signal },
-          );
+          const input = Buffer.from(String(init?.body));
+          // Keep the full drawing warm within the close-up's remaining turn time.
+          if (String(url).endsWith("/draw"))
+            return new Response(new Uint8Array(await command("draw", [input])));
+          paints++;
+          if (!JSON.parse(input.toString()).qualifiedReader) readings.push(art.readings.board);
+          readings.push(reading);
+          const frame = await factory.mediaCommand("paint", input, {
+            gatewayKey: randomUUID(),
+            signal: new AbortController().signal,
+          });
           return new Response(new Uint8Array(frame));
         },
       },

@@ -107,6 +107,7 @@ async function serve(config: object) {
         RUNTIME_ORIGIN: ORIGIN,
         CLIENT_ORIGINS: "[]",
         TRUSTED_ISSUERS: "[]",
+        WORLD_MEDIA: JSON.stringify({ paid: { making: { painter: {} } } }),
         PROVIDER_ENVIRONMENT: "local",
         GUEST_DEFINITION: definition.digest,
         ...deploy.mcpAppVariables(apps),

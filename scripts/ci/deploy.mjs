@@ -383,7 +383,7 @@ export function telemetrySecrets(endpoint, headers, recipient = undefined) {
  * `MODERATION_SHADOW_CONFIG` and `BRING_MEDIA` are always written, the judge and the bringing cap
  * as the empty string when the world names none, so a Wrangler file keeping earlier vars cannot keep
  * an old opt-out, a removed judge or an old cap. Clear retired settings even with keep_vars.
- * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown }, personalDetails?: "on" | "opt-out", allowSwearing?: boolean, moderationJudge?: Record<string, unknown>, crisisJudge?: Record<string, unknown>, bringing?: Record<string, unknown> }} config
+ * @param {{ domains: { runtime: string }, authentication: { providerEnvironment: string, trustedIssuers: unknown, clientOrigins: unknown, safetyRules: unknown }, personalDetails?: "on" | "opt-out", moderationJudge?: Record<string, unknown>, bringing?: Record<string, unknown> }} config
  * @param {Record<string, string> | undefined} vars the Wrangler file's `vars`
  * @param {boolean} [keepVars] the Wrangler file's `keep_vars`
  * @returns {Record<string, string>}
@@ -398,7 +398,6 @@ export function workerVariables(config, vars, keepVars = false) {
     CLIENT_ORIGINS: JSON.stringify(config.authentication.clientOrigins),
     SAFETY_RULES: JSON.stringify(config.authentication.safetyRules),
     PERSONAL_DETAILS: config.personalDetails ?? "on",
-    ALLOW_SWEARING: config.allowSwearing === true ? "true" : "false",
     MODERATION_SHADOW_CONFIG: config.moderationJudge ? JSON.stringify(config.moderationJudge) : "",
     CRISIS_REFERRAL_CONFIG: config.crisisJudge ? JSON.stringify(config.crisisJudge) : "",
     BRING_MEDIA: config.bringing ? JSON.stringify(config.bringing) : "",
@@ -1546,7 +1545,6 @@ export async function runDeployment() {
           ...gateway.vars,
           ...search.vars,
         };
-        output.log(`allowSwearing: ${wrangler.vars.ALLOW_SWEARING}`);
         assert.equal(
           config.authentication.providerEnvironment,
           target,

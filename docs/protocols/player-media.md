@@ -272,7 +272,17 @@ For living turns the world checks the author’s `picture/scenes/` paintings fir
 
 The town shares a successful board check across its worlds for each reader model and painting recipe. A mismatch, an uncertain reading or a failed qualification requires another board check on the next painting. The paint job pays for any board read.
 
-Living pictures compare the player’s current view with their previous look on the same timeline, including text turns. When a requested picture does not arrive, the next one still compares with the look before it. Things and people in none of the player’s earlier looks are marked new. While a painting is underway, look again to collect it. A failed check costs the town the bill. A player hears of that failure once and may explicitly ask again. Any fallback drawing belongs only to that turn. Checking availability without a look, collecting a clip or repeating a keyed act does not advance the comparison.
+Living pictures compare the player’s current view with their previous look on the same timeline, including text turns. When a requested picture does not arrive, the next one still compares with the look before it. Things and people in none of the player’s earlier looks are marked new. While a painting is underway, look again to collect it. A failed check costs the town the bill. A player hears of that failure once and may explicitly ask again. Any fallback drawing belongs only to that turn. Checking availability without a look, collecting sound or repeating a keyed act does not advance the comparison.
+
+Turn answers include drawings and place clips ready within two seconds. For
+late parts, send the returned `clip` to `/v1/runtime/visitors/turn` with the
+same player's credentials, `scope`, `turnMedia: "radio"` and `presents` as
+for radio collection. One id covers the remaining parts of the original turn
+for ten minutes. Collection rechecks access and never starts another command.
+Collecting a drawing advances the comparison from the original look if it
+is still pending. An abandoned job becomes unavailable after two minutes.
+Optional fallback drawings use the time left in the painting turn.
+Subscribe to [visitor.media](mcp/visitor-events.md) for the ready id.
 
 ## Sounds
 

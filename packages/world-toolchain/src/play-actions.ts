@@ -242,9 +242,9 @@ export function fillOffer(
   return offer.asks ? withOperands(filled, { given, picked }, "") : filled;
 }
 
-// The asking family resolves identifiable possessions even when a look won't suggest them.
-function unresolved(offer: VisitorOffer) {
-  return offer.whole || offer.resident || (offer.unseen && offer.type !== "visitor.ask");
+// Asking and claiming name what they act on even when a look won't suggest them.
+function unresolved({ act, resident, type, unseen, whole }: VisitorOffer) {
+  return whole || resident || (unseen && type !== "visitor.ask" && act.kind !== "own-claim");
 }
 
 function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {

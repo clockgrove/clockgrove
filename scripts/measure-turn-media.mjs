@@ -78,7 +78,7 @@ try {
     };
     const store = () => ({ async shipped() {} });
     const slot = {
-      fetch: mediaSlot({ container }, undefined, store, {
+      fetch: mediaSlot({ container, retain() {} }, undefined, store, {
         async get() {
           reads++;
           return { arrayBuffer: async () => (await readFile(join(dir, "art.json"))).buffer };
@@ -87,6 +87,7 @@ try {
     };
     const factory = {
       ...containerFactory(() => slot),
+      retain: (start) => start(),
       settings: { look: { sounds: true }, digest },
       store,
     };

@@ -17,6 +17,11 @@ const events = [
   ["visitor.arrived", "A person came into view here.", ["personId"]],
   ["visitor.left", "A person left the visitor's view here.", ["personId"]],
   ["visitor.place", "The visible place or its conditions or exits changed.", ["placeId"]],
+  [
+    "visitor.media",
+    "A delayed picture or sound clip is ready. Collect it with play_look and this clip id.",
+    ["clip"],
+  ],
   ["visitor.outcome", "A game this player is in reached its outcome.", ["outcome"]],
   [
     "visitor.perception",
@@ -66,7 +71,7 @@ export function registerVisitorEvents(extension: EventsExtension, visit: Visit, 
           })
         : fields<unknown>(keys, optional),
       // A guest's only webhook is for news.
-      ...((guest || items || name === "visitor.outcome") && {
+      ...((guest || items || name === "visitor.outcome" || name === "visitor.media") && {
         delivery: { webhook: false } as const,
       }),
       async check(ctx, args, cursor) {

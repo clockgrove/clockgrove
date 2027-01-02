@@ -174,6 +174,10 @@ CREATE FUNCTION clockgrove.claim_player_media_removals() RETURNS TABLE(id uuid)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE due_item record;
 BEGIN
+  -- Retire late turns on this same cron page even if no player returns.
+  DELETE FROM clockgrove.turn_media WHERE ctid IN (
+    SELECT ctid FROM clockgrove.turn_media WHERE expires_at<=statement_timestamp()
+      ORDER BY expires_at LIMIT 20 FOR UPDATE SKIP LOCKED);
   -- Share the existing page size. A concurrent bring holds the item's shared lock.
   -- Unclaimed items never entered the journal. Retire the check directly
   -- without ending undo for unrelated play or accumulating erased markers.

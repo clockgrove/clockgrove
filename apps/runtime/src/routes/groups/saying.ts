@@ -71,9 +71,7 @@ async function say(
     const check = server.bindings
       .speechReferral?.(say.scope, context, decodeOpaqueId(say.messageId, "CommandId"), say.text)
       .catch(() => undefined);
-    const held = await server.personalDetails([say.text], say.scope, context, note, request, {
-      audience: "private",
-    });
+    const held = await server.personalDetails([say.text], say.scope, context, note, request);
     if (held !== undefined) return withSpeechReferral(held, await check);
     const addressed = await server.addressed(say.scope, say.actorId, context, note);
     if (addressed instanceof Response) return withSpeechReferral(addressed, await check);

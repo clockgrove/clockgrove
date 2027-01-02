@@ -311,10 +311,7 @@ it("takes a deployed Hyperdrive binding's connection string as opaque", () => {
 
 it("charges ordinary guest bearer requests to the verified guest subject", async () => {
   const issuer = "urn:clockgrove:private-games";
-  const token = await new SignJWT({})
-    .setProtectedHeader({ alg: "HS256" })
-    .setIssuer(issuer)
-    .sign(randomBytes(32));
+  const token = "cgg_" + "a".repeat(32);
   const limit = vi.fn(async () => ({ success: false }));
   const env = {
     RUNTIME_ORIGIN: "https://world.test",

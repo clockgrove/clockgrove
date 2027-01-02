@@ -90,7 +90,8 @@ export function localMedia(
           signal: commandSignal,
           ...(!paid && {
             ready: () => {
-              timer ??= setTimeout(() => deadline.abort(), 5000);
+              // Match the retained free command in container.mjs.
+              timer ??= setTimeout(() => deadline.abort(), 30_000);
             },
           }),
           ...(paid && account && { gatewayKey: account.key }),
