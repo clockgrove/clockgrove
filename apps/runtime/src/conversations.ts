@@ -3,6 +3,8 @@ import {
   ConversationRefusedError,
   type ConversationResponse,
   type ConversationStore,
+  type LoadedTalk,
+  type OpenConversation,
   type OwnerTalkRequest,
   type PromptDisclosure,
   promptMemories,
@@ -175,6 +177,7 @@ export type TurnOwnerAnswer<T> =
  * an NDJSON stream of `TalkStreamFrame`s that ends with the receipt or the refusal.
  */
 export interface TurnOwners {
+  loadTalk?(participant: ConversationParticipant, input: OpenConversation): Promise<LoadedTalk>;
   talk(
     actorId: string,
     participant: ConversationParticipant,

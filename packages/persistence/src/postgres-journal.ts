@@ -7,6 +7,7 @@ import type {
   JournalPostCommitNotifier,
   JournalReplayScope,
   JournalRevisionConflictKind,
+  KeyEncryptionKeys,
   PositionedJournalEvent,
   RuntimeAuthorizationContext,
   RuntimeFailureClass,
@@ -29,8 +30,9 @@ import {
   decodeActorTargetBinding,
   decodeAttributionIntent,
   decodeEventEnvelope,
+  decodeOpaqueId,
 } from "@clockgrove/contracts";
-
+import { PostgreSqlPlayerJournalKeys } from "./postgres-player-journal-keys.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 
@@ -64,11 +66,18 @@ interface PostgreSqlErrorLike {
   readonly where?: unknown;
 }
 
+interface RetryRow {
+  readonly command_bytes: unknown;
+  readonly command_sealed: boolean;
+  readonly world_id: string;
+}
+
 export class PostgreSqlJournal implements Journal, JournalOutcomeReader {
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly notifier?: JournalPostCommitNotifier,
     private readonly testHooks: PostgreSqlJournalTestHooks = {},
+    private readonly playerKeys?: KeyEncryptionKeys,
   ) {}
 
   async execute<TResult>(
@@ -100,19 +109,27 @@ export class PostgreSqlJournal implements Journal, JournalOutcomeReader {
     commandId: CommandId,
     commandBytes: Uint8Array,
   ): Promise<StoredJournalOutcome<TResult> | undefined> {
-    const query = await withClientTransaction(
+    return withClientTransaction(
       this.client,
-      { authorization, begin: "BEGIN READ ONLY" },
-      () =>
-        this.client.query(
-          `SELECT status, result, attribution ${RETRY_RECEIPT}
-            AND command_bytes = $3::bytea
+      { authorization, begin: this.playerKeys ? "BEGIN" : "BEGIN READ ONLY" },
+      async () => {
+        const query = await this.client.query(
+          `SELECT status, result, attribution, command_sealed, target_address->>'worldId' AS world_id,
+                CASE WHEN command_sealed THEN command_bytes END AS command_bytes ${RETRY_RECEIPT}
+            AND CASE WHEN command_sealed THEN request_hash='sha256:' || encode(sha256($3::bytea),'hex')
+                     ELSE command_bytes = $3::bytea END
             AND status IN ('committed', 'rejected')`,
           [authorization.tenantId, commandId, commandBytes],
-        ),
+        );
+        const row = query.rows[0] as RetryRow | undefined;
+        if (!row) return undefined;
+        if (row.command_sealed) {
+          const original = await this.readCommand(authorization, commandId, row);
+          if (!original || !Buffer.from(original).equals(commandBytes)) return undefined;
+        }
+        return decodeStoredOutcome<TResult>(row);
+      },
     );
-    const row = query.rows[0];
-    return row === undefined ? undefined : decodeStoredOutcome<TResult>(row);
   }
 
   /** The exact accepted bytes of a command ID's receipt in any status, for a server-built retry. */
@@ -120,21 +137,35 @@ export class PostgreSqlJournal implements Journal, JournalOutcomeReader {
     authorization: RuntimeAuthorizationContext,
     commandId: CommandId,
   ): Promise<Uint8Array | undefined> {
-    const query = await withClientTransaction(
+    return withClientTransaction(
       this.client,
-      { authorization, begin: "BEGIN READ ONLY" },
-      () =>
-        this.client.query(`SELECT command_bytes ${RETRY_RECEIPT}`, [
-          authorization.tenantId,
-          commandId,
-        ]),
+      { authorization, begin: this.playerKeys ? "BEGIN" : "BEGIN READ ONLY" },
+      async () => {
+        const query = await this.client.query(
+          `SELECT command_bytes, command_sealed,
+          target_address->>'worldId' AS world_id ${RETRY_RECEIPT}`,
+          [authorization.tenantId, commandId],
+        );
+        const row = query.rows[0] as RetryRow | undefined;
+        return row && this.readCommand(authorization, commandId, row);
+      },
     );
-    const bytes = (query.rows[0] as { readonly command_bytes?: unknown } | undefined)
-      ?.command_bytes;
-    if (bytes === undefined) return undefined;
-    if (!(bytes instanceof Uint8Array))
+  }
+
+  private async readCommand(
+    authorization: RuntimeAuthorizationContext,
+    commandId: CommandId,
+    row: RetryRow,
+  ) {
+    if (!(row.command_bytes instanceof Uint8Array))
       throw new TypeError("PostgreSQL returned malformed command bytes");
-    return new Uint8Array(bytes);
+    if (!row.command_sealed) return new Uint8Array(row.command_bytes);
+    if (!this.playerKeys || !row.command_bytes.length) return undefined;
+    return new PostgreSqlPlayerJournalKeys(this.client, this.playerKeys).openCommand(
+      { ...authorization, worldId: decodeOpaqueId(row.world_id, "WorldId") },
+      commandId,
+      row.command_bytes,
+    );
   }
 }
 

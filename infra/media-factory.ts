@@ -21,16 +21,18 @@ export const readerBudgetError = { path: ["maxMicrousd"], message: readerMessage
 
 const making = z
   .strictObject({
-    painter: route.refine(painterBudget, { path: ["maxMicrousd"], message: painterMessage }),
+    painter: route.refine(painterBudget, { path: ["maxMicrousd"], message: painterMessage }).optional(),
     sound: route,
-    reader: route.partial({ model: true }).refine(readerBudget, readerBudgetError),
+    reader: route.partial({ model: true }).refine(readerBudget, readerBudgetError).optional(),
     speech: z.strictObject({ maxMicrousd: amount }).optional(),
     // The factory's MIN_CHECK_MICROUSD for a 30 second line.
     check: z.strictObject({ maxMicrousd: amount.min(20000) }).optional(),
   })
   .refine((m) => !!m.speech === !!m.check, "supply speech and check together")
   .refine(
-    (m) => m.painter.model !== (m.reader.model ?? "google/gemini-3-flash"),
+    (m) => !!m.painter === !!m.reader, "supply painter and reader together")
+  .refine(
+    (m) => !m.painter || m.painter.model !== (m.reader?.model ?? "google/gemini-3-flash"),
     "choose a reader different from the painter",
   );
 

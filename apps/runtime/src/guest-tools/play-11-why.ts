@@ -6,10 +6,20 @@ import { definePlayTool, refuse } from "./play.js";
 import { sharedRun } from "./played-acts.js";
 import { FILE_WORDS, type Fields, list, text } from "./schema.js";
 
+const comic =
+  "For a comic of what happened to a thing, pass thing with strip true: `captions` tell it at once, with what the player missed left open, and `key` is there when it can be drawn. Then pass that key as strip, with `presents`, for the picture. ";
+
 definePlayTool({
+  discover(features, description, properties) {
+    if (features.has("strip")) return { description, properties };
+    const { strip: _strip, ...rest } = properties;
+    return { description: description.replace(comic, ""), properties: rest };
+  },
   name: "play_why",
   description:
-    "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. Pass damage: true alone for all damage you may read. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). Pass refusalId from play_act or play_recap to revisit a refusal. For a comic of what happened to a thing, pass thing with strip true: `captions` tell it at once, with what the player missed left open, and `key` is there when it can be drawn. Then pass that key as strip, with `presents`, for the picture. With none of these, the last thing the player perceived or their refusal if more recent. It takes no time and uses up nothing new." +
+    "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. Pass damage: true alone for all damage you may read. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). Pass refusalId from play_act or play_recap to revisit a refusal. " +
+    comic +
+    "With none of these, the last thing the player perceived or their refusal if more recent. It takes no time and uses up nothing new." +
     FILE_WORDS,
   properties: {
     token: text,

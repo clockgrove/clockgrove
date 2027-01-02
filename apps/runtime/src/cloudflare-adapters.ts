@@ -49,9 +49,11 @@ import {
   judgeCrisisReferral,
   LateChoices,
   type LifecycleWorkflowEnvelope,
+  type LoadedTalk,
   MAX_ACTOR_ACTIVATIONS,
   type ModerationJudgement,
   type ModerationShadowPolicy,
+  type OpenConversation,
   type OwnerTalkRequest,
   operationRefusal,
   PAIRED_FIXTURE_MODEL,
@@ -73,6 +75,7 @@ import {
   ruleCommandId,
   runtimeLogRecord,
   type ShadowDecider,
+  StaleTalkThreadError,
   type StanceAsked,
   type StoredCommandProposal,
   stanceLines,
@@ -5488,6 +5491,50 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     if (stored && stored.id !== scheduled.id) await this.cancelSchedule(stored.id);
   }
 
+  // One hot thread per actor. Interleaving guests and eviction simply miss.
+  #thread: { key: string; loading: Promise<LoadedTalk> } | undefined;
+  private async loadThread(
+    participant: ConversationParticipant,
+    input: OpenConversation,
+    candidate?: string,
+  ) {
+    const key = JSON.stringify([
+      participant.tenantId,
+      participant.principalId,
+      participant.personaId,
+      input.scope.worldId,
+      input.scope.timelineId,
+      input.scope.spaceId,
+      input.actorId,
+      input.threadId,
+      input.voiceMode,
+      participant.privacyCeiling,
+    ]);
+    if (this.#thread?.key === key) {
+      const loaded = await this.#thread.loading;
+      if (!candidate || loaded.sessionId === candidate) return loaded;
+    }
+    const loading = this.stores()((store) => store.loadTalk(participant, input, candidate));
+    this.#thread = { key, loading };
+    try {
+      return await loading;
+    } catch (error) {
+      if (this.#thread?.loading === loading) this.#thread = undefined;
+      throw error;
+    }
+  }
+
+  async loadTalk(participant: ConversationParticipant, input: OpenConversation) {
+    return measuredOwner(true, async () => {
+      try {
+        return { loaded: await this.loadThread(participant, input) };
+      } catch (error) {
+        if (error instanceof ConversationRefusedError) return { error: error.code };
+        throw error;
+      }
+    });
+  }
+
   /** Guest play already waits for the terminal frame. Snapshot counters only after that work. */
   async playTalk(
     scope: RuntimeScope,
@@ -5528,14 +5575,39 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         await this.ready(scope, context, actorId);
         this.#talkContexts.set(participant, context);
         if (!request.previewFixtureRunKey) await this.recoverOnce(scope, participant, actorId);
-        const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
+        if (request.guestThread) {
+          const loadedTalk = await this.loadThread(
+            participant,
+            request.guestThread,
+            request.sessionId,
+          );
+          request = { ...request, sessionId: loadedTalk.sessionId, loadedTalk };
+        }
         const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
         const writer = writable.getWriter();
         const write = (frame: TalkStreamFrame) =>
           void writer.write(encodeTalkFrame(frame)).catch(() => undefined);
-        const done = this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined)
-          .talk(participant, request, write, admitted)
+        const dispatch = async () => {
+          const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
+          return this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined).talk(
+            participant,
+            request,
+            write,
+            admitted,
+          );
+        };
+        const initialThread = this.#thread;
+        const done = dispatch()
+          .catch(async (error: unknown) => {
+            if (!(error instanceof StaleTalkThreadError) || !request.guestThread) throw error;
+            // Session identity scopes both the activation lane and the sealed inputs.
+            if (this.#thread === initialThread) this.#thread = undefined;
+            const loadedTalk = await this.loadThread(participant, request.guestThread);
+            request = { ...request, sessionId: loadedTalk.sessionId, loadedTalk };
+            return dispatch();
+          })
           .then(async (outcome) => {
+            if (outcome.refused && request.guestThread) this.#thread = undefined;
             if (outcome.refused === "conversation_busy") {
               const status = await this.stores(request.previewFixtureRunKey !== undefined)(
                 (store) => store.turnStatus(participant, request),
@@ -5558,6 +5630,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
             await writer.close();
           })
           .catch(async (error: unknown) => {
+            if (request.guestThread) this.#thread = undefined;
             if (error instanceof ConversationRefusedError) {
               write({
                 type: "refused",

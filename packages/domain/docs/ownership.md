@@ -27,6 +27,12 @@ optional:
 | `open` | the rooms where anyone may do as they like with anyone's things |
 | `claims` | a [claim rule](claims.md#the-packs-rule) for things: `standing: "stays"`, tended by `keep` |
 
+To offer players the choice to claim unowned things, set `"ownership": {"schemaVersion": 1}`
+inside `policy`. Worlds with [trading](trades.md) or [shops](shops.md) already use ownership
+for exchanges and offer claims too. Without any of these sections, neither the play menu nor
+suggestions after a refusal propose a claim. This controls suggestions only. Direct attempts
+still follow the rules below.
+
 ## Consent
 
 Residents need a player's leave to take or harm that player's things. The player

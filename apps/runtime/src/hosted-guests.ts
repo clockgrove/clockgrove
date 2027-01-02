@@ -80,6 +80,7 @@ export function hostedGuests(
           scope,
           spaces,
           policy: definition.policy,
+          media: env.WORLD_MEDIA ? JSON.parse(env.WORLD_MEDIA) : undefined,
           ledger,
           guest: { issuer: `${origin}/private-games`, audience: origin },
           issuers: JSON.parse(env.TRUSTED_ISSUERS ?? "[]"),
