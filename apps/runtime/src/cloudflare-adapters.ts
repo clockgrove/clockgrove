@@ -2965,7 +2965,7 @@ export class SpaceDO extends OwnerAdapter {
             Promise.race([
               startDueConsolidation(
                 this.environment,
-                runtimeConnection(this.environment),
+                runtimeConnection(this.environment, "dedicated"),
                 hint.commit,
                 controller.signal,
               ),

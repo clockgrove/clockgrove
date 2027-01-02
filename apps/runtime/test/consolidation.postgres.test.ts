@@ -1703,15 +1703,32 @@ describe("consolidation jobs over PostgreSQL", () => {
         await database.truth(`INSERT INTO clockgrove.cognitive_events
           (tenant_id,world_id,timeline_id,actor_id,actor_sequence,event_id,event_type,schema_version,simulation_time,privacy_class,payload,payload_hash,principal_id,command_id,authority_decision_id)
           VALUES ('${TENANT}','${WORLD}','${TIMELINE}','${actorId}',1,'episode-recovery-${n}','EpisodeRecorded',2,1000,'private_cognition',${json(payload)},'${hash(payload)}','system:world:${WORLD}','command-seed','authority-seed')`);
-        const actorScope = { ...scope, actorId };
-        const opened = await openConsolidation(generated, {
-          scope: actorScope,
-          simulationTime: 4000,
-        });
-        if (opened.status !== "opened") throw new Error(`expected opened, got ${opened.status}`);
-        expect(
-          (await runConsolidation(generated, actorScope, opened.job.consolidationId)).state,
-        ).toBe("committed");
+      }
+      let trips = 0;
+      const store = new PostgreSqlConsolidationStore({
+        query(statement, values) {
+          trips++;
+          return database.clients[0]!.query(statement, values);
+        },
+      });
+      const actors = Array.from({ length: 17 }, (_, n) => `fixture.recovery-${n}`);
+      for (const page of [actors.slice(0, 16), actors.slice(16)]) {
+        trips = 0;
+        const jobs = await store.openDue(
+          scope,
+          page,
+          0,
+          4000,
+          16,
+          ports.policy,
+          new AbortController().signal,
+        );
+        expect(trips).toBe(16);
+        expect(jobs.map(({ job }) => job.actorId)).toEqual([...page].sort());
+        for (const { job } of jobs)
+          expect((await runConsolidation(generated, job, job.consolidationId)).state).toBe(
+            "committed",
+          );
       }
       const eligibleActor = await database.truth(
         "SELECT actor_id FROM clockgrove.actor_documents ORDER BY document_id DESC LIMIT 1",

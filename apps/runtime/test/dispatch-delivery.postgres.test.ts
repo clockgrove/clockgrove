@@ -76,7 +76,7 @@ describe("committed events dispatch exactly once", () => {
     await run(journal(), command("crash"));
     const crashing: DispatchStore = {
       claim: (request) => stores[0]!.claim(request),
-      settle: () => Promise.reject(new Error("crashed")),
+      settlePage: () => Promise.reject(new Error("crashed")),
     };
     await expect(sweepDispatches(sweepRequest(0), { store: crashing, publisher })).rejects.toThrow(
       "crashed",
@@ -125,9 +125,10 @@ describe("committed events dispatch exactly once", () => {
     if (durableStore === undefined) throw new Error("dispatch fixture store absent");
     const store: DispatchStore = {
       claim: (request) => durableStore.claim(request),
-      settle: async (authorization, settlement) => {
-        if (settlement.outcome === "retry") delays.push(settlement.retryAfterMs);
-        return durableStore.settle(authorization, settlement);
+      settlePage: async (authorization, settlements) => {
+        for (const settlement of settlements)
+          if (settlement.outcome === "retry") delays.push(settlement.retryAfterMs);
+        return durableStore.settlePage(authorization, settlements);
       },
     };
     publisher.failing = true;
@@ -179,6 +180,67 @@ describe("committed events dispatch exactly once", () => {
     });
     expect(await due()).toMatchObject({ delivered: 0 });
   });
+});
+
+it("packs a page and retries only the refused batch with constant database calls", async () => {
+  const batches: string[][] = [];
+  const sendBatch = async (messages: readonly { body: QueueEnvelope<unknown> }[]) => {
+    batches.push(messages.map(({ body }) => body.messageId));
+    if (batches.length === 2) throw new Error("unavailable");
+  };
+  const env = {
+    WORLD_REACTIONS_QUEUE: {
+      sendBatch,
+      send: (body: QueueEnvelope<unknown>) => sendBatch([{ body }]),
+    },
+  } as unknown as RuntimeEnvironment;
+  let trips = 0;
+  const store = new PostgreSqlDispatchStore({
+    query(sql, values) {
+      trips++;
+      return db.clients[1]!.query(sql, values);
+    },
+  });
+  const drain = () => sweepWorldReactions(env, store, sweepRequest().authorization, 1000);
+  await run(journal(), command("single"));
+  await drain();
+  const one = trips;
+  batches.length = trips = 0;
+  for (let i = 0; i < 202; i++) await run(journal(), command(`page-${i}`));
+  await db.truth(
+    "UPDATE clockgrove.event_dispatches SET payload=jsonb_build_object('x', repeat('x', 131072)) WHERE dispatch_id='dispatch-page-2-j-a'",
+  );
+  const result = await drain();
+  expect(one).toBe(12);
+  expect(trips).toBe(one);
+  expect(result).toEqual({ delivered: 101, retried: 100, failed: 1, stale: 0 });
+  expect(batches.map((batch) => batch.length)).toEqual([100, 100, 1]);
+  expect(new Set(batches.flat()).size).toBe(201);
+  expect(await statuses("page-2", "last_error_class")).toBe("failed:1:permanent");
+  await db.truth(
+    "UPDATE clockgrove.event_dispatches SET next_attempt_at=now() WHERE status='pending'",
+  );
+  expect(await drain()).toEqual({ delivered: 100, retried: 0, failed: 0, stale: 0 });
+  expect(batches.slice(3).map((batch) => batch.sort())).toEqual([batches[1]!.sort()]);
+});
+
+it("keeps the committed page when the next claim times out", async () => {
+  const names = ["timeout-a", "timeout-b", "timeout-c"];
+  for (const name of names) await run(journal(), command(name));
+  const durable = stores[0]!;
+  const controller = new AbortController();
+  const store: DispatchStore = {
+    claim(request) {
+      controller.signal.throwIfAborted();
+      controller.abort(new Error("deadline"));
+      return durable.claim(request);
+    },
+    settlePage: (authorization, settlements) => durable.settlePage(authorization, settlements),
+  };
+  await expect(sweepDispatches(sweepRequest(0), { store, publisher })).rejects.toThrow("deadline");
+  expect(sent()).toHaveLength(2);
+  expect(await sweep(stores[1], 0)).toEqual({ delivered: 1, failed: 0, retried: 0, stale: 0 });
+  expect(sent().sort()).toEqual(names.map((name) => `dispatch-${name}-j-a@1`));
 });
 
 function sweepRequest(leaseMs = 3_600_000) {

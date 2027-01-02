@@ -164,8 +164,16 @@ export function playerMediaStore(
         return true;
       });
     },
-    attached(job: string) {
-      return query<boolean>("SELECT clockgrove.player_media_attached($1,$2,$3) AS value", job);
+    attached(jobs: readonly string[]) {
+      return transaction(async (client) => {
+        const { rows } = await client.query(
+          `SELECT job FROM unnest($3::text[]) job
+            WHERE CASE WHEN pg_input_is_valid(job, 'uuid')
+                       THEN clockgrove.player_media_attached($1,$2,job::uuid) ELSE false END`,
+          [tenantId, worldId, jobs],
+        );
+        return new Set((rows as { job: string }[]).map(({ job }) => job));
+      });
     },
     queue(job: string) {
       return query<boolean>("SELECT clockgrove.queue_player_media($1,$2,$3) AS value", job);

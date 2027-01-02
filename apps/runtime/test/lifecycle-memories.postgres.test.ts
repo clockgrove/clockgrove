@@ -583,7 +583,17 @@ it("death retains private provenance while policy controls historical participan
         expect(await failConsolidation(ports, scope, consolidationId, "commit", "retry")).toBe(
           "failed",
         );
-        expect(await ports.store.due(scope, [actorId], 1000, 10800000000, 16)).toEqual([]);
+        expect(
+          await ports.store.openDue(
+            scope,
+            [actorId],
+            1000,
+            10800000000,
+            16,
+            ports.policy,
+            new AbortController().signal,
+          ),
+        ).toEqual([]);
         const opening = await openConsolidation(ports, { scope, simulationTime: 10800000000 });
         expect(opening.status).toBe("not-due");
         await withClientTransaction(client, { authorization: system }, async () => {

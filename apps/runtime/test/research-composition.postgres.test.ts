@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 13
 // test-claim: Governs encrypted queued research against malicious HTTP fixtures and reconciles lost
-//   attempts without resend
+//   attempts without resend. Bounds research trips across independent grants and stalled turns.
 // test-reason: Measured 9.4 s locally, over or within reach of tier 0's 15 s on CI's slower
 //   runners, so it runs after each merge to main.
 
@@ -40,7 +40,7 @@ import {
   McpRuntimeOperator,
   openPostgreSqlMcpProvider,
 } from "../src/mcp.js";
-import { composeResearch } from "../src/research.js";
+import { composeResearch, runResearchSweeps } from "../src/research.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
 
@@ -128,12 +128,7 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
       await applySqlFile(fixture.tools, fixture.environment, "tests/database/seed.sql");
       const sql = async (q: string) =>
         (await psqlQuery(fixture.tools, fixture.environment, q)).trim();
-      await sql("CREATE ROLE clockgrove_research_executor NOLOGIN NOINHERIT");
-      await applySqlFile(
-        fixture.tools,
-        fixture.environment,
-        "scripts/database/research-grants.sql",
-      );
+      await grantResearch(fixture);
       const keyring = await WebCryptoKeyring.fromJson(
         JSON.stringify({
           version: 1,
@@ -653,9 +648,14 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
                     const result = await target.query(text, values);
                     if (
                       interleave &&
-                      text.includes("coalesce(heartbeat_at,started_at)") &&
-                      !text.includes("UPDATE") &&
-                      result.rows.length > 0
+                      result.rows.some((row) => {
+                        const { checks } = row as {
+                          checks?: { effectId: string; recover: boolean }[];
+                        };
+                        return checks?.some(
+                          (check) => check.effectId === racing.call.effectId && check.recover,
+                        );
+                      })
                     ) {
                       interleaved++;
                       await interleave();
@@ -915,3 +915,120 @@ it("governs encrypted queued research against malicious HTTP fixtures and reconc
     );
   }
 }, 120_000);
+
+async function grantResearch(fixture: DatabaseFixture) {
+  await psqlQuery(
+    fixture.tools,
+    fixture.environment,
+    `DO $$ BEGIN
+    CREATE ROLE clockgrove_research_executor NOLOGIN NOINHERIT;
+    EXCEPTION WHEN duplicate_object THEN NULL;
+  END $$`,
+  );
+  await applySqlFile(fixture.tools, fixture.environment, "scripts/database/research-grants.sql");
+}
+
+it("bounds research trips per sweep and continues past stalled grants", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    await applyMigrations(fixture.tools, fixture.environment);
+    await applySqlFile(fixture.tools, fixture.environment, "tests/database/seed.sql");
+    await grantResearch(fixture);
+    const seed = (first: number, last: number) =>
+      psqlQuery(
+        fixture.tools,
+        fixture.environment,
+        `
+        SET session_replication_role=replica;
+        CREATE TEMP TABLE waiting AS SELECT 'waiting-'||lpad(n::text,4,'0') AS id
+          FROM generate_series(${first},${last}) n;
+        INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) SELECT 'tenant-a',id FROM waiting;
+        INSERT INTO clockgrove.world_memberships
+          (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+          SELECT 'tenant-a','world-a','timeline-a','space-a',id,id,id,ARRAY['member'],ARRAY['read'],
+            '{"version":1,"allowedCategories":["conversation"]}',statement_timestamp() FROM waiting;
+        INSERT INTO clockgrove.conversation_sessions
+          (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+          SELECT 'tenant-a',id,'world-a','timeline-a','partition-a','space-a','actor','cognitive' FROM waiting;
+        INSERT INTO clockgrove.conversation_participants(tenant_id,session_id,principal_id,persona_id)
+          SELECT 'tenant-a',id,id,id FROM waiting;
+        INSERT INTO clockgrove.conversation_turn_fibers
+          (tenant_id,session_id,message_id,world_id,timeline_id,actor_id,principal_id,persona_id,input_artifact_id,phase)
+          SELECT 'tenant-a',id,id,'world-a','timeline-a','actor',id,id,id,'approval_waiting' FROM waiting;
+      `,
+      );
+    const pages: { reads: number; trips: number; wakes: string[] }[] = [];
+    const pool = Array.from({ length: 4 }, () => connect(fixture.environment, fixture.database));
+    let fail = false;
+    const unused = (): never => {
+      throw new Error("unexpected research execution");
+    };
+    const research = composeResearch({
+      environment: "local",
+      withClient: async (operation) => {
+        const page = { reads: 0, trips: 0, wakes: [] as string[] };
+        pages.push(page);
+        const db = connect(fixture.environment, fixture.database, "clockgrove_admin");
+        try {
+          await db.query("SET ROLE clockgrove_research_executor");
+          return await operation({
+            query(text, values) {
+              page.reads++;
+              return db.query(text, values);
+            },
+          });
+        } finally {
+          await db.close();
+        }
+      },
+      withRuntimeClient: async (operation) => {
+        const db = pool.pop();
+        if (!db) throw new Error("over four concurrent grants");
+        try {
+          return await operation({
+            query(text, values) {
+              pages.at(-1)!.trips++;
+              return db.query(text, values);
+            },
+          });
+        } finally {
+          pool.push(db);
+        }
+      },
+      artifacts: unused,
+      network: { resolve: unused, request: unused },
+      adapter: { execute: unused },
+      publish: unused,
+      wake: async (target) => {
+        pages.at(-1)!.wakes.push(target.sessionId);
+        if (fail && target.sessionId === "waiting-0001") throw new Error("stalled participant");
+      },
+    });
+    try {
+      await seed(1, 32);
+      await research.sweep();
+      const small = pages.pop()!;
+      expect(small.wakes).toHaveLength(32);
+      await seed(33, 321);
+      const next = await research.sweep();
+      expect(pages[0]!.trips).toBe(small.trips);
+      expect(small.trips).toBe(128);
+      expect(small.reads).toBe(2);
+      expect(pages).toHaveLength(1);
+      expect(pages[0]!.reads).toBe(2);
+      await runResearchSweeps(next);
+      expect(pages.map((p) => p.reads)).toEqual([2, ...Array(10).fill(1)]);
+      expect(pages.map((p) => p.wakes.length)).toEqual([...Array(10).fill(32), 1]);
+      const expected = Array.from(
+        { length: 321 },
+        (_, i) => "waiting-" + String(i + 1).padStart(4, "0"),
+      );
+      expect(pages.flatMap((p) => p.wakes).sort()).toEqual(expected);
+      pages.length = 0;
+      fail = true;
+      await expect(runResearchSweeps(research.sweep)).rejects.toThrow("stalled participant");
+      expect(pages.flatMap((p) => p.wakes).sort()).toEqual(expected);
+    } finally {
+      await Promise.all(pool.map((db) => db.close()));
+    }
+  });
+});
