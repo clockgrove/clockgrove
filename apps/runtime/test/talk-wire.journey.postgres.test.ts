@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, open the thread in one statement, accept sealed inputs and lease in one statement, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and the recorded referral decision, reserve and admit the first step together, and reserve wake evidence after model admission.
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, open the thread in one statement, accept sealed inputs and lease in one statement, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and the recorded referral decision, publish the sealed prompt and run in one statement, reserve and admit the first step together, and reserve wake evidence after model admission.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -98,15 +98,26 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
           ),
         ).toBe(false);
         expect(position("principal_turn_sanction")).toBe(-1);
-        const claim = executions.findIndex(({ statement }) =>
-          statement.includes("lease_epoch = lease_epoch + 1"),
-        );
+        const claim = position("talk_publish");
+        expect(
+          executions.filter(({ statement }) => statement.includes("clockgrove.talk_publish(")),
+        ).toHaveLength(1);
         expect(claim).toBeGreaterThan(insert);
         const reserve = position("talk_ready");
         expect(
           executions.filter(({ statement }) => statement.includes("clockgrove.talk_ready(")),
         ).toHaveLength(1);
         expect(reserve).toBeGreaterThan(claim);
+        expect(reserve).toBe(claim + 1);
+        expect(
+          executions
+            .slice(insert + 1, reserve)
+            .filter(({ statement }) =>
+              /INSERT INTO clockgrove\.(artifact_references|agent_runs|run_steps|context_manifests)|lease_epoch = lease_epoch \+ 1|SET said_message_id|clockgrove\.prompt_outdated\(/iu.test(
+                statement,
+              ),
+            ),
+        ).toEqual([]);
         const preparation = executions.slice(insert + 1, claim).map(({ statement }) => statement);
         expect(
           preparation.filter((statement) =>

@@ -274,18 +274,35 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
           input.retentionClass !== "durable"
         )
           throw new TypeError("expected durable conversation inputs for one world");
-        const { ref, content, storageKey } = await this.preparePut(authorization, input, key);
-        return {
-          artifactId: ref.artifactId,
-          contentHash: ref.contentHash,
-          mediaType: ref.mediaType,
-          content: content === null ? null : lowercaseHex(content),
-          byteLength: ref.byteLength,
-          dataKeyVersion: ref.dataKeyVersion,
-          storageKey,
-        };
+        return this.sealTalkArtifact(authorization, input, loaded);
       }),
     );
+  }
+
+  async sealTalkArtifact(
+    authorization: RuntimeAuthorizationContext,
+    input: ArtifactInput,
+    loaded: Row,
+  ) {
+    if (
+      input.tenantId !== authorization.tenantId ||
+      loaded.tenant_id !== input.tenantId ||
+      loaded.world_id !== input.worldId ||
+      input.retentionClass !== "durable" ||
+      (input.privacyClass !== "conversation" && input.privacyClass !== "private_cognition")
+    )
+      throw new TypeError("expected durable talk artifact");
+    const key = input.privacyClass === "conversation" ? talkKeys.get(loaded) : undefined;
+    const { ref, content, storageKey } = await this.preparePut(authorization, input, key);
+    return {
+      artifactId: ref.artifactId,
+      contentHash: ref.contentHash,
+      mediaType: ref.mediaType,
+      content: content === null ? null : lowercaseHex(content),
+      byteLength: ref.byteLength,
+      dataKeyVersion: ref.dataKeyVersion,
+      storageKey,
+    };
   }
 
   private async preparePut(

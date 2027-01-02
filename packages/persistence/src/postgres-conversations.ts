@@ -112,6 +112,7 @@ import {
   PostgreSqlRunRecorder,
   policyEvaluationId,
   SCRIPTED_MODEL,
+  SCRIPTED_PROMPT_VERSION,
   type TalkRunStart,
 } from "./postgres-runs.js";
 import {
@@ -237,6 +238,7 @@ interface GuestContext {
 }
 
 interface BegunTurn {
+  readonly loaded: Row;
   readonly context?: GuestContext;
   readonly participant: ConversationParticipant;
   readonly holder: string;
@@ -418,7 +420,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly artifacts: ArtifactStore &
-      Partial<Pick<PostgreSqlArtifactStore, "sealTalkInputs">>,
+      Partial<Pick<PostgreSqlArtifactStore, "sealTalkInputs" | "sealTalkArtifact">>,
     private readonly newSessionId: () => string = () => `conversation-${crypto.randomUUID()}`,
     /** The model name turns and runs record: the fixture's, or the route alias answering. */
     private readonly model: string = SCRIPTED_MODEL,
@@ -986,6 +988,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const fiber = fiberOf(started.fiber as Row, scope);
     if (holder)
       begunTurns.set(fiber, {
+        loaded: row,
         participant,
         holder,
         session: (started.session as Row | null) ?? {
@@ -1124,40 +1127,80 @@ export class PostgreSqlConversationStore implements ConversationStore {
       throw error;
     }
     try {
-      const result = await this.transaction(participant, async () => {
-        // Before any row is locked: a deletion and an undo hold these locks while they lock sessions.
-        if (start !== undefined) {
-          const checked = await this.client.query(
-            "SELECT clockgrove.prompt_outdated($1,$2,$3,$4) AS outdated",
-            [
-              fiber.scope.tenantId,
-              fiber.scope.worldId,
-              start.promptEpoch,
-              start.run.promptArtifactId,
-            ],
-          );
-          if ((checked.rows[0] as { outdated: boolean }).outdated) return "outdated" as const;
-        }
-        if (needsRun) await this.requireTurnSession(fiber.scope, fiber.sessionId);
-        const current = await this.lockedFiber(fiber, start);
-        if (current === undefined || TERMINAL_TURN_PHASES.includes(current.phase)) return undefined;
-        // Never pair a context prepared before a competing claim or checkpoint with its reply.
-        if (
-          ((rebuild || fiber.phase === "accepted") && current.leaseEpoch !== fiber.leaseEpoch) ||
-          current.runId !== fiber.runId ||
-          current.replyArtifactId !== fiber.replyArtifactId
-        )
-          return undefined;
-        // A turn accepted before a mute is not claimed while it holds; it stays open and resumes
-        // once the actor or conversation is unmuted. Its previous attempt's run is left as it was.
-        if (await actorMuted(this.client, fiber.scope, current.actorId, fiber.sessionId))
-          throw new ConversationRefusedError("conversation_muted");
-        if (current.runId !== null)
-          await this.runs.close(fiber.scope.tenantId, current.runId, "abandoned", "owner_lost");
-        if (start !== undefined) {
-          const policy = fiber.messageId.startsWith("activation:")
-            ? await this.client.query(
-                `SELECT 1 FROM clockgrove.actor_activations a
+      const publish = async (prepared: NonNullable<typeof start>, guest: GuestContext) => {
+        const spoken = onModelInput
+          ? await this.lastHeard(stored, fiber, prepared.input, guest)
+          : undefined;
+        const { rows } = await authorizedRead(
+          this.client,
+          participant,
+          "SELECT clockgrove.talk_publish(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8,$9) AS claimed",
+          [
+            fiber.scope.worldId,
+            fiber.scope.timelineId,
+            fiber.sessionId,
+            fiber.messageId,
+            fiber.leaseEpoch,
+            holder,
+            prepared.promptEpoch,
+            capabilityRevision,
+            JSON.stringify({
+              sealed: prepared.sealed,
+              run: prepared.run,
+              manifest: prepared.manifest,
+              promptVersion: SCRIPTED_PROMPT_VERSION,
+              grounding: prepared.grounding,
+              selectionCallId: prepared.manifest.entries.find(
+                (entry) => entry.source === "retrieval" && entry.sourceId === "memory_selection",
+              )?.label,
+              selectionSucceeded: prepared.selectionSucceeded,
+              said: spoken?.message_id,
+            }),
+          ],
+        );
+        const row = (rows[0] as Row).claimed as Row | string | null;
+        if (row === null) return undefined;
+        if (row === "outdated") return "outdated" as const;
+        if (typeof row === "string")
+          throw new ConversationRefusedError(row as ConversationRefusalCode);
+        return { row, spoken };
+      };
+      const claim = () =>
+        this.transaction(participant, async () => {
+          // Before any row is locked: a deletion and an undo hold these locks while they lock sessions.
+          if (start !== undefined) {
+            const checked = await this.client.query(
+              "SELECT clockgrove.prompt_outdated($1,$2,$3,$4) AS outdated",
+              [
+                fiber.scope.tenantId,
+                fiber.scope.worldId,
+                start.promptEpoch,
+                start.run.promptArtifactId,
+              ],
+            );
+            if ((checked.rows[0] as { outdated: boolean }).outdated) return "outdated" as const;
+          }
+          if (needsRun) await this.requireTurnSession(fiber.scope, fiber.sessionId);
+          const current = await this.lockedFiber(fiber, start);
+          if (current === undefined || TERMINAL_TURN_PHASES.includes(current.phase))
+            return undefined;
+          // Never pair a context prepared before a competing claim or checkpoint with its reply.
+          if (
+            ((rebuild || fiber.phase === "accepted") && current.leaseEpoch !== fiber.leaseEpoch) ||
+            current.runId !== fiber.runId ||
+            current.replyArtifactId !== fiber.replyArtifactId
+          )
+            return undefined;
+          // A turn accepted before a mute is not claimed while it holds; it stays open and resumes
+          // once the actor or conversation is unmuted. Its previous attempt's run is left as it was.
+          if (await actorMuted(this.client, fiber.scope, current.actorId, fiber.sessionId))
+            throw new ConversationRefusedError("conversation_muted");
+          if (current.runId !== null)
+            await this.runs.close(fiber.scope.tenantId, current.runId, "abandoned", "owner_lost");
+          if (start !== undefined) {
+            const policy = fiber.messageId.startsWith("activation:")
+              ? await this.client.query(
+                  `SELECT 1 FROM clockgrove.actor_activations a
                  JOIN clockgrove.actor_activation_policies p USING (tenant_id,world_id,timeline_id,actor_id)
                  WHERE a.tenant_id=$1 AND a.session_id=$2 AND a.message_id=$3 AND a.actor_id=$4
                    AND (EXISTS (SELECT 1 FROM jsonb_array_elements(p.configurations) c
@@ -1165,45 +1208,45 @@ export class PostgreSqlConversationStore implements ConversationStore {
                      OR EXISTS (SELECT 1 FROM clockgrove.run_steps s
                                 WHERE s.tenant_id=a.tenant_id AND s.session_id=a.session_id
                                   AND s.evaluation_id=$5 AND s.outcome_code='evaluated'))`,
-                [
-                  fiber.scope.tenantId,
-                  fiber.sessionId,
-                  fiber.messageId,
-                  fiber.actorId,
-                  current.attempt > 0
-                    ? await policyEvaluationId(fiber.messageId.slice("activation:".length))
-                    : null,
-                ],
-              )
-            : { rows: [] };
-          await this.runs.beginTalk({
-            ...start.run,
-            deferModelAttempt: start.run.deferModelAttempt || policy.rows.length > 0,
-          });
-          await this.manifests.record(
-            {
-              tenantId: start.run.tenantId,
-              worldId: start.run.worldId,
-              timelineId: start.run.timelineId,
-              spaceId: start.run.spaceId,
-            },
-            start.manifest,
-          );
-          // A checkpointed answer is not asked for again: this attempt commits it, calling no
-          // provider, so its step counts no call (the abandoned run's step counted the real one).
-          if (current.replyArtifactId !== null)
-            await this.runs.modelAnswered(
-              fiber.scope.tenantId,
-              start.run.runId,
-              current.replyArtifactId,
-              NO_CALL_USAGE,
+                  [
+                    fiber.scope.tenantId,
+                    fiber.sessionId,
+                    fiber.messageId,
+                    fiber.actorId,
+                    current.attempt > 0
+                      ? await policyEvaluationId(fiber.messageId.slice("activation:".length))
+                      : null,
+                  ],
+                )
+              : { rows: [] };
+            await this.runs.beginTalk({
+              ...start.run,
+              deferModelAttempt: start.run.deferModelAttempt || policy.rows.length > 0,
+            });
+            await this.manifests.record(
+              {
+                tenantId: start.run.tenantId,
+                worldId: start.run.worldId,
+                timelineId: start.run.timelineId,
+                spaceId: start.run.spaceId,
+              },
+              start.manifest,
             );
-          // Nor is a command decided again: this attempt tells what became of it.
-          if (current.phase === "committing" && current.runId !== null)
-            await this.runs.commandCarried(fiber.scope.tenantId, current.runId, start.run.runId);
-        }
-        const claimed = await this.client.query(
-          `UPDATE clockgrove.conversation_turn_fibers
+            // A checkpointed answer is not asked for again: this attempt commits it, calling no
+            // provider, so its step counts no call (the abandoned run's step counted the real one).
+            if (current.replyArtifactId !== null)
+              await this.runs.modelAnswered(
+                fiber.scope.tenantId,
+                start.run.runId,
+                current.replyArtifactId,
+                NO_CALL_USAGE,
+              );
+            // Nor is a command decided again: this attempt tells what became of it.
+            if (current.phase === "committing" && current.runId !== null)
+              await this.runs.commandCarried(fiber.scope.tenantId, current.runId, start.run.runId);
+          }
+          const claimed = await this.client.query(
+            `UPDATE clockgrove.conversation_turn_fibers
               SET lease_epoch = lease_epoch + 1, attempt = attempt + 1, lease_holder = $4,
                   run_id = coalesce($5, run_id), capability_revision = $6,
                   answer_grounding = CASE WHEN reply_artifact_id IS NULL THEN $7::jsonb ELSE answer_grounding END,
@@ -1211,45 +1254,43 @@ export class PostgreSqlConversationStore implements ConversationStore {
                   phase = CASE phase WHEN 'accepted' THEN 'model_running' ELSE phase END
             WHERE ${FIBER_KEY}
             RETURNING ${FIBER_COLUMNS}, research_artifact_id, referral_checked, referral`,
-          [
-            ...fiberKey(fiber),
-            holder,
-            start?.run.runId ?? null,
-            capabilityRevision,
-            start?.grounding ?? null,
-            start?.manifest.inputRevision ?? null,
-          ],
-        );
-        const row = claimed.rows[0] as Row;
-        const held = fiberOf(row, { ...fiber.scope, spaceId: stored.spaceId });
-        if (!onModelInput || !start || held.phase !== "model_running") return { held };
-        const spoken = await this.lastHeard(stored, held, start.input, begun?.context);
-        return {
-          held,
-          checkpoint: { referral: this.referralOf(row), promptEpoch: start.promptEpoch },
-          initialModelAttempt:
-            !start.run.deferModelAttempt &&
-            !held.messageId.startsWith("activation:") &&
-            row.research_artifact_id === null &&
-            (held.attempt === 1 || refresh),
-          prepared: {
+            [
+              ...fiberKey(fiber),
+              holder,
+              start?.run.runId ?? null,
+              capabilityRevision,
+              start?.grounding ?? null,
+              start?.manifest.inputRevision ?? null,
+            ],
+          );
+          const row = claimed.rows[0] as Row;
+          const spoken =
+            onModelInput && start && row.phase === "model_running"
+              ? await this.lastHeard(stored, fiberOf(row, fiber.scope), start.input)
+              : undefined;
+          return { row, spoken };
+        });
+      const result =
+        start?.sealed && begun?.context ? await publish(start, begun.context) : await claim();
+      if (result === undefined || result === "outdated") return result;
+      const { row, spoken } = result;
+      const held = fiberOf(row, { ...fiber.scope, spaceId: stored.spaceId });
+      if (start && onModelInput && held.phase === "model_running")
+        onModelInput(
+          await this.modelInput(participant, stored, held, {
             spoken,
             research: row.research_artifact_id,
             input: start.input,
             prompt: start.prompt,
-          },
-        };
-      });
-      if (result === undefined || result === "outdated") return result;
-      if (result.prepared && onModelInput)
-        onModelInput(
-          await this.modelInput(participant, stored, result.held, result.prepared).catch(
-            (error: unknown) => ({ error }),
-          ),
-          result.initialModelAttempt,
-          result.checkpoint,
+            openHistory: begun?.context?.openHistory,
+          }).catch((error: unknown) => ({ error })),
+          !start.run.deferModelAttempt &&
+            !held.messageId.startsWith("activation:") &&
+            row.research_artifact_id === null &&
+            (held.attempt === 1 || refresh),
+          { referral: this.referralOf(row), promptEpoch: start.promptEpoch },
         );
-      return result.held;
+      return held;
     } catch (error) {
       if ((error as { code?: unknown }).code === "CG021")
         throw new ConversationRefusedError("conversation_full");
@@ -1352,7 +1393,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       if (policy?.retrievalScopes?.includes("session") === false) spoken = undefined;
     }
     // The turn may repeat it, so what is taken back from that reply is taken back from this turn.
-    if (spoken !== undefined)
+    if (spoken !== undefined && !context)
       await this.client.query(
         `UPDATE clockgrove.conversation_turn_fibers SET said_message_id = $5
             WHERE ${FIBER_KEY} AND lease_epoch = $4 AND phase = 'model_running'
@@ -1370,11 +1411,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
       input,
       prompt,
       spoken,
+      openHistory,
       research,
     }: {
       input: string;
       prompt: string;
       spoken: Row | undefined;
+      openHistory?: GuestContext["openHistory"];
       research: unknown;
     },
   ): Promise<TurnInput> {
@@ -1391,10 +1434,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
       said:
         spoken === undefined
           ? []
-          : (await this.sources(participant, stored, String(spoken.content_artifact_id))).slice(
-              0,
-              spoken.heard === null ? undefined : Number(spoken.heard),
-            ),
+          : (spoken.sources && openHistory
+              ? decodeReplySources(
+                  JSON.parse(decoder.decode(await openHistory(spoken.sources as Row))),
+                )
+              : await this.sources(participant, stored, String(spoken.content_artifact_id))
+            ).slice(0, spoken.heard === null ? undefined : Number(spoken.heard)),
     };
   }
 
@@ -3256,6 +3301,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     readonly prompt: string;
     readonly run: TalkRunStart;
     readonly manifest: ContextManifest;
+    readonly sealed?: Awaited<ReturnType<PostgreSqlArtifactStore["sealTalkArtifact"]>>;
     readonly selectionSucceeded: boolean;
     readonly grounding: string | null;
     /** How many deletions of media and undos the world had seen before any of this was read. */
@@ -3391,19 +3437,38 @@ export class PostgreSqlConversationStore implements ConversationStore {
       )
         ? "private_cognition"
         : "conversation";
-    await this.put(
-      participant,
-      stored,
-      promptArtifactId,
-      prompt,
-      "conversation_busy",
-      JSON_MEDIA_TYPE,
-      promptPrivacyClass,
-    );
+    const sealed =
+      guest &&
+      begun &&
+      !fiber.messageId.startsWith("activation:") &&
+      this.artifacts.sealTalkArtifact
+        ? await this.artifacts.sealTalkArtifact(
+            cognition(participant, promptPrivacyClass),
+            {
+              ...this.locator(stored, promptArtifactId),
+              bytes: encoder.encode(prompt),
+              mediaType: JSON_MEDIA_TYPE,
+              privacyClass: promptPrivacyClass,
+              retentionClass: "durable",
+            },
+            begun.loaded,
+          )
+        : undefined;
+    if (!sealed)
+      await this.put(
+        participant,
+        stored,
+        promptArtifactId,
+        prompt,
+        "conversation_busy",
+        JSON_MEDIA_TYPE,
+        promptPrivacyClass,
+      );
     const row = stored.row;
     return {
       input,
       prompt,
+      ...(sealed ? { sealed } : {}),
       selectionSucceeded,
       promptEpoch,
       grounding:
