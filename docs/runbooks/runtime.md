@@ -19,13 +19,21 @@ after a CORS preflight is answered and before any route, passes `request-admissi
   `403 {"error":"https_required"}`.
 - **Request budget.** The `REQUEST_LIMIT` Workers Rate Limiting binding holds the world's
   `budgets.requestsPerMinute` over 60 seconds. Each request spends one unit under the caller's key, prefixed
-  with the Worker's `RUNTIME_ORIGIN`: `sub:<iss> <sub>` from a bearer token the world's trusted
-  issuers verify, else `ip:<cf-connecting-ip>`, so a forged
+  with the Worker's `RUNTIME_ORIGIN`: `sub:<iss> <sub>` from a verified bearer or the
+  guest issuer's verified `arguments.token` on guest MCP, else `ip:<cf-connecting-ip>`, so a forged
   or invalid token spends its sender's address budget, never the subject it names. An exhausted
   budget answers `429 {"error":"rate_limited"}` with `retry-after: 60`. Each world has its own
   namespace and key prefix, so worlds never share budgets, and players behind one address are counted apart.
   Cloudflare counts per location, so the limit is approximate. `pnpm dev:world` counts the
   same way, 60 requests a minute unless `--requests-per-minute` raises it.
+
+To size anonymous traffic separately, set `budgets.addressRequestsPerMinute` in the world's
+environment file (1 to 10,000) and deploy. This publishes `ADDRESS_REQUEST_LIMIT`. Without it,
+address keys use `budgets.requestsPerMinute`. Count the peak starts and joins without a token
+behind the busiest shared address in one minute, plus discovery, retries and other anonymous
+calls. Locally, use `pnpm dev:world --address-requests-per-minute <count>`. Allow headroom for those bursts within what the world can serve from one unverified
+source. Set the player limit for one active player. Verified guest calls share that player's
+counter across MCP and guest routes. Missing, forged and expired tokens spend the address limit.
 
 To give one program a higher budget, set `budgets.relay` in the world's environment file, for example
 `{"issuer":"https://game.example","subject":"storyteller","requestsPerMinute":240}`.
@@ -1115,8 +1123,9 @@ declares the key in `<name>.secrets.json` ([infrastructure](infrastructure.md#ch
 naming none keeps Vercel AI Gateway. The Worker reads `MODEL_GATEWAY` and that gateway's key
 (`VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`); an unknown name resolves no key, so no call leaves.
 Under `openrouter` every runtime model call goes through OpenRouter's SDKs: Vercel routes move with the
-same `vendor/model` id and price, direct Anthropic routes are dropped, and a capped decision (the
-[crisis-referral](#crisis-referral) judge) answers `unjudged` unsent. Write a world's own model ids as
+same `vendor/model` id and price and direct Anthropic routes are dropped. For
+[crisis referral](#crisis-referral) choose a chat model supporting structured output and a token cap.
+On Vercel choose a decision model that returns probabilities. Write a world's own model ids as
 its gateway names them. The `dev:world` spend host and the demo and pilot keys stay Vercel. Contract:
 [model gateway](../../packages/model-gateway/docs/model-gateway.md).
 
@@ -1421,8 +1430,8 @@ Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`,
 
 ### Crisis referral
 
-The one live judgement ([contract](../protocols/decision-shadow.md#live-crisis-referral)). Bind
-`CRISIS_REFERRAL_CONFIG` beside the key:
+The one live judgement ([contract](../protocols/decision-shadow.md#live-crisis-referral)). Set
+`crisisJudge` in the deployment environment. Deploy publishes it as `CRISIS_REFERRAL_CONFIG`:
 
 ```json
 {

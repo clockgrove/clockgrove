@@ -18,6 +18,7 @@ import {
   AuthorizationRefusedError,
   type CatchUpWorkflowEnvelope,
   ConversationRefusedError,
+  crisisReferralPolicy,
   DispatchHintNotifier,
   decodeCatchUpWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
@@ -26,6 +27,7 @@ import {
   ingestionSystemAuthorization,
   isVisitorCommand,
   JournalRouteNotFoundError,
+  judgeCrisisReferral,
   type LifecycleWorkflowEnvelope,
   type McpReadEvidence,
   McpReadFailure,
@@ -400,6 +402,7 @@ import {
   admitGuestRequest,
   admitRequest,
   type CallerVerifier,
+  guestMcpAdmission,
   type RequestAdmissionEnvironment,
   refusePlainHttp,
 } from "./request-admission.js";
@@ -1118,6 +1121,72 @@ export async function expireKeptWorlds(env: RuntimeEnvironment) {
   );
 
   return result;
+}
+
+/** Include policy and player reads in the same deadline as the provider. */
+function speechReferral(
+  env: RuntimeEnvironment,
+): NonNullable<RuntimeOwnerBindings["speechReferral"]> {
+  const policy = crisisReferralPolicy(env.CRISIS_REFERRAL_CONFIG);
+  return async (scope, context, commandId, message, prepared) => {
+    const { principalId, personaId } = context;
+    if (!policy || !personaId || !worldModelGateway(env).key) return;
+    const account = runtimeConnection(env);
+    const speaker = { principalId, personaId };
+    const decider = privateDecision(
+      personalDetailsDecider(
+        env,
+        policy,
+        scope,
+        speaker,
+        account,
+        undefined,
+        (write) => afterAnswer(write),
+        "speech-crisis-referral",
+      ),
+      account,
+      scope,
+      speaker,
+      prepared?.players,
+    );
+    if (!decider) return;
+    let referral: { text: string; resource: string } | undefined;
+    let finished = false;
+    const result = await judgeCrisisReferral({
+      policy,
+      message,
+      sessionId: "visitor",
+      messageId: commandId,
+      decider: {
+        pick: (request) =>
+          outsidePlaySession(async () => {
+            const world =
+              prepared?.world() ??
+              (await withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+                owner.personalDetailsWorld(worldAuthorization(context), scope),
+              ));
+            if (!world.crisis || world.branch || finished)
+              throw new Error("speech judge unavailable");
+            const { text, resource } = world.crisis;
+            referral = { text, resource };
+            return decider.pick(request);
+          }),
+      },
+    });
+    finished = true;
+    waitUntil(
+      Promise.resolve().then(() =>
+        analyticsEngineMetrics(env.METRICS).record({
+          name: "crisis_referrals",
+          tenantId: scope.tenantId,
+          worldId: scope.worldId,
+          label: result.outcome,
+          value: 1,
+        }),
+      ),
+    );
+    return result.outcome === "referred" ? referral : undefined;
+  };
 }
 
 /** A shared world's door: the space and admission are the calling member's. */
@@ -2978,7 +3047,7 @@ function safetyRules(setting: string | undefined): readonly SafetyRuleName[] | "
 export const runtimeBindingManifest = {
   hyperdrive: ["HYPERDRIVE"],
   analyticsEngine: ["METRICS"],
-  rateLimits: ["REQUEST_LIMIT", "RELAY_REQUEST_LIMIT"],
+  rateLimits: ["REQUEST_LIMIT", "RELAY_REQUEST_LIMIT", "ADDRESS_REQUEST_LIMIT"],
   /** Binding to its `resources.buckets` key in `infra/environments/<env>.json`. */
   r2Buckets: { ARTIFACTS_BUCKET: "artifacts", ASSETS_BUCKET: "assets" },
   secrets: ["RUNTIME_SIGNING_SECRET", "MANAGEMENT_DATABASE_URL", "ARTIFACT_KEYRING"],
@@ -3230,11 +3299,7 @@ function guestPaperReader(env: RuntimeEnvironment, client: PostgreSqlClient) {
   );
 }
 
-/**
- * A shared guest's MCP budgets (issue 1761): each shared call is charged to the guest's own
- * principal as a signed-in caller's `/mcp` exchange is (exchanges and input work per minute,
- * world-mcp-admission.ts), besides the request budget its address is charged. A refusal is returned.
- */
+/** Entry already charged the request. Shared play also limits MCP exchanges and input bytes. */
 export function guestMcpCharge(env: RuntimeEnvironment) {
   return async (
     token: string,
@@ -3256,16 +3321,7 @@ export function guestMcpCharge(env: RuntimeEnvironment) {
         return { status: 429, error: "mcp_rate_limited" };
       return { status: 503, error: "mcp_admission_unavailable" };
     }
-    // The world's request budget too, keyed by the verified guest (issuer, subject) as a signed-in
-    // visitor's is: the exchange's own charge is by address, which a guest can change.
-    const refused = await admitRequest(
-      new Request(env.RUNTIME_ORIGIN ?? "https://runtime.invalid", {
-        headers: { authorization: `Bearer ${token}` },
-      }),
-      env,
-      verifyCaller(env, guestIssuer(env)),
-    );
-    return refused === undefined ? undefined : { status: 429, error: "rate_limited" };
+    return undefined;
   };
 }
 
@@ -4641,6 +4697,7 @@ function runtimeWorker(
       ),
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       personalDetails: sharedPersonalDetailsPort(env),
+      speechReferral: speechReferral(env),
       safetyRules: rules,
       // A read under the Settings authorization: the installed pack is the world's, whatever the
       // timeline, so a branch read routes and materializes nothing.
@@ -5480,20 +5537,25 @@ function runtimeWorker(
             );
           return consume && (!again || "entering" in again) ? consume(read) : read();
         },
-        prepare: (input, principalId, screening) =>
-          input.freshWords &&
-          words &&
-          !screening?.sensitive &&
-          !screening?.judgeCall &&
-          // A signed-in account can be playing as the guest it claimed.
-          (words.installation.principalId === principalId ||
-            playDestination(input.scope, principalId)?.player === words.installation.principalId) &&
-          words.installation.worldId === input.scope.worldId &&
-          words.installation.tenantId === input.scope.tenantId
-            ? Promise.resolve({ tenantMember: true, ready: true, ...words })
-            : withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-                owner.prepare(input, principalId, screening),
-              ),
+        prepare: (input, principalId, screening) => {
+          const fresh =
+            input.freshWords &&
+            words &&
+            !screening?.sensitive &&
+            // A signed-in account can be playing as the guest it claimed.
+            (words.installation.principalId === principalId ||
+              playDestination(input.scope, principalId)?.player ===
+                words.installation.principalId) &&
+            words.installation.worldId === input.scope.worldId &&
+            words.installation.tenantId === input.scope.tenantId
+              ? words
+              : undefined;
+          if (fresh && !screening?.judgeCall)
+            return Promise.resolve({ tenantMember: true, ready: true, ...fresh });
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.prepare(input, principalId, screening, fresh),
+          );
+        },
         deny: (input, principalId, denial) =>
           withCommandOwner(
             env.HYPERDRIVE?.connectionString ?? "",
@@ -5928,10 +5990,15 @@ export default {
             });
             return guest instanceof Response ? guest : runtimeFetch(guest, env);
           }
-          // Charged here once for the whole exchange, an owner tool's fallback included.
-          const admitted = await admitGuestRequest(request, env, verifyCaller(env), program);
-          if (admitted instanceof Response) return admitted;
-          const guest = await handleGuestMcpRequest(admitted, {
+          const issuer = guestIssuer(env);
+          const guest = await handleGuestMcpRequest(request, {
+            admit: guestMcpAdmission(
+              request,
+              env,
+              verifyCaller(env),
+              issuer?.verify.bind(issuer),
+              program,
+            ),
             games: guestGames,
             visit: visitPlace(env),
             // Shared play's runtime calls, admitted above with the rest of the exchange; each

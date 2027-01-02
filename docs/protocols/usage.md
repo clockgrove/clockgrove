@@ -150,6 +150,8 @@ judge is held to no budget, mode or hook and uses up no budget, so that none of 
 without the world's referral. It makes at most two calls a Talk turn, one for the person's message and, if that
 refers them, one for the reply. Each costs at most `maxCostMicrousd` (1,000, a tenth of a US cent, unless the operator
 [sets it](../runbooks/runtime.md#crisis-referral)). [Model costs](model-costs.md) list them as `crisis-referral`.
+Standalone speech and writing get one check under the same limit. Its `speech-crisis-referral`
+cost record belongs to the space without a conversation session and omits label and confidence.
 A turn the world refuses, as while it is `paused` or `read_only`, starts none.
 
 The engine asks before a turn's every model call, fallback and tool execution, and before each shadow's and

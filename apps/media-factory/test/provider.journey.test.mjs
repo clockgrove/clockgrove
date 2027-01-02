@@ -13,7 +13,7 @@ import { run } from "../src/jobs.ts";
 import { makingJobs } from "../src/making.ts";
 import { readMaking } from "../src/settings.ts";
 import { checksFor } from "../src/upload.ts";
-import { answer } from "./fixture.mjs";
+import { answer, art, file } from "./fixture.mjs";
 
 const making = {
   painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 300000 },
@@ -286,4 +286,59 @@ test("a finished picture or sound carries the AI mark but not the prompt its pro
   const parts = [{ id: "a", file: "a", role: "effect", start: 0, name: "Rain" }];
   const mixed = await localMixer().mix(parts, new Map([["a", wav.toBuffer()]]), options);
   expect(Buffer.from(mixed.bytes).includes(prompt)).toBe(false);
+});
+
+test("a living painting reaches the reader and player as the same compact marked file", async () => {
+  // The most detailed of the four cave block prints at living-painting resolution.
+  const original = await sharp(file("../../docs/cave.webp"))
+    .extract({ left: 1200, top: 0, width: 400, height: 400 })
+    .resize(1024)
+    .png()
+    .toBuffer();
+  vi.stubEnv("AI_GATEWAY_API_KEY", "offline-key");
+  const requests = [];
+  vi.stubGlobal("fetch", async (_, init) => {
+    requests.push(JSON.parse(init.body));
+    const providerMetadata = { gateway: { generationId: "gen_" + requests.length, cost: "0.001" } };
+    return Response.json(
+      requests.length === 1
+        ? { images: [original.toString("base64")], providerMetadata }
+        : {
+            content: [{ type: "text", text: art.readings.cave }],
+            usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
+            finishReason: { unified: "stop" },
+            providerMetadata,
+          },
+    );
+  });
+  const result = await run(
+    "paint",
+    { answer, ...paid, living: true, qualifiedReader: "google/gemini-3-flash" },
+    Buffer.alloc(0),
+  );
+  const { bytes } = result;
+  expect(result.painted).toBe(true);
+  expect(requests).toHaveLength(2);
+  expect(result.type).toBe("image/jpeg");
+  expect(bytes.length).toBeLessThan(400_000);
+  const images = requests[1].prompt[0].content.filter((part) => part.type === "file");
+  expect(images).toHaveLength(1);
+  expect(images[0].mediaType).toBe(result.type);
+  expect(Buffer.from(images[0].data.data, "base64").equals(bytes)).toBe(true);
+  const metadata = await sharp(bytes).metadata();
+  expect(metadata).toMatchObject({
+    format: "jpeg",
+    width: 1024,
+    height: 1024,
+    chromaSubsampling: "4:4:4",
+  });
+
+  expect(metadata.xmp.toString()).toContain(
+    "<Iptc4xmpExt:DigitalSourceType>http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia</Iptc4xmpExt:DigitalSourceType>",
+  );
+  const pixels = await sharp(original).raw().toBuffer();
+  const decoded = await sharp(bytes).raw().toBuffer();
+  // Keep RMS error below two levels per 8-bit channel on the detailed print.
+  const squared = decoded.reduce((sum, value, i) => sum + (value - pixels[i]) ** 2, 0);
+  expect(Math.sqrt(squared / pixels.length)).toBeLessThan(2);
 });

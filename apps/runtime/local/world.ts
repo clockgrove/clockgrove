@@ -180,6 +180,8 @@ export interface LocalWorldOptions {
    * default is a new world's 60, raised for this repository's own tests and playtests.
    */
   readonly requestsPerMinute?: number | undefined;
+  /** Address fallback for unauthenticated requests. Defaults to the caller limit. */
+  readonly addressRequestsPerMinute?: number | undefined;
   /** How long the world and its credentials last. */
   readonly sessionMs: number;
   /**
@@ -846,6 +848,12 @@ export async function runLocalWorld(
                 },
               },
               ratelimits: {
+                ...(options.addressRequestsPerMinute !== undefined && {
+                  ADDRESS_REQUEST_LIMIT: {
+                    namespace_id: "2",
+                    simple: { limit: options.addressRequestsPerMinute, period: 60 },
+                  },
+                }),
                 REQUEST_LIMIT: {
                   namespace_id: "1",
                   simple: { limit: requestsPerMinute, period: 60 },

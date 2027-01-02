@@ -1,0 +1,8 @@
+{
+  "crisisJudge": {
+    "modelAlias": "operator.crisis-referral",
+    "model": "perplexity/pplx-decider-v1.3",
+    "priceUsdPerMTok": { "input": 0.1, "output": 1 },
+    "maxOutputTokens": 64
+  }
+}
