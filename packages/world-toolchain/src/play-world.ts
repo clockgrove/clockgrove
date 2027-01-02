@@ -524,6 +524,7 @@ export function seededPlayWorld(
             );
           return {
             value: append.stableResult,
+            receiptVersion: 2,
             events: [],
             projectionDelta: append.projectionDelta,
             ...(append.outcome === "rejected" && { outcome: append.outcome }),

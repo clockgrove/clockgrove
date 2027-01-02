@@ -4,6 +4,12 @@ A developer bills their own players from the usage their world reports. Clockgro
 never handles money: no price, cost, currency, balance, payment provider or account is part of a
 usage event or the engine.
 
+## Player erasure
+
+In erasure-enabled worlds a run step uses `run_step:` followed by the SHA-256 hex digest of the UTF-8 source key below. This keeps the meter identifier stable when the player leaves. Other sources already use opaque keys.
+
+A confirmed request replaces the player's principal and session with `system:anonymous-visitor` in that town and its private worlds. All erased players in a world share this identity. Persona, run and root run are cleared. Late events during cleanup receive the same treatment. Event sequence, time, model and amounts survive, so world, UTC day and tenant totals stay the same. Player reconciliation ends and the player's reservations and individual budget tallies are removed.
+
 ## Where usage comes from
 
 Usage events derive only from durable engine records. Deferred triggers (`db/schema/13_usage.sql`)
@@ -135,7 +141,7 @@ The 5-minute recovery cron posts live events (`apps/runtime/src/usage-webhooks.t
 Posts are signed per [Standard Webhooks](https://www.standardwebhooks.com/), e.g.
 `new Webhook(secret).verify(body, headers)`. `webhook-id` is
 `<webhookId>:<first sequence>:<last sequence>`. A 2xx moves the cursor; anything else resends the
-identical body and `webhook-id`. Delivery is at least once and in order; dedupe on `eventId`.
+identical body and `webhook-id` unless a player was erased between attempts. In that case the same sequence range and identifiers carry the anonymous attribution on retry. Delivery is at least once and in order; dedupe on `eventId`.
 
 ## Admission before spend
 
@@ -144,6 +150,8 @@ judge is held to no budget, mode or hook and uses up no budget, so that none of 
 without the world's referral. It makes at most two calls a Talk turn, one for the person's message and, if that
 refers them, one for the reply. Each costs at most `maxCostMicrousd` (1,000, a tenth of a US cent, unless the operator
 [sets it](../runbooks/runtime.md#crisis-referral)). [Model costs](model-costs.md) list them as `crisis-referral`.
+Standalone speech and writing get one check under the same limit. Its `speech-crisis-referral`
+cost record belongs to the space without a conversation session and omits label and confidence.
 A turn the world refuses, as while it is `paused` or `read_only`, starts none.
 
 The engine asks before a turn's every model call, fallback and tool execution, and before each shadow's and

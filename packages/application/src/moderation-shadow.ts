@@ -25,13 +25,8 @@ export interface ModerationShadowSubject {
   readonly input: string;
 }
 export type ModerationCategories = Readonly<Record<ModerationCategoryCode, boolean | null>>;
-/**
- * Schema 2 adds `categories`: each route-changing code's yes/no answer, `null` when the call gave
- * none, and the whole map `null` without an answered call. Schema 1 records predate categories.
- */
 export interface ModerationShadowRecord extends ModerationShadowJudgement {
-  readonly schemaVersion: 1 | 2;
-  readonly categories?: ModerationCategories | null;
+  readonly schemaVersion: 2;
   readonly pointId: "moderation-shadow";
   readonly sessionId: string;
   readonly messageId: string;
@@ -42,8 +37,7 @@ export interface ModerationShadowRecord extends ModerationShadowJudgement {
   readonly inputSha256: string;
   readonly signature: string;
   readonly detail: string | null;
-  /** The model call's usage, the source of its usage event; absent from records before it. */
-  readonly usage?: ShadowUsage;
+  readonly usage: ShadowUsage;
 }
 export const moderationInputHash = (text: string): string =>
   sha256Hex(new TextEncoder().encode(text));

@@ -10,8 +10,8 @@ import {
   type PostgreSqlClient,
   withClientTransaction,
 } from "@clockgrove/persistence";
-
 import { NO_CALL } from "./cost-totals.js";
+import { admissionCause, type MakingCause, makingCause } from "./media-failure.js";
 import { type MadeSound, type Recordings, type SoundCache, soundShelf } from "./sound-shelf.js";
 import {
   BOARD_CALLS,
@@ -55,7 +55,8 @@ interface MediaBill {
   readonly reader?: unknown;
   readonly qualifiedReader?: unknown;
   readonly checkFailure?: unknown;
-  readonly rejection?: "budget" | "busy" | "verification";
+  readonly rejection?: "budget" | "busy";
+  readonly cause?: MakingCause | undefined;
   readonly drawing?: Uint8Array;
   readonly spentMicrousd: number | "unknown";
   /** The provider calls it made. Absent from a lost answer, which counts all it was admitted. */
@@ -69,7 +70,7 @@ export type Outcome =
   | { status: "refused" | "superseded" | "paused" | "spent" | "attempted" | "busy" | "pending" }
   /** The world's mode, a budget or its admission hook refused the call, for this cause. */
   | { status: "withheld"; cause: string }
-  | { status: "failed"; attempt?: string; lost?: boolean; drawing?: Uint8Array };
+  | { status: "failed"; attempt?: string; cause: MakingCause; drawing?: Uint8Array };
 
 /** One invocation per request. A dead host leaves a full charge and no queued work. */
 export function worldMediaStore(
@@ -169,8 +170,12 @@ export function worldMediaStore(
       return (await request.allowed())
         ? { status: "kept", frame: admission.result }
         : { status: "refused" };
-    if (admission.status === "failed")
-      return { status: "failed", lost: admission.failure_reason !== "verification" };
+    if (admission.status === "failed") {
+      const cause = makingCause(admission.failure_reason);
+      if (medium === "picture")
+        console.warn(JSON.stringify({ event: "picture-failed", source: "shelf", reason: cause }));
+      return { status: "failed", cause };
+    }
     if (admission.status !== "reserved") return { status: admission.status };
 
     if (!dispatch) return { status: "refused" };
@@ -190,12 +195,13 @@ export function worldMediaStore(
         ...(asked && { calls: asked }),
       }));
     if (hold?.admitted === false) {
+      const refusal = admissionCause(hold.cause);
       await (shelf
         ? transaction("SELECT clockgrove.finish_media_shelf($1,$2,$3,$4,$5,$6,$7,$8,$9)", [
             dispatch,
             0,
             null,
-            "busy",
+            refusal,
             readerKey,
             null,
             null,
@@ -204,7 +210,7 @@ export function worldMediaStore(
             dispatch,
             0,
             null,
-            "busy",
+            refusal,
           ]));
       return { status: "withheld", cause: hold.cause };
     }
@@ -226,8 +232,11 @@ export function worldMediaStore(
           console.warn(JSON.stringify({ event: "sound-shelf-write-failed" }));
         }
       }
-    } catch {
-      bill = { spentMicrousd: bill.spentMicrousd };
+    } catch (error) {
+      bill = {
+        spentMicrousd: bill.spentMicrousd,
+        cause: error instanceof Error && error.name === "TimeoutError" ? "timeout" : "failed",
+      };
     }
     const spent = bill.spentMicrousd;
     const cost =
@@ -248,6 +257,7 @@ export function worldMediaStore(
     // Pictures and sounds are not priced in tokens.
     await hold?.settle?.(calls === 0 ? NO_CALL : { calls, inputTokens: 0, outputTokens: 0 }, cost);
     const frame = bill.frame;
+    const cause = bill.providerRefusal ?? bill.rejection ?? bill.cause ?? "failed";
     if (shelf) {
       const failure = bill.checkFailure;
       // The factory echoes a reused qualification even if another job has since revoked it.
@@ -267,7 +277,7 @@ export function worldMediaStore(
           dispatch,
           cost,
           frame ?? null,
-          bill.rejection ?? (frame ? null : "failed"),
+          frame ? null : cause === "budget" && !bill.rejection ? "budget-spent" : cause,
           readerKey,
           qualified,
           bill.providerRefusal ?? null,
@@ -280,27 +290,52 @@ export function worldMediaStore(
         return {
           status: "failed",
           attempt: dispatch,
-          lost: bill.rejection !== "verification",
+          cause,
           ...(bill.drawing && { drawing: bill.drawing }),
         };
       return (await request.allowed()) ? { status: "made", frame } : { status: "refused" };
     }
     const { current } = (await transaction(
       "SELECT clockgrove.finish_world_media($1,$2,$3,$4,$5,$6) AS current",
-      [
-        dispatch,
-        cost,
-        frame ?? null,
-        bill.rejection === "busy" ? "busy" : (bill.providerRefusal ?? null),
-      ],
+      [dispatch, cost, frame ?? null, frame ? (bill.cause ?? null) : cause],
     )) as { current: boolean };
     if (bill.rejection === "busy") return { status: "busy" };
     if (!current) return { status: "superseded" };
-    if (!frame) return { status: "failed" };
+    if (!frame) return { status: "failed", cause };
     return (await request.allowed()) ? { status: "made", frame } : { status: "refused" };
   }
 
   return Object.assign(requestMedia, {
+    async beginTurn(timeline: string, holder: string, clip: string, things: readonly string[]) {
+      return !!(await transaction(
+        "SELECT * FROM clockgrove.turn_media_request($1,$2,$3,$4,'begin',$5,$6)",
+        [timeline, holder, clip, things],
+      ));
+    },
+    async finishTurn(timeline: string, holder: string, clip: string, content: string) {
+      await transaction(
+        "SELECT * FROM clockgrove.turn_media_request($1,$2,$3,$4,'finish',$5,'{}',$6)",
+        [timeline, holder, clip, content],
+      );
+    },
+    async collectTurn(timeline: string, holder: string, clip: string) {
+      const row = (await transaction(
+        "SELECT * FROM clockgrove.turn_media_request($1,$2,$3,$4,'collect',$5)",
+        [timeline, holder, clip],
+      )) as { result: string | null } | undefined;
+      return row?.result;
+    },
+    async readyTurn(timeline: string, holder: string, after: string | undefined) {
+      const [row, more] = (await query(
+        "SELECT * FROM clockgrove.turn_media_request($1,$2,$3,$4,'ready',$5)",
+        [timeline, holder, after ?? null],
+      )) as { result: string | null; checkpoint: string }[];
+      return {
+        hasMore: !!more,
+        position: row?.checkpoint ?? after ?? "0",
+        ...(row?.result && { clip: row.result }),
+      };
+    },
     async shipped(kind: "painting" | "sound", cost: number | null) {
       await transaction("SELECT clockgrove.shipped_media($1,$2,$3,$4)", [kind, cost]);
     },

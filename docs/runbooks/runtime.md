@@ -7,7 +7,9 @@ See [Staging evidence](#staging-evidence) for Cloudflare checks.
 
 ## Request admission
 
-A conversation turn moves from `accepted` directly to `model_running` when its owner claims it. The run and context manifest are durable at this boundary. To investigate an interrupted turn, compare the fiber’s lease epoch and run ID with the [recovery protocol](../protocols/conversation-fibers.md). The owner uses the prepared prompt directly on the first model step. Expect a prompt lookup after a tool result or for an independent reader. For a fresh model attempt, look for one `talk_ready` call after the claim. It fences the session and lease and reserves and admits the step together. Recovered attempts and tool continuations use separate checkpoints. The space’s hook still runs before dispatch.
+For guest talk, expect `talk_load` alongside the guest save on a cold thread. After hearing, one `talk_begin` binds the session, stores the encrypted inputs and leases the accepted turn. A duplicate can read back the original inputs and receipt. For a newly leased guest turn, expect the scene fields, declarations, history window, heard claims, document candidates, recall state and actor revocations in the begin result. Separate reads can indicate recovery, a stale retry or history sealed under an older key. Count memory retrieval, prompt storage and run creation separately when investigating the delay before `talk_ready`. A session deletion or actor death during claim prevents first-step admission.
+
+A conversation turn moves from `accepted` directly to `model_running` when its owner claims it. The run and context manifest are durable at this boundary. To investigate an interrupted turn, compare the fiber’s lease epoch and run ID with the [recovery protocol](../protocols/conversation-fibers.md). The owner uses the prepared prompt directly on the first model step. Expect a prompt lookup after a tool result or for an independent reader. For a fresh model attempt, look for one `talk_ready` call after the claim. An `outdated` result means an undo or media deletion changed the prompt epoch. Look for a replacement run under a higher lease with no step reservation on the stale attempt. On success the statement fences the session and lease and reserves and admits the step together. After a second invalidation, expect an abandoned run and an open fiber. Resend the same message ID to rebuild from current inputs. If undo ended the conversation, expect a failed turn instead. Recovery after reservation and tool continuations use separate checkpoints. The space’s hook still runs before dispatch.
 
 A world's protections live in its own Worker; its deploy owns no zone-wide rule. Every request,
 after a CORS preflight is answered and before any route, passes `request-admission.ts`:
@@ -17,13 +19,21 @@ after a CORS preflight is answered and before any route, passes `request-admissi
   `403 {"error":"https_required"}`.
 - **Request budget.** The `REQUEST_LIMIT` Workers Rate Limiting binding holds the world's
   `budgets.requestsPerMinute` over 60 seconds. Each request spends one unit under the caller's key, prefixed
-  with the Worker's `RUNTIME_ORIGIN`: `sub:<iss> <sub>` from a bearer token the world's trusted
-  issuers verify, else `ip:<cf-connecting-ip>`, so a forged
+  with the Worker's `RUNTIME_ORIGIN`: `sub:<iss> <sub>` from a verified bearer or the
+  guest issuer's verified `arguments.token` on guest MCP, else `ip:<cf-connecting-ip>`, so a forged
   or invalid token spends its sender's address budget, never the subject it names. An exhausted
   budget answers `429 {"error":"rate_limited"}` with `retry-after: 60`. Each world has its own
   namespace and key prefix, so worlds never share budgets, and players behind one address are counted apart.
   Cloudflare counts per location, so the limit is approximate. `pnpm dev:world` counts the
   same way, 60 requests a minute unless `--requests-per-minute` raises it.
+
+To size anonymous traffic separately, set `budgets.addressRequestsPerMinute` in the world's
+environment file (1 to 10,000) and deploy. This publishes `ADDRESS_REQUEST_LIMIT`. Without it,
+address keys use `budgets.requestsPerMinute`. Count the peak starts and joins without a token
+behind the busiest shared address in one minute, plus discovery, retries and other anonymous
+calls. Locally, use `pnpm dev:world --address-requests-per-minute <count>`. Allow headroom for those bursts within what the world can serve from one unverified
+source. Set the player limit for one active player. Verified guest calls share that player's
+counter across MCP and guest routes. Missing, forged and expired tokens spend the address limit.
 
 To give one program a higher budget, set `budgets.relay` in the world's environment file, for example
 `{"issuer":"https://game.example","subject":"storyteller","requestsPerMinute":240}`.
@@ -616,8 +626,7 @@ Every Wrangler file declares two Cron Triggers (`runtimeBindingManifest.crons`,
   An open continuation counts `notQuiescent`. Otherwise `verifyPartitionReplay` (`exact`) compares
   full replay from birth, and the latest compatible snapshot plus suffix, with the read's state hash.
   Only a verified read is snapshotted, at exactly that head (`createPartitionSnapshot`, idempotent).
-  A head still embedding private cognition counts `legacyHeads` and waits for the next command.
-- **Result.** `snapshots: { written, notQuiescent, legacyHeads, verificationFailures,
+- **Result.** `snapshots: { written, notQuiescent, verificationFailures,
   partitionFailures, deferred }`.
 
 **Failures.** A hash mismatch or typed integrity error writes `partition_replay_verification_failed`
@@ -1114,8 +1123,9 @@ declares the key in `<name>.secrets.json` ([infrastructure](infrastructure.md#ch
 naming none keeps Vercel AI Gateway. The Worker reads `MODEL_GATEWAY` and that gateway's key
 (`VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`); an unknown name resolves no key, so no call leaves.
 Under `openrouter` every runtime model call goes through OpenRouter's SDKs: Vercel routes move with the
-same `vendor/model` id and price, direct Anthropic routes are dropped, and a capped decision (the
-[crisis-referral](#crisis-referral) judge) answers `unjudged` unsent. Write a world's own model ids as
+same `vendor/model` id and price and direct Anthropic routes are dropped. For
+[crisis referral](#crisis-referral) choose a chat model supporting structured output and a token cap.
+On Vercel choose a decision model that returns probabilities. Write a world's own model ids as
 its gateway names them. The `dev:world` spend host and the demo and pilot keys stay Vercel. Contract:
 [model gateway](../../packages/model-gateway/docs/model-gateway.md).
 
@@ -1420,8 +1430,8 @@ Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`,
 
 ### Crisis referral
 
-The one live judgement ([contract](../protocols/decision-shadow.md#live-crisis-referral)). Bind
-`CRISIS_REFERRAL_CONFIG` beside the key:
+The one live judgement ([contract](../protocols/decision-shadow.md#live-crisis-referral)). Set
+`crisisJudge` in the deployment environment. Deploy publishes it as `CRISIS_REFERRAL_CONFIG`:
 
 ```json
 {
@@ -1448,6 +1458,42 @@ After [Grafana Cloud setup](../adr/clockgrove-adr-otlp-json-exporter.md#grafana-
 ```sh
 mimirtool rules load ops/grafana/alerts.yml
 ```
+
+The group includes visitor report and play alerts per world. Configure the OTLP endpoint below and route
+the group through the stack's notification policy. To tune a deployment, copy the
+`ops/grafana` directory and edit the four `vector(...)` settings in its `alerts.yml`.
+Use the same filename and group when loading the copy so it replaces the defaults.
+Run `promtool test rules ops/grafana/alerts.test.yml` to check the shipped settings.
+Adapt the sample expectations in your copy if you change them.
+
+Route **ClockgroveVisitorReport** to the deployment operator. One new report in the last
+15 minutes fires the alert for its world. Further reports keep it active until 15 minutes
+after the last sample. The runtime emits `clockgrove_visitor_reports_event` once on insert,
+with only the world ID. Retries add no sample. Check the private review queue for details.
+Delivery is best effort, so check the queue even when alerts are quiet.
+
+Both play alerts need at least five answers (`clockgrove_play_min_calls`) in 15 minutes.
+Keep this above one. Missing samples cannot prove availability.
+
+- **ClockgrovePlayFailed** fires for at least two failures (`clockgrove_play_min_failures`)
+  above 10% (`clockgrove_play_failure_fraction` = 0.10). Break down
+  `clockgrove_play_calls_event` by `clockgrove_play_kind` and `clockgrove_play_outcome`.
+  Only `failed` counts against the threshold, including an unknown result after losing an
+  owner reply. Check owner availability and command errors first. Rule refusals
+  (`refused`), rate limits and overload (`held`) stay separate from failures and `done`.
+- **ClockgrovePlaySlow** drops the world's longest wait and fires when the remaining
+  mean exceeds 5 seconds (`clockgrove_play_slow_ms` = 5000). This ignores one outlier.
+  Compare the `clockgrove.play.model.duration` and `clockgrove.play.world.duration`
+  histograms in seconds for that world and kind. Check model routes and fallback if model
+  wait dominates. Otherwise check place and database times in `play_call`.
+
+Each outer MCP play tool or app turn contributes once, even on replay. The duration
+covers admission through response creation. Model waits count once where they overlap.
+The remaining time includes database and owner work. The delta counter `clockgrove.play.calls`
+and total histogram `clockgrove.play.duration` accompany the event gauges used for
+sparse windows. Calls before world resolution use `unassigned`. Start includes joining,
+look includes other reads, and act covers changes. Explicit talk, picture and sound
+requests have their own kinds. No player identifier or content is a metric dimension.
 
 ### Moderation telemetry
 

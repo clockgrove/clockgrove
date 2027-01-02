@@ -74,11 +74,8 @@ export interface CommandEnvelope<TType extends string, TPayload> {
 
 export type PolicyVersionSet = Readonly<Record<string, string>>;
 
-type EventEnvelopeFormat =
-  | { readonly envelopeVersion: 3; readonly journalPosition?: never }
-  | { readonly envelopeVersion?: never; readonly journalPosition: bigint };
-
-export type EventEnvelope<TType extends string, TPayload> = EventEnvelopeFormat & {
+export type EventEnvelope<TType extends string, TPayload> = {
+  readonly envelopeVersion: 3;
   readonly schemaVersion: number;
   readonly eventId: EventId;
   readonly type: TType;
@@ -256,8 +253,7 @@ export function decodeEventEnvelope<TType extends string, TPayload>(
   path = "event",
 ): EventEnvelope<TType, TPayload> {
   const input = record(value, path);
-  const legacy = !("envelopeVersion" in input);
-  if (!legacy) supportedVersion(input.envelopeVersion, [3], `${path}.envelopeVersion`);
+  supportedVersion(input.envelopeVersion, [3], `${path}.envelopeVersion`);
   exactKeys(
     input,
     [
@@ -271,7 +267,7 @@ export function decodeEventEnvelope<TType extends string, TPayload>(
       "streamId",
       "streamSequence",
       "partitionSequence",
-      legacy ? "journalPosition" : "envelopeVersion",
+      "envelopeVersion",
       "simulationTime",
       "recordedAt",
       "commandId",
@@ -314,9 +310,7 @@ export function decodeEventEnvelope<TType extends string, TPayload>(
     streamId: decodeOpaqueId(input.streamId, "StreamId", `${path}.streamId`),
     streamSequence: bigintValue(input.streamSequence, `${path}.streamSequence`),
     partitionSequence: bigintValue(input.partitionSequence, `${path}.partitionSequence`),
-    ...(legacy
-      ? { journalPosition: bigintValue(input.journalPosition, `${path}.journalPosition`) }
-      : { envelopeVersion: 3 as const }),
+    envelopeVersion: 3 as const,
     simulationTime: bigintValue(input.simulationTime, `${path}.simulationTime`) as SimTimeMs,
     recordedAt: string(input.recordedAt, `${path}.recordedAt`),
     commandId: decodeOpaqueId(input.commandId, "CommandId", `${path}.commandId`),

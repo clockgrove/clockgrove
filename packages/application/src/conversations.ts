@@ -231,7 +231,14 @@ export interface SceneReferenceUsage {
   readonly costMicrousd: number | null;
 }
 
+export type LoadedTalk = Pick<ConversationSession, "sessionId" | "disclosure">;
+
 export interface ConversationStore {
+  loadTalk(
+    participant: ConversationParticipant,
+    input: OpenConversation,
+    candidate?: string,
+  ): Promise<LoadedTalk>;
   open(participant: ConversationParticipant, input: OpenConversation): Promise<ConversationSession>;
   list(
     participant: ConversationParticipant,
@@ -290,6 +297,7 @@ export interface ConversationStore {
   acceptTurn(
     participant: ConversationParticipant,
     request: OwnerTalkRequest,
+    holder?: string,
   ): Promise<TurnAcceptance>;
   /**
    * Claims the turn for an owner incarnation: a new lease epoch, and a new run unless the turn has
@@ -302,6 +310,8 @@ export interface ConversationStore {
     capabilityRevision: number,
     /** Owner-local handoff after commit, only when this claim enters the model. */
     onModelInput?: ReceiveClaimedTurn,
+    /** Rebuild only the still-owned attempt after prompt invalidation. */
+    rebuild?: boolean,
   ): Promise<TurnFiber | undefined>;
   /** The actor a session addresses: the owner its turns route to. */
   actorOf(
@@ -443,7 +453,8 @@ export interface ConversationStore {
     fiber: TurnFiber,
     limits: TurnModelStepLimits,
     previewProviderWithheld: boolean,
-  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | UsageAdmissionGrant>;
+    promptEpoch: string,
+  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | "outdated" | UsageAdmissionGrant>;
   reserveModelStep?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -528,6 +539,7 @@ export interface TurnInput {
 
 /** Owner-local state returned by the lease update, separate from model-visible input. */
 export interface ClaimedTurnCheckpoint {
+  readonly promptEpoch: string;
   /** Undefined while undecided, null for a decision against referral. */
   readonly referral: ConversationReferral | null | undefined;
 }
@@ -545,7 +557,12 @@ export type ClaimedTurnInput = TurnInput | { readonly error: unknown };
 export const PAIRED_FIXTURE_MODEL = "scripted.paired-greeting-v1";
 export const PAIRED_FIXTURE_INPUT = "Hello";
 /** The paired runner sets the origin after verifying both private sessions. */
-export type OwnerTalkRequest = TalkRequest & { readonly previewFixtureRunKey?: string };
+export type OwnerTalkRequest = TalkRequest & {
+  readonly previewFixtureRunKey?: string;
+  readonly guestThread?: OpenConversation;
+  /** Owner-local reference to the material used to seal this thread's inputs. */
+  readonly loadedTalk?: LoadedTalk;
+};
 /** A turn fiber's durable checkpoint (migration 0038). */
 export interface TurnFiber {
   readonly previewFixtureRunKey?: string;
@@ -605,5 +622,12 @@ export class ConversationRefusedError extends Error {
   constructor(readonly code: ConversationRefusalCode) {
     super(`conversation refused: ${code}`);
     this.name = "ConversationRefusedError";
+  }
+}
+
+/** The guest thread changed before acceptance. Nothing was published under the proposed ID. */
+export class StaleTalkThreadError extends ConversationRefusedError {
+  constructor() {
+    super("channel_thread_reused");
   }
 }

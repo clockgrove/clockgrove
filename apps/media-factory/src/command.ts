@@ -1,3 +1,4 @@
+import { validateAssets } from "./assets.js";
 import { diagnostic, type Report } from "./diagnostics.js";
 import { type Header, type Installation, run } from "./jobs.js";
 import { MAX_BYTES } from "./ports.js";
@@ -45,6 +46,16 @@ export async function command(
     }
   }
   if (!header) throw new ConfigError("header");
+  // Author-only command. Keep filenames out of job diagnostics and stderr.
+  if (job === "validate-assets") {
+    try {
+      await validateAssets(header);
+      return frame({ valid: true });
+    } catch (error) {
+      if (error instanceof ConfigError) return frame({ valid: false, reason: error.message });
+      throw error;
+    }
+  }
   const file = Buffer.concat(chunks);
   // Private host signal after imports and input. Keep stdout exclusively for the frame.
   const { bytes, ...answer } = await run(

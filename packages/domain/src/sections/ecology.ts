@@ -87,34 +87,6 @@ const reduce: SectionReducer<"ecology"> = (state, event, advanced) => {
         },
       };
     }
-    case "resource.appeared": {
-      const entity = requireEntity(state, event.payload.objectId);
-      if (!Number.isSafeInteger(event.payload.quantity) || event.payload.quantity <= 0)
-        throw new DomainValidationError("event.quantity", "expected positive material units");
-      if (entity.resource === undefined || entity.resource.kind !== event.payload.kind)
-        throw new DomainValidationError("event.kind", "incompatible resource");
-      if (entity.resource.quantity > Number.MAX_SAFE_INTEGER - event.payload.quantity)
-        throw new DomainValidationError("event.quantity", "exceeds the material quantity range");
-      const entities = withEntities(state.entities, [
-        [
-          entity.objectId,
-          {
-            ...entity,
-            resource: withResourceQuantity(
-              entity.resource!,
-              entity.resource!.quantity + event.payload.quantity,
-            ),
-          },
-        ],
-      ]);
-      return {
-        ...advanced,
-        entities,
-        ...withEcology(
-          settleArrivals(state.ecology, state.entities, entities, event.simulationTime),
-        ),
-      };
-    }
     case "resource.spoiled": {
       const entity = requireEntity(state, event.payload.objectId);
       if (state.ecology?.perishables.some((entry) => entry.objectId === entity.objectId) !== true)
@@ -286,7 +258,6 @@ export const ecologySection: WorldSection<"ecology"> = {
     },
   },
   events: {
-    "resource.appeared": declare(1, null, ["payload", "objectId"], null),
     "resource.weather-integrated": {
       ...declare(1, null, ["payload", "objectId"], {
         quantities: ["collected", "evaporated"],

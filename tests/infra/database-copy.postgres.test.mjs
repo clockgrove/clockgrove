@@ -1,7 +1,7 @@
 // test-tier: 1
-// test-seconds: 18.3
+// test-seconds: 28.8
 // test-reason: Runs the deployment copy through real PostgreSQL sessions.
-// test-claim: A populated upgrade has bounded frozen trips and releases writes on restore failure.
+// test-claim: A populated upgrade has bounded frozen trips and releases writes on restore failure. Only a successful switch empties the former encrypted database.
 import { expect, it } from "vitest";
 import { withCopy } from "./fixtures/database-copy.mjs";
 
@@ -42,5 +42,48 @@ it("bounds frozen copy trips independently of functions, policies and rows", asy
         )
       ).trim(),
     ).toContain("Open");
+  });
+});
+
+it("empties an encrypted world's former database only after successful routing", async () => {
+  await withCopy(async ({ query, candidate, copy, activate, resume }) => {
+    await query(`INSERT INTO clockgrove.worlds (tenant_id,world_id,lifecycle_status,encrypted_player_journal)
+      VALUES ('town','private','ready',true);
+      INSERT INTO clockgrove.player_journal_keys VALUES
+      ('town','private','player','key',decode(repeat('ab',61),'hex'))`);
+    const keys = "SELECT count(*) FROM clockgrove.player_journal_keys";
+    const restored = [];
+    await copy();
+    await expect(
+      activate(
+        async () => {
+          throw new Error("routing failed");
+        },
+        async (version) => restored.push(version),
+      ),
+    ).rejects.toThrow("routing failed");
+    expect(restored).toEqual(["previous"]);
+    expect((await query(keys)).trim()).toBe("1");
+    expect((await candidate("SELECT to_regnamespace('clockgrove') IS NULL")).trim()).toBe("t");
+    await query("UPDATE clockgrove.tenants SET display_name = 'Reopened'");
+    await copy();
+    await activate(
+      async () => {
+        expect((await query(keys)).trim()).toBe("1");
+      },
+      async (version) => restored.push(version),
+    );
+    expect(restored).toEqual(["previous"]);
+    expect(
+      (
+        await query("SELECT count(*) FROM pg_namespace WHERE nspname ~ '^clockgrove(_.*)?$'")
+      ).trim(),
+    ).toBe("0");
+    await expect(resume(true)).rejects.toThrow(
+      /emptied.*redeploy the earlier version.*restore a backup/u,
+    );
+    await resume(false);
+    expect((await candidate(keys)).trim()).toBe("1");
+    await candidate("UPDATE clockgrove.tenants SET display_name = 'Serving'");
   });
 });

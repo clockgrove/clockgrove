@@ -74,19 +74,18 @@ it("paints the visitor's look and only their recent perceptions through the budg
             .toBe("0");
           const jobs = inputs.length;
           await tool("play_look", ask);
-          expect(inputs.slice(jobs).map((job) => job.layout)).toEqual(
-            ask.turnMedia === "painting" ? ["band"] : [],
-          );
+          expect(inputs).toHaveLength(jobs);
         }
       };
       await madeArt(painting);
       expect(content()[0].text).toMatch(/^Made by AI\./u);
       expect(content()[0].text).toContain("Ways out: east, north.");
-      expect(last.carried).toEqual(image);
+      expect(last.carried).toEqual({ ...image, mimeType: "image/jpeg" });
       expect(Buffer.from(last.carried!.data, "base64").includes("trainedAlgorithmicMedia")).toBe(
         true,
       );
       expect(last.caching).toContain("no-store");
+      expect(content().at(-1)._meta.facts.carried).toEqual([]);
       const di = await tool("play_join", { name: "Di" });
       const cy = await tool("play_join", { name: "Cy" });
       const bo = await tool("play_join", { name: "Bo" });
@@ -142,17 +141,27 @@ it("paints the visitor's look and only their recent perceptions through the budg
       const other = await direct(di.token);
       expect(inputs.length).toBeGreaterThan(made);
       expect(other.content).toEqual([
-        { type: "text", text: expect.stringContaining("Comic strip unavailable.") },
+        {
+          type: "text",
+          _meta: { reason: "unavailable" },
+          text: expect.stringContaining("Comic strip unavailable."),
+        },
       ]);
       for (const ask of [painting, { ...strip, token: di.token }]) {
         await tool("play_look", ask);
         expect(content()).toEqual([
-          { type: "text", text: expect.stringContaining("used up its media budget") },
+          {
+            type: "text",
+            _meta: { reason: "depleted" },
+            text: expect.stringContaining("none left for now"),
+          },
         ]);
       }
       expect(inputs.length).toBe(made + 1);
       await tool("play_act", { ...painting, action: { kind: "go", exit: "north" } });
-      expect(content()).toEqual([{ type: "text", text: "Painting unavailable. It is dark." }]);
+      expect(content()).toEqual([
+        { type: "text", _meta: { reason: "dark" }, text: "Painting unavailable. It is dark." },
+      ]);
     },
     { factory, art: true },
   );

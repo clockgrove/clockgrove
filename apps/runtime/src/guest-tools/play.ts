@@ -1,10 +1,13 @@
 // The tools that play any world (issue 2187): a town, a private world and a game in either. Each
 // says in every answer how time moves in
 // the world and what the player may do there.
+
 import type { LivingInputs } from "@clockgrove/contracts/client";
 import { PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
+import { historyClient } from "../play-caller.js";
 import type { deletionReceipt } from "../player-history.js";
 import { accepted } from "./accepted.js";
+import { introduction } from "./game-goals.js";
 import { lookActs } from "./look-acts.js";
 import { playedActs } from "./played-acts.js";
 import type { GuestToolContext } from "./registry.js";
@@ -29,7 +32,7 @@ export async function lookForPlay(
   shared: Pick<SharedPlay, "lookAt">,
   token: string,
   scope: Fields,
-  placeId?: string,
+  placeId?: string | { joining: true },
   entering?: boolean,
   includeEffect?: (id: unknown) => boolean,
   held?: Parameters<SharedPlay["lookAt"]>[7],
@@ -125,8 +128,18 @@ export async function tell(
   const seen = message(result.look);
   try {
     const scope = await shared.authorizedScope(token);
+    const menu =
+      seen ??
+      (historyClient.getStore()
+        ? message(
+            await lookForPlay(shared, token, scope).catch((error: unknown) => {
+              if (shared.refusalOf(error)?.status !== 409) throw error;
+              return undefined;
+            }),
+          )
+        : undefined);
     const world =
-      (fresh && seen ? takeWorld(shared, seen, token, scope) : undefined) ??
+      (fresh && menu ? takeWorld(shared, menu, token, scope) : undefined) ??
       (await shared.observe(WORLD_ROUTE, token, scope, {}, receipt));
     // A look would wait as long again.
     const catchingUp = message(result.unobserved)?.error === CATCHING_UP;
@@ -134,7 +147,7 @@ export async function tell(
     const offered =
       stopped || catchingUp || world.assists === false
         ? []
-        : await openActs(shared, token, scope, world, fresh ? seen : undefined, receipt);
+        : await openActs(shared, token, scope, world, fresh ? menu : undefined, receipt);
     const act = offered.filter(({ kind }) => kind === "wait");
     // A stepped-out visitor sees no targets. A one-minute wait is the shortest
     // timed command and also works in worlds that declare no rousing events.
@@ -169,12 +182,27 @@ export async function tell(
           act.push(choice);
     }
     const { actions: _actions, ...look } = seen ?? {};
-    if (typeof told.howTo === "string") {
+    if (
+      typeof told.howTo === "string" &&
+      told.over === undefined &&
+      told.opening === undefined &&
+      seen &&
+      !introduction(seen, told.goals).about
+    ) {
       const targets = new Set(
         act.filter(({ kind }) => kind === "examine").map(({ target }) => target),
       );
       const first = list(look.things).find(({ id }) => targets.has(id));
-      if (first) told.howTo += ` Try examining ${first.name} first.`;
+      const person = list(look.residents).find(({ id }) =>
+        offered.some(({ kind, personId }) => kind === "talk" && id === personId),
+      );
+      const way = act.find(({ kind }) => kind === "go");
+      const suggestion = person
+        ? `talking to ${person.name}`
+        : way
+          ? `going ${way.exit}`
+          : first && `examining ${first.name}`;
+      if (suggestion) told.howTo = `Try ${suggestion} first. ${told.howTo}`;
     }
     const answer = {
       ...told,

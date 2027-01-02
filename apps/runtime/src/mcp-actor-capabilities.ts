@@ -3,6 +3,7 @@ import {
   type ActorCommandPolicy,
   actorCommandPolicyOf,
   CAPABILITY_REGISTRY,
+  ConversationRefusedError,
   type McpCapabilityBinding,
   type McpRegistryContext,
   type McpRegistryInstallation,
@@ -49,18 +50,21 @@ export function readActorMcpCapabilities(
   if (authorization.tenantId !== context.tenantId) throw new Error("MCP actor context unavailable");
   return withClientTransaction(client, { authorization }, async () => {
     const result = await client.query(
-      "SELECT clockgrove.actor_mcp_admission($1,$2,$3,$4,$5) AS admission",
+      // Undo archives the session. Distinguish it from an unavailable grant before admission.
+      `SELECT CASE WHEN NOT clockgrove.conversation_taken_back($1,$3,$5)
+                   THEN clockgrove.actor_mcp_admission($1,$2,$3,$4,$5) END AS admission`,
       [context.tenantId, context.worldId, context.timelineId, context.actorId, context.sessionId],
     );
     const admission = (
       result.rows[0] as {
-        admission: {
+        admission: null | {
           revision: string;
           installations: McpRegistryInstallation[];
           bindings: McpCapabilityBinding[];
         };
       }
     ).admission;
+    if (admission === null) throw new ConversationRefusedError("conversation_not_active");
     const revision = Number(admission.revision);
     if (!Number.isSafeInteger(revision) || revision < 0)
       throw new Error("MCP capability revision unavailable");
@@ -125,15 +129,14 @@ export async function scopedActorCapabilities(
  * What a resident may do for a shared guest: only the world commands its pack declares. A member's
  * schedules, subscriptions, documents, research and remote tools are not a passing guest's to spend.
  */
-export async function guestActorCapabilities(
-  client: PostgreSqlClient,
-  address: ActivationAddress,
+export function guestActorCapabilities(
+  revoked: readonly string[],
+  actorId: string,
   runtimeGrants: readonly string[],
   actorCommands: ActorCommandPolicy | undefined,
 ) {
-  const grants = CAPABILITY_REGISTRY.grantsFor(runtimeGrants, actorCommands, address.actorId);
+  const grants = CAPABILITY_REGISTRY.grantsFor(runtimeGrants, actorCommands, actorId);
   const withheld = grants.available().filter((name) => name !== "world.command");
-  const revoked = await new PostgreSqlActivations(client).revokedCapabilities(address);
   return [...withheld, ...revoked].reduce((held, name) => held.revoke(name), grants);
 }
 

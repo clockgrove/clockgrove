@@ -103,6 +103,7 @@ import {
   type VisitorAction,
   type VisitorCommandResult,
   type VisitorPreview,
+  visitorHelp,
   visitorRequest,
 } from "./visitor-commands.js";
 import { decodeWhyCaptions, decodeWhyStrip } from "./why-chain.js";
@@ -204,6 +205,7 @@ export interface WorldAccess {
  * engine fact (claim) the caller's token lacked, so a game can tell the player what to verify.
  */
 export type Refused = {
+  readonly referral?: SayReceipt["referral"];
   readonly refused: string;
   readonly safety?: SafetyRefusal;
   readonly personalDetails?: PersonalDetailsChallenge;
@@ -270,6 +272,7 @@ function refusedOf(answer: RuntimeAnswer): Refused {
   const personalDetails = personalDetailsOf(answer.body);
   return {
     refused: answer.refused,
+    ...tryDecode(visitorHelp, answer.body),
     ...(safety === undefined ? {} : { safety }),
     ...(personalDetails === undefined ? {} : { personalDetails }),
   };
@@ -399,6 +402,7 @@ type TalkOutcome =
       error: string;
       safety?: SafetyRefusal;
       personalDetails?: PersonalDetailsChallenge;
+      referral?: SayReceipt["referral"];
     }
   | { kind: "interrupted" };
 
@@ -848,12 +852,18 @@ export class WorldClient {
           decode,
           trace,
         );
-      const { steps, captions, key, reason } = await ask(true, decodeWhyCaptions);
-      if (!draw) return { steps, captions, reason };
+      const { steps, captions, key, reason, reasonCode } = await ask(true, decodeWhyCaptions);
+      if (!draw) return { steps, captions, reason, reasonCode };
       const strip = key
-        ? ask(key, decodeWhyStrip).catch(() => ({ reason: "The strip could not be fetched." }))
-        : Promise.resolve({ reason: reason ?? "The strip is unavailable." });
-      return { steps, captions, reason, strip };
+        ? ask(key, decodeWhyStrip).catch(() => ({
+            reasonCode: "unavailable",
+            reason: "The strip could not be fetched.",
+          }))
+        : Promise.resolve({
+            reasonCode: reasonCode ?? "unavailable",
+            reason: reason ?? "The strip is unavailable.",
+          });
+      return { steps, captions, reason, reasonCode, strip };
     });
   }
 
@@ -1464,6 +1474,7 @@ export class WorldClient {
         );
       this.measureOutcome(answer.status, result?.status === "committed");
       if (result) return result;
+      const help = tryDecode(visitorHelp, answer.body);
       const reason = (answer.body as { reason?: unknown } | undefined)?.reason;
       if (
         (answer.status === 403 &&
@@ -1472,17 +1483,18 @@ export class WorldClient {
         (answer.status === 409 && answer.refused === "world_mode_refused")
       ) {
         const refusal = tryDecode(decodeVisitorRefusal, { code: answer.refused, reason });
-        if (refusal) return { status: "refused", refusal };
+        if (refusal) return { status: "refused", ...help, refusal };
       }
       // Held for personal details: nothing was kept; the tickets resend the same text.
       const personalDetails = personalDetailsOf(answer.body);
       if (personalDetails !== undefined)
         return {
           status: "refused",
+          ...help,
           refusal: { code: "personal-details", reason: personalDetails.reason },
           personalDetails,
         };
-      return { status: "failed", refused: answer.refused };
+      return { status: "failed", ...help, refused: answer.refused };
     });
   }
 
@@ -1748,6 +1760,7 @@ export class WorldClient {
             kind: "refused",
             status: response.status,
             error: refusalOf(response.status, json),
+            ...tryDecode(visitorHelp, json),
             ...(safety === undefined ? {} : { safety }),
             ...(personalDetails === undefined ? {} : { personalDetails }),
           };

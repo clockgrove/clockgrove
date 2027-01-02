@@ -110,8 +110,8 @@ export function featureEntry(
           decision: call.outcome,
           attempts: [attemptEvidence(call, diagnostics)],
           outputSha256: null,
-          label: call.label,
-          confidence: call.confidence,
+          label: feature === "speech-crisis-referral" ? null : call.label,
+          confidence: feature === "speech-crisis-referral" ? null : call.confidence,
           providerCalled: call.providerCalled,
         }),
   };
@@ -151,6 +151,7 @@ export function featureAccounting(
         recordModelCost(feature, call.callId, "accounting", call.costMicrousd, usage, append);
       return defer ? defer(write, entry) : write();
     }
+    if (defer && feature === "speech-crisis-referral") return defer(append, entry);
     try {
       await append();
     } catch (error) {

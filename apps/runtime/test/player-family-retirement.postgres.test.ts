@@ -42,7 +42,7 @@ it("retires both sides of the town claim in owned and shared worlds even after a
       WITH receipts AS (
         INSERT INTO clockgrove.command_receipts (tenant_id,command_id,request_hash,command_bytes,target_address,
         status,provenance,attribution,action_id,correlation_id,expected,authority_decision_id,committed_at)
-        SELECT 'tenant-j-a',w,'','x'::bytea,'{}','committed','attributed','{}',w,w,'{}',w,now()
+        SELECT 'tenant-j-a',w,'','x'::bytea,'{}','committed','attributed',jsonb_build_object('causalRootActionId',w),w,w,'{}',w,now()
           FROM (VALUES ('town'),('shared')) AS x(w) RETURNING command_id AS w)
       INSERT INTO clockgrove.authority_decisions
         (tenant_id,authority_decision_id,command_id,outcome,world_id,timeline_id,action_id,attribution,inputs)
@@ -73,9 +73,9 @@ it("retires both sides of the town claim in owned and shared worlds even after a
     await db.withMigrator(async (admin) => {
       await db.truth(`DO $$ BEGIN
         PERFORM clockgrove.retire_player_journal('tenant-j-a','town','principal-j-a');
-        RAISE EXCEPTION 'accepted legacy world';
+        RAISE EXCEPTION 'accepted unencrypted world';
       EXCEPTION WHEN raise_exception THEN
-        IF SQLERRM <> 'A private world predates player erasure. Its owner can recreate it to support erasure.' THEN RAISE; END IF;
+        IF SQLERRM <> 'A private world does not encrypt player journals. Its owner can recreate it to support erasure.' THEN RAISE; END IF;
       END $$`);
       expect(await state()).toBe(initial);
       await admin.query("DELETE FROM clockgrove_birth.kept_worlds WHERE world_id='world-j-a'");

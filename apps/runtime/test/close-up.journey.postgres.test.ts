@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { pictureSettings } from "../../../infra/media-factory.js";
+import { command } from "../../media-factory/src/command.js";
 import type { RuntimeScope } from "../src/types.js";
 import { type WorldMedia, worldTurn } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
@@ -33,17 +34,17 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       },
       service: {
         async fetch(url, init) {
-          const draw = String(url).endsWith("/draw");
-          if (!draw) {
-            paints++;
-            if (!JSON.parse(String(init?.body)).qualifiedReader) readings.push(art.readings.board);
-            readings.push(reading);
-          }
-          const frame = await factory.mediaCommand(
-            draw ? "draw" : "paint",
-            Buffer.from(String(init?.body)),
-            { gatewayKey: randomUUID(), signal: new AbortController().signal },
-          );
+          const input = Buffer.from(String(init?.body));
+          // Keep the full drawing warm within the close-up's remaining turn time.
+          if (String(url).endsWith("/draw"))
+            return new Response(new Uint8Array(await command("draw", [input])));
+          paints++;
+          if (!JSON.parse(input.toString()).qualifiedReader) readings.push(art.readings.board);
+          readings.push(reading);
+          const frame = await factory.mediaCommand("paint", input, {
+            gatewayKey: randomUUID(),
+            signal: new AbortController().signal,
+          });
           return new Response(new Uint8Array(frame));
         },
       },
@@ -97,7 +98,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
         ...art.cave[0],
         living: true,
         light: "ambient",
-        inventory: [],
+        inventory: [] as { id: string; name: string; description: string }[],
         look: {
           ok: true,
           name: place,
@@ -178,6 +179,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
         "image",
         expect.stringContaining("Close-up of part of the place"),
         "image",
+        expect.stringContaining("You carry:"),
       ]);
       const [whole, , detail] = result;
       if (whole?.type !== "text" || detail?.type !== "text")
@@ -196,7 +198,17 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       );
       const charged = await bill();
       expect(Number(charged)).toBeGreaterThan(0);
-      expect((await ask("two"))[3]).toEqual(result[3]);
+      const shared = await ask("two", undefined, {
+        ...answer,
+        inventory: [{ id: "key", name: "Brass key", description: "Private inscription" }],
+      });
+      expect(shared[3]).toEqual(result[3]);
+      expect(result.at(-1)).toMatchObject({ _meta: { facts: { carried: [] } } });
+      expect(shared.at(-1)).toMatchObject({
+        text: expect.stringContaining("You carry: Brass key."),
+        _meta: { facts: { carried: ["Brass key"] } },
+      });
+      expect(JSON.stringify(shared.at(-1))).not.toContain("Private inscription");
       expect(await bill()).toEqual(charged);
       expect(paints).toBe(start + 1);
       if (first) {
@@ -279,7 +291,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       permitted = true;
       allowance = 0;
       expect(await ask("three", [])).toContainEqual(
-        expect.objectContaining({ text: expect.stringContaining("budget") }),
+        expect.objectContaining({ text: expect.stringContaining("none left for now") }),
       );
       expect(paints).toBe(start + 1);
       allowance = 2000000;

@@ -50,7 +50,7 @@ import {
   visitorAnswers,
   visitorBrought,
   visitorSince,
-  visitorVisits,
+  visitsToRooms,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -66,6 +66,7 @@ import {
   ROUND_ALONE,
   readScenePerceptions,
 } from "./scene-perceptions.js";
+import { type StayHistory, sceneInputs, stayHistory } from "./stay-history.js";
 import type { RuntimeScope } from "./types.js";
 import { behaviorPolicyOf, visitorPolicyOf } from "./visitors.js";
 import { publicVisitor, worldAuthorization } from "./world-commands.js";
@@ -396,7 +397,15 @@ export async function readNotebook(
   )
     return NO_NOTEBOOK;
   const behavior = behaviorPolicyOf(policies);
-  const current = await reader.hydrate(authorization, original);
+  const load = async (target: RuntimeScope) => {
+    if (target.timelineId.startsWith("branch:")) return reader.hydrate(authorization, target);
+    const state = (await reader.stayStates(authorization, target, [target.spaceId])).get(
+      target.spaceId,
+    );
+    if (!state) throw new Error("Missing notebook place");
+    return state;
+  };
+  const current = await load(original);
   const stays =
     behavior?.places && thing === undefined && !damage
       ? await playerStays(client, authorization, {
@@ -414,8 +423,7 @@ export async function readNotebook(
   const spaceId = stay?.spaceId ?? original.spaceId;
   const scope = { ...original, spaceId };
   const context = { ...requester, spaceId, worldMembershipId, personaId };
-  const stored =
-    spaceId === original.spaceId ? current : await reader.hydrate(authorization, scope);
+  const stored = spaceId === original.spaceId ? current : await load(scope);
   const head = stay?.through ?? stored.coveredHeadSequence;
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const caller = {
@@ -490,6 +498,30 @@ export async function readNotebook(
     if (thing !== undefined) handle = history.handleOf(thing);
     if (damage || firsthand) return { version: 1, entries: [], ...account };
   }
+  const inputs = scope.timelineId.startsWith("branch:")
+    ? undefined
+    : await sceneInputs(client, context, scope, [place], facts);
+  // A page may reconstruct many arrivals in the same room. Read each
+  // carryover once, preserving the writing order the room look uses.
+  const rooms = [
+    ...new Set(
+      policy.games?.flatMap((game) =>
+        game.endings.flatMap((ending) => ending.carryover?.space ?? []),
+      ),
+    ),
+  ];
+  const writings = new Map<string, string[]>();
+  if (rooms.length) {
+    const { rows } = await withClientTransaction(client, { authorization }, () =>
+      client.query(
+        `SELECT room, ARRAY(SELECT words FROM clockgrove.read_game_writings($1,$2,$3,$4,room) AS words) AS lines
+       FROM unnest($5::text[]) AS room`,
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, rooms],
+      ),
+    );
+    for (const row of rows as { room: string; lines: string[] }[])
+      writings.set(row.room, row.lines);
+  }
   const asked = handle ?? about;
   const known = new Known(withAmounts(map, behavior?.amounts, state), stored, {
     principalId,
@@ -501,7 +533,12 @@ export async function readNotebook(
    * What the events after `after`, through `through`, showed the player, by a replay of no more than
    * `replay` has left.
    */
-  const show = async (after: bigint, through: bigint, replay: ReplayBudget): Promise<Shown> => {
+  const show = async (
+    after: bigint,
+    through: bigint,
+    replay: ReplayBudget,
+    stay?: StayHistory,
+  ): Promise<Shown> => {
     const written: Written[] = [];
     const heard = new Set<string>();
     const rooms = new Map<string, string>();
@@ -517,11 +554,15 @@ export async function readNotebook(
       },
       {
         after,
+        ...(inputs && { inputs }),
+        policies: installed,
+        ...(stay && { stay }),
         stored,
         describe: false,
         cues: [],
         ...(artifacts && { artifacts }),
         notebook: {
+          writings,
           through,
           facts,
           replay,
@@ -610,6 +651,7 @@ export async function readNotebook(
               sequence,
               entry: {
                 kind: "perceived",
+                ...(full?.hearingCause && { hearingCause: full.hearingCause }),
                 ...(frame.modality === "sound" && { heard: true as const }),
                 ...noted,
                 text: spoken
@@ -650,9 +692,30 @@ export async function readNotebook(
   /** Whether something of this page was not found because an earlier stretch could not be replayed. */
   let missed = false;
   const glanced = new Map<string, Promise<Shown>>();
-  const glance = (from: bigint, through = from) => {
+  const earlierRanges = (ranges: { from: bigint; through: bigint }[]) =>
+    ranges.length && stored.packContentHash && !scope.timelineId.startsWith("branch:")
+      ? stayHistory(
+          client,
+          authorization,
+          scope,
+          stored.packContentHash,
+          ranges.map(({ from, through }) => ({
+            partitionId: place.partitionId,
+            after: from - 1n,
+            through,
+          })),
+          glances.left,
+          artifacts,
+        )
+      : undefined;
+  const glance = (
+    ranges: Awaited<ReturnType<typeof earlierRanges>>,
+    from: bigint,
+    through = from,
+  ) => {
     const key = `${from}-${through}`;
-    const found = glanced.get(key) ?? show(from - 1n, through, glances);
+    const found =
+      glanced.get(key) ?? show(from - 1n, through, glances, ranges?.(place.partitionId, from - 1n));
     glanced.set(key, found);
     return found;
   };
@@ -663,19 +726,18 @@ export async function readNotebook(
       .flatMap(({ given = [] }) => given.flatMap(({ saidIn = [] }) => saidIn))
       .filter((id) => !heard.has(id));
     const all = new Set(heard);
-    if (elsewhere.length > 0)
-      for (const [id, sequence] of await eventPlaces(
-        client,
-        caller,
-        place,
-        elsewhere,
-        evidenceStart,
-      ))
+    if (elsewhere.length > 0) {
+      const sources = await eventPlaces(client, caller, place, elsewhere, evidenceStart);
+      const ranges = await earlierRanges(
+        [...sources.values()].filter((n) => n <= after).map((from) => ({ from, through: from })),
+      );
+      for (const [id, sequence] of sources)
         if (sequence <= after) {
-          const { heard, gap } = await glance(sequence);
+          const { heard, gap } = await glance(ranges, sequence);
           if (heard.has(id)) all.add(id);
           missed ||= gap;
         }
+    }
     return written.map((one): Written => {
       const { sequence, entry, given } = one;
       const whole = given?.filter(({ saidIn = [] }) => saidIn.every((id) => all.has(id)));
@@ -691,21 +753,19 @@ export async function readNotebook(
   const placesSeen = async (written: readonly Written[], after: bigint) => {
     const dark = (one: NotebookSubject) => one.kind === "place" && one.name === DARK;
     const names = new Map<string, string>();
-    for (const id of new Set(
-      written.flatMap(({ entry }) => entry.about.filter(dark).map((one) => one.id)),
-    )) {
+    const ids = [
+      ...new Set(written.flatMap(({ entry }) => entry.about.filter(dark).map((one) => one.id))),
+    ];
+    if (!ids.length) return written;
+    const visits = await visitsToRooms(client, caller, place, ids, evidenceStart, after);
+    const ranges = await earlierRanges(visits);
+    for (const id of ids) {
       let gap = false;
-      for (const { from, through } of await visitorVisits(
-        client,
-        caller,
-        place,
-        id,
-        evidenceStart,
-        after,
-      )) {
+      for (const { room, from, through } of visits) {
+        if (room !== id) continue;
         // Mostly they saw it on coming in; otherwise it may have been lit while they stood there.
-        const arrival = await glance(from);
-        const visit = arrival.rooms.has(id) ? arrival : await glance(from, through);
+        const arrival = await glance(ranges, from);
+        const visit = arrival.rooms.has(id) ? arrival : await glance(ranges, from, through);
         const name = visit.rooms.get(id);
         gap ||= visit.gap;
         if (name === undefined) continue;
@@ -725,8 +785,11 @@ export async function readNotebook(
   /** Every entry of the events after `after`, through `through` and before `before`, the oldest first. */
   const read = async (after: bigint, through: bigint, replay: ReplayBudget) => {
     known.begin();
-    const shown = await show(after, through, replay);
-    const own = await visitorAnswers(client, caller, place, after, through, after === start);
+    const shown = await show(after, through, replay, windows?.(place.partitionId, after));
+    const own = replies.filter(
+      ({ sequence }) =>
+        sequence <= through && (sequence > after || (after === start && sequence === start)),
+    );
     const counts = new Map<bigint, number>();
     const answers = own.flatMap((answer) =>
       answered(known, answer).map((entry): Written => {
@@ -769,10 +832,31 @@ export async function readNotebook(
 
   const replay: ReplayBudget = { left: REPLAYED };
   let through = before !== undefined && before.sequence <= head ? before.sequence - 1n : head;
+  const spans = [];
+  let lower = through;
+  while (spans.length < WINDOWS && lower >= start) {
+    const after = lower - start > WINDOW ? lower - WINDOW : start;
+    spans.push({ partitionId: place.partitionId, after, through: lower });
+    lower = after;
+    if (after === start) break;
+  }
+  const replies = await visitorAnswers(client, caller, place, lower, through, lower === start);
+  const windows =
+    stored.packContentHash && !scope.timelineId.startsWith("branch:") && spans.length > 0
+      ? await stayHistory(
+          client,
+          authorization,
+          scope,
+          stored.packContentHash,
+          spans,
+          replay.left,
+          artifacts,
+        )
+      : undefined;
   let written: readonly Written[] = [];
   let partial = false;
-  for (let window = 0; window < WINDOWS && through >= start && !written.length; window++) {
-    const after = through - start > WINDOW ? through - WINDOW : start;
+  for (const { after } of spans) {
+    if (written.length) break;
     const whole = replay.left === REPLAYED;
     const found = await read(after, through, replay);
     // What the steps before left is too little for this one: the next page begins with it.

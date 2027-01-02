@@ -154,7 +154,10 @@ export function goneTogether(
       event.type === "delivery.given"
     ) {
       // What changed hands was judged as it was settled.
-      const { changes = [], hands = [] } = event.payload.moves ?? {};
+      const { changes, hands } =
+        event.type === "delivery.acted"
+          ? (event.payload.moves ?? { changes: [], hands: [] })
+          : event.payload.moves;
       for (const { objectId } of hands) gone.add(objectId);
       for (const { payload } of changes)
         if ("fromObjectId" in payload) gone.add(payload.fromObjectId);

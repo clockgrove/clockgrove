@@ -562,6 +562,13 @@ world command route. Include `expected.partitionRevision` and a payload such as
 `{"schemaVersion":1,"action":"I'll take the lantern."}`. The client accepts
 `{ kind: "referee", action }`.
 
+For [several acts in play_act](mcp/play/play_act.md#several-acts-in-words), the same
+call picks the first act and identifies the first word of the next one, if any.
+The referee records only the continuation offset alongside its answer. The play
+tool takes the untouched suffix to a fresh menu after a commitment or wait, up to
+eight acts. It reports the first stop and remaining words. Only the model identifies
+intent. Speech, questions and instructions to someone stay whole.
+
 Under lock, each [family of act](../../packages/kernel/docs/visitor-families.md) lists the
 acts open to the player where they stand. To resolve references, the model also sees the
 player's last act and available words from their own journal in this visit, excluding
@@ -631,7 +638,9 @@ still require confirmation of the same action and hints.
 
 For local play, `world dev --referee-script <file>`
 or `runLocalWorld({ refereeScript })` can supply a JSON object keyed by the exact
-action text. A recorded mark includes `kind`, `grade` and, for an unfixed pair,
+action text. To record a sequence, add a one-based word label such as `"next":"4"`
+to the first pick and supply the next pick under the exact suffix beginning there.
+A recorded mark includes `kind`, `grade` and, for an unfixed pair,
 the selected public `toolId` and `targetId`. A recorded act is
 `{"kind":"act","act":{"kind":"move","exit":"north"}}`, where the operand `"*"` is the first one
 listed. An optional `answers` object holds the answers to the second question by name, the first
@@ -743,8 +752,9 @@ and `exit` being as `heard` gave them where and when it was heard: a source carr
 since changes neither. A hearing journaled before exits were recorded gives one only for a
 sound of a place. Only for the listener's own act does `cause` identify the command,
 `act` name the action and `eventId` cite the journal event. Otherwise `eventId`
-cites the hearing alone. The feed and reasons give only the sound change, without a
-`Why?` suffix. A witness can still see the act separately.
+cites the hearing alone. The feed, play items, recap and notebook keep the caption separate
+from the actor’s `hearingCause` (`act` and `commandId`). Pass the item’s `eventIds` to
+`play_why` to read that cause again. A witness can still see the act separately.
 In sealed rounds each hearing uses the actor of its order. Reading the list leaves it intact. This grants no inspector access.
 Every successful visitor look includes `moves`, the number of changes of room on this history since joining.
 It starts at zero. Repeating a crossing or being moved counts even in darkness. Refusals and staying put do not.

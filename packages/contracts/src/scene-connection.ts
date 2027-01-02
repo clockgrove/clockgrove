@@ -145,8 +145,12 @@ export function decodeSceneInterest(value: unknown, path = "interest"): SceneInt
 }
 
 /** The operator inspector's safe connection metadata plus the authorized audience. */
-export interface SceneConnectionAttachment extends SceneConnectionMetadata {
+export interface SceneConnectionView extends SceneConnectionMetadata {
   readonly audience: SceneConnectionAudience;
+}
+
+/** An authenticated socket and its delivery state, retained across hibernation. */
+export interface SceneConnectionAttachment extends SceneConnectionView {
   /**
    * The decided audience hash of `acknowledgedRevision`'s frame, when the server knew it. After
    * memory loss it alone tells a restored cursor's audience from the current one.
@@ -172,9 +176,9 @@ export interface SceneConnectionAttachment extends SceneConnectionMetadata {
    * without an acknowledgement since. Kept here so a stall outlives the owner's memory loss.
    */
   readonly stalledSince?: number;
-  /** The joining Caller's kind and how it was authenticated; absent on connections from before. */
-  readonly callerKind?: CallerKind;
-  readonly authentication?: CallerAuthentication;
+  /** The joining Caller's kind and how it was authenticated. */
+  readonly callerKind: CallerKind;
+  readonly authentication: CallerAuthentication;
   /** A free-text safety rule refused the joining Caller's Talk: its cards offer no Talk. */
   readonly talkRefused?: true;
 }
@@ -225,15 +229,20 @@ export function decodeSceneConnectionAttachment(
   const v = record(value, path);
   exactKeys(
     v,
-    ["principalId", "audience", "acknowledgedRevision", "connectionVersion"],
+    [
+      "principalId",
+      "audience",
+      "acknowledgedRevision",
+      "connectionVersion",
+      "callerKind",
+      "authentication",
+    ],
     [
       "acknowledgedAudienceHash",
       "perceptionCursor",
       "morePerceptions",
       "presence",
       "stalledSince",
-      "callerKind",
-      "authentication",
       "talkRefused",
     ],
     path,
@@ -278,14 +287,8 @@ export function decodeSceneConnectionAttachment(
       ? {}
       : { presence: decodePresenceHint(presence, `${path}.presence`) }),
     ...(stalledSince === undefined ? {} : { stalledSince }),
-    ...(callerKind === undefined
-      ? {}
-      : { callerKind: decodeCallerKind(callerKind, `${path}.callerKind`) }),
-    ...(authentication === undefined
-      ? {}
-      : {
-          authentication: decodeCallerAuthentication(authentication, `${path}.authentication`),
-        }),
+    callerKind: decodeCallerKind(callerKind, `${path}.callerKind`),
+    authentication: decodeCallerAuthentication(authentication, `${path}.authentication`),
     ...(talkRefused === undefined ? {} : { talkRefused: true as const }),
   };
 }
@@ -375,6 +378,8 @@ type PerceptionFrame<Time> = {
       readonly detailLevel: "full";
       readonly actorId?: string;
       readonly targetId?: string;
+      /** Only for a sound change caused by this listener. */
+      readonly hearingCause?: { readonly act: string; readonly commandId: string };
       readonly waterLevels?: readonly WaterReading[];
       readonly speech?: {
         readonly kind: "say" | "emote" | "whisper";

@@ -12,6 +12,7 @@ import {
   type PostgreSqlCommandOwner,
   type VisitorLook,
 } from "../../world-commands.js";
+import { warmMedia } from "../../world-media.js";
 import { type RouteGroup, type RouteServer, route } from "../group.js";
 import { playOperation } from "../play.js";
 import { requiredRead, scopedRead, visitorRead } from "../visitor-read.js";
@@ -96,12 +97,18 @@ async function stateView(
 ) {
   const read = requiredRead(server, "look");
   const internal = privateReads.get(request);
+  let choices: import("../../turn-radio.js").TurnChoices | undefined;
   let snapshotLeader: Leader | null | undefined;
   const { premise, introductions, writers, ...answer } = await read(
     scope,
     context,
     remember,
-    internal?.onWorld,
+    internal?.joining && internal.onWorld
+      ? (world) => {
+          choices = world.turnChoices as typeof choices;
+          internal.onWorld?.(world);
+        }
+      : internal?.onWorld,
     (value) => {
       snapshotLeader = value;
     },
@@ -110,6 +117,12 @@ async function stateView(
     stored,
   );
   if (!answer.ok) return { answer, ok: false };
+  if (internal?.joining)
+    warmMedia(
+      server.bindings.worldMedia,
+      context,
+      async () => choices ?? server.bindings.turnChoices?.(scope, context, {}),
+    );
   if (internal && writers) internal.writers = writers;
   const leader =
     snapshotLeader === undefined

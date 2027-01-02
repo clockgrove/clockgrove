@@ -134,6 +134,7 @@ export const interactionSchemas = {
   }),
   SayReceipt: z.strictObject({
     type: z.literal("public_say"),
+    referral: z.strictObject({ text, resource: text }).optional(),
     speech,
     attribution,
     audience: z

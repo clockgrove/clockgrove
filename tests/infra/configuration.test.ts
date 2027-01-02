@@ -24,6 +24,7 @@ import { MODEL_GATEWAYS } from "../../packages/model-gateway/src/gateways.ts";
 import {
   applyStage,
   artifactKeyring,
+  assertProvisionableWorld,
   assertSharedGuestsServed,
   boundedDeploymentPhase,
   cloudflareAccountEnv,
@@ -37,6 +38,7 @@ import {
   provisionOptions,
   publishWorker,
   recordDeploymentPhase,
+  reportRecipient,
   telemetrySecrets,
   tofuBounds,
   tofuDiagnostics,
@@ -89,6 +91,21 @@ const stagingKey = (key: string) => `clockgrove-test-world/staging/${key}`;
 
 it("publishes the OTLP telemetry secrets only with an https endpoint", () => {
   const endpoint = "https://otlp.example.test/otlp";
+  expect(telemetrySecrets(undefined, undefined, reportRecipient({}))).toEqual({});
+  for (const policy of [{ sharedGuests: true, privateGuests: false }, { privateGuests: true }]) {
+    const recipient = reportRecipient(policy);
+    expect(() => telemetrySecrets("", "", recipient)).toThrow(
+      "The world operator (clockgrove_migrator) receives player reports. Grafana alerts require TELEMETRY_OTLP_ENDPOINT.",
+    );
+    expect(telemetrySecrets(endpoint, "", recipient)).toEqual({
+      TELEMETRY_OTLP_ENDPOINT: endpoint,
+    });
+  }
+  for (const headers of ["secret", "Authorization=%XX", "bad name=x", "Authorization=x%0Ay"])
+    expect(() => telemetrySecrets(endpoint, headers)).toThrow(
+      "invalid TELEMETRY_OTLP_HEADERS: expected comma-separated name=value pairs",
+    );
+  expect(() => telemetrySecrets(endpoint + "?token=secret", "")).toThrow(/https URL/u);
   expect(telemetrySecrets(undefined, undefined)).toEqual({});
   expect(telemetrySecrets("", "")).toEqual({});
   expect(telemetrySecrets(endpoint, "")).toEqual({ TELEMETRY_OTLP_ENDPOINT: endpoint });
@@ -280,6 +297,65 @@ it("publishes the personal-details setting always and clears a removed judge", a
     confidenceThreshold: 7000,
     maxCostMicrousd: 1000,
   });
+});
+
+it("requires a priced crisis judge and installed wording before deploying a speaking world with models", async () => {
+  const base = { ...(await fixture()), modelGateway: "vercel" };
+  const crisisJudge = {
+    modelAlias: "operator.crisis",
+    model: "operator/decision",
+    priceUsdPerMTok: { input: 0.1, output: 0.4 },
+    maxOutputTokens: 64,
+  };
+  for (const invalid of [
+    { priceUsdPerMTok: { input: -1, output: 1 } },
+    { priceUsdPerMTok: { input: 1 } },
+    { deadlineMs: 5001 },
+    { maxOutputTokens: 0 },
+    { confidenceThreshold: 10001 },
+    { maxCostMicrousd: 0 },
+  ])
+    expect(() =>
+      fixtureSchema.parse({ ...base, crisisJudge: { ...crisisJudge, ...invalid } }),
+    ).toThrow("crisisJudge");
+  const config = fixtureSchema.parse({ ...base, crisisJudge });
+  const directory = path.join(root, "worlds/fixture");
+  await expect(assertProvisionableWorld(directory, fixtureSchema.parse(base))).rejects.toThrow(
+    "set crisisJudge",
+  );
+  await expect(
+    assertProvisionableWorld(directory, {
+      ...config,
+      crisisJudge: { ...crisisJudge, maxCostMicrousd: 30 },
+    }),
+  ).rejects.toThrow("increase maxCostMicrousd");
+  await assertProvisionableWorld(directory, { ...config, modelGateway: "openrouter" });
+  await expect(assertProvisionableWorld(directory, { playerMedia: {} })).rejects.toThrow(
+    "set crisisJudge",
+  );
+  await assertProvisionableWorld(directory, config);
+  expect(workerVariables(config, {}).CRISIS_REFERRAL_CONFIG).toBe(
+    '{"modelAlias":"operator.crisis","model":"operator/decision","priceUsdPerMTok":{"input":0.1,"output":0.4},"maxOutputTokens":64}',
+  );
+  expect(
+    workerVariables(await fixture(), { CRISIS_REFERRAL_CONFIG: "{}" }, true).CRISIS_REFERRAL_CONFIG,
+  ).toBe("");
+  const copy = await mkdtemp(path.join(tmpdir(), "crisis-pack-"));
+  try {
+    await cp(path.join(directory, "resources"), path.join(copy, "resources"), { recursive: true });
+    const manifest = await readJson(directory, "manifest.json");
+    manifest.policies = manifest.policies.filter(
+      ({ id }: { id: string }) => id !== "beacon.crisis-referral",
+    );
+    await rm(path.join(copy, "resources/policies/crisis-referral.json"));
+    await writeFile(path.join(copy, "manifest.json"), JSON.stringify(manifest));
+    await expect(assertProvisionableWorld(copy, config)).rejects.toThrow(
+      "add a clockgrove.crisis-referral-policy",
+    );
+    await assertProvisionableWorld(copy, fixtureSchema.parse(await fixture()));
+  } finally {
+    await rm(copy, { recursive: true, force: true });
+  }
 });
 
 it("always writes the guest definition, empty when the pack declares no visitor policy", () => {
@@ -969,9 +1045,7 @@ describe("restricted database roles", () => {
       expect(config.resources.database.roles).not.toHaveProperty("guestAdmission");
       const prior = structuredClone(config);
       prior.resources.database.roles.guestAdmission = "clockgrove_guest_admission";
-      expect(fixtureSchema.parse(prior).resources.database.roles).toEqual(
-        config.resources.database.roles,
-      );
+      expect(fixtureSchema.safeParse(prior).success).toBe(false);
       for (const key of ["guestAdmission", "worldAuthorization"]) {
         const address = `random_password.database["${key}"]`;
         const review = (stage: string, actions: string[]) =>

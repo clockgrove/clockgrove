@@ -211,6 +211,9 @@ Kernel checks `value.proposal` against pack policy. Destroy/kill require visitor
 Explain refusals. Retain failure receipts/nullable costs.
 
 `visitorRefereeDecision(menu)` fits one Choice with an option per offer plus `none`.
+In typed play the runtime adds a closed question to the same call for the
+start of a second act, with masked word labels or `none`. A constrained strike
+can carry the same choice as `next` beside its proposal.
 Typed play reserves another label, `which`, for ambiguous requests. It carries the
 previous act and words in masked state. For clarification, a nomination question
 picks a remaining match or `none` without offering `which` again.
@@ -231,7 +234,10 @@ or oversize. Before one `send(signal?)`, commit primary
 Vercel AI Gateway's decisions endpoint (`AiSdkDecisionAdapter`, AI SDK `experimental_decide`) or, on
 `openrouter`, OpenRouter's Decisions API (`evaluationModel`; uncapped, so `maxOutputTokens` fails
 `request_rejected` unsent),
-with no streaming, structured output or fallback chain.
+with no streaming, structured output or fallback chain. The crisis judge explicitly opts into
+OpenRouter structured chat for capped choice calls. It uses a chat model with a token limit,
+a model-reported confidence and probabilities for named boolean questions. The same request
+byte limit, deadline and accounting apply.
 
 - **Aliases.** `decisionAlias({ alias, model, ... })` maps a name to one route. Defaults: 8 KiB of input,
   a 5 s timeout, a 1000-microdollar ceiling, credential `VERCEL_AI_GATEWAY_API_KEY` (on `openrouter`,

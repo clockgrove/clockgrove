@@ -71,6 +71,7 @@ it("publishes the same variables and asks for the same secrets for a world witho
     DURABLE_OBJECT_LOCATION_HINT: "wnam",
     PERSONAL_DETAILS: "opt-out",
     MODERATION_SHADOW_CONFIG: "",
+    CRISIS_REFERRAL_CONFIG: "",
     BRING_MEDIA: "",
   });
   expect(workerVariables(config, { MEDIA_DESK: "old" })).not.toHaveProperty("MEDIA_DESK");
@@ -162,7 +163,7 @@ it("publishes only the world with separate containers, checks, and authored medi
       maxInstances: 1,
       instanceType: "standard-1",
     });
-    const maker = factoryDeployment(config, declarations, env);
+    const maker = await factoryDeployment(config, declarations, env);
     const worker = await readJson(root, "worlds/fixture/deploy/wrangler/development.json");
     worker.vars = workerVariables(config, worker.vars);
     const image = "registry.cloudflare.com/account/world-media:content";

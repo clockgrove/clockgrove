@@ -195,8 +195,8 @@ export interface DecisionShadowRecord {
     margin: string | null;
   }>;
   readonly candidates: readonly ShadowCandidate[];
-  /** Report evidence only, never included in model input. Absent on historical records. */
-  readonly utilityMargin?: Readonly<{
+  /** Report evidence only, never included in model input. */
+  readonly utilityMargin: Readonly<{
     gap: string;
     maxMargin: string | null;
     withinDeclaredMargin: boolean | null;
@@ -1203,13 +1203,13 @@ export function decisionShadowReport(
           (row) => row.shadow.status !== "over-budget" && row.costMicrousd === null,
         ).length,
         withinMargin: agreement(
-          rows.filter((row) => row.utilityMargin?.withinDeclaredMargin === true),
+          rows.filter((row) => row.utilityMargin.withinDeclaredMargin === true),
         ),
         outsideMargin: agreement(
-          rows.filter((row) => row.utilityMargin?.withinDeclaredMargin === false),
+          rows.filter((row) => row.utilityMargin.withinDeclaredMargin === false),
         ),
         unclassifiedMargin: agreement(
-          rows.filter((row) => row.utilityMargin?.withinDeclaredMargin == null),
+          rows.filter((row) => row.utilityMargin.withinDeclaredMargin === null),
         ),
         meanLatencyMs: latency.meanMs,
         p50LatencyMs: latency.p50Ms,

@@ -50,7 +50,7 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
           }
         },
         (send) => {
-          if (during && trips.at(-1)?.statement.includes("finish_referee_call")) {
+          if (during && trips.at(-1)?.statement.includes("claim_referee_usage")) {
             const speak = during;
             during = undefined;
             resume = send;
@@ -161,24 +161,33 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
               sql.includes("turn_choices")
             )
               return "look";
-            if (sql.includes(write)) return "save";
+            // The act's save also settles the one model call that chose it.
+            if (sql.includes(write))
+              return sql.includes("finish_referee_call(") === (calls === 1) ? "save" : "other save";
             if (sql.includes("clockgrove.save_ask(")) return "ask";
             if (sql.includes("clockgrove.claim_referee_usage(")) return "reserve";
             if (sql.includes("clockgrove.finish_referee_call(")) return "settle";
             return sql.trim().slice(0, 65);
           });
-          expect
-            .soft(actual, mode)
-            .toEqual([
-              "check",
-              ...(cold ? ["load", "pack"] : []),
-              ...Array.from({ length: calls }, () => ["reserve", "settle"]).flat(),
-              ...(save ? [save] : []),
-              ...(!cold || save ? ["look"] : []),
-            ]);
+          expect.soft(actual, mode).toEqual([
+            "check",
+            ...(cold ? ["load"] : []),
+            // A cold act's load brings the pack.
+            ...(cold && !save ? ["pack"] : []),
+            ...Array.from({ length: calls }, () => ["reserve", "settle"])
+              .flat()
+              .slice(0, save === "save" && calls === 1 ? -1 : undefined),
+            ...(save ? [save] : []),
+            ...(!cold || save ? ["look"] : []),
+          ]);
           expect.soft(door !== undefined && opened.has(door)).toBe(true);
           expect.soft([...opened].filter((id) => id !== door)).toHaveLength(1);
         };
+        // The save settles the one model call that chose the act.
+        const asTyped = (named: string[]) => [
+          ...named.map((sql) => (sql.includes(write) ? paidSave : sql)),
+          model[0]!,
+        ];
         const measure = async (args?: object, outcome: object = { status: "committed" }) => {
           opened.clear();
           executions.length = trips.length = 0;
@@ -215,8 +224,8 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
           await speak();
           const typed = () =>
             measure({ words: say }, { status: "committed", ruling: { act: { kind: "say" } } });
-          compare("changed before asking", await typed(), [...named, ...model]);
-          // Hold the settlement reply until Ada sends her write. Her post-act
+          compare("changed before asking", await typed(), asTyped(named));
+          // Hold the model's reservation until Ada sends her write. Her post-act
           // look can overlap ours, so inspect the recheck between the writes.
           during = speak;
           await Promise.all([typed(), intervening.promise]);
@@ -296,7 +305,7 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         const spoken = await chosen({ kind: "say", text: say }, said);
         check("save");
         await app({ token }, "beacon.hall", { action: { kind: "say", text: say } });
-        compare(say, await typed(say, { kind: "say" }, said), [...spoken, ...model]);
+        compare(say, await typed(say, { kind: "say" }, said), asTyped(spoken));
         check("save", 1);
         await app({ token }, "beacon.hall", { words: say });
         const operator = await member(world.origin, world.owner.credential);
@@ -331,10 +340,7 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
         const moved = await chosen({ kind: "go", exit: "north" }, arrived);
         check("save");
         await chosen({ kind: "go", exit: "south" });
-        compare(go, await typed(go, { kind: "move", exit: "north" }, arrived), [
-          ...moved,
-          ...model,
-        ]);
+        compare(go, await typed(go, { kind: "move", exit: "north" }, arrived), asTyped(moved));
         check("save", 1);
         if (mode === "one") {
           await chosen({ kind: "go", exit: "south" });
@@ -418,11 +424,16 @@ it.each(["one", "many", "turns", "dark"])("counts all SQL for typed acts in %s",
   }
 });
 
+// One statement saves a typed act and settles the model call that chose it.
+const paidSave = "save and settle";
+const named = (sql: string) =>
+  sql.includes("commit_place_batch(") && sql.includes("finish_referee_call(") ? paidSave : sql;
+
 // Connections can interleave. Count every occurrence, including transaction control.
 function compare(words: string, actual: string[], expected: string[]) {
   const delta = new Map<string, number>();
-  for (const sql of actual) delta.set(sql, (delta.get(sql) ?? 0) + 1);
-  for (const sql of expected) delta.set(sql, (delta.get(sql) ?? 0) - 1);
+  for (const sql of actual.map(named)) delta.set(sql, (delta.get(sql) ?? 0) + 1);
+  for (const sql of expected.map(named)) delta.set(sql, (delta.get(sql) ?? 0) - 1);
   expect
     .soft(
       [...delta]

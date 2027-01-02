@@ -174,6 +174,10 @@ CREATE FUNCTION clockgrove.claim_player_media_removals() RETURNS TABLE(id uuid)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE due_item record;
 BEGIN
+  -- Retire late turns on this same cron page even if no player returns.
+  DELETE FROM clockgrove.turn_media WHERE ctid IN (
+    SELECT ctid FROM clockgrove.turn_media WHERE expires_at<=statement_timestamp()
+      ORDER BY expires_at LIMIT 20 FOR UPDATE SKIP LOCKED);
   -- Share the existing page size. A concurrent bring holds the item's shared lock.
   -- Unclaimed items never entered the journal. Retire the check directly
   -- without ending undo for unrelated play or accumulating erased markers.
@@ -252,8 +256,11 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   town text := clockgrove.governing_world(t,w);
   worlds text[] := clockgrove.media_account_worlds(t,w);
+  account record;
 BEGIN
   PERFORM clockgrove.require_media_account(t,w);
+  SELECT media_failure,media_refusal,charged_microusd INTO account FROM clockgrove.rerun_budgets
+    WHERE tenant_id=t AND world_id=town AND purpose='media';
   RETURN jsonb_build_object(
     'paintings',clockgrove.media_totals(t,town,'painting'),
     'sounds',clockgrove.media_totals(t,town,'sound'),
@@ -264,10 +271,9 @@ BEGIN
     'counts',coalesce((SELECT jsonb_object_agg(outcome,held) FROM (
       SELECT outcome,sum(total) AS held FROM clockgrove.player_media_counts
         WHERE tenant_id=t AND world_id=ANY(worlds) GROUP BY outcome) summed),'{}'),
-    'providerRefusal',(SELECT media_refusal FROM clockgrove.rerun_budgets
-      WHERE tenant_id=t AND world_id=clockgrove.governing_world(t,w) AND purpose='media'),
-    'chargedMicrousd',coalesce((SELECT charged_microusd FROM clockgrove.rerun_budgets
-      WHERE tenant_id=t AND world_id=clockgrove.governing_world(t,w) AND purpose='media'),0),
+    'makingFailure',account.media_failure,
+    'providerRefusal',account.media_refusal,
+    'chargedMicrousd',coalesce(account.charged_microusd,0),
     -- Each world keeps up to 1,000 appeals. One report holds as many, open ones first.
     'appeals',coalesce((SELECT jsonb_agg(jsonb_build_object('id',job,'worldId',world_id,'sender',sender,
       'category',category,'mode',mode,'at',appealed_at,'status',appeal) ORDER BY appealed_at DESC,job) FROM (

@@ -20,6 +20,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
 import { McpBodyTooLargeError } from "./mcp-file.js";
 import { memberPlay } from "./member-play.js";
+import { playAnswer, playFailed, playInputRefused } from "./play-metrics.js";
 import { withParentTrace } from "./request-trace.js";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
@@ -395,20 +396,24 @@ export async function handleWorldMcpRequest(
               typeof args.token === "string" &&
               "personId" in args
             ) {
-              const reply = await remove.shared.required(
-                "runtime",
-                "/v1/runtime/private-worlds/remove",
-                args.token,
-                {
-                  version: 1,
-                  ...(await remove.shared.scopeOf(args.token)),
-                  personId: args.personId,
-                },
-              );
-              return {
-                content: [{ type: "text" as const, text: JSON.stringify(reply) }],
-                structuredContent: reply,
-              };
+              try {
+                const reply = await remove.shared.required(
+                  "runtime",
+                  "/v1/runtime/private-worlds/remove",
+                  args.token,
+                  {
+                    version: 1,
+                    ...(await remove.shared.scopeOf(args.token)),
+                    personId: args.personId,
+                  },
+                );
+                return playAnswer({
+                  content: [{ type: "text", text: JSON.stringify(reply) }],
+                  structuredContent: reply,
+                });
+              } catch (error) {
+                return playFailed(error);
+              }
             }
             const result = await operateWorldMcpTool(
               application,
@@ -417,7 +422,11 @@ export async function handleWorldMcpRequest(
             );
             const text = JSON.stringify(result);
             if (!result.ok) fail(text);
-            return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
+            const answer = {
+              content: [{ type: "text" as const, text }],
+              ...(!result.ok && { isError: true }),
+            };
+            return name === "play_remove" ? playAnswer(answer) : answer;
           },
         );
       }
@@ -484,6 +493,9 @@ export async function answerStatelessMcp(
   build: (server: McpServer, fail: (text: string) => void) => void,
   info: {
     readonly name: string;
+    readonly guest?: true;
+    readonly title?: string;
+    readonly description?: string;
     readonly instructions: string;
     readonly poll?: boolean;
     readonly webhook?: true | ((request: Request) => Promise<Response>);
@@ -501,7 +513,7 @@ export async function answerStatelessMcp(
     const eventName = params?.name;
     const visitorEvent = typeof eventName === "string" && eventName.startsWith("visitor.");
     const call = { method: String(method), name: eventName, arguments: params?.arguments };
-    const guestVisitor = info.name === "clockgrove-world-guest" && visitorEvent;
+    const guestVisitor = info.guest === true && visitorEvent;
     if (
       !visitorEvent &&
       typeof info.webhook === "function" &&
@@ -544,7 +556,12 @@ export async function answerStatelessMcp(
     const handler = createMcpHandler(
       () => {
         const server = new McpServer(
-          { name: info.name, version: "1.0.0" },
+          {
+            name: info.name,
+            version: "1.0.0",
+            ...(info.title && { title: info.title }),
+            ...(info.description && { description: info.description }),
+          },
           {
             instructions: info.instructions,
             ...((events || info.apps) && {
@@ -616,6 +633,7 @@ export async function answerStatelessMcp(
     } else result = (await response.json()) as Record<string, unknown>;
     if ("error" in result) {
       const error = result.error as { code?: unknown } | null;
+      if (error?.code === -32602) playInputRefused();
       result.error = {
         code: typeof error?.code === "number" ? error.code : -32603,
         message: "mcp_request_refused",
@@ -627,6 +645,7 @@ export async function answerStatelessMcp(
       JSON.stringify(toolResult.content) !==
         JSON.stringify([{ type: "text", text: applicationErrorText }])
     ) {
+      playInputRefused();
       result.result = {
         resultType: "complete",
         isError: true,

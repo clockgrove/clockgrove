@@ -6,6 +6,7 @@ import { type Fields, message } from "./guest-tools/schema.js";
 import { sharedPlay } from "./guest-tools/shared-play.js";
 import { type MemberPlay, memberPlay } from "./member-play.js";
 import { admissionChecks } from "./play-caller.js";
+import { identifyPlayTool, playAnswer, playRefusal } from "./play-metrics.js";
 import { bearerOf } from "./request-admission.js";
 import { BodyTooLargeError, readBoundedJson } from "./routes/requests.js";
 import {
@@ -18,6 +19,7 @@ import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "./world-mcp-reads.js";
 function refusal(body: Fields) {
   const status =
     typeof body.status === "number" && body.status >= 400 && body.status < 600 ? body.status : 400;
+  playRefusal(status, body);
   return Response.json(body, { status });
 }
 
@@ -38,14 +40,15 @@ export async function appTurn(
       return refusal({ status: 413, error: "body_too_large" });
     return invalid();
   }
+  const act = !!args && ("words" in args || "action" in args || "retry" in args);
+  const name = act ? "play_act" : "play_look";
+  if (args) identifyPlayTool(name, args);
   const credential = bearerOf(request);
   if (!credential) return refusal({ status: 401, error: "authentication_refused" });
   if (!args) return invalid();
   const member = "token" in args;
   if (!member) args.token = credential;
   if (typeof args.token !== "string") return invalid();
-  const act = "words" in args || "action" in args || "retry" in args;
-  const name = act ? "play_act" : "play_look";
   const input = placeTools.get(name)?.input;
   if (!input || (await input["~standard"].validate(args)).issues) return invalid();
   const origin = new URL(request.url).origin;
@@ -63,7 +66,7 @@ export async function appTurn(
       origin,
       player && { credential, subject: player.member.subject },
     );
-    const result = await visit!(name, args);
+    const result = playAnswer(await visit!(name, args));
     if (result.isError && result.content[0]?.type === "text")
       return refusal(JSON.parse(result.content[0].text));
     if (result.structuredContent)

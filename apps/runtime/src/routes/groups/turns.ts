@@ -8,20 +8,24 @@ import {
   record,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { now } from "../../clock.js";
 import { guestTurns } from "../../guest-tools/turn-content.js";
+import { notice } from "../../media-failure.js";
 import { placeRead } from "../../play-metrics.js";
 import { comicPlayers, story } from "../../turn-art.js";
-import {
-  comparison,
-  type rememberLook,
-  type TurnAudio,
-  type TurnLook,
-} from "../../turn-choices.js";
+import { comparison, type rememberLook, type TurnAudio } from "../../turn-choices.js";
 import type { TurnChoices } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
-import type { RuntimeScope } from "../../types.js";
+import type { RuntimeScope, TurnLook } from "../../types.js";
 import { assertWorldCommandContext, type PostgreSqlCommandOwner } from "../../world-commands.js";
-import { availableMedia, shippedPainting, type WorldMedia, worldTurn } from "../../world-media.js";
+import {
+  availableMedia,
+  paintingFacts,
+  shippedPainting,
+  type WorldMedia,
+  warmMedia,
+  worldTurn,
+} from "../../world-media.js";
 import { type RouteGroup } from "../group.js";
 import { playOperation } from "../play.js";
 
@@ -29,6 +33,8 @@ import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
   interface RouteBindings {
+    readonly deferTextLook?: (scope: RuntimeScope, context: TrustedContext, look: TurnLook) => void;
+    readonly comparisonPending?: () => boolean;
     readonly rememberLook?: (
       scope: RuntimeScope,
       context: TrustedContext,
@@ -74,6 +80,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
           name: "visitorTurn",
           scopeApart: true,
           ask: async (read, scope, context, body, conversationReader) => {
+            const started = now();
             const { turnMedia, presents = "text" } = body;
             if (turnMedia === "board" || turnMedia === "review" || turnMedia === "memory")
               return recollection(
@@ -113,7 +120,11 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               const saved =
                 (change ? undefined : guestTurns.get(request)?.choices) ??
                 (await server.bindings.turnChoices(scope, context, choices));
-              if (change) return { answer: saved, ok: true };
+              if (change) {
+                if (choices.pictures || choices.sound)
+                  warmMedia(server.bindings.worldMedia, context, async () => saved);
+                return { answer: saved, ok: true };
+              }
               textOnly = !saved.pictures && !saved.sound;
               if (textOnly && (!server.bindings.worldMedia || !guestTurns.has(request)))
                 return { answer: { content: [] }, ok: true };
@@ -138,8 +149,11 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               "turn",
             );
             const clip = body.clip;
-            if (clip !== undefined && (typeof clip !== "string" || !/^[0-9a-f]{64}$/u.test(clip)))
-              throw new ContractDecodeError("clip", "expected a radio id");
+            if (
+              clip !== undefined &&
+              (typeof clip !== "string" || !/^(?:[0-9a-f]{64}|turn-[0-9a-f]{32})$/u.test(clip))
+            )
+              throw new ContractDecodeError("clip", "expected a turn media or radio id");
             const saved = guestTurns.get(request);
             const joined =
               !saved?.replay && asked !== "painting" ? saved?.choices?.turn : undefined;
@@ -153,18 +167,17 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             // painting and its privacy classification on the same world read.
             const answer =
               saved && asked !== "painting" ? { ...turn.answer, ...saved.view } : turn.answer;
-            // A shipped hit requires neither a look-history write nor a paid job.
-            const painting =
+            // A shipped image still uses this viewer’s comparison below.
+            const shippedBlocks =
               factory?.settings.shipped &&
               !textOnly &&
               (asked === "painting" || asked === "pictures" || asked === "both") &&
               (shows === "pictures" || shows === "both")
                 ? await shippedPainting(factory, scope, answer, grant).catch(() => [
-                    { type: "text" as const, text: "Painting unavailable." },
+                    notice("Painting", "unavailable"),
                   ])
                 : undefined;
-            if (painting && asked !== "both")
-              return { answer: { version: 1, answer, content: painting }, ok: true };
+            const shipped = shippedBlocks?.some((block) => block.type === "image");
             let audio: TurnAudio;
             if (!textOnly && (asked === "sound" || asked === "both")) audio = "clip";
             if (asked === "radio" && (shows === "both" || shows === "sound")) audio = "radio";
@@ -175,11 +188,16 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               doorSequence: turn.doorSequence,
               ids: idsShown(answer as unknown as TurnAnswer),
             };
+            if (textOnly && !saved?.replay && factory && server.bindings.deferTextLook) {
+              server.bindings.deferTextLook(scope, context, look);
+              return { answer: { content: [] }, ok: true };
+            }
             // With both forms, consume the cue and open the comparison together below.
             // Only picture-only turns can defer the write until rendering completes.
             const drawing =
               joined &&
-              !painting &&
+              !server.bindings.comparisonPending?.() &&
+              !shippedBlocks &&
               !textOnly &&
               asked === "pictures" &&
               factory &&
@@ -220,11 +238,12 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     context,
                     {
                       ...look,
-                      picture:
-                        !textOnly &&
-                        (asked === "pictures" ||
-                          asked === "both" ||
-                          (asked === "painting" && (shows === "both" || shows === "pictures"))),
+                      picture: shipped
+                        ? "shown"
+                        : !textOnly &&
+                          (asked === "pictures" ||
+                            asked === "both" ||
+                            (asked === "painting" && (shows === "both" || shows === "pictures"))),
                     },
                     audio,
                   )
@@ -239,11 +258,25 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 ok: true,
               };
             if (textOnly) return { answer: { content: [] }, ok: true };
+            const painting =
+              shippedBlocks && shipped && factory
+                ? [
+                    ...shippedBlocks,
+                    paintingFacts(factory, {
+                      answer,
+                      ...(prior?.before && { before: prior.before }),
+                      ...(prior?.seen && { seen: prior.seen }),
+                    }),
+                  ]
+                : shippedBlocks;
+            if (painting && asked !== "both")
+              return { answer: { version: 1, answer, content: painting }, ok: true };
             const rendering = factory
               ? worldTurn(
                   factory,
                   {
                     scope,
+                    started,
                     ...(turn.focus && { focus: turn.focus }),
                     shelfPrivacy: turn.shelfPrivacy,
                     holder: JSON.stringify([context.principalId, context.personaId]),
@@ -252,6 +285,12 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     answer,
                     ...(prior?.before && { before: prior.before }),
                     ...(prior?.seen && { seen: prior.seen }),
+                    ...(prior?.before && {
+                      comparison: { ...look, picture: { shownSince: prior.before } },
+                    }),
+                    collected: async (original) => {
+                      await server.bindings.rememberLook?.(scope, context, original, undefined);
+                    },
                     pictured: () => {
                       pictured = true;
                     },
@@ -267,9 +306,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                   painting ? "sound" : asked,
                 )
               : {
-                  content: [
-                    { type: "text", text: "Pictures and sound unavailable. Media is off." },
-                  ],
+                  content: [notice("Pictures and sound", "off", "Media is off.")],
                 };
             const [media] = await Promise.all([rendering, unchanged ? finish() : undefined]);
             if (drawing) await finish();

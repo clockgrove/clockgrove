@@ -1,9 +1,13 @@
+import { AuthorizationRefusedError } from "@clockgrove/application";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { z } from "@clockgrove/model-gateway";
 import type { PostgreSqlVisitorModeration } from "@clockgrove/persistence";
+import { observeVisitorReport } from "./engine-telemetry.js";
 import type { reportEvidence } from "./report-evidence.js";
 import type { RuntimeScope } from "./types.js";
 import { worldAuthorization } from "./world-commands.js";
+
+export class UnusableReportMoment extends AuthorizationRefusedError {}
 
 const text = z.string().min(1);
 const scope = z.strictObject({
@@ -61,6 +65,7 @@ export async function moderate(
         note ?? null,
         found.evidence,
         requestId,
+        () => observeVisitorReport(worldId),
       );
       return { received: true, private: true };
     }

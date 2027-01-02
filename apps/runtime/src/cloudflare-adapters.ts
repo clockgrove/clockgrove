@@ -49,9 +49,11 @@ import {
   judgeCrisisReferral,
   LateChoices,
   type LifecycleWorkflowEnvelope,
+  type LoadedTalk,
   MAX_ACTOR_ACTIVATIONS,
   type ModerationJudgement,
   type ModerationShadowPolicy,
+  type OpenConversation,
   type OwnerTalkRequest,
   operationRefusal,
   PAIRED_FIXTURE_MODEL,
@@ -73,6 +75,7 @@ import {
   ruleCommandId,
   runtimeLogRecord,
   type ShadowDecider,
+  StaleTalkThreadError,
   type StanceAsked,
   type StoredCommandProposal,
   stanceLines,
@@ -126,8 +129,10 @@ import {
   type ClockOwnerState,
   currentTrace,
   freshTraceId,
+  guestClaimRevocations,
   type OwnerMeasurement,
   OwnerSeatTakenError,
+  PostgreSqlActivations,
   PostgreSqlActorDocuments,
   PostgreSqlActorReplyShadow,
   PostgreSqlAuthoringWorkflowStore,
@@ -326,6 +331,7 @@ import {
 import {
   bindPlayMetrics,
   countPlay,
+  type ModelProgress,
   measuredOwner,
   placeRead,
   playStep,
@@ -879,6 +885,7 @@ export class SpaceDO extends OwnerAdapter {
       this.readers.add(wake);
       return () => this.readers.delete(wake);
     };
+    const handedOff = turn.answered?.().catch(() => undefined);
     const answer = () =>
       measuredOwner(true, () =>
         withTrace({ traceId: turn.traceId, spanId: turn.spanId }, () =>
@@ -891,7 +898,8 @@ export class SpaceDO extends OwnerAdapter {
               changes,
               (read) => this.consume(turn.context.principalId, read),
               (scope) => this.place?.journal.clockFacts(scope)?.revision,
-              this.joining.getStore(),
+              handedOff,
+              () => this.loadPlayPlace(turn.home, turn.context),
               async (input, context) => {
                 if (!this.joining.getStore() || input.scope.timelineId.startsWith("branch:"))
                   return;
@@ -912,7 +920,10 @@ export class SpaceDO extends OwnerAdapter {
     if (this.movesWithPlay && turn.name === "play_act") await this.settledRules();
     if (turn.name !== "private_join") {
       const hints: PlayHints = [];
-      const batch: { pending?: PlayHints } = { pending: hints };
+      const batch: { pending?: PlayHints; flush: () => Promise<void> } = {
+        pending: hints,
+        flush: () => outsidePlaySession(() => this.sendPlayHints(hints.splice(0))),
+      };
       try {
         return await turnHints.run(batch, answer);
       } finally {
@@ -922,15 +933,14 @@ export class SpaceDO extends OwnerAdapter {
         // use their own connections, never the caller's admission or its journal session.
         if (hints.length)
           this.state.waitUntil(
-            new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() =>
+            (handedOff ?? new Promise<void>((resolve) => setTimeout(resolve, 0))).then(() =>
               this.sendPlayHints(hints),
             ),
           );
       }
     }
     // If the door disappears after the commit, its lost answer must not strand work.
-    const answered = turn.answered?.().catch(() => undefined) ?? Promise.resolve();
-    return this.joining.run(answered, answer);
+    return this.joining.run(handedOff ?? Promise.resolve(), answer);
   }
 
   protected ownerKind() {
@@ -1338,10 +1348,9 @@ export class SpaceDO extends OwnerAdapter {
       privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       correlationId: crypto.randomUUID(),
       requestId: crypto.randomUUID(),
-      // The joining Caller's, signed into the join; a connection from before has none to carry.
-      callerKind: attachment.callerKind ?? "system",
+      callerKind: attachment.callerKind,
       facts: {},
-      authentication: attachment.authentication ?? { method: "system" },
+      authentication: attachment.authentication,
       codeVersion: authentication.codeVersion,
       protocolVersion: 1,
     });
@@ -1570,7 +1579,7 @@ export class SpaceDO extends OwnerAdapter {
       try {
         const attachment = decodeSceneConnectionAttachment(socket.deserializeAttachment());
         if (
-          attachment.authentication?.method === "issuer-token" &&
+          attachment.authentication.method === "issuer-token" &&
           clockNow() >= attachment.authentication.expiresAt
         )
           return this.sceneDelivery.disconnect(socket, "authentication_expired");
@@ -2248,6 +2257,8 @@ export class SpaceDO extends OwnerAdapter {
   private async checkRest(scope: RuntimeScope): Promise<boolean> {
     await this.assertAlarmRoute(scope);
     await this.settleBeforeRead(scope);
+    // An act answers before the rules it set off. Where time moves with play they can move it on again.
+    if (this.movesWithPlay) await this.settledRules();
     return (
       this.played !== undefined ||
       (this.mayHaveRested && this.withOwner((owner) => this.rested(owner, scope)))
@@ -2901,7 +2912,7 @@ export class SpaceDO extends OwnerAdapter {
           ]);
         };
         if (play) {
-          play.rules.push(rules);
+          if (!transition?.facts.skip) play.rules.push(rules);
           play.hints.push(send);
         } else {
           const schedule = () =>
@@ -3391,7 +3402,19 @@ export class SpaceDO extends OwnerAdapter {
           seat,
           ...(name !== undefined && { route: name }),
         })
-        .then(({ empty, cut }) => {
+        .then(({ empty, cut, settled }) => {
+          placeRead("claim", true);
+          clock.generation = generation;
+          if (journal.clockFacts(scope)?.policy.time === "play") {
+            // A lost background pass can still have a firing at the old time even
+            // when the previous act committed its entire clock advance.
+            if (!settled) this.livePlayed(scope);
+            else if (!this.owesPlayTime(journal, scope)) {
+              this.readWithoutCatchUpUntil = clockNow() + REST_CHECK_MS;
+              this.movesWithPlay = true;
+              this.playedKnown = true;
+            }
+          }
           this.claimedAuthority = authorization;
           if (empty) this.waiting.emptyAtClaim();
           this.looks.delivered(scope, cut);
@@ -3503,7 +3526,16 @@ export class SpaceDO extends OwnerAdapter {
           );
           return [
             step,
-            step.lived ? await owner.clockAlarmPlan(scope, this.now(), generation) : undefined,
+            step.lived
+              ? await owner.clockAlarmPlan(
+                  scope,
+                  this.now(),
+                  generation,
+                  place?.journal,
+                  undefined,
+                  step.owner,
+                )
+              : undefined,
           ] as const;
         }, true);
         if (plan) await this.reconcile(scope, generation, plan);
@@ -3642,8 +3674,7 @@ export class SpaceDO extends OwnerAdapter {
                 const before = await this.withOwner((owner) =>
                   owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
                 );
-                // The cold load already contains the clock. Only a clock still owed time
-                // needs to recover earlier rule passes before taking this act.
+                // The cold claim already checked for lost rule passes.
                 if (before.played) this.movesWithPlay = true;
                 if (
                   before.played &&
@@ -3685,7 +3716,7 @@ export class SpaceDO extends OwnerAdapter {
                   visiting &&
                   plan.played &&
                   (!joining || plan.nextAlarmAt !== null) &&
-                  (!rules || rules.length > 1 || this.owesPlayTime(journal, input.scope))
+                  this.owesPlayTime(journal, input.scope)
                 ) {
                   // A due step before the act can also move the revision. Settle both passes
                   // before the next clock step, keeping independent hints behind the answer.
@@ -4017,80 +4048,94 @@ export class SpaceDO extends OwnerAdapter {
           let news: LookNews | undefined;
           let turn: import("./visitor-turn.js").JoinedTurn | undefined;
           const read = (checkDeadline: boolean) =>
-            this.withOwner((owner) => {
-              // A claim and the decision to deliver it must use the same readiness.
-              const ready =
-                this.played !== undefined ? "none" : this.mayHaveRested ? "town" : "all";
-              const checks = playChecks();
-              const history =
-                checks && playDestination(scope, context.principalId) && checks.history;
-              const checkpoint = remember ? owner.lookCheckpoint(scope, context) : undefined;
-              const canObserve =
-                context.callerKind === "person" &&
-                context.grants.some((grant) => grant === "runtime:world-observe") &&
-                context.privacyCeiling.allowedCategories.includes("public_scene");
-              const collect = request !== undefined && canObserve;
-              return owner.look<"due" | "rested">(
-                scope,
-                context,
-                this.looks,
-                hasMemberPlay(this.environment),
-                checkpoint,
-                ({ unattended, sealedDeadline, inTransit }) => {
-                  // Let the bounded play read wait for arrival outside the owner's lane.
-                  if (canObserve && inTransit) throw new WorldCatchingUpError();
-                  if (checkDeadline && sealedDeadline !== undefined && sealedDeadline <= through)
-                    return "due";
-                  if (ready === "none") return "rested";
-                  // Even a recently attended private world may have missed a wake on restart.
-                  if (unattended === null) this.readWithoutCatchUpUntil = Number.POSITIVE_INFINITY;
-                  if (ready === "town" && unattended !== null) return "rested";
-                  return undefined;
-                },
-                undefined,
-                includeWorld
-                  ? (value, turnChoices) => {
-                      world = {
-                        ...value,
-                        ...(turnChoices && { turnChoices }),
-                        ...(turn && { turn }),
-                      };
-                    }
-                  : undefined,
-                (value) => {
-                  leader = value;
-                },
-                checkpoint || collect
-                  ? {
-                      ...(history &&
-                        checks && {
-                          history: {
-                            ...history,
-                            recorded() {
-                              checks.recorded = history.id;
-                              delete checks.history;
+            this.withOwner(async (source) => {
+              let receipt: (() => void) | undefined;
+              const look = (owner: PostgreSqlCommandOwner) => {
+                receipt = undefined;
+                world = leader = news = turn = undefined;
+                // A claim and the decision to deliver it must use the same readiness.
+                const ready =
+                  this.played !== undefined ? "none" : this.mayHaveRested ? "town" : "all";
+                const checks = playChecks();
+                const history =
+                  checks && playDestination(scope, context.principalId) && checks.history;
+                const checkpoint = remember ? owner.lookCheckpoint(scope, context) : undefined;
+                const canObserve =
+                  context.callerKind === "person" &&
+                  context.grants.some((grant) => grant === "runtime:world-observe") &&
+                  context.privacyCeiling.allowedCategories.includes("public_scene");
+                const collect = request !== undefined && canObserve;
+                return owner.look<"due" | "rested">(
+                  scope,
+                  context,
+                  this.looks,
+                  hasMemberPlay(this.environment),
+                  checkpoint,
+                  ({ unattended, sealedDeadline, inTransit }) => {
+                    // Let the bounded play read wait for arrival outside the owner's lane.
+                    if (canObserve && inTransit) throw new WorldCatchingUpError();
+                    if (checkDeadline && sealedDeadline !== undefined && sealedDeadline <= through)
+                      return "due";
+                    if (ready === "none") return "rested";
+                    // Even a recently attended private world may have missed a wake on restart.
+                    if (unattended === null)
+                      this.readWithoutCatchUpUntil = Number.POSITIVE_INFINITY;
+                    if (ready === "town" && unattended !== null) return "rested";
+                    return undefined;
+                  },
+                  undefined,
+                  includeWorld
+                    ? (value, turnChoices) => {
+                        world = {
+                          ...value,
+                          ...(turnChoices && { turnChoices }),
+                          ...(turn && { turn }),
+                        };
+                      }
+                    : undefined,
+                  (value) => {
+                    leader = value;
+                  },
+                  checkpoint || collect
+                    ? {
+                        ...(history &&
+                          checks && {
+                            history: {
+                              ...history,
+                              recorded() {
+                                const recorded = () => {
+                                  checks.recorded = history.id;
+                                  delete checks.history;
+                                };
+                                if (checks.returning) receipt = recorded;
+                                else recorded();
+                              },
+                            },
+                          }),
+                        ready,
+                        through: checkDeadline ? through : -1n,
+                        ...(collect && {
+                          news: {
+                            ...request,
+                            ...(this.environment.WORLD_MEDIA !== undefined && {
+                              worldMedia: this.environment.WORLD_MEDIA,
+                              present(value) {
+                                turn = value;
+                              },
+                            }),
+                            receive(value: LookNews) {
+                              news = value;
                             },
                           },
                         }),
-                      ready,
-                      through: checkDeadline ? through : -1n,
-                      ...(collect && {
-                        news: {
-                          ...request,
-                          ...(this.environment.WORLD_MEDIA !== undefined && {
-                            worldMedia: this.environment.WORLD_MEDIA,
-                            present(value) {
-                              turn = value;
-                            },
-                          }),
-                          receive(value: LookNews) {
-                            news = value;
-                          },
-                        },
-                      }),
-                    }
-                  : undefined,
-              );
+                      }
+                    : undefined,
+                );
+              };
+              if (!playChecks()?.returning) return look(source);
+              const result = await source.returningLook(scope, context, look);
+              receipt?.();
+              return result;
             });
           let look = await read(true);
           if (look === "due") {
@@ -5453,12 +5498,71 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     if (stored && stored.id !== scheduled.id) await this.cancelSchedule(stored.id);
   }
 
-  /** Guest play already waits for the terminal frame. Snapshot counters only after that work. */
-  async playTalk(...args: Parameters<ActorAgentDO["talk"]>) {
+  // One hot thread per actor. Interleaving guests and eviction simply miss.
+  #thread: { key: string; loading: Promise<LoadedTalk> } | undefined;
+  private async loadThread(
+    participant: ConversationParticipant,
+    input: OpenConversation,
+    candidate?: string,
+  ) {
+    const key = JSON.stringify([
+      participant.tenantId,
+      participant.principalId,
+      participant.personaId,
+      input.scope.worldId,
+      input.scope.timelineId,
+      input.scope.spaceId,
+      input.actorId,
+      input.threadId,
+      input.voiceMode,
+      participant.privacyCeiling,
+    ]);
+    if (this.#thread?.key === key) {
+      const loaded = await this.#thread.loading;
+      if (!candidate || loaded.sessionId === candidate) return loaded;
+    }
+    const loading = this.stores()((store) => store.loadTalk(participant, input, candidate));
+    this.#thread = { key, loading };
+    try {
+      return await loading;
+    } catch (error) {
+      if (this.#thread?.loading === loading) this.#thread = undefined;
+      throw error;
+    }
+  }
+
+  async loadTalk(participant: ConversationParticipant, input: OpenConversation) {
     return measuredOwner(true, async () => {
-      const last = await lastTalkFrame(await this.talk(...args));
-      return { frame: last && encodeTalkFrame(last) };
+      try {
+        return { loaded: await this.loadThread(participant, input) };
+      } catch (error) {
+        if (error instanceof ConversationRefusedError) return { error: error.code };
+        throw error;
+      }
     });
+  }
+
+  /** Guest play already waits for the terminal frame. Snapshot counters only after that work. */
+  async playTalk(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    participant: ConversationParticipant,
+    actorId: string,
+    request: OwnerTalkRequest,
+    traceId?: string,
+    spanId?: string,
+    notify?: ModelProgress,
+  ) {
+    return measuredOwner(
+      true,
+      async () => {
+        const last = await lastTalkFrame(
+          await this.talk(scope, context, participant, actorId, request, traceId, spanId),
+        );
+        return { frame: last && encodeTalkFrame(last) };
+      },
+      notify,
+    );
   }
 
   /** Talk: accepts the message as a turn and answers its NDJSON stream of `TalkStreamFrame`s. */
@@ -5478,14 +5582,39 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         await this.ready(scope, context, actorId);
         this.#talkContexts.set(participant, context);
         if (!request.previewFixtureRunKey) await this.recoverOnce(scope, participant, actorId);
-        const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
+        if (request.guestThread) {
+          const loadedTalk = await this.loadThread(
+            participant,
+            request.guestThread,
+            request.sessionId,
+          );
+          request = { ...request, sessionId: loadedTalk.sessionId, loadedTalk };
+        }
         const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
         const writer = writable.getWriter();
         const write = (frame: TalkStreamFrame) =>
           void writer.write(encodeTalkFrame(frame)).catch(() => undefined);
-        const done = this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined)
-          .talk(participant, request, write, admitted)
+        const dispatch = async () => {
+          const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
+          return this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined).talk(
+            participant,
+            request,
+            write,
+            admitted,
+          );
+        };
+        const initialThread = this.#thread;
+        const done = dispatch()
+          .catch(async (error: unknown) => {
+            if (!(error instanceof StaleTalkThreadError) || !request.guestThread) throw error;
+            // Session identity scopes both the activation lane and the sealed inputs.
+            if (this.#thread === initialThread) this.#thread = undefined;
+            const loadedTalk = await this.loadThread(participant, request.guestThread);
+            request = { ...request, sessionId: loadedTalk.sessionId, loadedTalk };
+            return dispatch();
+          })
           .then(async (outcome) => {
+            if (outcome.refused && request.guestThread) this.#thread = undefined;
             if (outcome.refused === "conversation_busy") {
               const status = await this.stores(request.previewFixtureRunKey !== undefined)(
                 (store) => store.turnStatus(participant, request),
@@ -5508,6 +5637,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
             await writer.close();
           })
           .catch(async (error: unknown) => {
+            if (request.guestThread) this.#thread = undefined;
             if (error instanceof ConversationRefusedError) {
               write({
                 type: "refused",
@@ -5928,7 +6058,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     const source = this.environment.CRISIS_REFERRAL_CONFIG;
     const policy = crisisReferralPolicy(source);
     if (policy === undefined) {
-      if (source !== undefined && !this.#crisisReferralConfigWarned) {
+      if (source && !this.#crisisReferralConfigWarned) {
         this.#crisisReferralConfigWarned = true;
         console.warn(JSON.stringify({ event: "crisis-referral-config-invalid" }));
       }
@@ -5995,23 +6125,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     actorId: string,
     sessionId: string,
     aloud: boolean,
+    revoked?: readonly string[],
   ): Promise<CapabilityGrants | undefined> {
     const context = this.#talkContexts.get(participant);
     if (context === undefined) return undefined;
     // The world's own declaration of what its actors may propose (issue 359).
     const actorCommands = await this.actorCommands(context, scope);
     if (aloud || context.roles.some((role) => role === "world-guest"))
-      return withActorCapabilityClient(this.environment, (client) =>
-        guestActorCapabilities(
-          client,
-          {
-            scope: scope as ActivationAddress["scope"],
-            participant: { ...worldAuthorization(context), personaId: participant.personaId },
-            actorId,
-          },
-          context.grants.map(String),
-          actorCommands,
-        ),
+      return guestActorCapabilities(
+        revoked ??
+          (await withActorCapabilityClient(this.environment, (client) =>
+            new PostgreSqlActivations(client).revokedCapabilities({
+              scope: scope as ActivationAddress["scope"],
+              participant: { ...worldAuthorization(context), personaId: participant.personaId },
+              actorId,
+            }),
+          )),
+        actorId,
+        context.grants.map(String),
+        actorCommands,
       );
     return withActorCapabilityClient(this.environment, (client) =>
       scopedActorCapabilities(
@@ -6996,10 +7128,10 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       respond: this.responder(),
       prepare: this.preparer(),
       research: this.research(),
-      readyModelStep: async (participant, fiber, limits) => {
+      readyModelStep: async (participant, fiber, limits, promptEpoch) => {
         const withheld = this.#providerTimeline?.kind === "branch";
         const result = await this.stores()((store) =>
-          store.readyModelStep!(participant, fiber, limits, withheld),
+          store.readyModelStep!(participant, fiber, limits, withheld, promptEpoch),
         );
         if (typeof result === "string") return result;
         return admitSpend(
@@ -7016,7 +7148,14 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         );
       },
       grants: (participant, fiber) =>
-        this.grants(participant, fiber.scope, fiber.actorId, fiber.sessionId, spokenTurn(fiber)),
+        this.grants(
+          participant,
+          fiber.scope,
+          fiber.actorId,
+          fiber.sessionId,
+          spokenTurn(fiber),
+          guestClaimRevocations(participant, fiber),
+        ),
       submitCommand: (participant, fiber, proposal, call) =>
         this.submitCommand(participant, fiber, proposal, call),
       executeSelf: (participant, fiber, proposal, definition, input) =>

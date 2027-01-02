@@ -4,23 +4,31 @@ Application owns `Journal` and `JournalEventReader`. Persistence owns `PostgreSq
 
 See [visitor anchors](../protocols/visitor-anchors.md).
 
-## Player erasure and older worlds
+## Player erasure and journal encryption
 
-The player erasure upgrade must leave existing worlds running with their original rows and hash chains. A world created before that upgrade can contain readable player data in immutable history. Refuse erasure before revoking access or deleting anything. Tell the requester “This world predates player erasure. Its owner can recreate it to support erasure.” Recreating a world does not erase the original.
+A world without encrypted player journals can contain readable player data in immutable history. Refuse erasure before revoking access or deleting anything. Recreating a world does not erase the original.
 
 For erasure support, encrypt player contributions with a key specific to the player and world before hashing the event. Receipts must refer to that event or reuse its ciphertext. Verify the original chain and replay the anonymous physical effects without opening the contribution. Never rewrite old events or start a replacement chain.
 
+The request checks participation before reporting eligibility. For `CG067`, ask in the town that started the private world. For `CG066`, explain that the town or one of its private worlds predates erasure and its owner can recreate it. Neither refusal asks for confirmation. Retirement checks eligibility again under lock in case a private world was created after the question.
+
+An offline export from a world with erasure must contain only anonymous physical consequences and encrypted contributions from birth. Verify hashes and replay without player keys. Never include keys or decrypted details, even for an export requested before erasure. Other worlds keep their existing export format. A readable copy already downloaded from such a world cannot be recalled.
+
 ### Player key storage
+
+Deploy the sealed act preparation upgrade before switching writers. The database matches a decided sealed retry by request digest. The command owner must authenticate the envelope and check the original bytes before using the answer, rebuilding a command, checking a prerequisite or reusing a pending referee answer. A missing player key refuses the retry. Ordinary receipts still compare bytes directly.
+
+Deploy the sealed undo upgrade before enabling encrypted writers. Undo uses the act category and, for Talk, a command-specific digest of the addressed resident. It never opens the envelope. Recording a pending referee or character answer requires the original key and matching canonical command. Utility dispatches belong to non-visitor commands.
 
 Deploy the key table before enabling encrypted writers. Installing the table alone leaves worlds ineligible for erasure. The journal transaction must check membership and revocation before sealing, and serialize with revocation through commit. Use the player's own live command context with a category shared by their membership and caller ceiling (`public_scene` for guests or `conversation` for private contributions). Enforce the contribution's own privacy rules before opening it. Key reads and inserts lock the matching live membership for share through commit. Use a read-write transaction, even for opening a key.
 
-The upgrade sets `worlds.encrypted_player_journal` to false for existing worlds and new births by default. Only privileged provisioning can set it at birth. Leave it off until every writer encrypts contributions and old writers have drained. Never mark an old world eligible.
+`worlds.encrypted_player_journal` defaults to false. Only privileged provisioning can set it at birth. Leave it off until every writer encrypts contributions.
 
-After authorization and confirmation, call `clockgrove.begin_player_erasure(tenant, town, principal)` in a privileged READ COMMITTED transaction. Supply the town and one principal. The database follows the town's guest claim in either direction and includes every kept world started there, even after a player leaves. A legacy world anywhere in the family stops the transaction before retirement. Roll back the whole request on error.
+In a READ COMMITTED runtime transaction set the person context from the verified issuer token and call `clockgrove.request_player_erasure(tenant, town, NULL)`. Show the returned question naming the town and warning that erasure cannot be undone. On explicit confirmation, pass that exact object as the third argument in a fresh authenticated transaction. The binding prevents confirmation after an account switch. Do not store it or use it as authority. Only the signed-in player can ask for themselves. The function derives the player from that session and calls `clockgrove.begin_player_erasure` with definer rights. Runtime cannot call retirement directly. The pending UUID is internal and does not certify completion. The database follows the town's guest claim in either direction and includes every kept world started there, even after a player leaves. A world without encrypted player journals anywhere in the family stops the transaction before retirement. Roll back the whole request on error.
 
 The family operation revokes memberships across timelines, waits for key users, destroys the keys, removes private play records and requests moderation cleanup. It clears history (including undo images and discarded rows), attempt words, waiting acts, reports, hints, earlier maps, turn preferences, feed progress, mutes in both directions and news registrations. It preserves physical rulings.
 
-The same commit records unfinished work in `clockgrove.pending_player_erasures`. The returned UUID identifies that work through retries by either identity. Only privileged cleanup can read the row. Each retry refreshes `deferred` from moderation evidence still retained for either original identity, even after unlinking. Reversing a moderator removal clears the ban while keeping the pending player's membership revoked. Keep the claim and family links through the first commit. Calling the inner `retire_player_journal` alone leaves admission open.
+The same commit records unfinished work in `clockgrove.pending_player_erasures`. The returned UUID identifies that work through retries by the signed-in player. Only privileged cleanup can read the row. Each retry refreshes `deferred` from moderation evidence still retained for either original identity, even after unlinking. Reversing a moderator removal clears the ban while keeping the pending player's membership revoked. Keep the claim and family links through the first commit. Calling the inner `retire_player_journal` alone leaves admission open.
 
 Use READ COMMITTED for membership writes in eligible worlds. After waiting for the admission locks, inserts and reactivations check the town's pending requests, even for a private world. Preserve the pending row across interruptions. Drain outstanding play and delivery work and clean all other stores before deleting that row with the final receipt. The admission guard alone cannot stop unrelated readers or work already in flight. Keep encrypted births and public requests disabled until the complete path is installed.
 
@@ -123,7 +131,11 @@ Delivery is at least once. Concurrent sweeps claim disjoint rows. After a crash 
 
 ## Idempotency, conflicts, and failure semantics
 
-A receipt is scoped by tenant and command ID and stores exact command bytes with their SHA-256. A concurrent contender waits on the same receipt. Identical bytes get the stored response; different bytes fail with `CommandIdempotencyInvariantError`. Expected values are checked only after head locking.
+A receipt is scoped by tenant and command ID. It keeps the SHA-256 digest of the canonical command. Ordinary receipts store the exact bytes. Visitor commands in an encrypted world store an authenticated envelope in `command_bytes` and set the immutable `command_sealed` flag. Deploy this schema before supplying the keyring to writers. Earlier versions of `begin_command` ignore the envelope.
+
+In an encrypted world, visitor batches return CG041 so the owner runs each act through the single-command writer. A denied caller without key access leaves only the request digest for command content, with an empty sealed byte field. A matching denied retry gets the current denial and cannot recover an earlier answer. Retirement releases family locks before waiting on a busy membership and rechecks the family after the wait.
+
+Concurrent sealed attempts serialize before generating the envelope. On retry, compare the digest and authenticate the original bytes under the player's world key and command ID. A different request fails with `CommandIdempotencyInvariantError`. A missing or replaced key prevents recovery of both command and response. Never generate a new key for an existing receipt. Expected values are checked only after head locking.
 
 A denial commits a `rejected` receipt with its deny decision. An exact retry of a decided command returns the stored outcome and inserts no decision. `PostgreSqlJournal.storedOutcome` (the optional `JournalOutcomeReader` port) reads it without deciding; the runtime gateway calls it before authorization. Revision conflicts and infrastructure failures roll back receipt, decision, events and dispatches together and stay retryable; no path writes a `failed` receipt.
 

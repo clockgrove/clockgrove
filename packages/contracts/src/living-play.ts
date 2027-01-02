@@ -875,6 +875,8 @@ const view = {
   token: maybe(string),
 };
 const joined = {
+  title: maybe(string),
+  worldNamePurpose: maybe(string),
   over: maybe(string),
   gameOver: maybe(string),
   ...view,
@@ -976,6 +978,11 @@ function turn(value: unknown, path: string) {
   const seen = fields(view)(value, path);
   return {
     ...seen,
+    ...fields({
+      results: maybe(list(fields({ position: integer, words: string, outcome }))),
+      stoppedAt: maybe(integer),
+      untried: maybe(string),
+    })(value, path),
     refusalId: maybe(string)(record(value, path).refusalId, path + ".refusalId"),
     outcome: outcome(record(value, path).outcome, path + ".outcome"),
   };
@@ -1124,7 +1131,7 @@ export const livingWithdrawal = fields({
   withdrawn: flag,
 });
 
-/** A radio play collected by its id: the clip itself follows the answer as content. */
+/** Turn media collected by id follows the answer as content. */
 export const livingClip = fields({ clip: maybe(string), available: maybe(list(string)) });
 
 export const compositeDisclosure = fields({
@@ -1132,13 +1139,33 @@ export const compositeDisclosure = fields({
   digitalSourceType: choice("compositeWithTrainedAlgorithmicMedia"),
 });
 
-const contentBlock = fields({
+export const mediaTextMetadata = (value: unknown, path: string) =>
+  "alt" in record(value, path)
+    ? fields({
+        alt: string,
+        facts: maybe(
+          fields({
+            carried: list(string),
+            lightLeft: maybe(fields({ name: string, left: integer, capacity: integer })),
+            conditions: list(string),
+            changes: list(string),
+            compared: flag,
+          }),
+        ),
+      })(value, path)
+    : fields({ reason: string })(value, path);
+
+const contentFields = {
   type: string,
   text: maybe(string),
   data: maybe(string),
   mimeType: maybe(string),
-  _meta: maybe(compositeDisclosure),
-});
+};
+const wordsBlock = fields({ ...contentFields, _meta: maybe(mediaTextMetadata) });
+const fileBlock = fields({ ...contentFields, _meta: maybe(compositeDisclosure) });
+function contentBlock(value: unknown, path: string) {
+  return record(value, path).type === "text" ? wordsBlock(value, path) : fileBlock(value, path);
+}
 /** Pictures, sound and longer words that follow an answer's own JSON. */
 export const livingContent = list(contentBlock);
 
@@ -1198,6 +1225,7 @@ export const livingAnswers = {
     key: maybe(string),
     alt: maybe(string),
     reason: maybe(string),
+    reasonCode: maybe(string),
     score: maybe(nullable(score)),
   }),
   play_hint(value: unknown, path: string) {

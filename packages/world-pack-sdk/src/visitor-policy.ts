@@ -134,6 +134,26 @@ export interface VisitorPolicy {
   readonly entities: readonly VisitorEntity[];
 }
 
+/** Read the optional sentence form shared by visitors and generator items. */
+export function readNameReading(record: Rec, path: string, report: Report): NameReading {
+  if (Object.hasOwn(record, "proper") && record.proper !== true)
+    report(
+      "INVALID_POLICY",
+      `${path}.proper`,
+      "expected true; omit proper for a name that is not proper",
+    );
+  const proper = record.proper === true ? (true as const) : undefined;
+  const article = Object.hasOwn(record, "article")
+    ? checkGroup(report, () => text(record.article, `${path}.article`, "INVALID_POLICY"))
+    : undefined;
+  if (proper && article !== undefined)
+    report("INVALID_POLICY", `${path}.article`, "a proper name takes no article");
+  return {
+    ...(proper && { proper }),
+    ...(article !== undefined && { article }),
+  };
+}
+
 function description(
   record: Rec,
   path: string,
@@ -146,21 +166,10 @@ function description(
   const words = (key: string) =>
     checkGroup(report, () => text(record[key], `${path}.${key}`, "INVALID_POLICY"));
   const name = (spelled ? words("name") : undefined) ?? id;
-  if (Object.hasOwn(record, "proper") && record.proper !== true)
-    report(
-      "INVALID_POLICY",
-      `${path}.proper`,
-      "expected true; omit proper for a name that is not proper",
-    );
-  const proper = record.proper === true ? (true as const) : undefined;
-  const article = Object.hasOwn(record, "article") ? words("article") : undefined;
-  if (proper && article !== undefined)
-    report("INVALID_POLICY", `${path}.article`, "a proper name takes no article");
   return {
     id,
     name,
-    ...(proper && { proper }),
-    ...(article !== undefined && { article }),
+    ...readNameReading(record, path, report),
     description: words("description") ?? id,
   };
 }
@@ -332,7 +341,15 @@ export function readVisitorPolicy(
     POLICY_KEYS,
     path,
     "INVALID_POLICY",
-    conflicts.report,
+    (code, field, message) => {
+      if (field === `${path}.game`)
+        conflicts.report(
+          "INVALID_POLICY",
+          field,
+          "Replace game with games[].endings for wins and games[].score.points for points.",
+        );
+      else conflicts.report(code, field, message);
+    },
   );
   if (raw.type !== VISITOR_POLICY_TYPE)
     fail("INVALID_POLICY", `${path}.type`, "expected visitor policy");

@@ -42,8 +42,10 @@ it("reviews player reports without disclosing the reporter or acting on volume",
     return value;
   };
   const a = await ok("play_join", { name: "Ash" });
-  const b = await ok("play_join", { name: "Bee" });
   const c = await ok("play_join");
+  await ok("whisper", { token: a.token, personId: c.personaId, text: "Only for you." });
+  const secret = (await ok("wait", { token: c.token })).items.at(-1).eventIds[0];
+  const b = await ok("play_join", { name: "Bee" });
   const say = (text: string) => ok("say", { token: a.token, text });
   const report = {
     token: b.token,
@@ -58,8 +60,6 @@ it("reviews player reports without disclosing the reporter or acting on volume",
   expect((await call("play_report", { ...report, eventId, personId: c.personaId })).error).toBe(
     true,
   );
-  await ok("whisper", { token: a.token, personId: c.personaId, text: "Only for you." });
-  const secret = (await ok("wait", { token: c.token })).items.at(-1).eventIds[0];
   expect((await call("play_report", { ...report, eventId: secret })).error).toBe(true);
   const arrived = await owner.listen("moderation.reported", world.scope, "push");
   for (let i = 0; i < 2; i++)
@@ -136,4 +136,20 @@ it("reviews player reports without disclosing the reporter or acting on volume",
   expect((await owner.tool("reports")).value.reports).toEqual([]);
   expect((await owner.tool("undo", { id: remove })).ok).toBe(true);
   expect((await ok("play_join", { token: a.token })).personaId).toBe(a.personaId);
+
+  // One screened line pushes the last of 50 reports onto the next history page.
+  await sql(`INSERT INTO clockgrove.visitor_reviews
+    (tenant_id,world_id,review_id,event_id,speaker,targets,flagged,reporter,evidence)
+    SELECT tenant_id,world_id,n,event_id,speaker,targets,n=101,
+      CASE WHEN n>101 THEN reporter END,evidence
+    FROM clockgrove.visitor_reviews CROSS JOIN generate_series(101,151) n
+    WHERE review_id=${first.id}`);
+  const page = await owner.tool("reports", { history: true, afterId: "100" });
+  expect(page.value.reports.map((row: { id: string }) => row.id)).toEqual(
+    Array.from({ length: 50 }, (_, i) => String(101 + i)),
+  );
+  expect(
+    await sql(`SELECT array_agg(review_id ORDER BY review_id)::text
+    FROM clockgrove.visitor_report_reads WHERE review_id>100`),
+  ).toBe(`{${Array.from({ length: 49 }, (_, i) => 102 + i).join(",")}}`);
 });

@@ -4,7 +4,7 @@
 
 `play_act {words, toolId?, targetId?, confirm?}` or `{action}`, with `key?`, `ticket?`, `turnMedia?` and `presents?`
 
-One act, in the player's own [words](../../visitor-anchors.md) or as data. Named operands restrict strikes to that tool, target or pair and exclude discoveries. If others change what the player can do while the words are judged, they are judged again, up to three times. After a warning about a blow, send the same words with its `confirm`. A warning naming an act in `ruling` is confirmed by that act.
+Send the player's own [words](../../visitor-anchors.md) or one action as data. Named operands restrict strikes to that tool, target or pair and exclude discoveries. If others change what the player can do while the words are judged, they are judged again, up to three times. For a single blow, confirm with the same words and its `confirm`. For a single warning naming an act in `ruling`, confirm that act.
 
 When an act commits a world command, `outcome.changeNumber` identifies that command’s receipt as a decimal string. Compare it for equality only. Repeating the key returns the same number. For talk it identifies the player’s line, before the resident answers. The separate `outcome.revision` gives the partition revision as a decimal string, which can repeat when speech leaves physical state unchanged. The accompanying look may already reflect later changes.
 
@@ -29,9 +29,30 @@ both first and in full; it is [help for the person](../../conversations.md#crisi
 A repeated `key` returns its first answer; the same key with another act is refused. All rulings by an AI say so
 (`outcome.ruling`).
 
-Send several acts in order with distinct keys. Stop unless each is `committed` or `waiting`.
-Later acts queue behind waiting ones. Report which acts completed. Retry an unanswered act
-with its original key. Without a key, look first to avoid repeating it.
+## Several acts in words
+
+Send the whole sentence with one key. For “take the lantern and light it”, the referee
+chooses taking first. It chooses how to light the lantern from what is possible **after**
+taking it. A line the player says, asks or tells someone stays one act, including any
+requests inside it. A single act costs no extra model call or database trip.
+
+Report `results` in order. Each entry gives the one-based `position`, the player's
+`words` for that step and its `outcome`. The top-level outcome and look are the last
+step's. Play continues after `committed` or `waiting` and queues behind a waiting act.
+Any other result ends the call at `stoppedAt`. After a stop or the eighth act,
+`untried` quotes any remaining words. A single act keeps its usual answer.
+
+On a warning in `results`, explain the risk. Only on agreement send the **original**
+words and named operands with the returned `confirm`. Play resumes at the warning
+and continues with the original numbering and limit. Retry an unanswered call with
+the same key and arguments. Completed acts are never repeated. Without a key,
+look first to avoid repeating an act. Use separate keys for separate data actions.
+
+A gesture can precede another act. A move between places continues there and
+returns the new token for subsequent calls. A personal-details ticket resumes
+the held step when sent with the original sentence.
+Send a pending step’s
+`retry` alone to recover its result and continue with the remaining words.
 
 Acts include `listen` and `touch` (feel for things, returning names and handles in `outcome.found`),
 `put` and `take-out` (pass `objectId` and `containerId`), `light` and `extinguish` (pass the light’s ID as `target`), `go`, `say`, `emote`, `whisper`, `attempt`, `wait`;

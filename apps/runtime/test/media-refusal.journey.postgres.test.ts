@@ -109,8 +109,13 @@ it("shows drawings, restricts guidance to the owner and resumes after one probe"
             "painting",
           )
         ).content;
-      const drawing = async () => {
+      const drawing = async (reason: string, sentence: string) => {
         const content = await ask();
+        expect(content[0]).toEqual({
+          type: "text",
+          text: "Painting unavailable. " + sentence,
+          _meta: { reason },
+        });
         expect(content).toContainEqual(
           expect.objectContaining({ type: "image", mimeType: "image/png" }),
         );
@@ -121,19 +126,26 @@ it("shows drawings, restricts guidance to the owner and resumes after one probe"
             .join(" "),
         ).not.toMatch(/credit|key|provider|gateway|rate limit|budget|private@|Vercel|money/i);
       };
-      await drawing();
+      await drawing("unavailable", "It isn't available just now.");
       expect(await report()).toMatchObject({
         chargedMicrousd: 0,
+        makingFailure: "rate",
         providerRefusal:
           "Vercel AI Gateway reached its rate limit. Wait a while before trying again.",
       });
-      for (const [count, message] of [
-        [2, "Vercel AI Gateway has no credit. Add credit to resume making media."],
-        [3, "Vercel AI Gateway refused the key. Check its permissions or replace it."],
+      for (const [count, cause, message] of [
+        [2, "credit", "Vercel AI Gateway has no credit. Add credit to resume making media."],
+        [3, "key", "Vercel AI Gateway refused the key. Check its permissions or replace it."],
       ] as const) {
-        await drawing();
-        expect(await report()).toMatchObject({ chargedMicrousd: 0, providerRefusal: message });
-        await drawing();
+        if (cause === "credit")
+          await drawing("depleted", "There are none left for now. Try again later.");
+        else await drawing("not-configured", "This world hasn't set it up yet.");
+        expect(await report()).toMatchObject({
+          chargedMicrousd: 0,
+          makingFailure: cause,
+          providerRefusal: message,
+        });
+        await drawing("unavailable", "It isn't available just now.");
         expect(calls).toBe(count);
         expect(
           await media.store(scope)(
@@ -159,8 +171,29 @@ it("shows drawings, restricts guidance to the owner and resumes after one probe"
       expect(calls).toBe(4);
       expect(await report()).toMatchObject({ chargedMicrousd: 44000 });
       expect(await report()).not.toHaveProperty("providerRefusal");
+      expect(await report()).not.toHaveProperty("makingFailure");
       expect((await ask())[1]).toEqual(painted[1]);
       expect(calls).toBe(4);
+
+      const radio = {
+        holder: "bob",
+        medium: "sound" as const,
+        moment: "radio",
+        automatic: false,
+        limitMicrousd: 10000,
+        allowed: async () => true,
+      };
+      const store = media.store(scope);
+      const failure = { status: "failed", cause: "timeout" };
+      expect(await store(radio, async () => ({ spentMicrousd: 0, cause: "timeout" }))).toEqual(
+        failure,
+      );
+      expect(await report()).toMatchObject({ makingFailure: "timeout" });
+      expect(
+        await store({ ...radio, collect: true }, async () => {
+          throw new Error("collection must not submit again");
+        }),
+      ).toEqual(failure);
     },
     { mediaOwner },
   );

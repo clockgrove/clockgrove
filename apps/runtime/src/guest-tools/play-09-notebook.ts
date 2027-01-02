@@ -39,8 +39,10 @@ definePlayTool({
       );
       page = { ...page, acts, ...(earlierAct !== undefined && { earlierAct }) };
     }
+    return page;
+  },
+  async paint(shared, { board, token, before, gameId }, page, presents) {
     if (!board) return page;
-    const { presents } = context;
     const made = await withMade(shared, token, page, {
       turnMedia: "board",
       ...(before !== undefined && { before }),

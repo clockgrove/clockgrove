@@ -273,12 +273,12 @@ export function discomfortThreshold(
   return environment.discomfortThreshold ?? 6000;
 }
 
-const LEGACY_SHELTER_REFLEX_THRESHOLD = 9000n;
+const DEFAULT_SHELTER_REFLEX_THRESHOLD = 9000n;
 
 /** The wetness at which an actor drops everything to seek shelter; 9000 when the pack declares none. */
 export function shelterReflexThreshold(environment: EnvironmentPolicy | undefined): bigint {
   const declared = environment?.shelterReflexThreshold;
-  return declared === undefined ? LEGACY_SHELTER_REFLEX_THRESHOLD : BigInt(declared);
+  return declared === undefined ? DEFAULT_SHELTER_REFLEX_THRESHOLD : BigInt(declared);
 }
 
 /** Validates an untrusted environment state record; throws `EnvironmentValidationError`. */

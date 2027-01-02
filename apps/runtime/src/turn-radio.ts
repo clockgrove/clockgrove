@@ -105,11 +105,7 @@ export function radioRecord(look: Fields, result: Fields = {}) {
             : { text, speaker: { name, kind: speaker.kind } },
         );
     } else if (typeof item.text === "string") {
-      // A listener's caption is entirely authored, including any "Why?" in it.
-      const listener =
-        Array.isArray(item.eventIds) && item.eventIds.some((id) => /^hearing:\d+$/u.test(id));
-      const note = item.category === "hearing" && !listener ? item.text.lastIndexOf(" Why? ") : -1;
-      const text = spoken(note < 0 ? item.text : item.text.slice(0, note));
+      const text = spoken(item.text);
       if (text || item.change)
         lines.push({
           text: text || "The sound changes.",

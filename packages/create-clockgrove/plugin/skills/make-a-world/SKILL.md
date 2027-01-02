@@ -18,6 +18,11 @@ Use `play_start` for private play. Skip the browser handoff.
 For shops, trades, lessons, hidden hands, resident decisions, seeds, playtests or saved wins, read
 [shops, lessons, secrets and checks](references/craft.md).
 
+Read each thing's name in a sentence. If “You lit lantern” sounds wrong, keep the name
+`lantern` and add `"article": "the"` to its visitor entity. Use `"proper": true` alone
+when the name stands on its own, as with Marta, pebbles or water. Review any
+`MISSING_ARTICLE` list from the pack check before handing over the world.
+
 1. **Find the tools.** Use the harness file reader for setup, references and world files so
    no extra shell access is needed. In this skill and its references, resolve `<skill>` to
    the directory containing this file. Read `references/installed-tools.json`. Append
@@ -130,6 +135,14 @@ Use the [trigger table](references/session.md) to offer one relevant improvement
 are free. In a test build F pauses play to download a note and Escape cancels. Ask for
 the downloaded file so you can keep it with the world notes. For a multi-step change,
 offer Pendulum after the current improvement. Its first Objective needs a published repo.
+
+For a free ten-second look clip, keep the picture look file’s three light beds.
+For example, give space `rim` a ten-second `"place:rim": "wind.wav"` in `sounds`.
+If radio already has `"places": {"Rim": {"ambience": "wind"}}`, use that alone.
+Map the standing sound’s description in `radio.sounds` with `{"A hum": "hum"}`.
+Ship `{"wind":"wind.wav","hum":"hum.wav"}` as the media set with both recordings.
+Check that the rim plays wind and adds “A hum from below” only when audible.
+A place without its own bed uses the light. Clips call no model.
 
 Only when they accept paid artwork or sound, follow [the paid steps](references/paid.md)
 in order. Use Assetgrove’s skill and installed command help. A cue alone cannot play audio.

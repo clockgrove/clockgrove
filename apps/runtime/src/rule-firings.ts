@@ -18,7 +18,14 @@ import {
   type WorldPartitionScope,
   watchesThing,
 } from "@clockgrove/application";
-import { type CommandId, decodeOpaqueId, decodeRuleFiringId } from "@clockgrove/contracts";
+import {
+  type CommandId,
+  decodeOpaqueId,
+  decodeRuleFiringId,
+  exactKeys,
+  nonNegativeInteger,
+  record,
+} from "@clockgrove/contracts";
 import { physicalWorldState, type WorldState, withoutSealed } from "@clockgrove/domain";
 import {
   type RuleCooldownEntry,
@@ -118,11 +125,36 @@ interface HeldTransition {
   /** Causal depth of the command that opened the continuation. */
   readonly depth: number;
   /** First event in the most recent nonempty chunk, scoped to this partition. */
-  readonly cutoffPartitionSequence?: bigint;
+  readonly cutoffPartitionSequence: bigint;
   /** The first chunk pins authored rules across a continued transition. */
-  readonly ruleCutoffPartitionSequence?: bigint;
-  /** Operational cutoff in previously stored continuations. */
-  readonly journalPosition?: bigint;
+  readonly ruleCutoffPartitionSequence: bigint;
+}
+
+function decodeHeldTransition(node: unknown): HeldTransition {
+  const held = record(plainValue(decodeCanonicalNode(node)), "held");
+  exactKeys(
+    held,
+    ["group", "nextCommandId", "depth", "cutoffPartitionSequence", "ruleCutoffPartitionSequence"],
+    [],
+    "held",
+  );
+  const { cutoffPartitionSequence, ruleCutoffPartitionSequence } = held;
+  if (
+    typeof cutoffPartitionSequence !== "bigint" ||
+    typeof ruleCutoffPartitionSequence !== "bigint" ||
+    ruleCutoffPartitionSequence < 1n ||
+    ruleCutoffPartitionSequence > cutoffPartitionSequence
+  )
+    throw new TypeError("invalid rule continuation cutoff");
+  const group = record(held.group, "held.group");
+  if (!Array.isArray(group.events)) throw new TypeError("invalid held rule events");
+  return {
+    group: group as RuleHeldGroup,
+    nextCommandId: decodeOpaqueId(held.nextCommandId, "CommandId"),
+    depth: nonNegativeInteger(held.depth, "held.depth"),
+    cutoffPartitionSequence,
+    ruleCutoffPartitionSequence,
+  };
 }
 
 interface CarriedRuleDepth {
@@ -280,10 +312,7 @@ export async function recordCommittedRuleFirings(
       }).ruleSources(authorization, scope);
   const cursor = stored ?? branch?.cursor ?? { coveredSequence: 0n, carry: {} };
   const { carry, coveredSequence: covered } = cursor;
-  const kept =
-    carry.held === undefined
-      ? undefined
-      : (plainValue(decodeCanonicalNode(carry.held as never)) as HeldTransition);
+  const kept = carry.held === undefined ? undefined : decodeHeldTransition(carry.held);
   const nextReceipt = kept && (await store.chunkReceipt(authorization, scope, kept.nextCommandId));
   // An undo may have brought the chunk back to run again, under an ID of its line.
   const held = kept && nextReceipt ? { ...kept, nextCommandId: nextReceipt.commandId } : kept;
@@ -376,12 +405,8 @@ export async function recordCommittedRuleFirings(
   }
 
   const cutoffPartitionSequence = head?.partitionSequence ?? held?.cutoffPartitionSequence;
-  const journalPosition = head === undefined ? held?.journalPosition : undefined;
-  const ruleCutoff =
-    held?.ruleCutoffPartitionSequence ??
-    held?.cutoffPartitionSequence ??
-    cutoffPartitionSequence ??
-    covered;
+  if (cutoffPartitionSequence === undefined) throw new Error("missing rule continuation cutoff");
+  const ruleCutoff = held?.ruleCutoffPartitionSequence ?? cutoffPartitionSequence;
   const inherited =
     hasAuthoredRules && branch
       ? await store.authoredRulesAtCut(
@@ -400,7 +425,7 @@ export async function recordCommittedRuleFirings(
           ).payload,
       )
     : hasAuthoredRules
-      ? await store.authoredRulesBefore(authorization, scope, journalPosition, ruleCutoff)
+      ? await store.authoredRulesBefore(authorization, scope, ruleCutoff)
       : [];
   const effective = new Map(
     [...inherited, ...authored].map((change) => [change.ruleId, change.rule]),
@@ -478,8 +503,7 @@ export async function recordCommittedRuleFirings(
           authorization,
           scope,
           rules.map((rule) => rule.id),
-          journalPosition,
-          cutoffPartitionSequence ?? covered,
+          cutoffPartitionSequence,
         )
     : [];
   const changed = new Set(localControls.map((setting) => setting.ruleId));
@@ -530,9 +554,8 @@ export async function recordCommittedRuleFirings(
             group: heldGroup,
             nextCommandId: nextContinuationCommandId(commandId),
             depth,
-            ...(cutoffPartitionSequence === undefined ? {} : { cutoffPartitionSequence }),
+            cutoffPartitionSequence,
             ruleCutoffPartitionSequence: ruleCutoff,
-            ...(journalPosition === undefined ? {} : { journalPosition }),
           }),
         }),
   };

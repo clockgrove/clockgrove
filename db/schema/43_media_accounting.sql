@@ -1,6 +1,8 @@
 -- Keep demand on the job until its price is known. A painting keeps accumulating
 -- asks after settlement so the author can rank scenes across painter changes.
 ALTER TABLE clockgrove.world_media ADD COLUMN joins bigint NOT NULL DEFAULT 0;
+ALTER TABLE clockgrove.world_media ADD COLUMN failure text;
+ALTER TABLE clockgrove.rerun_budgets ADD COLUMN media_failure text;
 ALTER TABLE clockgrove.media_shelf ADD COLUMN asks bigint NOT NULL DEFAULT 1,
   ADD COLUMN make_reason text;
 CREATE INDEX media_painted_places ON clockgrove.media_shelf(tenant_id,world_id,place,light)

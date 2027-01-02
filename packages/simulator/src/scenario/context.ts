@@ -25,7 +25,7 @@ export function scenarioContext(
   seed: GenesisBundle,
   scenario: ScenarioDocument,
   sha256: Sha256,
-  recordedBeliefPolicy?: string | null,
+  recordedBeliefPolicy?: string,
 ): PlanContext {
   const behaviorPack = behaviorPackOf(pack, seed.artifact);
 

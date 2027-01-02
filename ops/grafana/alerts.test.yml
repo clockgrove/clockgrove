@@ -102,3 +102,62 @@ tests:
           - exp_labels: {clockgrove_alias: pilot}
             exp_annotations:
               summary: Fallback served most calls for pilot
+
+  - name: Timed acts from play-telemetry, rule refusals, isolated spikes and recovery
+    interval: 1m
+    input_series:
+      - series: 'clockgrove_play_calls_event{clockgrove_world_id="yard",clockgrove_play_kind="act",clockgrove_play_outcome="done"}'
+        values: '1 _ _ _ 1'
+      - series: 'clockgrove_play_duration_ms_event{clockgrove_world_id="yard",clockgrove_play_kind="act",clockgrove_play_outcome="done"}'
+        values: '100 _ _ _ 13000'
+      - series: 'clockgrove_play_calls_event{clockgrove_world_id="yard",clockgrove_play_kind="act",clockgrove_play_outcome="refused"}'
+        values: '_ 1'
+      - series: 'clockgrove_play_duration_ms_event{clockgrove_world_id="yard",clockgrove_play_kind="act",clockgrove_play_outcome="refused"}'
+        values: '_ 100'
+      - series: 'clockgrove_play_calls_event{clockgrove_world_id="yard",clockgrove_play_kind="act",clockgrove_play_outcome="failed"}'
+        values: '_ _ 1 1'
+      - series: 'clockgrove_play_duration_ms_event{clockgrove_world_id="yard",clockgrove_play_kind="act",clockgrove_play_outcome="failed"}'
+        values: '_ _ 11000 12000'
+      - series: 'clockgrove_play_calls_event{clockgrove_world_id="cave",clockgrove_play_kind="act",clockgrove_play_outcome="refused"}'
+        values: '1 1 1 1 1'
+      - series: 'clockgrove_play_duration_ms_event{clockgrove_world_id="cave",clockgrove_play_kind="act",clockgrove_play_outcome="refused"}'
+        values: '100 100 60000 100 100'
+      - series: 'clockgrove_play_calls_event{clockgrove_world_id="farm",clockgrove_play_kind="look",clockgrove_play_outcome="failed"}'
+        values: '1 1 1 1'
+      - series: 'clockgrove_play_duration_ms_event{clockgrove_world_id="farm",clockgrove_play_kind="look",clockgrove_play_outcome="failed"}'
+        values: '10000 10000 10000 10000'
+    alert_rule_test:
+      - alertname: ClockgrovePlayFailed
+        eval_time: 5m
+        exp_alerts:
+          - exp_labels: {clockgrove_world_id: yard}
+            exp_annotations:
+              summary: Repeated play failures in yard
+      - alertname: ClockgrovePlaySlow
+        eval_time: 5m
+        exp_alerts:
+          - exp_labels: {clockgrove_world_id: yard}
+            exp_annotations:
+              summary: Repeated slow play in yard
+      - alertname: ClockgrovePlayFailed
+        eval_time: 20m
+        exp_alerts: []
+      - alertname: ClockgrovePlaySlow
+        eval_time: 20m
+        exp_alerts: []
+
+  - name: One visitor report starts a world alert that expires after the window
+    interval: 1m
+    input_series:
+      - series: 'clockgrove_visitor_reports_event{clockgrove_world_id="world-runtime"}'
+        values: '_ 1'
+    alert_rule_test:
+      - alertname: ClockgroveVisitorReport
+        eval_time: 5m
+        exp_alerts:
+          - exp_labels: {clockgrove_world_id: world-runtime}
+            exp_annotations:
+              summary: New visitor report in world-runtime
+      - alertname: ClockgroveVisitorReport
+        eval_time: 20m
+        exp_alerts: []

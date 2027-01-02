@@ -9,6 +9,7 @@ import type {
   JournalExecuteRequest,
   JournalExecuteResult,
   JournalPostCommitNotifier,
+  KeyEncryptionKeys,
   LearnedReadFailure,
   LockedPartitionState,
   RuntimeAuthorizationContext,
@@ -38,7 +39,6 @@ import {
   decodeTimelineClockPolicy,
   decodeWorldContinuation,
   encodeCanonicalNode,
-  encodePartitionCognition,
   fatalScene,
   type GameTable,
   GameTableForgottenError,
@@ -93,7 +93,6 @@ import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journa
 import {
   asWorldOwner,
   insertDecisionCognitionReads,
-  insertPartitionCognition,
   readPartitionCognition,
   readPlaceCognition,
 } from "./postgres-partition-cognition.js";
@@ -113,6 +112,7 @@ import {
   unshownCommit,
   writesVisitorEvidence,
 } from "./postgres-place-visitors.js";
+import { PostgreSqlPlayerJournalKeys } from "./postgres-player-journal-keys.js";
 import { assertPreviewRunActive } from "./postgres-preview-runs.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import { queryInParts } from "./postgres-statement-parts.js";
@@ -441,13 +441,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     private readonly metrics: RuntimeMetrics = NO_METRICS,
     private readonly removePlayer?: PlayerRemoval,
     private readonly ask?: PendingAsk,
+    private readonly playerKeys?: KeyEncryptionKeys,
   ) {}
 
   async recordUtilityAnswer(request: JournalExecuteRequest, answer: unknown) {
     await withClientTransaction(this.client, { authorization: request.authorization }, async () => {
       const saved = await this.client.query(
         `UPDATE clockgrove.command_receipts SET utility_answer=$4::jsonb
-          WHERE tenant_id=$1 AND command_id=$2 AND command_bytes=$3 AND status='pending'
+          WHERE tenant_id=$1 AND command_id=$2 AND NOT command_sealed AND command_bytes=$3 AND status='pending'
             AND utility_dispatch->>'principalId'=clockgrove.runtime_principal_id()
             AND utility_answer IS NULL RETURNING command_id`,
         [
@@ -485,16 +486,30 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
   ) {
     const kind = "gameCharacters" in answer ? "character" : "referee";
     await withClientTransaction(this.client, { authorization: request.authorization }, async () => {
+      const { authorization, command, commandBytes } = request;
+      // Check the original envelope before locking the receipt for update. Keep
+      // the membership lock through commit, just as begin_command does on retry.
+      const sealed =
+        this.playerKeys && isVisitorCommand(command.type)
+          ? await new PostgreSqlPlayerJournalKeys(this.client, this.playerKeys).prepareCommand(
+              { ...authorization, worldId: command.target.worldId },
+              command.commandId,
+              commandBytes,
+              false,
+              "answer",
+            )
+          : undefined;
       const saved = await this.client.query(
         `UPDATE clockgrove.command_receipts SET ${kind}_answer=$4::jsonb
-          WHERE tenant_id=$1 AND command_id=$2 AND command_bytes=$3 AND status='pending'
+          WHERE tenant_id=$1 AND command_id=$2 AND command_sealed=$5 AND command_bytes=$3 AND status='pending'
             AND ${kind}_dispatch->>'principalId'=clockgrove.runtime_principal_id()
             AND ${kind}_answer IS NULL RETURNING command_id`,
         [
-          request.authorization.tenantId,
-          request.command.commandId,
-          request.commandBytes,
+          authorization.tenantId,
+          command.commandId,
+          sealed ? Buffer.from(sealed, "hex") : commandBytes,
           JSON.stringify(answer),
+          sealed !== undefined,
         ],
       );
       if (!saved.rows.length) throw new Error(`Missing ${kind} dispatch`);
@@ -605,6 +620,16 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         if (permanent) await giveUpReturn(false);
         const removing = this.removePlayer ? await removal(null) : undefined;
         if (previewStep) await assertPreviewRunActive(this.client, request, previewStep);
+        const visitor = isVisitorCommand(request.command.type);
+        const sealedCommand =
+          visitor && this.playerKeys
+            ? await new PostgreSqlPlayerJournalKeys(this.client, this.playerKeys).prepareCommand(
+                { ...request.authorization, worldId: request.command.target.worldId },
+                request.command.commandId,
+                request.commandBytes,
+                request.authorityDecision.outcome === "deny",
+              )
+            : undefined;
         // begin_command takes the receipt, head and state row locks; its round trip is the wait.
         const lockStarted = Date.now();
         const begun = await this.client.query(
@@ -614,7 +639,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             encodeRequest(request, {
               ask: this.ask,
               aggregate: true,
-              visitor: isVisitorCommand(request.command.type),
+              visitor,
+              sealedCommand,
             }),
             beginStage,
           ],
@@ -878,16 +904,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             continuation,
             cognition,
           );
-          // A state written before issue 483 embeds its cognition: its first command moves it to the
-          // partition's private record, and the state it writes is physical.
-          const embedded = encodePartitionCognition(locked.document.state);
           const writer = {
             commandId: request.command.commandId,
             principalId: request.authorization.principalId,
             authorityDecisionId: request.authorityDecision.authorityDecisionId,
           };
-          if (!physicalBranch && cognition === undefined && embedded !== undefined)
-            await insertPartitionCognition(this.client, key, writer, embedded);
           const deals =
             learning?.deals &&
             (await readDeedEvidence(

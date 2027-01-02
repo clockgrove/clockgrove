@@ -36,15 +36,7 @@ it("finds unreviewed stores and player data outside the original schema", async 
     issuers: [],
     policy: { sharedGuests: true },
   }).close();
-  const sqlite = [
-    "ended_tokens",
-    "guest_actions",
-    "guest_passes",
-    "homes",
-    "private_generation",
-    "revoked",
-    "signing",
-  ];
+  const sqlite = ["guest_actions", "guest_passes", "guest_tokens", "homes", "private_generation"];
   const media = Buffer.from([0xff, 0x00, 0x81, 0xca, 0xfe, 0x09]);
   const markers = ["visitor-fixture-3569", 'O\'Brien said "fern"', media, "path\\fern\nnext line"];
   await withDisposableDatabase(async (database) => {

@@ -52,10 +52,33 @@ it("reads a visitor's picture and sound at their play origin", async () => {
         answer: { guestId: "another" },
         lines: ["invented"],
       };
+      // A cold command may miss the turn. Collect only its late parts, then
+      // require the warm view to return both inline without another render.
+      const first = await client.readTurnMedia(credential, scope, request, signal);
+      expect(first.answer?.guestId).toBe(personaId);
+      const collectLate = async (clip: string) => {
+        const collect = () =>
+          client.readTurnMedia(credential, scope, { turnMedia: "radio", clip }, signal);
+        await expect.poll(async () => (await collect()).clip).toBeUndefined();
+        return (await collect()).content;
+      };
+      if (first.clip) {
+        const received = [...first.content.slice(0, -1), ...(await collectLate(first.clip))];
+        expect(received.map((part) => part.type).sort()).toEqual([
+          "audio",
+          "image",
+          "text",
+          "text",
+        ]);
+      }
       const turn = await client.readTurnMedia(credential, scope, request, signal);
       expect(turn.answer?.guestId).toBe(personaId);
       expect(turn.content).toEqual([
-        { type: "text", text: expect.stringContaining("Lighthouse hall") },
+        {
+          type: "text",
+          _meta: { alt: expect.stringContaining("Lighthouse hall") },
+          text: expect.stringContaining("Lighthouse hall"),
+        },
         { type: "image", mimeType: "image/png", data: expect.stringMatching(/^iVBORw0KGgo/u) },
         { type: "text", text: expect.stringContaining("Clip transcript:") },
         { type: "audio", mimeType: "audio/mpeg", data: expect.any(String) },
@@ -97,8 +120,12 @@ it("reads a visitor's picture and sound at their play origin", async () => {
       await tool("play_join", { name: "Bo" });
       damage = true;
       const refused = await client.readTurnMedia(credential, scope, { turnMedia: "sound" }, signal);
-      expect(refused.content).toEqual([
-        { type: "text", text: expect.stringContaining("unavailable") },
+      expect(refused.clip ? await collectLate(refused.clip) : refused.content).toEqual([
+        {
+          type: "text",
+          _meta: { reason: "unavailable" },
+          text: expect.stringContaining("unavailable"),
+        },
       ]);
       expect(refused.answer?.guestId).toBe(personaId);
     },

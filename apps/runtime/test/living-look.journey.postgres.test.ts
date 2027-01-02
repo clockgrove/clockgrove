@@ -73,7 +73,7 @@ it("remembers a touch find in darkness only for its finder and offers it again",
   expect(axes(after)).toEqual([]);
 });
 
-it("points to an offered examination and shows the carried light's actual reading beside the painting", async (ctx) => {
+it("suggests talking before examining and shows the carried light's actual reading beside the painting", async (ctx) => {
   const reading = JSON.stringify({
     light: "illuminated",
     pieces: [
@@ -94,7 +94,7 @@ it("points to an offered examination and shows the carried light's actual readin
     painting = command(...args);
     return painting;
   };
-  const { ada, run, act } = await journey(ctx, {
+  const { ada, run, act, client } = await journey(ctx, {
     ...factory,
     facts: facts("visitor", { senses: ["sight", "touch"] }),
     stacks: { hammer: ["oil", 3, 8] },
@@ -113,7 +113,7 @@ it("points to an offered examination and shows the carried light's actual readin
   });
   expect(sceneText(ada)).not.toContain("Mice scratch.");
   const first = ada.look.things[0];
-  expect(ada.howTo).toContain(`Try examining ${first.name} first.`);
+  expect(ada.howTo).toMatch(/^Try talking to Keeper first\./u);
   const action = { kind: "examine", target: first.id };
   expect(ada.may.act).toContainEqual(action);
   expect((await run("play_act", { token: ada.token, action })).outcome.examined.name).toBe(
@@ -131,8 +131,13 @@ it("points to an offered examination and shows the carried light's actual readin
   await painting;
   expect(results[0]).toMatchObject({ painted: true });
   expect(results[0]?.alt).not.toContain("It is day.");
-  if (inputs.length === 1) await run("play_look", ask);
-  expect(inputs[1]?.layout).toBe("band");
-  expect(inputs[1]?.answer.lightLeft).toEqual(gauge);
-  expect(results[1]?.alt).toContain("Lantern: 3 of 8 left.");
+  const kept = await client.callTool({ name: "play_look", arguments: ask });
+  expect(inputs).toHaveLength(1);
+  expect(kept.content.at(-1)).toMatchObject({
+    type: "text",
+    text: expect.stringContaining("You carry: Lantern (lit). Lantern: 3 of 8 left."),
+    _meta: {
+      facts: { carried: ["Lantern (lit)"], lightLeft: { name: "Lantern", left: 3, capacity: 8 } },
+    },
+  });
 });

@@ -122,11 +122,9 @@ const manifestShape = z.strictObject({
           support: z.literal("clockgrove_support"),
           backup: z.literal("clockgrove_backup"),
           management: z.literal("clockgrove_management_reader"),
-          // Strip the retired credential before a previously deployed manifest reaches OpenTofu.
-          guestAdmission: z.literal("clockgrove_guest_admission").optional(),
           mcpSecrets: z.literal("clockgrove_mcp_secrets").optional(),
           researchExecutor: z.literal("clockgrove_research_executor").optional(),
-        }).transform(({ guestAdmission: _, ...roles }) => roles),
+        }),
         region: z.enum(["aws-us-west-2"]),
       }),
     }),
@@ -198,6 +196,7 @@ const manifestShape = z.strictObject({
     budgets: z.strictObject({
       modelMonthlyUsd: z.number().nonnegative().max(10000),
       requestsPerMinute,
+      addressRequestsPerMinute: requestsPerMinute.optional(),
       relay: z.strictObject({ issuer: safe, subject: safe, requestsPerMinute }).optional(),
       databaseMinCu: z.number().min(0.25).max(16),
       databaseMaxCu: z.number().min(0.25).max(16),
@@ -251,6 +250,22 @@ const manifestShape = z.strictObject({
         model: safe,
         confidenceThreshold: z.number().int().min(0).max(10000).optional(),
         maxCostMicrousd: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+      })
+      .optional(),
+    // Prices are the operator's verified USD per million tokens.
+    crisisJudge: z
+      .strictObject({
+        modelAlias: safe.trim().min(1),
+        model: safe.trim().min(1),
+        priceUsdPerMTok: z.strictObject({
+          input: z.number().nonnegative(),
+          output: z.number().nonnegative(),
+        }),
+        maxOutputTokens: z.int().min(1).max(1_000_000),
+        policyVersion: safe.trim().min(1).optional(),
+        confidenceThreshold: z.int().min(0).max(10000).optional(),
+        maxCostMicrousd: z.int().positive().optional(),
+        deadlineMs: z.int().min(1).max(5000).optional(),
       })
       .optional(),
     // The dedicated GroveIndex origin. Identity comes from the provisioned pack.

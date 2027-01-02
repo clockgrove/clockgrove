@@ -2069,6 +2069,22 @@
             "targetId": {
               "$ref": "#/$defs/__schema1"
             },
+            "hearingCause": {
+              "type": "object",
+              "properties": {
+                "act": {
+                  "$ref": "#/$defs/__schema6"
+                },
+                "commandId": {
+                  "$ref": "#/$defs/__schema1"
+                }
+              },
+              "required": [
+                "act",
+                "commandId"
+              ],
+              "additionalProperties": false
+            },
             "waterLevels": {
               "type": "array",
               "items": {
@@ -3768,6 +3784,22 @@
         "type": {
           "type": "string",
           "const": "public_say"
+        },
+        "referral": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "$ref": "#/$defs/__schema57"
+            },
+            "resource": {
+              "$ref": "#/$defs/__schema57"
+            }
+          },
+          "required": [
+            "text",
+            "resource"
+          ],
+          "additionalProperties": false
         },
         "speech": {
           "$ref": "#/$defs/__schema62"

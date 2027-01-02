@@ -81,7 +81,18 @@ describe("PostgreSQL journal adapter", () => {
       async query(text) {
         calls.push(text);
         if (text.includes("execute_journal")) {
-          return { rows: [{ result: { value: { ok: true }, events: [], projectionDelta: null } }] };
+          return {
+            rows: [
+              {
+                result: {
+                  receiptVersion: 2,
+                  value: { ok: true },
+                  events: [],
+                  projectionDelta: null,
+                },
+              },
+            ],
+          };
         }
         return { rows: [] };
       },
@@ -99,7 +110,18 @@ describe("PostgreSQL journal adapter", () => {
       async query(text) {
         calls.push(text);
         return text.includes("execute_journal")
-          ? { rows: [{ result: { value: { ok: true }, events: [], projectionDelta: null } }] }
+          ? {
+              rows: [
+                {
+                  result: {
+                    receiptVersion: 2,
+                    value: { ok: true },
+                    events: [],
+                    projectionDelta: null,
+                  },
+                },
+              ],
+            }
           : { rows: [] };
       },
     };

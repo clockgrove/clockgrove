@@ -15,6 +15,7 @@ import {
 import { NO_CALL, talkUsage } from "./cost-totals.js";
 import { logModelCall } from "./local-model-log.js";
 import { featureAccounting, featureEntry, recordModelCost } from "./model-accounting.js";
+import { playChecks } from "./play-caller.js";
 import { playWait } from "./play-metrics.js";
 import { PostgreSqlStatementRefused } from "./statement-refused.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
@@ -177,8 +178,9 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
   try {
     answer = await playWait("modelMs", () => call.send(signal));
   } catch {
-    // Without a gateway receipt we cannot rule out dispatch.
-    await settle({ calls: 1, inputTokens: null, outputTokens: null }, ceiling);
+    // No answer or usage receipt. Release the word reservation on a failed read.
+    if (feature === "visitor-words") await settle(NO_CALL, 0);
+    else await settle({ calls: 1, inputTokens: null, outputTokens: null }, ceiling);
     return { ruling: "failed", claimed: true };
   }
   const { record } = answer;
@@ -207,6 +209,26 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
           "SELECT clockgrove.finish_referee_call($1,$2,$3,$4,$5), mode, reason FROM clockgrove.world_mode($6,$7,$8,$9)",
           [...values, tenantId, worldId, timelineId, spaceId],
         );
+      const checks = claim && receipt?.settledMode && playChecks();
+      if (checks && target.kind === "answer" && target.answer.ok) {
+        await checks.settlement?.finish();
+        const committed = () => {
+          delete checks.settlement;
+        };
+        checks.settlement = {
+          commandId: target.commandId,
+          values,
+          committed,
+          async finish() {
+            const { rows } = await write().catch(write);
+            committed();
+            const { mode, reason } = rows[0] as WorldModeState;
+            receipt.settledMode?.({ mode, reason });
+            return { mode, reason };
+          },
+        };
+        return;
+      }
       // Reuse the same feature invocation after an uncertain commit. A second
       // failure must propagate so no caller saves an answer outside this write.
       const { rows } = await write().catch(write);

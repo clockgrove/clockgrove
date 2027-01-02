@@ -4,6 +4,7 @@ import { hkdfSync } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { otlpHeaders } from "../../apps/runtime/src/otlp-headers.ts";
 import { modelGatewayCredentials } from "../../infra/environment-schema.ts";
 import { maskedOutput } from "../check-secrets.mjs";
 import { deploymentRolesInput, roleCheckFailures } from "../database/deployment-roles.mjs";
@@ -107,6 +108,14 @@ export async function verifyDatabaseIsolation(connectionString, fixtureStaging =
     const row = result.rows[0];
     for (const [name, passed] of Object.entries(row))
       assert.equal(passed, true, `database role isolation failed: ${name}`);
+    const reports = await client.query(`
+      SELECT current_user = 'clockgrove_migrator' AND has_function_privilege(
+        current_user, to_regprocedure('clockgrove.operator_reports(text,bigint,boolean)'), 'EXECUTE'
+      ) AS accessible`);
+    assert(
+      reports.rows[0]?.accessible,
+      "database role isolation failed: the world operator (clockgrove_migrator) cannot read player reports",
+    );
   } catch (error) {
     if (error.message.startsWith("database role isolation failed:")) throw error;
     throw new Error(
@@ -328,22 +337,40 @@ export function mediaSearchBindings(config, declarations, env, { tenantId, world
   };
 }
 
+export function reportRecipient(policy) {
+  if (policy?.sharedGuests || policy?.privateGuests)
+    return "The world operator (clockgrove_migrator) receives player reports. Grafana alerts require TELEMETRY_OTLP_ENDPOINT.";
+}
+
 /**
- * The optional OTLP telemetry secrets a deployment publishes: the backend's base URL and its
+ * The OTLP telemetry secrets a deployment publishes: the backend's base URL and its
  * headers in `OTEL_EXPORTER_OTLP_HEADERS` form. An unset GitHub secret arrives empty, so empty is
  * absent. Without them the runtime exports no telemetry and the services qualification fails.
  * @param {string | undefined} endpoint `TELEMETRY_OTLP_ENDPOINT`
  * @param {string | undefined} headers `TELEMETRY_OTLP_HEADERS`
+ * @param {string | undefined} recipient Report delivery requirement for a multiplayer pack.
  */
-export function telemetrySecrets(endpoint, headers) {
+export function telemetrySecrets(endpoint, headers, recipient = undefined) {
+  if (recipient) assert(endpoint?.trim(), recipient);
   if (!endpoint?.trim()) {
     assert(!headers?.trim(), "TELEMETRY_OTLP_HEADERS needs TELEMETRY_OTLP_ENDPOINT");
     return {};
   }
   assert(
-    URL.canParse(endpoint) && new URL(endpoint).protocol === "https:",
-    "TELEMETRY_OTLP_ENDPOINT must be an https URL",
+    /^https:\/\/[^/\s]/iu.test(endpoint) &&
+      !/[?#\\\s]/u.test(endpoint) &&
+      URL.canParse(endpoint) &&
+      !new URL(endpoint).username &&
+      !new URL(endpoint).password,
+    "TELEMETRY_OTLP_ENDPOINT must be an https URL without credentials, query or fragment",
   );
+  if (headers?.trim()) {
+    try {
+      otlpHeaders(headers);
+    } catch {
+      assert.fail("invalid TELEMETRY_OTLP_HEADERS: expected comma-separated name=value pairs");
+    }
+  }
   return {
     TELEMETRY_OTLP_ENDPOINT: endpoint,
     ...(headers?.trim() ? { TELEMETRY_OTLP_HEADERS: headers } : {}),
@@ -372,6 +399,7 @@ export function workerVariables(config, vars, keepVars = false) {
     SAFETY_RULES: JSON.stringify(config.authentication.safetyRules),
     PERSONAL_DETAILS: config.personalDetails ?? "on",
     MODERATION_SHADOW_CONFIG: config.moderationJudge ? JSON.stringify(config.moderationJudge) : "",
+    CRISIS_REFERRAL_CONFIG: config.crisisJudge ? JSON.stringify(config.crisisJudge) : "",
     BRING_MEDIA: config.bringing ? JSON.stringify(config.bringing) : "",
     ...(keepVars ? { MEDIA_DESK: "", MEDIA_SEARCH: "" } : {}),
   };
@@ -858,15 +886,52 @@ export function worldFailureReason(error) {
     ? error.name
     : "unknown error";
 }
-// A failed deployment's status: `unknown` while a phase that may have changed state (an apply, a
-// publication or the migrations; `mayChangeState`) with an open effect
-// decides it (a provision apply that a later attempt passed does not), else `failed` once the
-// workspace exists, else `held`.
+// Check the validated resources that provisioning installs. Visitors can speak even in a world
+// without residents, and an actor can receive a conversation without a guest definition.
+async function assertCrisisReferral(config, resources, visitors) {
+  if (config?.crisisJudge) {
+    const { crisisReferralPolicy, crisisReferralInputBytes, crisisReferralWorstCaseMicrousd } =
+      await import("../../packages/application/src/crisis-referral.ts");
+    const policy = crisisReferralPolicy(JSON.stringify(config.crisisJudge));
+    assert(
+      policy,
+      "check crisisJudge against the crisis referral configuration in the runtime runbook",
+    );
+    assert(
+      crisisReferralWorstCaseMicrousd(crisisReferralInputBytes("x"), policy) <=
+        policy.maxCostMicrousd,
+      "crisisJudge cannot judge even one character at the verified price: increase maxCostMicrousd or reduce maxOutputTokens",
+    );
+  }
+  // Paid media also publishes the Worker-wide Vercel key (media-factory-deploy.mjs).
+  const models = config?.modelGateway || config?.playerMedia || config?.mediaFactory?.paid;
+  if (!models || !(visitors || resources.some(({ kind }) => kind === "actors"))) return;
+  const { CRISIS_REFERRAL_POLICY_TYPE, decodeResource } = await import(
+    "../../packages/world-pack-sdk/src/index.ts"
+  );
+  const wording = resources.some(
+    ({ kind, bytes, path }) =>
+      kind === "policies" && decodeResource(bytes, path)?.type === CRISIS_REFERRAL_POLICY_TYPE,
+  );
+  const missing = [];
+  if (!wording)
+    missing.push(
+      "add a clockgrove.crisis-referral-policy with version, text, resource and steering to the pack's manifest policies",
+    );
+  if (!config.crisisJudge)
+    missing.push(
+      "set crisisJudge with modelAlias, model, priceUsdPerMTok and maxOutputTokens in the deployment environment",
+    );
+  assert(!missing.length, `models with talk or speech require crisis help: ${missing.join("; ")}`);
+}
+
 // The world's pack loads, builds, seeds and declares a space the deploy can provision: checked
 // before any account changes, so a pack the provisioning step would refuse never gets that far.
 export async function assertProvisionableWorld(directory, config) {
   let pack;
   let privateGuests;
+  let resources;
+  let visitors;
   try {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
     // The pack toolchain alone: the runtime's provisioning and Workflows load only to provision.
@@ -876,14 +941,18 @@ export async function assertProvisionableWorld(directory, config) {
     const { artifact, birth, source } = await packWorld(directory);
     pack = { artifact, world: birth.world, media: await packMediaFiles(directory) };
     const guests = await guestDefinition(source, birth);
+    resources = birth.resources;
+    visitors = guests !== undefined;
     // As the runtime reads it: an open town offers private worlds too unless the pack says not.
     const policy = guests?.definition.policy;
+    pack.reportRecipient = reportRecipient(policy);
     privateGuests = (policy?.privateGuests ?? policy?.sharedGuests) === true;
   } catch (error) {
     throw new assert.AssertionError({
       message: `world pack cannot be provisioned; ${worldFailureReason(error)}; other sensitive details withheld`,
     });
   }
+  await assertCrisisReferral(config, resources, visitors);
   // Only a signed-in owner can send the rule for private worlds. With no issuer to sign in through
   // and no rule here, every guest's start would be refused by a world that looks healthy.
   assert(
@@ -939,13 +1008,16 @@ export async function checkProvisioningCase({ connectionString, pack, target, co
         `Pack ${artifact.packId} version ${artifact.version} differs from the recorded provisioning case. Bump the pack version or recreate the environment's data only if marked disposable.`,
       );
     }
-    if (!release.refusal && (release.numbered.length || release.named.length || !matches))
-      return "upgrade";
+    if (!release.refusal && (release.named.length || !matches)) return "upgrade";
   } finally {
     await client.end().catch(() => {});
   }
 }
 
+// A failed deployment's status: `unknown` while a phase that may have changed state (an apply, a
+// publication or the migrations; `mayChangeState`) with an open effect
+// decides it (a provision apply that a later attempt passed does not), else `failed` once the
+// workspace exists, else `held`.
 export function failedDeploymentStatus(phases, started) {
   return outstandingPhases(phases).some((phase) => phase.status === "unknown")
     ? "unknown"
@@ -1106,6 +1178,8 @@ export async function activateRelease(previous, publish, restore, lock, destinat
   }
   try {
     await publish();
+    await lock?.verify();
+    await candidateFence?.verify();
     await lock?.markRetired();
   } catch (error) {
     // The restore below can fail for its own reason and end the deploy: say this one first.
@@ -1125,7 +1199,18 @@ export async function activateRelease(previous, publish, restore, lock, destinat
     }
     throw error;
   }
-  await candidateFence?.open();
+  if (candidateFence) {
+    // A lost reply to DROP may mean the previous database is already empty.
+    try {
+      await lock.emptyRetiredSource(destination);
+    } catch (cause) {
+      throw new ActivationUnknownError(
+        "Worker switched. Verify the retired database was emptied before any rollback.",
+        { cause },
+      );
+    }
+    await candidateFence.open();
+  }
 }
 
 // The migration revokes privileges only on the candidate. LOGIN spans both slots.
@@ -1234,6 +1319,12 @@ export async function runDeployment() {
       "invalid RUNTIME_SIGNING_SECRET",
     );
     const pack = await assertProvisionableWorld(world.directory, config);
+    if (pack.reportRecipient) output.log(pack.reportRecipient);
+    const telemetry = telemetrySecrets(
+      env.TELEMETRY_OTLP_ENDPOINT,
+      env.TELEMETRY_OTLP_HEADERS,
+      pack.reportRecipient,
+    );
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
     const search = mediaSearchBindings(config, declarations, env, pack.world);
     const factory = await planFactory(config, declarations, env, root, world.directory);
@@ -1241,7 +1332,6 @@ export async function runDeployment() {
     const player = playerDeployment(config, declarations, env, pack.world);
     const apps = await readMcpApps(config, world.directory, wrangler);
     if (player || factory?.container) await assertContainerAccess(config, env.CLOUDFLARE_API_TOKEN);
-    const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
     const issuerKeys = trustedIssuerKeys(
       config.authentication.trustedIssuers,
       env.TRUSTED_ISSUER_KEYS,
@@ -1504,6 +1594,7 @@ export async function runDeployment() {
             },
           );
         }
+        if (switchDatabase && change === "recreate") await lock.freeze(source);
         await lock?.verify();
         await activateRelease(
           previous,
@@ -1534,6 +1625,12 @@ export async function runDeployment() {
               for (const other of left) output.log(`left unrelated ${other}`);
             }
             await apply("routing");
+            if (switchDatabase) {
+              const serving = await servingWorker(config, env.CLOUDFLARE_API_TOKEN, [
+                { address: `cloudflare_hyperdrive_config.${slot}[0]`, id: hyperdrive },
+              ]);
+              assert.equal(serving.slot, slot, "Worker did not switch databases");
+            }
           },
           async (version) => {
             const restored = await stoppable(

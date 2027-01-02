@@ -29,7 +29,6 @@ import {
   previewPairForkRequestId,
   type RuntimeAuthorizationContext,
   readdressBranchDocument,
-  SnapshotLegacyStateError,
   SnapshotNotQuiescentError,
   type SnapshotRef,
   scheduleQueueHash,
@@ -674,10 +673,7 @@ export class PostgreSqlTimelineForks {
       try {
         prepared.push(preparePartitionSnapshot(scope, read));
       } catch (error) {
-        if (
-          !(error instanceof SnapshotNotQuiescentError || error instanceof SnapshotLegacyStateError)
-        )
-          throw error;
+        if (!(error instanceof SnapshotNotQuiescentError)) throw error;
         earlier.push(read);
       }
     }

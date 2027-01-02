@@ -18,6 +18,7 @@ function factoryContainer(class_name, max_instances) {
 // Cloudflare refuses in a container's name ("has two consecutive dashes"). `_` keeps the pair of
 // world and environment as unique as it is in the Worker's name.
 function bindContainer(wrangler, container, image) {
+  wrangler.version_metadata ??= { binding: "QUALIFICATION_VERSION" };
   assert(image, "Media container needs a published image");
   const name = `${wrangler.name}-${container.class_name}`.toLowerCase().replaceAll("--", "_");
   wrangler.containers = [...(wrangler.containers ?? []), { ...container, name, image }];
@@ -68,7 +69,7 @@ export function bindPlayerMedia(wrangler, player, image) {
 }
 
 // The plan and publication consume the same container declaration. No second Worker or route.
-export function factoryDeployment(config, declarations, env) {
+export async function factoryDeployment(config, declarations, env) {
   const factory = config.mediaFactory;
   if (!factory) return;
   const { maxInstances, paid, look, set, files } = factory;
@@ -79,6 +80,17 @@ export function factoryDeployment(config, declarations, env) {
       ) && env.VERCEL_AI_GATEWAY_API_KEY?.trim(),
       "Paid mediaFactory needs VERCEL_AI_GATEWAY_API_KEY declared for runtime/model-gateway and supplied at deploy",
     );
+  }
+  if (look || set) {
+    await import("../../packages/simulator/cli/typescript-hooks.mjs");
+    const { ConfigError, validateAssets } = await import("../../apps/media-factory/src/assets.ts");
+    try {
+      await validateAssets(factory);
+    } catch (error) {
+      // Deployment exposes only assertions. Keep unexpected failures private.
+      if (error instanceof ConfigError) assert.fail(error.message);
+      throw error;
+    }
   }
   const assets = look || set || files ? JSON.stringify({ look, set, files }) : undefined;
   const digest = assets && createHash("sha256").update(assets).digest("hex");
@@ -110,27 +122,44 @@ export function factoryDeployment(config, declarations, env) {
 
 // Use the same catalog for the offline plan and the deployment that follows it.
 export async function planFactory(config, declarations, env, root, directory) {
-  const factory = factoryDeployment(config, declarations, env);
+  const factory = await factoryDeployment(config, declarations, env);
   const { sceneInputs, sceneAssets, reportPaintings } = await import(
     "../../packages/world-toolchain/src/shipped-scenes.mjs"
   );
-  const inputs = await sceneInputs(directory, config.mediaFactory);
+  const inventory = !!config.mediaFactory?.paid?.making.painter;
+  const inputs = await sceneInputs(directory, config.mediaFactory, inventory);
   if (!inputs) return factory;
   await import("../../packages/simulator/cli/typescript-hooks.mjs");
   const { collectScenes } = await import("../../packages/world-toolchain/src/scenes.mjs");
   const { picture, painter, paintings } = inputs;
-  const scenes = await collectScenes(
-    directory,
-    picture,
-    painter,
-    undefined,
-    path.join(root, "scripts/dev-world.mjs"),
-    () => {},
-  );
   const reports = [];
+  const scenes = await collectScenes(directory, picture, painter, undefined, {
+    launcher: path.join(root, "scripts/dev-world.mjs"),
+    log: () => {},
+    allowNoVisitors: !paintings.size,
+    // Replay is advisory only when there are no shipped files to validate.
+    onReplayFailure: paintings.size
+      ? undefined
+      : () => {
+          reports.push(
+            "Recorded looks may be incomplete. Check local replay, playtest goldens and playtest-rulings.json before painting.",
+          );
+        },
+  });
   reportPaintings(paintings, scenes, picture.pictureLookDigest, painter, (...words) =>
     reports.push(words.join(" ")),
   );
+  if (inventory) {
+    // Verified keys include the scene, recipe, picture look and configured painter.
+    const before = reports.length;
+    for (const [key, { scene }] of scenes) {
+      if (!paintings.has(key)) reports.push(scene.place + " " + key + " missing painting");
+    }
+    if (reports.length > before)
+      reports.push(
+        "From the pack directory containing manifest.json, paint missing scenes with the deployed WORLD_MEDIA settings: npx clockgrove media scenes --limit-microusd 360000",
+      );
+  }
   const assets = await sceneAssets(inputs, scenes);
   return {
     ...factory,

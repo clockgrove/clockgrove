@@ -57,7 +57,7 @@ import {
   type LocalClockAdvance,
 } from "../src/local-clock.js";
 import { enableLocalModelLog } from "../src/local-model-log.js";
-import { admitRequest } from "../src/request-admission.js";
+import { admitRequest, guestMcpAdmission } from "../src/request-admission.js";
 import { withRequestTrace } from "../src/request-trace.js";
 import { researchArtifactStore } from "../src/research.js";
 import { decisionWords, installLocalReferee } from "../src/visitor-referee.js";
@@ -149,10 +149,11 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
         const ruled = ruling(action, true);
         if (!ruled || "code" in ruled) return ruled;
         // A recorded act names its kind and operands; a strike or find is written as it is proposed.
-        const { during, previous, absent, absentAct, ...written } = ruled.proposal as {
+        const { during, previous, absent, absentAct, next, ...written } = ruled.proposal as {
           previous?: object;
           absent?: string;
           absentAct?: object;
+          next?: string;
           during?: string;
           kind?: unknown;
           act?: unknown;
@@ -229,15 +230,28 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
                 )
               );
             });
-            return { answer: reply(label ?? (partial ? "none" : undefined)), ...usage };
+            return {
+              answer: reply(label ?? (partial ? "none" : undefined)),
+              answers: Object.fromEntries(
+                Object.entries(questions).map(([key, choice]) => [
+                  key,
+                  reply(
+                    next && choice.type === "choice" && Object.hasOwn(choice.options, next)
+                      ? next
+                      : "none",
+                  ),
+                ]),
+              ),
+              ...usage,
+            };
           },
         };
       },
     ),
-    gateway(action) {
+    gateway(action, askNext) {
       const ruled = ruling(action);
       if (!ruled || "code" in ruled) return ruled;
-      const { proposal } = ruled;
+      const { next = "none", ...proposal } = ruled.proposal as { next?: string };
       return createModelGateway({
         aliases: [alias],
         adapters: {
@@ -245,7 +259,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
             local: [
               {
                 kind: "reply",
-                chunks: [JSON.stringify({ proposal })],
+                chunks: [JSON.stringify({ proposal, ...(askNext && { next }) })],
                 inputTokens: 0,
                 outputTokens: 0,
               },
@@ -527,23 +541,23 @@ export default {
           env.LOCAL_RECORD && request.method === "POST" ? await request.clone().text() : undefined;
         const answer = await withRequestTrace(request, () =>
           withCors(request, origins, async () => {
-            const refused = await admitRequest(
-              request,
-              env,
-              verifyCaller(env),
-              undefined,
-              request.headers.get(PROGRAM_HEADER),
-            );
-            if (refused) return refused;
+            const issuer = guestIssuer(env);
             const runtimeEnv = { ...admitted, RUNTIME_ORIGIN: origin };
             const guest = await handleGuestMcpRequest(request, {
+              admit: guestMcpAdmission(
+                request,
+                env,
+                verifyCaller(env),
+                issuer?.verify.bind(issuer),
+                request.headers.get(PROGRAM_HEADER),
+              ),
               ...(games && {
                 games: (inner: Request) => games.fetch(inner),
                 runtime: (inner: Request) => worker.fetch(inner, runtimeEnv),
                 retrySecret: env.RUNTIME_SIGNING_SECRET,
                 newsKeys: newsKeys(env),
                 visit: visitPlace(runtimeEnv),
-                charge: guestMcpCharge({ ...env, RUNTIME_ORIGIN: origin }),
+                charge: guestMcpCharge(runtimeEnv),
                 gazette: guestGazette(runtimeEnv),
                 entryHome: guestEntryHome(runtimeEnv),
                 citations: guestCitations(runtimeEnv),

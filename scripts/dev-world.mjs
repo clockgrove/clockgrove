@@ -19,7 +19,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { runMedia } from "../apps/media-factory/runner.mjs";
+import { runMedia, validateMediaAssets } from "../apps/media-factory/runner.mjs";
 import { localFactory } from "../infra/media-factory.ts";
 import { handRecord } from "../packages/world-toolchain/src/hand-record.mjs";
 import { resolveMediaFactory } from "../packages/world-toolchain/src/media-factory.mjs";
@@ -33,7 +33,7 @@ const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
 const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference|fixture)" : "pnpm dev:world [--pack <pack-directory> | --example reference|fixture]"} [--ephemeral] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
                      [--grant-player-move-object] [--referee-script <file>] [--media-file <file>] [--record <file>]
-                     [--requests-per-minute <count>]
+                     [--requests-per-minute <count>] [--address-requests-per-minute <count>]
 
        ${standalone ? "clockgrove world" : "pnpm dev:world"} clear-private (--pack <pack-directory> | --example reference|fixture)
                      [--seed <text>] [--scenario <name>] [--grant-player-move-object]
@@ -63,7 +63,10 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
               let the local player settle movable objects in all spaces for this run
   --requests-per-minute
               how many requests each caller may make a minute (default 60, as a new hosted world;
-              at most 10000); raise it for a program that relays many players from this machine
+              at most 10000)
+  --address-requests-per-minute
+              anonymous requests per address per minute (defaults to the caller limit);
+              raise it for many players starting or joining from this machine
   --safety-rule
               a safety rule the world enables (${SAFETY_RULE_NAMES.join(", ")}); repeat it for
               more. A request it covers is refused unless the token carries the claim it needs.
@@ -104,6 +107,7 @@ async function launch() {
         "client-origin": { type: "string", multiple: true },
         "grant-player-move-object": { type: "boolean" },
         "requests-per-minute": { type: "string" },
+        "address-requests-per-minute": { type: "string" },
         "safety-rule": { type: "string", multiple: true },
         help: { type: "boolean", short: "h" },
       },
@@ -165,7 +169,17 @@ async function launch() {
     const media =
       mediaFile === undefined ? process.env.WORLD_MEDIA : await readFile(mediaFile, "utf8");
     if (mediaFile !== undefined && !media) throw new Error("--media-file is empty");
-    mediaFactory = localFactory(media, process.env.VERCEL_AI_GATEWAY_API_KEY);
+    if (media && !standalone) await import("../packages/simulator/cli/typescript-hooks.mjs");
+    mediaFactory = await localFactory(
+      media,
+      process.env.VERCEL_AI_GATEWAY_API_KEY,
+      standalone
+        ? async (assets) => {
+            executable = await resolveMediaFactory(path.join(root, "../package.json"));
+            await validateMediaAssets(assets, executable);
+          }
+        : undefined,
+    );
     delete process.env.WORLD_MEDIA;
     if (process.env.PLAYER_MEDIA) playerMedia = { settings: JSON.parse(process.env.PLAYER_MEDIA) };
     const cap = values["spend-cap"];
@@ -191,19 +205,15 @@ async function launch() {
       throw new Error(
         `--hours must be a number of hours above 0 and at most 596, not "${values.hours}"`,
       );
-    const requestsPerMinute =
-      values["requests-per-minute"] === undefined
-        ? undefined
-        : Number(values["requests-per-minute"]);
-    if (
-      requestsPerMinute !== undefined &&
-      !(
-        Number.isInteger(requestsPerMinute) &&
-        requestsPerMinute >= 1 &&
-        requestsPerMinute <= 10_000
-      )
-    )
-      throw new Error("--requests-per-minute must be a whole number from 1 to 10000");
+    const requestLimit = (option) => {
+      if (values[option] === undefined) return undefined;
+      const count = Number(values[option]);
+      if (!Number.isInteger(count) || count < 1 || count > 10_000)
+        throw new Error(`--${option} must be a whole number from 1 to 10000`);
+      return count;
+    };
+    const requestsPerMinute = requestLimit("requests-per-minute");
+    const addressRequestsPerMinute = requestLimit("address-requests-per-minute");
     if (values.seed === "") throw new Error("--seed must not be empty");
     if (values.scenario !== undefined) {
       const scenarios = path.join(pack, "local-scenarios");
@@ -245,7 +255,7 @@ async function launch() {
       const inputs = await sceneInputs(directory, mediaFactory);
       if (inputs) paintings = await sceneAssets(inputs);
     }
-    if (standalone && (mediaFactory || playerMedia))
+    if (standalone && !executable && (mediaFactory || playerMedia))
       executable = await resolveMediaFactory(path.join(root, "../package.json"));
     options = {
       storage: values.ephemeral ? "ephemeral" : "saved",
@@ -257,6 +267,7 @@ async function launch() {
       clientOrigins,
       safetyRules,
       requestsPerMinute,
+      addressRequestsPerMinute,
       grantPlayerMoveObject: values["grant-player-move-object"],
       seed: values.seed,
       scenario: values.scenario,

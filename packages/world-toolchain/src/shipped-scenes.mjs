@@ -25,6 +25,7 @@ const sidecar = z.strictObject({
       things: z.array(
         z.strictObject({
           name,
+          lit: z.boolean().optional(),
           states: z.array(name).optional(),
           spot: point.optional(),
           holder: name.optional(),
@@ -55,7 +56,7 @@ const sidecar = z.strictObject({
   alt: name,
 });
 const extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
-/** @typedef {z.infer<typeof sidecar>} Painting */
+/** @typedef {z.infer<typeof sidecar> & { lookupKey?: string }} Painting */
 /** @param {Buffer} bytes */
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 /** @param {string} key @param {Painting} meta */
@@ -115,10 +116,10 @@ export function reportPaintings(
     if (
       meta.recipe !== PAINTING_RECIPE ||
       meta.pictureLookDigest !== pictureLookDigest ||
-      meta.painter !== painter
+      (!meta.lookupKey && meta.painter !== painter)
     )
       report(label, "out of date");
-    else if (!scenes.has(key)) report(label, "no longer in the pack's list");
+    else if (!scenes.has(meta.lookupKey ?? key)) report(label, "no longer in the pack's list");
   }
 }
 
@@ -143,15 +144,31 @@ export async function savePainting(folder, key, metadata, bytes, previous) {
 
 /** Select the same picture inputs as media scenes, without enabling paid jobs from a style file.
  * @param {string} directory
- * @param {{look?: Record<string,unknown>,files?: Record<string,string>,paid?:{making:{painter:{model:string}}}}} [media]
+ * @param {{look?: Record<string,unknown>,files?: Record<string,string>,paid?:{making:{sound:object,painter?:{model:string}}}}} [media]
  */
-export async function sceneInputs(directory, media) {
+export async function sceneInputs(directory, media, inventory = false) {
   const folder = join(directory, "picture/scenes");
   const paintings = await readPaintings(folder);
-  if (!paintings.size) return;
+  if (!paintings.size && !inventory) return;
   const art = media ?? factorySettings.parse(await style(undefined, true, directory, ""));
   const picture = pictureSettings(art.look, art.files);
-  const painter = art.paid?.making.painter.model ?? defaultPainter;
+  const painter = art.paid?.making.painter?.model ?? defaultPainter;
+  if (art.paid && !art.paid.making.painter) {
+    // The manifest has one lookup model. Keep the verified source keys for file reads and reports.
+    const selected = new Set(paintings.keys());
+    for (const meta of paintings.values()) {
+      if (
+        meta.painter === painter ||
+        meta.recipe !== PAINTING_RECIPE ||
+        meta.pictureLookDigest !== picture.pictureLookDigest
+      )
+        continue;
+      const key = await paintingKey(meta.scene, meta.pictureLookDigest, painter);
+      if (selected.has(key)) continue;
+      selected.add(key);
+      meta.lookupKey = key;
+    }
+  }
   return { folder, paintings, picture, painter };
 }
 
@@ -168,14 +185,14 @@ export async function sceneAssets({ folder, paintings, picture, painter }, scene
     if (
       recipe !== PAINTING_RECIPE ||
       pictureLookDigest !== picture.pictureLookDigest ||
-      meta.painter !== painter ||
-      (scenes && !scenes.has(key))
+      (!meta.lookupKey && meta.painter !== painter) ||
+      (scenes && !scenes.has(meta.lookupKey ?? key))
     )
       continue;
     const bytes = await readFile(join(folder, imageName(key, meta)));
     if (hash(bytes) !== sha256) throw new Error("Scene " + key + ": image digest mismatch");
     images.set(sha256, { key: "scenes/" + sha256, bytes, type });
-    entries.push([key, { sha256, type, alt, spentMicrousd: meta.spentMicrousd }]);
+    entries.push([meta.lookupKey ?? key, { sha256, type, alt, spentMicrousd: meta.spentMicrousd }]);
   }
   if (!entries.length) return;
   const bytes = Buffer.from(JSON.stringify(Object.fromEntries(entries)));

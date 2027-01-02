@@ -9,6 +9,12 @@ never duplicates a message, run commit or turn. Routes are in
 
 ## The owner
 
+The place saves the guest line while the actor owner loads the thread with `talk_load`. This read can propose a session ID for sealing but creates nothing. The owner keeps one thread and its versioned conversation key in memory. Changing threads or losing the owner requires another load. A dropped line can still open a session for moderation. If undo frees the binding or another opener binds a different session, the owner reloads once and reseals under the resolved session ID. Only a witnessed line starts a turn. The place sends the hearing event and thread to the owner, which binds the thread inside `talk_begin`. The conversation route and operator can still open a session independently with `talk_open`.
+
+Under the caller’s row policies, `talk_begin` checks the binding and key version, takes the sanction and physical locks before locking the session and fiber, and publishes both sealed inputs with the accepted turn. A rotated key requires a fresh seal. A duplicate returns to the authenticated envelope and text comparison before joining the turn or replaying its receipt. A new owner lease at acceptance leaves the attempt count at zero until the run starts.
+
+For a new leased guest turn, begin reads revocations, scene-authorized fields, stance and disclosure declarations, run capacity, recall availability and document candidates under the same caller. It excludes forgotten replies from the history window and counts heard claims from committed line receipts. The owner opens admitted inline history with the version that sealed the inputs. Other versions and external bytes use the scoped artifact reader. Only the original activation consumes this snapshot. Recovery and stale retries read again. The claim still checks the prompt epoch under lock before recording a dependency on a heard reply. Capability execution checks current grants and model calls require separate admission.
+
 `ActorAgentDO` (`apps/runtime/src/cloudflare-adapters.ts`) extends `Agent` from the Agents SDK
 (`agents`, pinned in `apps/runtime/package.json`). It is addressed by
 `runtimeRouteName("actor-agent", scope, actorId)`: one owner per actor of a world timeline. The
@@ -50,7 +56,7 @@ checkpoint.
 | `committing` | In one transaction: the message, the reply, the conversation turn, any document change set, the run's commit step, and the move to `finalizing` |
 | `finalizing` | Releases the turn |
 
-For the first ordinary model attempt the owner passes the prepared cost ceiling to `talk_ready`. Under the caller’s settings this statement locks the physical partitions, session and fiber in order, checks life, run and lease, reserves the step and asks for usage admission only on a successful reservation. The owner uses that grant once, including its hook. A fallback needs its own admission. Recovery, activations and steps with tool evidence retain separate attempt and reservation checkpoints.
+For the first ordinary model attempt the owner passes the prepared cost ceiling to `talk_ready`. The claim also supplies the prompt epoch. Under the caller’s settings the statement takes shared media and undo locks, checks the epoch, then locks the physical partitions, session and fiber in order, checks life, run and lease, reserves the step and asks for usage admission only on a successful reservation. If undo or forgetting changed the epoch, the owner rebuilds once under the matching run and lease before spending. A second invalidation abandons the run and returns `conversation_busy` with the fiber still open. Until the first reply reservation, a new claim assembles current context from scratch, including the current forgotten-reply filter. Undo of the conversation itself ends the matching turn as failed. A partition revision change alone leaves the attempt intact. The owner uses that grant once, including its hook. A fallback needs its own admission. Recovery after reservation, activations and steps with tool evidence retain separate attempt and reservation checkpoints.
 
 The activation gate and spending admission precede answer dispatch. Once the owner starts the
 answer request, it runs wake triage and, for human messages, moderation alongside it. A refused
@@ -75,7 +81,7 @@ A unique index allows one open turn per session. A different message sent meanwh
 
 ## Leases, attempts and recovery
 
-The owner reads the current fiber, session and mute together before preparing the prompt.
+The accepting owner passes the input, session, message count, partition revision and prompt epoch directly to prompt preparation. Recovery reads the current fiber, session and mute together.
 The claim checks the mute again under lock and returns the recorded crisis referral with the
 new lease. An undecided turn still reserves its judgement before dispatch. A later step
 reads the decision again because the first step may have recorded it.
@@ -174,9 +180,9 @@ cross-session concurrency; cancel; recovery after lost local storage; the capabi
 
 ## Sanctions
 
-A new turn asks `principal_turn_sanction` for its principal's status (issue 270) before the mute
-check before storing input. The accepting transaction repeats both checks. It holds the principal's
-sanction lock and reads the mute in the fiber insert itself after locking the session.
+A new turn asks `principal_turn_sanction` for its principal's status (issue 270) inside `talk_begin`.
+It holds the principal's sanction lock and reads the mute in the fiber insert after locking the session.
+A mute rolls back both artifact references.
 A warning refusal commits its delivery stamp without inserting a fiber. It answers `403
 principal_suspended`; `409 principal_warned` on the first turn after a warning, stamped delivered,
 and on that turn's retries; `429 principal_rate_limited` at 10 turns an hour while rate limited or

@@ -54,7 +54,6 @@ export interface Tiredness {
   readonly easeOnEat?: boolean;
 }
 
-// Decision: the private game's bounds, which kept what one person can know or be to a few lines.
 const KNOW_HOW_LIMIT = 16;
 const TIREDNESS_LIMIT = 8;
 // Decision: a week, so that no one act tires anyone for longer than a story may leave them.

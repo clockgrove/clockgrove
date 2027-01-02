@@ -67,7 +67,6 @@ import {
   type PlainFactRecord,
   parseFacts,
 } from "../facts.js";
-import { characterEntityMovable, movableCharacterMessage } from "../game/subjects/characters.js";
 import { resolveWorldPackLimits } from "../limits.js";
 import { decodeResource } from "../manifest/encoding.js";
 import {
@@ -122,6 +121,7 @@ import {
   parseSpace,
 } from "./collections.js";
 import { checkGameNeeds } from "./game-needs.js";
+import { lintEntityNames } from "./lint.js";
 import { checkLivingRoles, type RoleActor } from "./living-roles.js";
 import {
   array,
@@ -1426,6 +1426,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   let graphExtractionPolicySeen = false;
   let visitorPolicySeen = false;
   let generatorSeen = false;
+  let generatorNameFinding: ReturnType<typeof lintEntityNames>;
   let visitorPolicy: VisitorPolicy | undefined;
   let visitorPolicyLoc = "";
   let visitorPolicyPath = "";
@@ -1660,13 +1661,6 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
             "start stream is not declared in manifest.randomStreams",
           );
       });
-      const holdings = visitor.game?.holdings;
-      if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
-        conflicts.report(
-          "INVALID_POLICY",
-          `${policy.loc}.game.holdings.stream`,
-          "holdings stream is not declared in manifest.randomStreams",
-        );
       forEachEntry(visitor.holdings, ({ stream }, i) => {
         if (stream && !randomStreams.some(({ name }) => name === stream))
           conflicts.report(
@@ -1732,26 +1726,13 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
             );
         });
       });
-      // A character's entity whose archetype a visitor may carry is something a visitor can move.
-      visitor.game?.characters?.forEach((character, i) => {
-        const profile = mobilityOf(character.id);
-        const entity = visitor.entities.find(({ id }) => id === character.id)!;
-        const why =
-          profile !== "unknown" &&
-          characterEntityMovable(entity, visitor.mobility?.bindings, profile);
-        if (why)
-          conflicts.report(
-            "INVALID_POLICY",
-            `${policy.loc}.game.characters[${i}].id`,
-            movableCharacterMessage(entity, why),
-          );
-      });
       return;
     }
     if (isRecord(decoded) && decoded.type === WORLD_GENERATOR_TYPE) {
       if (generatorSeen) fail("DUPLICATE_POLICY", policy.loc, "at most one world generator");
       generatorSeen = true;
       const generator = parseWorldGenerator(decoded, policy.loc);
+      generatorNameFinding = lintEntityNames(generator.items, `${policy.entry.path}#items`);
       const kinds = new Set(archetypes.map(({ entry }) => entry.id));
       generator.items.forEach((part, i) => {
         if (!kinds.has(part.archetype))
@@ -2016,32 +1997,6 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     });
   });
   const games = visitorPolicy?.games;
-  const legacy = visitorPolicy?.game;
-  if (
-    legacy &&
-    (ports.requireLivingObjectives ||
-      visitorPolicy?.sharedGuests ||
-      visitorPolicy?.privateGuests ||
-      visitorPolicy?.livingOnly ||
-      games ||
-      clockPolicy?.time === "play" ||
-      clockPolicy?.time === "either")
-  ) {
-    const missingWin =
-      (legacy.win || legacy.expedition || legacy.cave) &&
-      !games?.some(
-        (game) =>
-          isFaulty(game) || game.endings.some((e) => e.result === "win" || e.others === "win"),
-      );
-    const missingPoints =
-      legacy.points?.length && !games?.some((game) => isFaulty(game) || game.score?.points?.length);
-    if ((missingWin || missingPoints) && !unreadIn(visitorPolicy!).has("games"))
-      conflicts.report(
-        "INVALID_POLICY",
-        visitorPolicyLoc + ".game",
-        "Living worlds read wins from games[].endings with result win and points from games[].score.points. Replace the old game objective.",
-      );
-  }
   if (!behaviorPolicy?.environment?.dayLengthMs)
     forEachEntry(visitorPolicy?.commons?.terms, (term, i) => {
       if (term.days !== undefined)
@@ -2858,7 +2813,11 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     const own = { [visitorPolicyPath]: bytesOf.get(visitorPolicyPath)! };
     publishedPolicyHash = await ports.sha256(withholdMedia(own).resources[visitorPolicyPath]!);
   }
+  const nameFinding =
+    (visitorPolicy && lintEntityNames(visitorPolicy.entities, `${visitorPolicyPath}#entities`)) ??
+    generatorNameFinding;
   const pack: ValidatedWorldPack = {
+    ...(nameFinding && { nameFinding }),
     schemaVersion: 2,
     id,
     version,

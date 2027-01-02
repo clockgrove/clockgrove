@@ -779,7 +779,7 @@ export interface BeliefRevisedPayload {
   readonly lastEvidence?: BeliefLastEvidence;
   /** Present for a deterministic maintenance revision. */
   readonly consolidationId?: string;
-  /** Present exactly when status is consolidated; earlier rows remain readable. */
+  /** Present exactly when status is consolidated. */
   readonly revisionSummary?: BeliefRevisionSummary;
   readonly simulationTime: number;
 }

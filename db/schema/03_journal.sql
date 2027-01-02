@@ -496,6 +496,13 @@ CREATE FUNCTION clockgrove.begin_command(p_command_bytes bytea, p_request jsonb,
 DECLARE
   v_tenant text := clockgrove.runtime_tenant_id();
   v_command_id text := p_request->>'commandId';
+  v_receipt_bytes bytea := p_command_bytes;
+  v_sealed boolean := false;
+  v_words text;
+  v_fields jsonb;
+  v_recipient text;
+  v_undo text;
+  v_existing boolean;
   v_request_hash text := 'sha256:' || encode(sha256(p_command_bytes), 'hex');
   v_timeline text := p_request#>>'{target,timelineId}';
   v_world text := p_request#>>'{target,worldId}';
@@ -601,6 +608,68 @@ BEGIN
     RAISE EXCEPTION 'journal route not found' USING ERRCODE = 'CG005';
   END IF;
 
+  IF v_outcome = 'deny' THEN
+    rejected_result := jsonb_build_object(
+      'receiptVersion', 2, 'value', p_request->'stableResult', 'events', '[]'::jsonb,
+      'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
+    );
+  END IF;
+
+  -- Only the canonical bytes determine the digest and the undo lock. A writer that
+  -- does not know how to seal visitor commands must fail before creating a receipt.
+  IF v_visitor THEN
+    SELECT encrypted_player_journal INTO STRICT v_sealed FROM clockgrove.worlds
+      WHERE tenant_id = v_tenant AND world_id = v_world;
+  END IF;
+  IF v_sealed AND v_outcome='deny' AND NOT clockgrove.owns_player_journal_key(
+      v_tenant, v_world, clockgrove.runtime_principal_id()) THEN
+    -- No authority to hold content. Keep only the canonical digest. An
+    -- empty envelope cannot be opened, even if the caller later joins.
+    v_receipt_bytes := ''::bytea;
+  ELSIF v_sealed THEN
+    v_receipt_bytes := decode(p_request->>'sealedCommand', 'hex');
+    -- Artifact v1 carries a format byte, 12-byte nonce and 16-byte tag.
+    IF v_receipt_bytes IS NULL OR octet_length(v_receipt_bytes) <> octet_length(p_command_bytes) + 29
+       OR NOT starts_with(p_request->>'sealedCommand', '01')
+       OR NOT EXISTS (SELECT FROM clockgrove.player_journal_keys k
+           WHERE k.tenant_id=v_tenant AND k.world_id=v_world
+             AND k.principal_id=clockgrove.runtime_principal_id()) THEN
+      RAISE EXCEPTION 'Sealed player command required' USING ERRCODE='42501';
+    END IF;
+    -- Only the undo category survives the envelope. Bind Talk to this command
+    -- and resident without storing the addressed identifier or any speech.
+    IF v_outcome = 'allow' THEN
+      v_words := convert_from(p_command_bytes, 'UTF8');
+      SELECT jsonb_object_agg(field->>0,field->1) INTO v_fields
+        FROM jsonb_array_elements(v_words::jsonb #> '{1,1}') root
+        CROSS JOIN LATERAL jsonb_array_elements(root #> '{1,1}') field
+        WHERE root->>0 = 'command' AND root #>> '{1,0}' = 'record';
+      v_undo := CASE
+        WHEN strpos(v_words, '["action",["record",[["kind",["string","undo') > 0 THEN 'skip'
+        WHEN v_fields #>> '{type,1}' IN ('visitor.join','visitor.leave') THEN 'entry'
+        WHEN v_words ~ '\["kind",\["string","game-(orders|choose|withdraw)"\]\]' THEN 'secret'
+        WHEN v_fields #>> '{type,1}' = 'visitor.answer' THEN 'answer'
+        ELSE 'act' END;
+      -- Speech addresses a resident directly. A sound targets action.at.
+      IF v_fields #>> '{type,1}' = 'visitor.say' THEN
+        SELECT (field #> '{1,1}')::text INTO v_recipient
+          FROM jsonb_array_elements(CASE WHEN v_fields #>> '{payload,0}' = 'record' THEN v_fields #> '{payload,1}' END) field
+          WHERE field->>0 = 'actorId' AND field #>> '{1,0}' = 'string';
+      ELSIF v_fields #>> '{type,1}' = 'visitor.sound' THEN
+        SELECT (aim #> '{1,1}')::text INTO v_recipient
+          FROM jsonb_array_elements(CASE WHEN v_fields #>> '{payload,0}' = 'record' THEN v_fields #> '{payload,1}' END) field
+          CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN field->>0 = 'action' AND field #>> '{1,0}' = 'record' THEN field #> '{1,1}' END) action_field
+          CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN action_field->>0 = 'at' AND action_field #>> '{1,0}' = 'record' THEN action_field #> '{1,1}' END) aim
+          WHERE aim->>0 = 'characterId' AND aim #>> '{1,0}' = 'string';
+      END IF;
+      IF v_recipient IS NOT NULL AND v_undo = 'act' THEN
+        v_undo := 'talk:' || encode(sha256(convert_to(v_command_id || v_recipient, 'UTF8')), 'hex');
+      END IF;
+    END IF;
+  ELSIF p_request ? 'sealedCommand' THEN
+    RAISE EXCEPTION 'Unexpected sealed command' USING ERRCODE='22023';
+  END IF;
+
   -- The world's lock comes before every other, so that an undo and its writers never wait in a circle.
   -- What answers another place's event holds only on the line it was read on.
   v_line := clockgrove.lock_undo_line(v_tenant, v_timeline, p_command_bytes);
@@ -611,18 +680,27 @@ BEGIN
   -- Create/wait for and lock the receipt; compare exact bytes. A decided command returns its stored
   -- outcome without recording another decision.
   INSERT INTO clockgrove.command_receipts (
-    tenant_id, command_id, request_hash, command_bytes, target_address, status, provenance,
+    tenant_id, command_id, request_hash, command_bytes, command_sealed, sealed_undo, target_address, status, provenance,
     attribution, action_id, correlation_id, causation_id, expected, routed_space_id
   ) VALUES (
-    v_tenant, v_command_id, v_request_hash, p_command_bytes, p_request->'target', 'pending',
+    v_tenant, v_command_id, v_request_hash, v_receipt_bytes, v_sealed, v_undo, p_request->'target', 'pending',
     'attributed', v_attribution, v_attribution->>'causalRootActionId',
     p_request->>'correlationId', p_request->>'causationId', p_request->'expected', v_primary_space
   ) ON CONFLICT ON CONSTRAINT command_receipts_pkey DO NOTHING;
+  v_existing := NOT FOUND;
   SELECT * INTO STRICT stored_receipt
     FROM clockgrove.command_receipts AS receipt
    WHERE receipt.tenant_id = v_tenant AND receipt.command_id = v_command_id
    FOR UPDATE;
-  IF stored_receipt.command_bytes IS DISTINCT FROM p_command_bytes
+  IF v_sealed AND v_outcome='deny' AND v_receipt_bytes=''::bytea
+     AND stored_receipt.command_sealed AND stored_receipt.request_hash=v_request_hash
+     AND stored_receipt.target_address=p_request->'target' AND v_existing THEN
+    -- A denied retry can never recover an earlier answer.
+    RETURN jsonb_build_object('status','decided','result',rejected_result);
+  END IF;
+  IF stored_receipt.command_sealed IS DISTINCT FROM v_sealed
+     OR stored_receipt.command_bytes IS DISTINCT FROM v_receipt_bytes
+     OR (v_sealed AND stored_receipt.target_address IS DISTINCT FROM p_request->'target')
      OR stored_receipt.request_hash IS DISTINCT FROM v_request_hash THEN
     RAISE EXCEPTION 'command ID reused with different bytes' USING ERRCODE = 'CG001';
   END IF;
@@ -753,10 +831,6 @@ BEGIN
 
   IF v_outcome = 'deny' THEN
     -- A denial appends no events or dispatches and changes no heads or state.
-    rejected_result := jsonb_build_object(
-      'receiptVersion', 2, 'value', p_request->'stableResult', 'events', '[]'::jsonb,
-      'projectionDelta', p_request->'projectionDelta', 'outcome', 'rejected'
-    );
     UPDATE clockgrove.command_receipts AS receipt
        SET status = 'rejected', result = rejected_result,
            authority_decision_id = v_decision_id, committed_at = statement_timestamp()
@@ -977,6 +1051,14 @@ BEGIN
           set_config('application_name',
             coalesce(p_acts#>>'{0,correlationId}', current_setting('application_name')), true);
   PERFORM clockgrove.install_place_caller(p_writes#>ARRAY['callers', p_acts#>>'{0,by}']);
+  -- Only the lone writer can seal or authenticate a visitor receipt.
+  -- CG041 without a command detail routes the whole batch through that path.
+  IF EXISTS (SELECT FROM clockgrove.worlds WHERE tenant_id=v_tenant AND world_id=v_world
+             AND encrypted_player_journal)
+     AND EXISTS (SELECT FROM jsonb_array_elements(p_acts) a
+                 WHERE a ? 'visitor' OR a->>'commandType' LIKE 'visitor.%') THEN
+    RAISE EXCEPTION 'Visitor command needs individual sealing' USING ERRCODE='CG041';
+  END IF;
   -- As `begin_command`: before any other lock. An undo is never in a batch.
   v_lock_start := clock_timestamp();
   PERFORM clockgrove.hold_line(v_tenant, v_timeline);
@@ -1974,7 +2056,9 @@ CREATE FUNCTION clockgrove.preserve_command_request() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-  IF NEW.request_hash IS DISTINCT FROM OLD.request_hash
+  IF NEW.command_sealed IS DISTINCT FROM OLD.command_sealed
+     OR NEW.sealed_undo IS DISTINCT FROM OLD.sealed_undo
+     OR NEW.request_hash IS DISTINCT FROM OLD.request_hash
      OR NEW.command_bytes IS DISTINCT FROM OLD.command_bytes
      OR NEW.target_address IS DISTINCT FROM OLD.target_address THEN
     RAISE EXCEPTION 'command request identity is immutable';
@@ -2080,22 +2164,29 @@ CREATE TABLE clockgrove.command_receipts (
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     committed_at timestamp with time zone,
     provenance text NOT NULL,
-    attribution jsonb,
-    action_id text,
-    correlation_id text,
+    attribution jsonb NOT NULL,
+    action_id text NOT NULL,
+    correlation_id text NOT NULL,
     trace_id text DEFAULT coalesce(nullif(current_setting('app.trace_id', true), ''), replace(gen_random_uuid()::text, '-', '')) NOT NULL,
     CONSTRAINT command_receipts_trace_id_check CHECK (trace_id ~ '^[0-9a-f]{32}$' AND trace_id <> repeat('0', 32)),
     causation_id text,
-    expected jsonb,
+    expected jsonb NOT NULL,
     authority_decision_id text,
     failed_at timestamp with time zone,
     routed_space_id text,
     character_dispatch jsonb,
     character_answer jsonb,
+    command_sealed boolean DEFAULT false NOT NULL,
+    sealed_undo text CHECK (command_sealed OR sealed_undo IS NULL),
     CONSTRAINT command_receipts_committed_at_shape CHECK (((status = ANY (ARRAY['committed'::text, 'rejected'::text])) = (committed_at IS NOT NULL))),
     CONSTRAINT command_receipts_failed_at_shape CHECK (((status = 'failed'::text) = (failed_at IS NOT NULL))),
-    CONSTRAINT command_receipts_provenance_check CHECK ((provenance = ANY (ARRAY['attributed'::text, 'legacy-wave0'::text]))),
-    CONSTRAINT command_receipts_provenance_shape CHECK ((((provenance = 'legacy-wave0'::text) AND (attribution IS NULL) AND (action_id IS NULL) AND (authority_decision_id IS NULL)) OR ((provenance = 'attributed'::text) AND (jsonb_typeof(attribution) = 'object'::text) AND (action_id IS NOT NULL) AND (action_id = (attribution ->> 'causalRootActionId'::text)) AND (correlation_id IS NOT NULL) AND (jsonb_typeof(expected) = 'object'::text) AND ((status = 'pending'::text) = (authority_decision_id IS NULL))))),
+    CONSTRAINT command_receipts_provenance_check CHECK (provenance = 'attributed'),
+    CONSTRAINT command_receipts_provenance_shape CHECK (
+        jsonb_typeof(attribution) = 'object'
+        AND action_id IS NOT DISTINCT FROM (attribution->>'causalRootActionId')
+        AND jsonb_typeof(expected) = 'object'
+        AND (status = 'pending') = (authority_decision_id IS NULL)
+    ),
     CONSTRAINT command_receipts_routed_space_id_check CHECK (((octet_length(routed_space_id) >= 1) AND (octet_length(routed_space_id) <= 1024))),
     CONSTRAINT command_receipts_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'committed'::text, 'rejected'::text, 'failed'::text])))
 );

@@ -96,6 +96,9 @@ Never put tickets in URLs. Tokens, `Authorization` and cookies cannot authorize 
 Unless the server selects `clockgrove.scene.v1`, close as unavailable. Require exact-scope
 `runtime:world-observe` and `public_scene`. Server waits for `resume` before sending.
 
+The server stores the joining caller’s `callerKind` and `authentication` in each socket
+attachment. Restoring a socket requires both fields.
+
 ### A socket that fails before it opens
 
 - **Creation failure** (constructor throws or connect errors, e.g. bad URL): final `unavailable`.
@@ -353,6 +356,7 @@ their authorized view. Controls lack projection revisions.
 - `perception`: opaque `cursor`, `resolverVersion`, inclusion `reasonCode`, `modality`,
   `detailLevel`, observer’s `spaceId`, `simulationTime` (SDK bigint), nonblank English
   `description` (4096 UTF-16 units maximum). Only `full` permits `actorId`, `targetId`,
+  `hearingCause` ({`act`, `commandId`} for the listener’s own sound change),
   `waterLevels` (one `{level, description}` per fully sensed moving body, zero for dry),
   [`speech`](perception-feed.md) or [`media`](perception-feed.md#found-media). `reduced` describes modality alone.
   Supplementary characters count as two UTF-16 units.
@@ -378,6 +382,8 @@ and request to `/v1/runtime/visitors/turn` with the visitor's bearer token.
 Discover forms with `{turnMedia: "available"}`. Choose `pictures`, `sound`, `both`,
 `painting`, `strip` or `radio`. The SDK defaults `presents` to `both`. Turns return
 `answer` and ordered `content` (descriptions, transcripts, inline files or notices).
+Use the description block’s `_meta.alt` for picture alt text and the notice block’s
+`_meta.reason` for the [player-facing failure code](player-media.md).
 The SDK decodes `answer` as a `TurnAnswer`. Use `decodeTurnAnswer` to read the same
 visitor view from a recorded response.
 Collect pending radio with `{turnMedia: "radio", clip}` for content alone.
@@ -394,7 +400,7 @@ Silent windows return empty content.
 
 [`WorldClient.readWhyComic(access, thing, { draw: true })`](notebook.md#firsthand-comic)
 returns firsthand steps and captions immediately. Await `strip` for the AI image
-or a reason. Omit `draw` for words alone.
+or a refusal with `reason` and `reasonCode`. Omit `draw` for words alone.
 
 ### Recovery and disconnect
 
@@ -605,7 +611,7 @@ Identical retries replay stored receipts.
 `actorId` (declares a conversation mode), `text` (not blank, at most 1024 UTF-8 bytes), and
 optional `channel` (opaque), `threadId`, `ingress` (channel adapters).
 
-`200` answers `{type: "public_say", speech, attribution, audience?}`:
+`200` answers `{type: "public_say", speech, attribution, audience?, referral?}`:
 
 - `speech`: `{type: "public_speech", messageId, scope, speakerId, text, sentAt}`. `text` is the
   actor's scripted line, never the caller's words.
@@ -620,6 +626,10 @@ Nothing is stored and no other observer receives the speech. Other values are `i
 
 Say, Talk and visitor speech await the [personal-details check](personal-details.md#the-doors);
 tickets resend as `personalDetailsTicket`.
+
+Say receipts, held Talk responses and visitor command results can include
+`referral: {text, resource}` for the sender, including when the words were held.
+Display this [crisis help](decision-shadow.md#live-crisis-referral) privately, outside the scene.
 
 ### Conversations and Talk (summary)
 

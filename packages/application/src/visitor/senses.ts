@@ -576,7 +576,6 @@ export function decodeVisitorHearing(
   const payload = privatePayload(event, VISITOR_HEARING);
   const { kind, soundId, commandId, text, act, exit, distanceM } = payload;
   if (
-    // A hearing journaled before its exit was recorded has none.
     (distanceM !== undefined &&
       (typeof distanceM !== "number" || !Number.isSafeInteger(distanceM) || distanceM < 2)) ||
     (exit === undefined ? 9 : 10) + Number(distanceM !== undefined) !==

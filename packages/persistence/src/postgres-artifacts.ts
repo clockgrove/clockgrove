@@ -36,8 +36,11 @@ import {
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { lowercaseHex, type R2BucketLike, type R2ObjectEraser, sha256Hex } from "./r2-bucket.js";
+import { talkHistory } from "./talk-history.js";
 
 type Row = Readonly<Record<string, unknown>>;
+// The owner holds at most its current thread snapshot. A rotation rejects the sealed batch.
+const talkKeys = new WeakMap<Row, { key: WebCryptoKey; version: number }>();
 
 /** The largest artifact stored inline in PostgreSQL (migration 0012 enforces it). */
 export const ARTIFACT_INLINE_LIMIT_BYTES = 131_072;
@@ -161,7 +164,7 @@ function sameRef(left: ArtifactRef, right: ArtifactRef): boolean {
  * the rest spill to `<retention>/<tenant hex>/sha256/<hex>` in the bucket, or fail closed without one.
  * Every class except `public_scene` is sealed with its (tenant, world, class) data key, wrapped by the
  * keyring's KEK, and the envelope is what is stored inline or spilled; without a keyring, or with an
- * unknown KEK, private puts and gets fail closed. Data keys are not cached. `metrics` hears each
+ * unknown KEK, private puts and gets fail closed. Only the owner retains a versioned conversation key with its loaded thread. `metrics` hears each
  * stored artifact's size by placement, each integrity failure, and each RLS refusal it can tell
  * apart without a query: a put refused with 42501, and a get of another tenant's locator.
  *
@@ -223,7 +226,73 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     await this.putBatch(authorization, inputs);
   }
 
-  private async preparePut(authorization: RuntimeAuthorizationContext, input: ArtifactInput) {
+  /** Seal both inputs under one version. Only talk_begin publishes the references. */
+  async sealTalkInputs(
+    authorization: RuntimeAuthorizationContext,
+    inputs: readonly [ArtifactInput, ArtifactInput],
+    loaded: Row,
+  ) {
+    const first = inputs[0];
+    if (!this.keyring) throw new ArtifactKeyUnavailableError(first.artifactId);
+    const scope = { ...first, privacyClass: "conversation" as const };
+    const key =
+      talkKeys.get(loaded) ??
+      (loaded.key_version != null
+        ? await this.unwrapDataKey(this.keyring, scope, first.artifactId, loaded)
+        : await this.currentDataKey(authorization, this.keyring, scope, first.artifactId, () =>
+            this.denied(authorization, first, "artifact_write"),
+          ));
+    talkKeys.set(loaded, key);
+    const { tenantId, worldId } = first;
+    talkHistory.set(loaded, async (row) => {
+      const ref = decodeRef(row);
+      if (
+        ref.tenantId !== tenantId ||
+        ref.worldId !== worldId ||
+        ref.privacyClass !== "conversation" ||
+        ref.dataKeyVersion !== key.version ||
+        ref.encryption !== "aes-256-gcm-v1" ||
+        typeof row.content !== "string"
+      )
+        throw new ArtifactKeyUnavailableError(ref.artifactId);
+      const inline = Uint8Array.from(atob(row.content), (char) => char.charCodeAt(0));
+      await verifyBytes(ref, inline);
+      return keyed(ref.artifactId, () =>
+        openArtifact(
+          key.key,
+          artifactAad({ ...ref, privacyClass: "conversation", dataKeyVersion: key.version }),
+          inline,
+        ),
+      );
+    });
+    return Promise.all(
+      inputs.map(async (input) => {
+        if (
+          input.privacyClass !== "conversation" ||
+          input.tenantId !== authorization.tenantId ||
+          input.worldId !== first.worldId ||
+          input.retentionClass !== "durable"
+        )
+          throw new TypeError("expected durable conversation inputs for one world");
+        const { ref, content, storageKey } = await this.preparePut(authorization, input, key);
+        return {
+          artifactId: ref.artifactId,
+          contentHash: ref.contentHash,
+          mediaType: ref.mediaType,
+          content: content === null ? null : lowercaseHex(content),
+          byteLength: ref.byteLength,
+          dataKeyVersion: ref.dataKeyVersion,
+          storageKey,
+        };
+      }),
+    );
+  }
+
+  private async preparePut(
+    authorization: RuntimeAuthorizationContext,
+    input: ArtifactInput,
+    loaded?: { key: WebCryptoKey; version: number },
+  ) {
     if (input.bytes.byteLength > ARTIFACT_MAX_BYTES) {
       throw new RangeError(`artifact exceeds ${ARTIFACT_MAX_BYTES} bytes`);
     }
@@ -235,7 +304,7 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
       throw new RangeError("credential artifacts belong to the credential store");
     }
     const denied = () => this.denied(authorization, input, "artifact_write");
-    const stored = await this.storedForm(authorization, input, denied);
+    const stored = await this.storedForm(authorization, input, denied, loaded);
     const { bytes: _plaintext, ...metadata } = input;
     const ref: ArtifactRef = {
       ...metadata,
@@ -364,6 +433,36 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     );
   }
 
+  /** Resolve bucket keys only from RLS-visible public rows in the same
+   * transaction as the history scan. The snapshot reader verifies the bytes. */
+  async snapshotBlobs(authorization: RuntimeAuthorizationContext, ids: readonly string[]) {
+    const blobs = new Map<string, Uint8Array>();
+    if (!ids.length) return blobs;
+    const rows = await this.transaction(
+      authorization,
+      async () =>
+        (
+          await this.client.query(
+            `SELECT ${REF_COLUMNS},storage_key,${TOMBSTONED}
+        FROM clockgrove.artifact_references artifact
+        WHERE tenant_id=$1 AND artifact_id=ANY($2::text[]) AND privacy_class='public_scene'
+          AND encryption='none' AND storage_key IS NOT NULL`,
+            [authorization.tenantId, ids],
+          )
+        ).rows as Row[],
+    );
+    await Promise.all(
+      rows.map(async (row) => {
+        const ref = decodeRef(row);
+        if (row.tombstoned) throw new ArtifactIntegrityError(ref.artifactId, "missing");
+        const bytes = await this.storedBytes(row, ref);
+        await verifyBytes(ref, bytes);
+        blobs.set(ref.artifactId, bytes);
+      }),
+    );
+    return blobs;
+  }
+
   async get(
     authorization: RuntimeAuthorizationContext,
     locator: ArtifactLocator,
@@ -483,17 +582,14 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     authorization: RuntimeAuthorizationContext,
     input: ArtifactInput,
     denied: () => void,
+    loaded?: { key: WebCryptoKey; version: number },
   ): Promise<StoredForm> {
     if (input.privacyClass === "public_scene") return { bytes: input.bytes, encryption: "none" };
     if (this.keyring === undefined) throw new ArtifactKeyUnavailableError(input.artifactId);
     const at = { ...input, privacyClass: encryptedClass(input) };
-    const { key, version } = await this.currentDataKey(
-      authorization,
-      this.keyring,
-      at,
-      input.artifactId,
-      denied,
-    );
+    const { key, version } =
+      loaded ??
+      (await this.currentDataKey(authorization, this.keyring, at, input.artifactId, denied));
     const bytes = await sealArtifact(
       key,
       artifactAad({ ...at, dataKeyVersion: version }),
@@ -535,6 +631,15 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     } catch (error) {
       throw writeRefusal(error, artifactId, denied);
     }
+    return this.unwrapDataKey(keyring, at, artifactId, row);
+  }
+
+  private async unwrapDataKey(
+    keyring: KeyEncryptionKeys,
+    at: DataKeyScope,
+    artifactId: string,
+    row: Row,
+  ) {
     const version = integer(row, "key_version");
     const kekId = text(row, "kek_id");
     const wrapped = row.wrapped_key;

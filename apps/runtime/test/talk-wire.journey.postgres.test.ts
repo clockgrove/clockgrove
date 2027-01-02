@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, check sanctions and mutes when accepting, reuse the combined claim snapshot and referral decision, reserve and admit the first step together, and reserve wake evidence after model admission.
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, open the thread in one statement, accept sealed inputs and lease in one statement, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and the recorded referral decision, reserve and admit the first step together, and reserve wake evidence after model admission.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -66,20 +66,38 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         const position = (name: string) =>
           executions.findIndex(({ statement }) => statement.includes(`clockgrove.${name}(`));
         expect.soft(position("check_caller")).toBe(0);
-        const insert = executions.findIndex(({ statement }) =>
-          statement.includes("INSERT INTO clockgrove.conversation_turn_fibers"),
+        expect(
+          executions.filter(({ statement }) => statement.includes("clockgrove.talk_open(")),
+        ).toHaveLength(0);
+        // The local Worker can evict the actor between calls. A new incarnation
+        // independently identifies itself by recovering this participant's turns.
+        const cold = executions.some(
+          ({ statement }) =>
+            statement.includes("ORDER BY created_at, session_id") &&
+            statement.includes("conversation_turn_fibers f"),
         );
-        expect(insert).toBeGreaterThan(0);
-        const connection = executions[insert]?.connection;
-        const prior = executions
-          .slice(0, insert)
-          .filter((execution) => execution.connection === connection)
-          .map(({ statement }) => statement.trim());
-        const boundary = prior.findLastIndex((sql) => /^(BEGIN|COMMIT|ROLLBACK)\b/iu.test(sql));
-        expect(prior[boundary]).toMatch(/^BEGIN\b/iu);
-        const accepting = prior.slice(boundary + 1).join("\n");
-        expect.soft(accepting).toContain("clockgrove.principal_turn_sanction(");
-        expect.soft(executions[insert]?.statement).toContain("clockgrove.actor_muted(");
+        if (key === "first") expect(cold).toBe(true);
+        expect(
+          executions.filter(({ statement }) => statement.includes("clockgrove.talk_load(")),
+        ).toHaveLength(cold ? 1 : 0);
+        const insert = position("talk_begin");
+        expect(position("commit_place_batch")).toBeGreaterThan(0);
+        expect(insert).toBeGreaterThan(position("commit_place_batch"));
+        if (cold) expect(position("talk_load")).toBeLessThan(insert);
+        expect(
+          executions
+            .slice(0, insert)
+            .some(({ statement }) => statement.includes("AS existing_fiber")),
+        ).toBe(false);
+        expect(
+          executions.filter(({ statement }) => statement.includes("clockgrove.talk_begin(")),
+        ).toHaveLength(1);
+        expect(
+          executions.some(({ statement }) =>
+            statement.includes("INSERT INTO clockgrove.conversation_turn_fibers"),
+          ),
+        ).toBe(false);
+        expect(position("principal_turn_sanction")).toBe(-1);
         const claim = executions.findIndex(({ statement }) =>
           statement.includes("lease_epoch = lease_epoch + 1"),
         );
@@ -89,6 +107,19 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
           executions.filter(({ statement }) => statement.includes("clockgrove.talk_ready(")),
         ).toHaveLength(1);
         expect(reserve).toBeGreaterThan(claim);
+        const preparation = executions.slice(insert + 1, claim).map(({ statement }) => statement);
+        expect(
+          preparation.filter((statement) =>
+            /actor_capability_policy|memory_recall_state|quietFor|runtime_personality_scene_authorized|media_forgotten_replies|actor_context_candidates|shared_guide_context|SELECT count\(\*\) >= .*FROM clockgrove\.agent_runs|SELECT sequence, message_id, role, content_artifact_id|decoded\.policy -> 'policy' -> 'stances'|data_key\.wrapped_key/iu.test(
+              statement,
+            ),
+          ),
+        ).toEqual([]);
+        expect(
+          executions
+            .slice(claim + 1, reserve)
+            .some(({ statement }) => statement.includes("aloud.heard")),
+        ).toBe(false);
         expect
           .soft(
             executions
@@ -100,7 +131,7 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
                   statement.includes("clockgrove.conversation_sessions"),
               ),
           )
-          .toHaveLength(1);
+          .toHaveLength(0);
         expect
           .soft(
             executions

@@ -1,5 +1,10 @@
 import type { KeyEncryptionKeys, RuntimeAuthorizationContext } from "@clockgrove/application";
-import type { EventId, WorldId } from "@clockgrove/contracts";
+import {
+  type CommandId,
+  CommandIdempotencyInvariantError,
+  type EventId,
+  type WorldId,
+} from "@clockgrove/contracts";
 import { generateDataKey, openArtifact, sealArtifact } from "./artifact-crypto.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 
@@ -19,6 +24,10 @@ function keyContext(player: Player, kek: string) {
   );
 }
 
+function commandContext(command: CommandId) {
+  return new TextEncoder().encode(JSON.stringify(["player-journal-command", command]));
+}
+
 function eventContext(event: EventId) {
   return new TextEncoder().encode(JSON.stringify(["player-journal-event", event]));
 }
@@ -35,6 +44,56 @@ export class PostgreSqlPlayerJournalKeys {
 
   /** Seal once before hashing. An exact retry must reuse the stored envelope. */
   async seal(player: Player, event: EventId, bytes: Uint8Array): Promise<Uint8Array> {
+    return sealArtifact(await this.writingKey(player), eventContext(event), bytes);
+  }
+
+  /** Serialize first attempts before generating a nonce. Never create a replacement key on retry. */
+  async prepareCommand(
+    player: Player,
+    command: CommandId,
+    bytes: Uint8Array,
+    denied: boolean,
+    purpose: "submit" | "answer" = "submit",
+  ): Promise<string | undefined> {
+    const scope = [player.tenantId, player.worldId, command];
+    const eligible = await this.client.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended('player-command/' || $1 || '/' || $3, 0))
+       FROM clockgrove.worlds WHERE tenant_id=$1 AND world_id=$2 AND encrypted_player_journal
+         AND (NOT $4::boolean OR clockgrove.owns_player_journal_key($1,$2,$5))`,
+      [...scope, denied, player.principalId],
+    );
+    if (!eligible.rows.length) return undefined;
+    const existing = await this.client.query(
+      `SELECT command_bytes, command_sealed AND target_address->>'worldId'=$2
+         AND request_hash='sha256:' || encode(sha256($4::bytea),'hex') AS matches
+       FROM clockgrove.command_receipts WHERE tenant_id=$1 AND command_id=$3`,
+      [...scope, bytes],
+    );
+    const row = existing.rows[0] as { command_bytes: Uint8Array; matches: boolean } | undefined;
+    if (row) {
+      if (!row.matches || !row.command_bytes.length)
+        throw new CommandIdempotencyInvariantError(command);
+      const original = await this.openCommand(player, command, row.command_bytes);
+      if (!original || !Buffer.from(original).equals(bytes))
+        throw new CommandIdempotencyInvariantError(command);
+      return Buffer.from(row.command_bytes).toString("hex");
+    }
+    // A late answer can authenticate a pending receipt, never start a new command.
+    if (purpose === "answer") throw new CommandIdempotencyInvariantError(command);
+    const sealed = await sealArtifact(
+      await this.writingKey(player),
+      commandContext(command),
+      bytes,
+    );
+    return Buffer.from(sealed).toString("hex");
+  }
+
+  async openCommand(player: Player, command: CommandId, sealed: Uint8Array) {
+    const key = await this.lookup(player);
+    return key && openArtifact(key, commandContext(command), sealed);
+  }
+
+  private async writingKey(player: Player) {
     let key = await this.lookup(player);
     if (!key) {
       const kek = this.ring.currentKekId;
@@ -49,7 +108,7 @@ export class PostgreSqlPlayerJournalKeys {
       key = await this.lookup(player);
       if (!key) throw new Error("Player journal key unavailable");
     }
-    return sealArtifact(key, eventContext(event), bytes);
+    return key;
   }
 
   /** An absent or inaccessible key gives no content. Authentication errors propagate. */

@@ -168,7 +168,7 @@ BEGIN
   SELECT budget_world INTO town FROM clockgrove.media_shelf
     WHERE tenant_id=t AND origin_world=w AND dispatch=job;
   PERFORM FROM clockgrove.rerun_budgets WHERE tenant_id=t AND world_id=town AND purpose='media' FOR UPDATE;
-  IF reason IN ('busy','budget') THEN
+  IF reason IN ('busy','budget') OR clockgrove.media_usage_refusal(reason) THEN
     SELECT ceiling INTO refund FROM clockgrove.media_shelf
       WHERE tenant_id=t AND origin_world=w AND dispatch=job AND state='making' FOR UPDATE;
     IF FOUND THEN
@@ -179,7 +179,7 @@ BEGIN
       SET spent=CASE WHEN cost BETWEEN 0 AND ceiling THEN cost ELSE ceiling END,
           state=CASE WHEN answer IS NULL THEN 'failed' ELSE 'kept' END, frame=answer,
           failure=CASE WHEN refusal IS NOT NULL AND answer IS NULL THEN 'provider'
-                       WHEN answer IS NULL THEN coalesce(reason,'failed') END
+                       WHEN answer IS NULL THEN clockgrove.making_failure(coalesce(reason,'failed')) END
       WHERE tenant_id=t AND origin_world=w AND dispatch=job AND state='making'
       RETURNING ceiling-spent,spent,asks-1,make_reason INTO refund,bill,joined,why;
     IF FOUND THEN
@@ -203,7 +203,7 @@ BEGIN
     DELETE FROM clockgrove.media_shelf
       WHERE tenant_id=t AND world_id=town AND kind='reader' AND key=reader_key;
   END IF;
-  PERFORM clockgrove.settle_making(t,town,job,refund,refusal,answer IS NOT NULL);
+  PERFORM clockgrove.settle_making(t,town,job,refund,coalesce(refusal,reason),answer IS NOT NULL);
   RETURN true;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.finish_media_shelf(text,text,uuid,bigint,bytea,text,text,boolean,text) FROM PUBLIC;
@@ -265,6 +265,8 @@ BEGIN
   -- Discard reservations too, so a late factory reply cannot restore a frame.
   -- Frames without provenance predate dependency tracking.
   PERFORM pg_advisory_xact_lock(hashtextextended('brought-media/' || NEW.tenant_id || '/' || NEW.world_id, 1930));
+  DELETE FROM clockgrove.turn_media WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id
+    AND gone=ANY(things);
   DELETE FROM clockgrove.world_media WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id
     AND (things IS NULL OR gone=ANY(things));
   DELETE FROM clockgrove.media_shelf

@@ -180,6 +180,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
         senses: ["sight", "touch", "smell", "hearing", "taste"],
         strength: "ordinary",
       },
+      introduction: {},
       inventory: [],
       spaceId: "beacon.gallery",
       light: "ambient",

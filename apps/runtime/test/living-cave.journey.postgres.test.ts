@@ -11,6 +11,7 @@ import { writePack } from "../../../packages/simulator/test/fixtures/winnability
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { guestScope, poster } from "./guest-shared-world.js";
 import expected from "./living-cave.golden.json" with { type: "json" };
 import { serving } from "./wickerfold-world.js";
 
@@ -38,7 +39,7 @@ it("wins every recorded cave journey and lets either player move time", async ({
   const worker = bundleLocalWorker(work);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, join(work, "games"));
-    await serve("provision", async (_world, call) => {
+    await serve("provision", async (world, call) => {
       async function play(name: string, token?: string, args: object = {}) {
         const { error, value } = await call(name, { ...(token && { token }), ...args });
         expect(error, JSON.stringify([name, value.error, value.reason])).toBe(false);
@@ -67,6 +68,15 @@ it("wins every recorded cave journey and lets either player move time", async ({
         ]);
         const started = await play("play_start", undefined, calls[0].input);
         const { token } = started;
+        expect(token.length).toBeLessThanOrEqual(60);
+        const scope = await guestScope(world.origin, token);
+        expect(scope).toEqual(started.world);
+        const turn = await poster(world.origin)(
+          "/v1/runtime/visitors/turn",
+          { scope: { version: 1, ...scope }, turnMedia: "available" },
+          token,
+        );
+        expect(turn.status).toBe(200);
         const seen = await play("play_look", token);
         expect(seen.look.leader).toEqual({
           id: started.personaId,
@@ -95,6 +105,12 @@ it("wins every recorded cave journey and lets either player move time", async ({
         });
         for (const { input } of calls.slice(2)) {
           last = await act(token, actionOf(input.action));
+          if (transcript.length === 2) {
+            // Smallest compact UTF-8 answers to these recordings before filtering (#3670).
+            const sizes = [seen, last].map((reply) => Buffer.byteLength(JSON.stringify(reply)));
+            expect(sizes[0]).toBeLessThan(2522);
+            expect(sizes[1]).toBeLessThan(2901);
+          }
           transcript.push(told(last));
         }
         expect(transcript, file).toEqual(expected);

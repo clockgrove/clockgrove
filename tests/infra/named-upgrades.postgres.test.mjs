@@ -1,22 +1,18 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
-// test-seconds: 16
+// test-seconds: 39
 // test-claim: Two branches that each add a database upgrade merge in either order without a
 //   conflict and pass the release check and db:verify, and a database kept from any commit gets
-//   each upgrade once
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+//   each upgrade once. Verification rejects a different column order.
 import { expect, it } from "vitest";
 import {
   databaseCreateOptions,
   needsOwnDatabaseServer,
   psql,
   psqlQuery,
-  repositoryRoot,
   schemaBaseline,
   withDisposableDatabase,
 } from "../../scripts/database/lib.mjs";
-import { installReleasedSchema } from "../../scripts/database/verify-releases.mjs";
 import {
   branch,
   checkout,
@@ -28,7 +24,7 @@ import {
   verify,
 } from "./fixtures/upgrade-branches.mjs";
 
-needsOwnDatabaseServer("installs a released schema");
+needsOwnDatabaseServer("creates databases by fixed names");
 useRepository();
 
 const appended = (sql) => (text) => `${text}${sql}`;
@@ -69,21 +65,15 @@ it("merges two unrelated upgrades in either order and upgrades kept databases on
       cwd,
       env,
     });
-  const numbered = JSON.parse(
-    await readFile(path.join(repositoryRoot, "db/migrations/releases.json"), "utf8"),
-  ).length;
   await withDisposableDatabase(async ({ tools, environment: server }) => {
     for (const [index, [from, name]] of [
-      // Last deployed under the numbered scheme, then from main before both, after A and after B.
-      [undefined, "-a,-b"],
       [main, "-a,-b"],
       [orders[0].before, "-,-b"],
       [orders[1].before, "-a,-"],
     ].entries()) {
       const database = { ...server, PGDATABASE: `kept_${index}` };
       await psql(tools, server, `CREATE DATABASE kept_${index} ${databaseCreateOptions}`);
-      if (from === undefined) await installReleasedSchema(tools, database, numbered - 1);
-      else await deploy(await checkout(from), database);
+      await deploy(await checkout(from), database);
       const tenant =
         "INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('kept-a', '-'), ('kept-b', '-')";
       await psql(tools, database, tenant);
@@ -104,4 +94,19 @@ it("merges two unrelated upgrades in either order and upgrades kept databases on
   // Each replays from main as it stood before the second merge, and before both.
   for (const { output } of results)
     expect(output.match(/equals a fresh installation/gu)).toHaveLength(2);
+});
+
+it("refuses an upgrade whose columns differ from a fresh install only in order", async () => {
+  const alter = "ALTER TABLE clockgrove.member_feed_cursors ADD COLUMN ";
+  const changed = await branch(
+    main,
+    0,
+    "column-order",
+    "19_feed_cursors.sql",
+    appended(`${alter}first_probe text, ADD COLUMN second_probe text;\n`),
+    `${alter}second_probe text, ADD COLUMN first_probe text;\n`,
+  );
+  const result = await verify(main, changed);
+  expect(result.passed).toBe(false);
+  expect(result.output).toContain("upgraded schema differs from fresh installation");
 });

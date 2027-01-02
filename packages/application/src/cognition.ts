@@ -207,29 +207,17 @@ export interface ContextInputs {
   /** The newest messages that are history candidates; `CONTEXT_HISTORY_WINDOW` by default. */
   readonly historyWindow?: number;
   /**
-   * How documents are decided: `shares` (the reserves of issue 359, the default for every new
-   * turn) or `whole_budget`, every document against the whole budget, the rule manifests recorded
-   * before the shares ran under. Only a reassembly names `whole_budget`.
-   */
-  readonly decisionRule?: ContextDecisionRule;
-  /**
    * The turn's retrieved memories, most relevant first, or `unavailable` when the search failed or
-   * passed its deadline. Absent or empty, the turn assembles exactly as before retrieval existed.
+   * passed its deadline.
    */
   readonly retrieved?: readonly MemoryCandidate[] | "unavailable";
   readonly vectorUnavailable?: boolean;
   readonly selectionCallId?: string;
   /** Whether the installed pack declares a disclosure policy for this cognitive actor. */
   readonly declaresDisclosure?: true;
-  /** Reassembly preserves whether the manifest recorded empty-scope evidence. */
-  readonly recordedEmptyScopes?: boolean;
   /** Scopes the installed actor policy removes before candidate lookup. */
   readonly excludedScopes?: readonly ContextManifestEntry["scope"][];
 }
-
-/** The document decision rules, newest first; a reassembly tries each until one reproduces. */
-export const CONTEXT_DECISION_RULES = ["shares", "whole_budget"] as const;
-export type ContextDecisionRule = (typeof CONTEXT_DECISION_RULES)[number];
 
 export type ContextSource =
   | { readonly source: "document"; readonly documentId: string; readonly version: number }
@@ -331,7 +319,7 @@ export interface DocumentDecision {
 /**
  * Decides every document from metadata alone, after the input's tokens are reserved: the
  * authorization rules first, then the budget from the stored length. Protected and governed
- * documents are decided against the whole budget, as before the shares. Actor-writable documents
+ * documents are decided against the whole budget. Actor-writable documents
  * leave the history reserve (`CONTEXT_HISTORY_SHARE`) free, and every one but the session's own
  * summary also leaves the summary's whole size free while it still fits, so the summary is decided
  * as if ahead of them. A caller can therefore fetch exactly the admitted texts at once before
@@ -350,7 +338,6 @@ export function documentDecisions(
   inputTokens: number,
 ): readonly DocumentDecision[] {
   const budget = inputs.tokenBudget;
-  const shares = (inputs.decisionRule ?? "shares") === "shares";
   const reserve = historyReserve(inputs);
   const summary = inputs.documents.find(
     (document) =>
@@ -370,7 +357,7 @@ export function documentDecisions(
     if (rule !== null) return { document, rule };
     const tokens = document.tokens ?? 0;
     let limit = budget;
-    if (shares && document.writeClass === "actor_writable") {
+    if (document.writeClass === "actor_writable") {
       limit -= reserve;
       // The summary's room is kept only while the summary itself would still be admitted.
       if (document !== summary && used + summaryTokens <= limit) limit -= summaryTokens;
@@ -425,7 +412,7 @@ export function memoryDecisions(
 
 /** The budget kept for history under the shares, whenever the session has history; else 0. */
 function historyReserve(inputs: ContextInputs): number {
-  return (inputs.decisionRule ?? "shares") === "shares" && historyCandidates(inputs).length
+  return historyCandidates(inputs).length
     ? Math.floor(inputs.tokenBudget * CONTEXT_HISTORY_SHARE)
     : 0;
 }
@@ -709,9 +696,8 @@ export async function assembleContext(
   const excludedScopes = new Set(inputs.excludedScopes ?? []);
   // Empty scopes explain retrieval alongside context candidates. A bare input stays input-only.
   const markEmptyScopes =
-    inputs.recordedEmptyScopes ??
-    (inputs.retrieved !== "unavailable" &&
-      drafts.some(({ entry }) => entry.source !== "input" && entry.source !== "retrieval"));
+    inputs.retrieved !== "unavailable" &&
+    drafts.some(({ entry }) => entry.source !== "input" && entry.source !== "retrieval");
   const scopeMarkers = (
     ["session", "actor", "relationship", "space", "neighbourhood", "world"] as const
   ).filter(
@@ -818,7 +804,6 @@ export function recordedInputs(
   const memories: { readonly memory: MemoryCandidate; readonly position: number }[] = [];
   let personality: ContextInputs["personality"];
   let unavailable = false;
-  let recordedEmptyScopes = false;
   const excludedScopes: ContextManifestEntry["scope"][] = [];
   for (const entry of manifest.entries) {
     if (entry.source === "personality") {
@@ -880,8 +865,6 @@ export function recordedInputs(
       });
     } else if (entry.source === "retrieval" && entry.rule === "scope_policy")
       excludedScopes.push(entry.scope);
-    else if (entry.source === "retrieval" && entry.rule === "scope_empty")
-      recordedEmptyScopes = true;
     else if (entry.source === "retrieval" && entry.rule === "retrieval_unavailable")
       unavailable = true;
   }
@@ -902,7 +885,6 @@ export function recordedInputs(
     ...(excludedScopes.length ? { excludedScopes } : {}),
     // The recorded history entries are the turn's window, whatever the world's window was.
     historyWindow: messages.length,
-    recordedEmptyScopes,
     ...(memories.some(({ memory }) => memory.withheldBy !== undefined) || excludedScopes.length
       ? { declaresDisclosure: true }
       : {}),

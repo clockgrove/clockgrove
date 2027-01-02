@@ -3,9 +3,15 @@
 // exactly the record; otherwise the drawn picture is sent. Every call goes through the factory's making,
 // so it spends from the owner's one budget.
 
-import { AnswerHistory, describeBand, placeSentence, type TurnAnswer } from "@clockgrove/client";
+import {
+  AnswerHistory,
+  describePaintingFacts,
+  placeSentence,
+  type TurnAnswer,
+} from "@clockgrove/client";
 import { type PaintingScene, paintingKey, paintingScene } from "@clockgrove/contracts";
 import { closeUp, picturePieces } from "../../../../infra/media-factory.js";
+import type { Report } from "../diagnostics.js";
 import type { MakingJobs, PassHolder } from "../making.js";
 import type { MadeMedia, PaintingShelf } from "../ports.js";
 import { altText, changesIn } from "./alt.js";
@@ -95,6 +101,7 @@ export interface PaintingsDeps {
   readonly shelf: PaintingShelf;
   readonly qualification?: { model: string | undefined };
   readonly deadlineMs?: number;
+  readonly report?: Report;
   readonly captionChanges?: boolean;
 }
 
@@ -170,7 +177,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
           expected = sheet.expected;
           return readRequest(await withSamples(media, sheet.samples), facts);
         },
-        verdict: (form) => compare(expected, form),
+        verdict: (form) => compare(expected, form, deps.report),
       },
       signal,
     );
@@ -238,7 +245,10 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
             panel.painted
               ? {
                   ...panel,
-                  alt: panel.alt + " " + describeBand(view, answer.lightLeft, answer.changes).alt,
+                  alt:
+                    panel.alt +
+                    " " +
+                    describePaintingFacts(view, answer.lightLeft, answer.changes).alt,
                 }
               : panel,
           );

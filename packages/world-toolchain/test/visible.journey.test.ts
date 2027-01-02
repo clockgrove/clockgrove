@@ -6,7 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { altText, describeBand } from "../../client/src/picture-alt.js";
+import { altText, describePaintingFacts } from "../../client/src/picture-alt.js";
 import { buildView, decodeAnswer } from "../../client/src/picture-view.js";
 import { decodeOpaqueId } from "../../contracts/src/index.js";
 import type { WorldState } from "../../domain/src/index.js";
@@ -277,7 +277,9 @@ it("keeps daylight out of a dark hall lit by a flame", async () => {
     },
     hall,
   );
-  expect(altText(buildView(lit)!)).toContain("You are in Lighthouse hall. By the light of Larder.");
+  expect(altText(buildView(lit)!)).toContain(
+    "You are in Lighthouse hall. By the light of the Larder.",
+  );
   expect(lit.light).toBe("illuminated");
   expect(lit.lightWords).toBeUndefined();
   expect(lit.visibleFacts?.filter((f) => f.fact === "light") ?? []).toEqual([]);
@@ -322,12 +324,12 @@ it("reads ownership and amount kinds for newcomer scenes", async () => {
   );
 });
 
-it("keeps standing conditions separate from band changes", async () => {
+it("keeps standing conditions separate from painting changes", async () => {
   const turn = look(await visitorPack(pack("shared-lighthouse")), "beacon.upper");
-  const first = describeBand(buildView(turn)!, undefined).alt;
+  const first = describePaintingFacts(buildView(turn)!, undefined).alt;
   expect(first).toContain("Chart gallery: It is day.");
   expect(first).not.toContain("Since your last look");
-  expect(describeBand(buildView(turn, turn)!, undefined).alt).toBe(
+  expect(describePaintingFacts(buildView(turn, turn)!, undefined).alt).toBe(
     first + " Since your last look: nothing changed.",
   );
 });

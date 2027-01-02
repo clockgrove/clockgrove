@@ -1,11 +1,16 @@
 import { Buffer } from "node:buffer";
-import { bandText, buildView, decodeAnswer, type TurnAnswer } from "@clockgrove/client";
+import { createHash } from "node:crypto";
+import {
+  buildView,
+  decodeAnswer,
+  describePaintingFacts,
+  type TurnAnswer,
+} from "@clockgrove/client";
 import {
   type ClientPresents,
   DEFAULT_READER,
   fitCaption,
   MAX_SHOWN_BYTES,
-  MEDIA_REFUSAL_SENTENCES,
   type MediaKind,
   mediaEntitlements,
   mediaProviderRefusal,
@@ -15,11 +20,20 @@ import {
 } from "@clockgrove/contracts";
 import { turnNarrator } from "@clockgrove/contracts/client";
 import { broughtObjectId } from "@clockgrove/kernel";
+import { now } from "./clock.js";
 import { actSubjects, type PaintingLayout, paintingSubject } from "./close-up.js";
+import { message } from "./guest-tools/schema.js";
+import {
+  admissionCause,
+  type MakingCause,
+  makingCause,
+  notice,
+  playerReason,
+} from "./media-failure.js";
 import { readCapped } from "./player-media.js";
 import { type Recordings, sendWithSounds, splitSounds } from "./sound-shelf.js";
 import { BOARD_CALLS, type JobCalls } from "./space-spend.js";
-import type { RuntimeScope } from "./types.js";
+import type { RuntimeScope, TurnLook } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
 /** Trusted settings only. Files are the relative assets referenced by the author's look and sound set. */
@@ -41,9 +55,34 @@ export interface PaidJob {
   input: string;
 }
 
+// Route both free forms to the warmed slot. Frame identity still includes the entire view.
+function playerSlot(holder: string) {
+  return createHash("sha256").update(holder).digest("hex");
+}
+
+export function warmMedia(
+  factory: WorldMedia | undefined,
+  context: { principalId: string; personaId?: string },
+  choices: () => Promise<Partial<import("./turn-radio.js").TurnChoices> | undefined>,
+) {
+  if (!factory?.warm) return;
+  const warm = factory.warm;
+  void factory.retain(async () => {
+    try {
+      const saved = await choices();
+      if (saved?.pictures === true || saved?.sound === true)
+        await warm(playerSlot(JSON.stringify([context.principalId, context.personaId])));
+    } catch {
+      // A later render can start the slot itself.
+    }
+  });
+}
+
 export interface WorldMedia {
+  warm?(key: string): Promise<void>;
   assets?: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
-  dispatch?(job: PaidJob): Promise<{ result: Outcome; failure?: string }>;
+  dispatchTurn?(key: string, job: FreeJob): Promise<FreeResult & { received(): Promise<void> }>;
+  dispatch?(job: PaidJob): Promise<{ result: Outcome }>;
   /**
    * Starts a job that may outlive the answer and keeps it alive. It opens its own connection: on the
    * turn's, a query still open would fail the close and lose the whole look.
@@ -70,7 +109,11 @@ const kinds = {
   sound: "ambient_sound",
   radio: "voice",
 } as const;
-const text = (text: string) => ({ type: "text" as const, text });
+const text = (text: string, alt?: string) => ({
+  type: "text" as const,
+  text,
+  ...(alt && { _meta: { alt } }),
+});
 /** The players a turn's words name, wherever they are, as a recording spells them. */
 function namedIn(turn: object, players: readonly string[]) {
   const plain = (words: string) => words.normalize("NFC").replace(/\s+/gu, " ");
@@ -93,6 +136,8 @@ const lettered = (moments: readonly object[], players: readonly string[]) =>
       : moment,
   );
 type Turn = {
+  started?: number;
+  drawingFallback?: boolean;
   scope: RuntimeScope;
   holder: string;
   grant(): Promise<Grant>;
@@ -100,7 +145,6 @@ type Turn = {
   answer: object;
   before?: object;
   seen?: readonly string[];
-  bandHistory?(): Pick<Turn, "before" | "seen"> | undefined;
   door?: boolean;
   radio?: object;
   sourceEvents?: readonly string[];
@@ -110,6 +154,8 @@ type Turn = {
   pending?(id: string): void;
   /** The answer holds a picture, or its description, made from `before`. */
   pictured?(): void;
+  comparison?: TurnLook;
+  collected?(look: TurnLook): Promise<void>;
   story(): Promise<
     readonly object[] | { moments: readonly object[]; sourceEvents: readonly string[] } | undefined
   >;
@@ -150,6 +196,10 @@ function gate(form: Form, { allowed, granted }: Grant) {
   return mediaEntitlements(allowed, granted, { presents: "both", budgetSpent: false })[kinds[form]];
 }
 
+export function paints(settings: WorldMediaSettings) {
+  return !!settings.paid && "painter" in settings.paid.making;
+}
+
 export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
   if (!factory) return [];
   const { look, paid } = factory.settings;
@@ -157,13 +207,22 @@ export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
     if (!gate(form, grant).allowed) return false;
     if (form === "sound") return look && "sounds" in look;
     if (form === "radio") return paid && look && "radio" in look;
-    return form === "pictures" || (form === "painting" && !!factory.settings.shipped) || !!paid;
+    return (
+      form === "pictures" ||
+      (form === "painting" && !!factory.settings.shipped) ||
+      paints(factory.settings)
+    );
   });
 }
 
 /** The provider calls a finished command says it made. */
 export const callsOf = (calls: unknown) =>
   typeof calls === "number" && Number.isSafeInteger(calls) && calls >= 0 ? calls : undefined;
+
+type MediaContent = (
+  | NonNullable<ReturnType<typeof blocksFor>>[number]
+  | ReturnType<typeof notice>
+)[];
 
 function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = false) {
   const end = frame.indexOf(10);
@@ -177,7 +236,7 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
     typeof header.spentMicrousd === "number" ? header.spentMicrousd : ("unknown" as const);
   const providerRefusal = mediaProviderRefusal(header.providerRefusal);
   const panels = header.panels;
-  let content: ReturnType<typeof blocksFor>;
+  let content: MediaContent | undefined;
   if (!audio && Array.isArray(panels)) {
     if (panels.length < 3 || panels.length > 6) throw new Error("Invalid strip size");
     // Only an assembled fallback can stand in for a rejected panel.
@@ -200,16 +259,7 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
       const blocks = blocksFor(panel, bytes.subarray(offset, offset + length), false);
       if (!blocks) throw new Error("Missing strip panel");
       offset += length;
-      return panel.why
-        ? [
-            text(
-              panel.why === "overflow"
-                ? overflowMessage
-                : "Painting unavailable. The world couldn't verify the result.",
-            ),
-            ...blocks,
-          ]
-        : blocks;
+      return panel.why ? [notice("Painting", playerReason(panel.why)), ...blocks] : blocks;
     });
     if (offset !== bytes.length) throw new Error("Unexpected strip bytes");
   } else content = blocksFor(header, bytes, audio, clip, painting);
@@ -220,6 +270,7 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
     reader: header.reader,
     qualifiedReader: header.qualifiedReader,
     checkFailure: header.checkFailure ?? header.why,
+    partialFailure: Array.isArray(panels) ? panels.find((panel) => panel.why)?.why : undefined,
     painted: header.painted === true,
     why: header.why ?? header.error,
     content,
@@ -274,6 +325,7 @@ function blocksFor(
             : header.painted === true && painting
               ? ""
               : "Picture description: ") + words,
+          audio ? undefined : words,
         ),
         {
           type: audio ? ("audio" as const) : ("image" as const),
@@ -334,16 +386,15 @@ export async function mediaBill(
   response: Response,
   audio: boolean,
   clip: boolean,
-  failed: (why: string) => void,
   painting = false,
 ) {
   if (response.status === 503) return { spentMicrousd: 0, rejection: "busy" as const };
-  if (audio && response.status === 422) {
-    failed("The world couldn't prepare the sound.");
-    return { spentMicrousd: 0 };
-  }
+  if (response.status === 504)
+    return { spentMicrousd: "unknown" as const, cause: "timeout" as const };
+  if (audio && response.status === 422) return { spentMicrousd: 0, cause: "failed" as const };
   if (response.status === 402) {
-    failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
+    if (response.headers.get("x-media-failure") === "not-configured")
+      return { spentMicrousd: 0, cause: "not-configured" as const };
     return { spentMicrousd: 0, rejection: "budget" as const };
   }
   if (!response.ok) throw new Error("Media command failed");
@@ -359,6 +410,7 @@ export async function mediaBill(
     reader,
     qualifiedReader,
     checkFailure,
+    partialFailure,
     providerRefusal,
     calls,
   } = unpack(frame, audio, clip);
@@ -367,19 +419,24 @@ export async function mediaBill(
   if (painting && (!painted || !content || why)) {
     if (!providerRefusal && why === "budget" && spentMicrousd === 0)
       return { ...qualification, spentMicrousd, rejection: "budget" as const };
-    failed(checkFailure === "overflow" ? overflowMessage : "The world couldn't verify the result.");
+
     return {
       spentMicrousd,
       ...qualification,
-      rejection: "verification" as const,
+      cause: makingCause(providerRefusal ?? checkFailure ?? why),
       ...((!why || hasDrawing(why) || providerRefusal) &&
         content &&
         !painted && { drawing: frame }),
     };
   }
-  if (why === "budget") failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
-  else if (why) failed("The world couldn't verify the result.");
-  return { made, ...qualification, spentMicrousd, ...(content && !why && { frame }) };
+  const cause = providerRefusal ?? why ?? partialFailure;
+  return {
+    made,
+    ...qualification,
+    spentMicrousd,
+    ...(cause && { cause: makingCause(cause) }),
+    ...(content && !why && { frame }),
+  };
 }
 // One command frame budget per private host. The caller gates both sides of every hit.
 export function freeFrames() {
@@ -394,7 +451,7 @@ export function freeFrames() {
     if (!response.ok) return response;
     const audio = new URL(request.url).pathname === "/sound";
     const bytes = await response.arrayBuffer();
-    const bill = await mediaBill(new Response(bytes), audio, audio, () => {});
+    const bill = await mediaBill(new Response(bytes), audio, audio);
     if ("frame" in bill && bill.frame && !frames.has(key)) {
       while (size + bytes.byteLength > 32 * 1024 * 1024 && frames.size) {
         const oldest = frames.keys().next().value!;
@@ -410,10 +467,11 @@ export function freeFrames() {
 
 const hasDrawing = (why: unknown) =>
   why === "overflow" || why === "mismatch" || why === "cant-tell";
-const overflowMessage = "This scene is too large to paint or read back in full.";
 const paintingPending = "The world is still painting this scene. Look again to see it.";
 const foregroundMs = 2000;
-// Cold command bound for a free draw or clip, including a fallback drawing.
+// Reserve 100 ms for the slot reply, measured from the original turn.
+const remaining = (started: number) => Math.max(0, foregroundMs - 100 - (now() - started));
+// Recollection boards have no turn handle.
 const freeCommandMs = 10_000;
 // Match the factory wire value. In-process answers can include absent fields set to undefined.
 const pictureAnswer = (value: object) => decodeAnswer(JSON.parse(JSON.stringify(value)));
@@ -452,12 +510,10 @@ export async function shippedPainting(
     return;
   }
   const blocks = blocksFor({ ...entry, painted: true }, bytes, false, false, true);
-  if (!blocks || !gate("painting", await grant()).allowed) return [text("Painting unavailable.")];
+  if (!blocks || !gate("painting", await grant()).allowed)
+    return [notice("Painting", "unavailable")];
   await factory.store(scope).shipped("painting", entry.spentMicrousd);
-  return [
-    ...blocks,
-    text(`Band description: ${bandText(view, undefined, undefined, factory.settings.facts)}`),
-  ];
+  return blocks;
 }
 
 async function render(
@@ -470,30 +526,35 @@ async function render(
   onCloseUp?: () => void,
 ) {
   const { signal } = controller;
-  const missing = (why = "It isn't available just now.") => [
-    text(`${labels[form]} unavailable. ${why}`),
+  const missing = (reason: Parameters<typeof notice>[1] = "unavailable", sentence?: string) => [
+    notice(labels[form], reason, sentence),
   ];
   const entitlement = gate(turn.memory ? "sound" : form, await turn.grant());
-  if (!entitlement.allowed) return missing(MEDIA_REFUSAL_SENTENCES[entitlement.reason]);
-  const { scope, holder, automatic, presents, answer } = turn;
+  if (!entitlement.allowed)
+    return missing(entitlement.reason === "budget_spent" ? "depleted" : entitlement.reason);
+  const { scope, holder, automatic, presents } = turn;
+  // Living looks keep hearing in the listener's radio record, including keyed replays.
+  const listener = form === "sound" ? message(message(turn.radio)?.world) : undefined;
+  const withoutHearing = listener?.withoutHearing === true;
+  const answer = listener
+    ? { ...turn.answer, heard: withoutHearing ? [] : (listener.heard ?? []) }
+    : turn.answer;
   const { look, set, files, paid } = factory.settings;
-  if (factory.settings.shippedOnly) return missing();
-  if (form === "radio" && (!look || !("radio" in look)))
-    return missing("This world has radio off.");
-  if (form === "sound" && (!look || !("sounds" in look)))
-    return missing("This world has sound clips off.");
+  if (factory.settings.shippedOnly) return missing("not-configured");
+  if (form === "radio" && (!look || !("radio" in look))) return missing("off");
+  if (form === "sound" && (!look || !("sounds" in look))) return missing("off");
   const audio = form === "sound" || form === "radio";
   const busy = () =>
     missing(
+      "busy",
       audio
         ? `The world is busy. Try again in ${mediaRetrySeconds} seconds.`
         : "The world is busy.",
     );
   const free = form === "pictures" || form === "sound";
   const show = presents === "both" || presents === (audio ? "sound" : "pictures");
-  if (!free && !show && !turn.clip) return missing(MEDIA_REFUSAL_SENTENCES.client_cannot);
-  if (form === "painting" && "light" in answer && answer.light === "dark")
-    return missing("It is dark.");
+  if (!free && !show && !turn.clip) return missing("client_cannot");
+  if (form === "painting" && "light" in answer && answer.light === "dark") return missing("dark");
   const page = form === "strip" ? await turn.story() : undefined;
   const moments = page && "moments" in page ? page.moments : page;
   const sourceEvents =
@@ -502,8 +563,7 @@ async function render(
       : page && "sourceEvents" in page
         ? page.sourceEvents
         : undefined;
-  if (form === "strip" && (!moments || moments.length < 3))
-    return missing("A strip needs at least three moments you perceived.");
+  if (form === "strip" && (!moments || moments.length < 3)) return missing("short");
   const spoken =
     form === "radio" && !turn.memory && !turn.board
       ? (turn.radio ?? { answer, before: turn.before })
@@ -526,7 +586,8 @@ async function render(
     {
       look,
       files,
-      ...(form === "radio" && { set }),
+      ...(audio && { set }),
+      ...(withoutHearing && { withoutHearing }),
       digest: factory.settings.digest,
       ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
       ...(turn.board ??
@@ -567,7 +628,7 @@ async function render(
           return value;
         },
   )}\n`;
-  let failure: string | undefined;
+  let failure: MakingCause | undefined;
   async function run(qualifiedReader?: string, recordings?: Recordings, limitCalls?: number) {
     if (free && signal.aborted) return { spentMicrousd: 0 };
     let view: string | undefined;
@@ -579,6 +640,7 @@ async function render(
           : [
               factory.settings.digest,
               audio && turn.door === true,
+              audio && [withoutHearing, message(answer)?.heard],
               buildView(
                 pictureAnswer(answer),
                 !audio && turn.before ? pictureAnswer(turn.before) : undefined,
@@ -607,33 +669,25 @@ async function render(
           method: "POST",
           body,
           ...(free && { signal }),
-          ...(view && { headers: { "x-view": view } }),
+          ...(view && {
+            headers: { "x-view": view, ...(factory.warm && { "x-slot": playerSlot(holder) }) },
+          }),
         }),
     );
-    if (free && response.status === 504) {
-      failure = discarded;
-      return { spentMicrousd: 0 };
-    }
-    return mediaBill(
-      response,
-      audio,
-      form === "sound",
-      (why) => {
-        failure = why;
-      },
-      form === "painting",
-    );
+    return mediaBill(response, audio, form === "sound", form === "painting");
   }
   let frame: Uint8Array | undefined;
   const allowed = async () =>
     !signal.aborted && gate(turn.memory ? "sound" : form, await turn.grant()).allowed;
   if (free) {
     const bill = await run();
-    if ("rejection" in bill && bill.rejection === "busy") return busy();
+    if ("rejection" in bill && bill.rejection)
+      return bill.rejection === "busy" ? busy() : missing("depleted");
+    failure = "cause" in bill ? bill.cause : undefined;
     frame = "frame" in bill ? bill.frame : undefined;
     if (frame && !(await allowed())) return missing();
   } else {
-    if (!paid) return missing("This world has paid media off.");
+    if (!paid || (!audio && !paints(factory.settings))) return missing("not-configured");
     const scene = subject?.scene;
     if (form === "painting" && (!scene || automatic)) return missing();
     const things = [...sources];
@@ -682,7 +736,7 @@ async function render(
     if (factory.dispatch) {
       if (!(await allowed())) return missing();
       if (!turn.clip) pending();
-      ({ result, failure } = await factory.dispatch({ scope, request, input }));
+      ({ result } = await factory.dispatch({ scope, request, input }));
       if ("frame" in result && !(await allowed())) return missing();
     } else {
       result = await factory.store(scope)(
@@ -696,46 +750,44 @@ async function render(
     if (result.status === "busy") return busy();
     if (result.status === "paused") {
       if (scene) collectedFailure?.();
-      return missing("It can't make new ones just now. Try again in a few minutes.");
+      return missing();
     }
-    if (result.status === "withheld")
-      return missing(
-        result.cause === "usage_budget_exhausted"
-          ? MEDIA_REFUSAL_SENTENCES.budget_spent
-          : "This world isn't making new ones right now.",
-      );
+    if (result.status === "withheld") return missing(playerReason(admissionCause(result.cause)));
     if (result.status === "failed") {
-      if (!scene || (!result.attempt && failure)) return missing(failure ?? "The job failed.");
+      const reason = playerReason(result.cause);
+      const message = missing(
+        reason,
+        reason === "check-failed" && form === "painting"
+          ? "The world couldn't verify the result."
+          : undefined,
+      );
+      if (!scene) return message;
       if (!(await allowed())) return missing();
       // The factory can finish long after the caller got the pending response.
       if (result.attempt && !(await factory.store(scope).tellFailure(result.attempt, holder)))
         return missing();
-      const notice = missing(
-        failure ?? (result.lost ? "The job failed." : "The world couldn't verify the result."),
-      );
       if (!part && result.drawing && (await allowed()))
-        return [...notice, ...(unpack(result.drawing, false, false).content ?? [])];
-      if (!result.attempt && !result.lost) collectedFailure?.();
-      return notice;
+        return [...message, ...(unpack(result.drawing, false, false).content ?? [])];
+      if (!result.attempt) collectedFailure?.();
+      return message;
     }
-    if (result.status === "spent") return missing(MEDIA_REFUSAL_SENTENCES.budget_spent);
-    if (result.status === "superseded") return missing("A newer request took its place.");
+    if (result.status === "spent") return missing("depleted");
+    if (result.status === "superseded") return missing("superseded");
     if (result.status === "pending") {
       if (scene) return [text(paintingPending)];
       if (turn.clip) turn.pending?.(moment);
-      return missing("The world is still making it.");
+      return missing("pending");
     }
-    if (result.status === "attempted") return missing("This job was already attempted.");
+    if (result.status === "attempted") return missing("unavailable");
     if ("frame" in result) frame = result.frame;
   }
   const result = frame ? unpack(frame, audio, form === "sound", form === "painting") : undefined;
   const content = result?.content;
   if (form === "painting" && result?.painted && content) painted?.();
-  if (!content) return missing(failure);
+  if (!content)
+    return missing(playerReason(failure), failure === "timeout" && free ? discarded : undefined);
   if (form === "sound") await factory.store(scope).shipped("sound", 0);
-  return show
-    ? content
-    : [...content.slice(0, 1), ...missing(MEDIA_REFUSAL_SENTENCES.client_cannot)];
+  return show ? content : [...content.slice(0, 1), ...missing("client_cannot")];
 }
 
 /** Captions have already arrived. This separate request can wait for the bounded
@@ -760,68 +812,270 @@ export async function paintWhy(
     );
   const content = await factory.retain(work);
   const image = content.find((part) => part.type === "image");
-  const words = content.find((part) => part.type === "text")?.text;
-  return image && words
-    ? { madeBy: "ai", image, alt: words.replace(/^Picture description: /u, "") }
-    : { reason: words ?? "The strip is unavailable." };
+  const words = content.find((part) => part.type === "text");
+  const meta = words?._meta;
+  return image && meta && "alt" in meta
+    ? { madeBy: "ai", image, alt: meta.alt }
+    : {
+        reason: words?.text ?? "The strip is unavailable.",
+        reasonCode: meta && "reason" in meta ? meta.reason : "unavailable",
+      };
 }
 
-/** The band has its own free command deadline. A failed draw cannot erase a paid result. */
-async function turnBand(factory: WorldMedia, turn: Turn) {
-  const { answer } = turn;
-  const { before, seen } = turn.bandHistory?.() ?? turn;
-  const words = bandText(
-    pictureAnswer(answer),
-    before === undefined ? undefined : pictureAnswer(before),
-    seen,
+/** Append only after delivery checks, outside any shared image or factory job. */
+export function paintingFacts(factory: WorldMedia, turn: Pick<Turn, "answer" | "before" | "seen">) {
+  const answer = pictureAnswer(turn.answer);
+  const view = buildView(
+    answer,
+    turn.before ? pictureAnswer(turn.before) : undefined,
+    turn.seen,
     factory.settings.facts,
   );
-  const description = text(`Band description: ${words}`);
-  const { look, files, digest } = factory.settings;
-  const signal = AbortSignal.timeout(10_000);
-  async function draw() {
-    const response = await factory.service.fetch("https://factory/draw", {
-      method: "POST",
-      signal,
-      body: `${JSON.stringify({
-        layout: "band",
-        format: "png",
-        answer,
-        before,
-        seen,
-        look,
-        files,
-        digest,
-      })}\n`,
-    });
-    if (!response.ok) return;
-    const frame = await readCapped(response, 32 * 1024 * 1024);
-    if (!frame) return;
-    const result = unpack(frame, false, false);
-    const image = result.content?.[1];
-    if (!result.why && image?.type === "image" && image.mimeType === "image/png") return image;
-    return undefined;
-  }
-  const image = await Promise.race([
-    draw().catch(() => undefined),
-    new Promise<undefined>((resolve) => signal.addEventListener("abort", () => resolve(undefined))),
-  ]);
-  if (!gate("painting", await turn.grant()).allowed) return;
-  return image ? [description, image] : [description];
+  if (!view) throw new Error("Missing painting view");
+  const metadata = describePaintingFacts(view, answer.lightLeft, answer.changes);
+  return { type: "text" as const, text: metadata.alt, _meta: metadata };
 }
 
 const drawn = (content: Awaited<ReturnType<typeof render>>) =>
-  content.some((part) => part.type === "text" && part.text.startsWith("Picture description: "));
+  content.some((part) => part.type === "text" && !!part._meta && "alt" in part._meta);
 
-/** Independent deadlines. Preserve picture-first presentation regardless of completion order. */
-export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
-  if (asked === "both") {
-    const [picture, sound] = await Promise.all([
-      oneForm(factory, turn, "pictures"),
-      oneForm(factory, turn, "sound"),
-    ]);
-    return { content: [...picture.content, ...sound.content] };
+type FreeForm = "pictures" | "sound";
+type TurnPart = { form: FreeForm; content: MediaContent; comparison?: TurnLook };
+export type FreeJob = {
+  settings: WorldMediaSettings;
+  turn: Pick<
+    Turn,
+    | "scope"
+    | "holder"
+    | "answer"
+    | "before"
+    | "seen"
+    | "door"
+    | "radio"
+    | "drawingFallback"
+    | "shelfPrivacy"
+    | "comparison"
+  >;
+  clip: string;
+  wait: number;
+  forms: FreeForm[];
+  grant: Grant;
+};
+export type FreeResult = { parts: TurnPart[]; clip?: string };
+
+function pendingTurn(clip: string) {
+  return {
+    clip,
+    content: [
+      text(
+        `Your media is still being made, so call play_look with your token and clip "${clip}" to collect it.`,
+      ),
+    ],
+  };
+}
+
+function present({ form, content }: TurnPart, presents: ClientPresents): MediaContent {
+  if (presents === "both" || presents === form || !content.some((block) => block.type !== "text"))
+    return content;
+  return [...content.slice(0, 1), notice(labels[form], "client_cannot")];
+}
+
+// Only bridge the gap before the admission transaction is visible. PostgreSQL
+// alone releases content. The slot and the local renderer each own their markers.
+const admitting = new Set<string>();
+function admissionKey({ scope, holder }: Pick<Turn, "scope" | "holder">, clip: string) {
+  return JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, holder, clip]);
+}
+export function admittingTurn(key: string) {
+  return admitting.has(key);
+}
+
+async function collectTurn(factory: WorldMedia, turn: Turn, clip: string) {
+  const { scope, holder } = turn;
+  const key = admissionKey(turn, clip);
+  if (!factory.dispatchTurn && admittingTurn(key)) return pendingTurn(clip);
+  const read = () => factory.store(scope).collectTurn(scope.timelineId, holder, clip);
+  let saved = await read();
+  if (saved === undefined && factory.dispatchTurn) {
+    const status = await factory.service
+      .fetch("https://factory/admitting", {
+        method: "POST",
+        headers: { "x-slot": playerSlot(holder) },
+        body: key,
+      })
+      .catch(() => undefined);
+    if (status?.ok) return pendingTurn(clip);
+    // Admission can commit between the first read and the slot reply.
+    if (status?.status === 404) saved = await read();
   }
+  if (saved === undefined) return { content: [notice("Media", "unavailable")] };
+  if (saved === null) return pendingTurn(clip);
+  const grant = await turn.grant();
+  const parts = JSON.parse(saved) as TurnPart[];
+  const picture = parts.find((part) => part.form === "pictures");
+  if (picture?.comparison && drawn(picture.content) && gate("pictures", grant).allowed)
+    await turn.collected?.(picture.comparison);
+  return {
+    content: parts.flatMap((part) =>
+      gate(part.form, grant).allowed
+        ? present(part, turn.presents)
+        : [notice(labels[part.form], "not_granted")],
+    ),
+  };
+}
+
+async function freeTurn(factory: WorldMedia, turn: Turn, forms: FreeForm[]) {
+  const started = turn.started ?? now();
+  const clip = "turn-" + crypto.randomUUID().replaceAll("-", "");
+  let result: FreeResult;
+  if (factory.dispatchTurn) {
+    // The object owns the commands and final write even after the HTTP worker exits.
+    const { scope, holder, answer, before, seen, door, shelfPrivacy, comparison } = turn;
+    const job = {
+      turn: {
+        scope,
+        holder,
+        answer,
+        ...(before && { before }),
+        ...(seen && { seen }),
+        ...(door && { door }),
+        ...(forms.includes("sound") && turn.radio && { radio: turn.radio }),
+        ...(turn.drawingFallback && { drawingFallback: true }),
+        ...(shelfPrivacy && { shelfPrivacy }),
+        ...(comparison && { comparison }),
+      },
+      settings: factory.settings,
+      clip,
+      forms,
+      grant: await turn.grant(),
+      wait: remaining(started),
+    };
+    const unavailable = {
+      parts: forms.map((form) => ({ form, content: [notice(labels[form], "unavailable")] })),
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const delivered = await Promise.race([
+      factory.dispatchTurn(playerSlot(holder), job).catch(() => unavailable),
+      new Promise<FreeResult>((resolve) => {
+        timer = setTimeout(() => resolve({ parts: [], clip }), remaining(started) + 50);
+      }),
+    ]);
+    clearTimeout(timer);
+    result = delivered;
+    // A lost reply must leave every part collectible, even a warm pair.
+    if ("received" in delivered && delivered.parts.length)
+      factory.retain(() => delivered.received().catch(() => undefined));
+  } else result = await renderTurn(factory, turn, forms, remaining(started), clip);
+  const grant = factory.dispatchTurn && result.parts.length ? await turn.grant() : undefined;
+  const content = result.parts.flatMap((part) => {
+    if (grant && !gate(part.form, grant).allowed) return [notice(labels[part.form], "not_granted")];
+    if (part.form === "pictures" && drawn(part.content)) turn.pictured?.();
+    return present(part, turn.presents);
+  });
+  return result.clip ? { clip, content: [...content, ...pendingTurn(clip).content] } : { content };
+}
+
+/** A single cutoff for both forms. Only the unfinished parts go on the player's shelf. */
+export async function renderTurn(
+  factory: WorldMedia,
+  turn: Turn,
+  forms: FreeForm[],
+  wait: number,
+  clip: string,
+  receipt?: () => Promise<boolean>,
+): Promise<FreeResult> {
+  const key = admissionKey(turn, clip);
+  admitting.add(key);
+  const controller = new AbortController();
+  // Container readiness, art installation and final frame allowances (media-container.ts).
+  const limit = setTimeout(() => controller.abort(), 30_000 + 10_000 + 40_000);
+  const ready = new Map<FreeForm, TurnPart>();
+  const tasks: Promise<TurnPart>[] = forms.map((form) =>
+    factory.retain(async () => {
+      const failed = [notice(labels[form], "unavailable")];
+      const content = await Promise.race([
+        render(factory, { ...turn, presents: "both" }, form, controller).catch(() => failed),
+        new Promise<typeof failed>((resolve) =>
+          controller.signal.addEventListener("abort", () => resolve(failed)),
+        ),
+      ]);
+      if (turn.drawingFallback && drawn(content)) {
+        content.unshift({
+          type: "text",
+          text: "This world uses drawings instead of live paintings.",
+          _meta: { reason: "not-configured" },
+        });
+      }
+      const part = { form, content };
+      ready.set(form, part);
+      return part;
+    }),
+  );
+  const complete = Promise.all(tasks).finally(() => clearTimeout(limit));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    complete,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, Math.max(0, wait));
+    }),
+  ]);
+  clearTimeout(timer);
+  const parts: TurnPart[] = [];
+  const late: Promise<TurnPart>[] = [];
+  for (const [index, form] of forms.entries()) {
+    const part = ready.get(form);
+    if (!part) late.push(tasks[index]!);
+    else parts.push(part);
+  }
+  if (!late.length && !receipt) {
+    admitting.delete(key);
+    return { parts };
+  }
+  factory.retain(async () => {
+    try {
+      const outstanding = parts.length && receipt && !(await receipt()) ? tasks : late;
+      if (!outstanding.length) return;
+      const { scope, holder } = turn;
+      const store = factory.store(scope);
+      const things = new Set(turn.shelfPrivacy?.things);
+      JSON.stringify([turn.answer, turn.before], (key, value: unknown) => {
+        if (typeof value === "string") {
+          if (key === "mediaId") things.add(broughtObjectId(value));
+          else if (/^brought\.[a-f0-9]{32}$/u.test(value)) things.add(value);
+        }
+        return value;
+      });
+      if (!(await store.beginTurn(scope.timelineId, holder, clip, [...things]))) return;
+      admitting.delete(key);
+      const completed = await Promise.all(outstanding);
+      const picture = completed.find((part) => part.form === "pictures");
+      if (picture && turn.comparison && drawn(picture.content))
+        picture.comparison = turn.comparison;
+      await store.finishTurn(scope.timelineId, holder, clip, JSON.stringify(completed));
+    } finally {
+      admitting.delete(key);
+    }
+  });
+  return late.length ? { parts, clip } : { parts };
+}
+
+export async function worldTurn(
+  factory: WorldMedia,
+  turn: Turn,
+  asked: Form | "both",
+): Promise<{ content: MediaContent; clip?: string }> {
+  if (turn.clip?.startsWith("turn-")) return collectTurn(factory, turn, turn.clip);
+  if (
+    (asked === "painting" || asked === "strip") &&
+    !paints(factory.settings) &&
+    !factory.settings.shippedOnly &&
+    (turn.presents === "pictures" || turn.presents === "both")
+  ) {
+    return freeTurn(factory, { ...turn, drawingFallback: true }, ["pictures"]);
+  }
+  if (asked === "both") return freeTurn(factory, turn, ["pictures", "sound"]);
+  if (!turn.board && (asked === "pictures" || asked === "sound"))
+    return freeTurn(factory, turn, [asked]);
   return oneForm(factory, turn, asked);
 }
 
@@ -829,7 +1083,7 @@ async function oneForm(
   factory: WorldMedia,
   turn: Turn,
   form: Form,
-): Promise<{ content: NonNullable<ReturnType<typeof blocksFor>>; clip?: string }> {
+): Promise<{ content: MediaContent; clip?: string }> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -838,18 +1092,25 @@ async function oneForm(
 
     const free = form === "pictures" || form === "sound";
     const missing = [
-      text(
-        form === "painting"
-          ? paintingPending
-          : `${labels[form]} unavailable. ${free ? discarded : "The world took too long."}`,
-      ),
+      form === "painting"
+        ? text(paintingPending)
+        : notice(labels[form], "timeout", free ? discarded : undefined),
     ];
-    // Free results have no shelf. Allow cold starts up to the cold command bound
-    // (10 s total per form), even if the host never signals readiness. Paid jobs are collectible.
-    timer = setTimeout(() => controller.abort(), free ? freeCommandMs : foregroundMs);
+    // A recollection board has no turn handle. Paid jobs are collectible.
+    const started = turn.started ?? now();
+    timer = setTimeout(() => controller.abort(), free ? freeCommandMs : remaining(started));
     let painted = false;
     let drawFallback = false;
-    let partial = false;
+    // A close-up needs the whole drawing even when the painting is pending.
+    // Start both under the same cutoff so neither consumes the other's time.
+    const draw = () =>
+      Promise.race([
+        render(factory, turn, "pictures", controller).catch(() => []),
+        new Promise<[]>((resolve) =>
+          controller.signal.addEventListener("abort", () => resolve([])),
+        ),
+      ]);
+    let whole: ReturnType<typeof draw> | undefined;
     const start = () =>
       render(
         factory,
@@ -868,9 +1129,9 @@ async function oneForm(
           drawFallback = true;
         },
         () => {
-          partial = true;
+          if (!controller.signal.aborted) whole = draw();
         },
-      ).catch(() => [text(`${labels[form]} unavailable. The job failed.`)]);
+      ).catch(() => [notice(labels[form], "unavailable")]);
     // Keep the bill and verified frame even when the response has already gone out.
     const running = free ? start() : factory.retain(start);
     const result = await Promise.race([
@@ -879,7 +1140,6 @@ async function oneForm(
         controller.signal.addEventListener("abort", () => resolve(missing)),
       ),
     ]);
-    clearTimeout(timer);
     if (clip && (controller.signal.aborted || turn.clip)) {
       content.push(
         text(
@@ -888,17 +1148,12 @@ async function oneForm(
       );
       return { content, clip };
     }
-    if (partial || (drawFallback && !controller.signal.aborted)) {
+    if (whole || (drawFallback && !controller.signal.aborted)) {
       // Never store a failed command's turn-specific drawing on a shared row.
-      const freeDraw = new AbortController();
-      timer = setTimeout(() => freeDraw.abort(), freeCommandMs);
-      const fallback = await Promise.race([
-        render(factory, turn, "pictures", freeDraw).catch(() => []),
-        new Promise<[]>((resolve) => freeDraw.signal.addEventListener("abort", () => resolve([]))),
-      ]);
+      const fallback = await (whole ?? draw());
       if (!gate("painting", await turn.grant()).allowed)
-        return { content: [text("Painting unavailable.")] };
-      const verified = partial && painted && result.some((block) => block.type === "image");
+        return { content: [notice("Painting", "unavailable")] };
+      const verified = whole && painted && result.some((block) => block.type === "image");
       if (!verified) content.push(...result);
       if (fallback.some((block) => block.type === "image")) {
         if (!verified) turn.pictured?.();
@@ -908,15 +1163,16 @@ async function oneForm(
         turn.pictured?.();
         content.push(
           ...result.map((block) =>
-            block.type === "text" ? text(`Close-up of part of the place. ${block.text}`) : block,
+            block.type === "text"
+              ? { ...block, text: `Close-up of part of the place. ${block.text}` }
+              : block,
           ),
+          paintingFacts(factory, turn),
         );
       }
     } else if (painted && !controller.signal.aborted) {
-      const band = await turnBand(factory, turn);
-      if (!band) return { content: [text("Painting unavailable.")] };
       turn.pictured?.();
-      content.push(...result, ...band);
+      content.push(...result, paintingFacts(factory, turn));
     } else {
       if ((form === "pictures" || form === "painting") && drawn(result)) turn.pictured?.();
       content.push(...result);

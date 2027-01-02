@@ -1,3 +1,4 @@
+import { inlineReader } from "./assets.js";
 import { budget } from "./budget.js";
 import type { Report } from "./diagnostics.js";
 import { type MakingJobs, makingJobs } from "./making.js";
@@ -24,6 +25,7 @@ async function makers(body: Header, account: ReturnType<typeof budget>): Promise
     const { assetgroveMaker } = await import("./adapters/assetgrove.js");
     maker = assetgroveMaker({
       ...config,
+      livingPainting: body.living === true && body.chain === undefined && body.panels === undefined,
       bill: account.bill,
       failure: account.failure,
       apiKey: required("AI_GATEWAY_API_KEY"),
@@ -77,22 +79,18 @@ async function picture(
   look: Look | undefined,
   factory?: MakingJobs,
   ready?: () => void,
+  report?: Report,
 ): Promise<Answer> {
   // Sound commands share this entry point and have a short foreground deadline.
   const { altText, createPaintings, createPictures, draw } = await import("./picture/index.js");
   const drawings = await import("./picture/draw.js");
   if (!factory) {
     // The local work deadline starts at READY. Load the drawing modules on cold-start time.
-    const [boardModule, bandModule] = await Promise.all([
+    const [boardModule] = await Promise.all([
       body.notebook === undefined ? undefined : import("./picture/board.js"),
-      body.layout === "band" ? import("./picture/band.js") : undefined,
       import("./picture/disclosure.js"),
     ]);
     ready?.();
-    if (bandModule) {
-      const band = bandModule.drawBand(body.answer, body.before, body.seen, look);
-      return typeof band === "string" ? { error: band } : render([band], "png");
-    }
     if (boardModule) {
       const { notebookBoard } = boardModule;
       const board = notebookBoard({ notebook: body.notebook, revealed: body.revealed }, look);
@@ -147,6 +145,7 @@ async function picture(
     look,
     shelf,
     qualification,
+    ...(report && { report }),
     captionChanges: body.living === true,
   });
   const result =
@@ -214,11 +213,25 @@ async function sound(
         const bytes = doorSound();
         source = new Map(source).set("door", { key: "door", path: "", bytes });
       }
-      sounds = await createSounds({ sounds: source }, mixer, installed);
+      const { readySet, parseSet } = await import("./radio/set.js");
+      const set =
+        installed?.set ?? (body.set === undefined ? readySet() : await parseSet(body.set, read));
+      if (installed) installed.set = set;
+      sounds = createSounds(
+        { sounds: source, ...(look?.radio && { radio: look.radio }) },
+        mixer,
+        installed,
+        set,
+      );
       if (installed && sounds) installed[kind] = sounds;
     }
     if (!sounds) return { error: "no-sounds" };
-    const clip = await sounds.clip(body.answer, body.before, body.seen);
+    const clip = await sounds.clip(
+      body.answer,
+      body.before,
+      body.seen,
+      body.withoutHearing === true,
+    );
     if (typeof clip === "string") return { error: clip };
     return { type: clip.type, bytes: clip.bytes, transcript: clip.transcript };
   }
@@ -298,6 +311,7 @@ async function sound(
 export type Installation = MixCache & {
   look?: Look;
   mixer?: Mixer;
+  set?: import("./radio/set-files.js").SoundSet;
   door?: Sounds;
   ordinary?: Sounds;
 };
@@ -320,11 +334,7 @@ export async function run(
     throw new ConfigError("format");
   const free = job === "draw" || (job === "sound" && body.making === undefined);
   const account = budget(free ? 0 : body.limitMicrousd, body.limitCalls, report);
-  const read = async (name: string) => {
-    const value = (body.files as Header | undefined)?.[name];
-    if (typeof value !== "string") throw new ConfigError("files");
-    return Buffer.from(value, "base64");
-  };
+  const read = inlineReader(body.files);
   if (job === "check") {
     const { check } = await import("./check.js");
     const result = await check(body, file, account.paid, account.failure);
@@ -337,7 +347,7 @@ export async function run(
   if (job === "paint" && body.making === undefined) throw new ConfigError("making");
   const answer =
     job === "paint"
-      ? await picture(body, look, await makers(body, account))
+      ? await picture(body, look, await makers(body, account), undefined, report)
       : job === "sound"
         ? await sound(body, look, account, read, ready, installed)
         : undefined;

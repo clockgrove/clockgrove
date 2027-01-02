@@ -50,6 +50,12 @@ Choose `pictures` for a drawing, `sound` for a place clip or `both`. On request,
 from that player's answer. Keep files and words private. Refused acts make no pictures
 or sound, even on replay.
 
+Show the words first. If a drawing or place clip takes longer than two seconds,
+collect the late parts with `play_look {token, clip, presents: "both"}` using the
+returned `clip`. A [visitor.media](visitor-events.md) subscription signals readiness.
+Without one, ask again with that id. Collection keeps the original moment and
+checks current access. The id expires after ten minutes.
+
 For a pending radio play, call `play_look {token, clip, presents?}` until ready.
 Collection leaves perceptions unread. Apps get a transcript and, where supported,
 audio. A refused or expired clip gets one line instead.
@@ -88,8 +94,12 @@ After a pack version change, `play_worlds` checks the player’s memberships in 
 
 Keep the token from `play_start` or `play_join` private to that player and destination.
 Pass it as `token` on guest tools. For HTTP, [issue or inspect a credential](http.md)
-and send it as a bearer. The installation signs each guest token with its own key
-for 365 days (`guest-shared.ts`). A token from another installation fails verification.
+and send it as a bearer. Each guest token is a 36-character opaque handle for one guest
+in one world. A shared guest follows the installation's current town across pack versions.
+A private guest keeps the same world. The guest issuer stores the handle's SHA-256 digest,
+identity and any explicit destination in SQLite. Handles expire after 365 days. Issuance clears expired
+entries. Another installation cannot accept them. Ending a token on pass transfer
+removes only that handle.
 A valid token establishes identity. Entry still depends on world policy, membership and room.
 Keep the new token after a crossing. Never pass a token to a friend. Share an invitation.
 

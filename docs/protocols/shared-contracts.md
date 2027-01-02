@@ -172,9 +172,9 @@ domain identity.
 
 ## Versions and goldens
 
-New physical events carry `envelopeVersion: 3`. Their `schemaVersion` still identifies the registered event payload. Stream and partition sequences and the recorded timestamp remain in the immutable event. PostgreSQL stores the ingestion cursor separately so an unrelated preview cannot alter another command's event or result bytes at the same recorded time.
+Physical events carry `envelopeVersion: 3`. Their `schemaVersion` still identifies the registered event payload. Stream and partition sequences and the recorded timestamp remain in the immutable event. PostgreSQL stores the ingestion cursor separately so an unrelated preview cannot alter another command's event or result bytes at the same recorded time.
 
-New journal results carry `receiptVersion: 2`, including refusals. Exact retries return the stored result in its original format. Historical untagged results and event envelopes retain their original fields, including the embedded event cursor. Whole-timeline replay reads the SQL cursor alongside each event and verifies strict ordering across partitions. Versioned event and receipt readers reject unknown formats.
+Journal results require `receiptVersion: 2`, including refusals. Exact retries return the stored result. Whole-timeline replay reads the SQL cursor alongside each event and verifies strict ordering across partitions. Versioned event and receipt readers reject unknown formats.
 
 ## Authority decisions, command receipts, and the event type registry
 
@@ -190,17 +190,15 @@ New journal results carry `receiptVersion: 2`, including refusals. Exact retries
 
 `decodeCommandReceipt(value, binding, path?)` decodes version-1 `CommandReceipt` records using
 `ActorTargetBinding` for `target`. Both tenant IDs must match. Fields include
-`provenance`, `tenantId`, `commandId`, `requestHash`, `status`, `target`, optional
+`provenance`, `tenantId`, `commandId`, `requestHash`, `status`, `target`,
 `attribution`, `actionId`, `correlationId`, `traceId`, optional `causationId`, `expected` (optional stream
 sequence, partition revision and routing epoch), optional `authorityDecisionId`,
 `committedEventIds`, optional `result`, `createdAt`, `committedAt` and `failedAt`.
 
 - Retries preserve the first write's W3C `traceId` (32 lowercase hex digits, nonzero).
   Trace headers never affect command identity.
-- An `attributed` receipt has `attribution` and `actionId` (equal to
+- Every receipt requires `provenance: "attributed"`, `attribution` and `actionId` (equal to
   `attribution.causalRootActionId`), and has `authorityDecisionId` exactly when not `pending`.
-- A `legacy-wave0` receipt has no `attribution`, `actionId` or `authorityDecisionId`; status and
-  timestamp rules are the same.
 
 `COMMAND_RECEIPT_TRANSITIONS`: `pending` moves to `committed`, `rejected` or `failed`; terminal
 statuses never change. The decoder checks a stored state, not a transition.

@@ -3,11 +3,14 @@ import type { LivingInputs } from "@clockgrove/contracts/client";
 import { jwtVerify, SignJWT } from "jose";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
 import { admissionChecks } from "../play-caller.js";
+import { introduction } from "./game-goals.js";
 import { inWorld, playerWorlds } from "./player-worlds.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, list } from "./schema.js";
 import { join, joinAtPlace } from "./shared-join.js";
 import { encoder, SharedRefusal, sharedScope } from "./shared-play.js";
+
+const worldNamePurpose = "Use these three words to find this private world again.";
 
 type Player = Pick<GuestToolContext, "shared" | "member" | "visit">;
 
@@ -130,6 +133,7 @@ export async function enterWorld(
       return {
         world,
         worldName: entered.worldName,
+        worldNamePurpose,
         as,
         entry,
         ...(entered.skipQuestion && allowSkip === undefined
@@ -150,12 +154,15 @@ export async function enterWorld(
         })),
       };
     const scope = await shared.authorizedScope(bound);
-    const look = await shared.lookAt(bound, scope);
+    const look = await shared.lookAt(bound, scope, { joining: true });
     return {
       world,
       as,
       entry,
+      worldName: entered.worldName,
+      worldNamePurpose,
       token: bound,
+      title: introduction(look, undefined).title,
       narrator: look.narrator ?? null,
       look,
       ...(await shared.perceptions(bound, scope)),
@@ -246,6 +253,7 @@ export async function startWorld(
     const own = {
       world,
       worldName: started.worldName,
+      worldNamePurpose,
       entry: started.entry,
       ...(invitation !== undefined && { invitation, validUntil: started.validUntil }),
     };

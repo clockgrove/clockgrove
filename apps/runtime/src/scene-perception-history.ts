@@ -111,6 +111,7 @@ export async function* sceneHistory(
   head: bigint,
   request: SceneFeedRequest & {
     readonly claimed?: import("./guest-perceptions.js").ClaimedLook;
+    readonly stay?: import("./stay-history.js").StayHistory;
     readonly lookReplay?: LookReplay;
     readonly firstEventIsVisitor?: boolean;
     /** Include indirect changes of room, such as a group carrying a lift. */
@@ -129,12 +130,24 @@ export async function* sceneHistory(
   let through: bigint;
   /** The last event `state` holds already, which may be the first one read. */
   let covered = 0n;
-  if (request.claimed?.news.replay) {
+  if (request.stay) {
+    state = request.stay.state;
+    through = request.stay.sequence;
+  } else if (request.claimed?.news.replay) {
     lookReplay = request.claimed.news.replay;
     through = lookReplay.from;
     const start = request.claimed.starts.get(through);
-    if (!start) throw new Error("Missing claimed start");
-    state = start.state;
+    const origin = request.claimed.news.origin;
+    if (start) state = start.state;
+    else if (origin && through === 0n) {
+      state = (
+        await replayBirth(authorization, scope, {
+          birth: { readBirth: async () => origin },
+          decodeResource,
+          events: new JournalRangeReader(source, JOURNAL_EVENT_REGISTRY),
+        })
+      ).state;
+    } else throw new Error("Missing claimed start");
   } else if (request.lookReplay?.snapshot) {
     lookReplay = request.lookReplay;
     state = request.lookReplay.snapshot.state;
@@ -237,11 +250,13 @@ export async function* sceneHistory(
   }
   for (let from = through + 1n; from <= head; from += ROWS) {
     const range = { from, to: from + ROWS > head ? head : from + ROWS - 1n };
-    const rows = lookReplay?.page
-      ? { eventBytes: await lookReplay.page(from), takenBack: undefined }
-      : supplied
-        ? readThrough(range.to)
-        : await source.readPartitionRows(scope, range);
+    const rows = request.stay
+      ? { eventBytes: await request.stay.read(from, range.to), takenBack: undefined }
+      : lookReplay?.page
+        ? { eventBytes: await lookReplay.page(from), takenBack: undefined }
+        : supplied
+          ? readThrough(range.to)
+          : await source.readPartitionRows(scope, range);
     // An undo took back what the reader was shown last: what follows is no change of what they hold, so
     // they start again from the world as it is.
     if (
@@ -257,9 +272,10 @@ export async function* sceneHistory(
     // What visitors found, lit and hold unseen is private evidence, but the state every reader is shown
     // a part of holds it: it is folded here. Only changes of light and pieces are yielded, to a reader who
     // tells each visitor no more than their part of it.
-    const evidence = supplied
-      ? []
-      : (await visitorEvidenceEvents(client, authorization, scope, range)).map(decode);
+    const evidence =
+      supplied || request.stay
+        ? []
+        : (await visitorEvidenceEvents(client, authorization, scope, range)).map(decode);
     const events = [...rows.eventBytes.map(decode), ...evidence].sort((a, b) =>
       a.partitionSequence < b.partitionSequence ? -1 : 1,
     );

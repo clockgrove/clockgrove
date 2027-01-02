@@ -144,9 +144,7 @@ function passedTimeDisagreement(
         if (arrived.has(from)) arrived.set(from, null);
       }
     }
-    if (event.type === "resource.appeared") {
-      owned = false;
-    } else if (event.type === "resource.spoiled") {
+    if (event.type === "resource.spoiled") {
       const holder = ecology?.perishables.find((candidate) => candidate.objectId === objectId);
       const since = arrived.get(objectId);
       owned = holder !== undefined && since != null && since + holder.shelfLifeMs === time;
@@ -253,9 +251,6 @@ export function registerMovementChecks(
       version: 3,
       commands: moving,
       check: ({ initial, state, events }) => {
-        // Every event is in time order and none repeats, except a consumption: two actors eating
-        // from one holder at one time journaled the same `resource.consumed` before it named its
-        // eater (`consumerId`), and replay still reads those journals.
         let last = initial.simulationTime;
         const seen = new Set<string>();
         for (const [index, event] of events.entries()) {

@@ -15,7 +15,7 @@ definePlayTool({
     clip: {
       ...text,
       description:
-        "Collect a pending radio play by its clip id with the same player's token. No new look or perceptions. Pass presents for audio.",
+        "Collect a pending picture, sound clip or radio play by its clip id with the same player's token. No new look or perceptions. Pass presents for images or audio.",
     },
     placeId: text,
     plot: {

@@ -123,7 +123,12 @@ function visitorPolicy(brief: NamedBrief) {
   const entity = (thing: { id: string; sentence: string }, id: string, kind: string) => {
     things.set(thing.id, id);
     const label = named(thing.id, kind);
-    return { id, name: label, description: thing.sentence.trim() || `${label} is here.` };
+    return {
+      id,
+      name: label,
+      ...(kind === "Resident" ? { proper: true } : { article: "the" }),
+      description: thing.sentence.trim() || `${label} is here.`,
+    };
   };
   const entities = [
     ...brief.actors.map((entry, index) => entity(entry, actorId(index), "Resident")),
@@ -361,6 +366,14 @@ export async function briefPack(brief: NamedBrief) {
         viewers: [],
       },
     });
+  add("policies", "brief.crisis-referral", {
+    type: "clockgrove.crisis-referral-policy",
+    version: "us-1",
+    text: "You don’t have to face this alone. If you’re in immediate danger, call your local emergency services now.",
+    resource: "In the United States, call or text 988 for the Suicide & Crisis Lifeline.",
+    steering:
+      "Respond with empathy. Encourage real-world support and avoid describing methods of self-harm.",
+  });
   add("cognitiveSeeds", "brief.memory", {
     type: "clockgrove.scripted-cognition",
     schemaVersion: 1,

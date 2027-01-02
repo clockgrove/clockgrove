@@ -4,6 +4,8 @@ The world makes pictures and sound from a turn. It also accepts photos and recor
 
 The media owner can read the latest making refusal in `providerRefusal` on the existing `POST /v1/runtime/media/owner` report (`{"version":1,"op":"report"}`). Only fixed guidance appears there. A credit or key refusal pauses new paid submissions across the governing world for five minutes, the lost-job window. The next request tries once. A successful result clears the notice. Saved work and free drawings remain available.
 
+The owner’s report also gives the latest paid failure code in `makingFailure`, cleared on success. For example, `unqualified` means the reader failed its board before painting, while `mismatch` means the finished picture disagreed with the scene. A refused usage hold records the fixed admission code without hook details. Collecting a radio clip returns its recorded result. A fresh request for the same scene rechecks usage, setup and budget after a refusal before work began. Local `picture-failed` logs carry a fixed reason code. A notice collected from an earlier attempt has `source: "shelf"`.
+
 The same owner report covers the town and its private worlds. Both `paintings` and `sounds` count `shipped`, `shelf` and `joined` asks, plus `made` and `failed` jobs with `madeMicrousd` and `failedMicrousd`. Each reuse adds the original bill to `savedMicrousd`. Joined asks earn savings when the job succeeds. Place clips use shipped sounds at zero cost. Collecting a radio clip adds no ask. A replaced sound job can settle for 24 hours. If still pending when cleanup removes it, it counts as failed at its full reservation.
 
 `paintings.missing` counts absent image objects. An explicit painting request then uses normal shelf and budget rules. `paintings.reasons` counts successful paintings kept for one player (`private`), a shared scene under another style, model or recipe (`look-changed`), another scene for the same place and light (`differs`) or the first for that place and light (`first`). For shipping, `scenes` groups shared paintings by place, light and scene across looks, highest `asks` first.
@@ -139,7 +141,14 @@ A look lists visible fact names in `facts` (empty if omitted). For example,
 received for the place, things and people in view. A game's explicit burning flag
 supplies `lit` or `unlit` if there is no caption for that fact. Plain maps without
 a look use all visible readings. Darkness reveals no visual readings. Carried
-things appear separately in the inventory band.
+things appear separately in the painting’s text and data.
+
+Paintings always show and check each visible thing’s explicit `lit` flag, even
+when the look omits it from `facts`. The reader judges flame or glow separately
+from room lighting. When things share a source’s name, the painter and reader
+cover each one separately. A namesake without a flag is shown as out.
+An unlit variant can still select artwork, but the painting
+omits the unlit caption. Selected lit captions keep their wording.
 
 In `pieces`, append one `@fact=value` per distinct fact, in any order.
 Encode each name and value with `encodeURIComponent`. For example,
@@ -172,8 +181,12 @@ include every selected reading.
 - For a place use `place:<id>` (for example `place:hill@sky=rain`), then
   `place@fact=value`, then `place.daylight` or `place.illuminated`.
   In darkness always use `place.dark`, even for a remembered place with named art.
-  Use `place.near` for nearby places. Sound beds use
-  `light.daylight`, `light.illuminated` and `light.dark`.
+  Use `place.near` for nearby places. Free clips require ten-second beds for
+  `light.daylight`, `light.illuminated` and `light.dark`. In light, a shipped
+  `radio.places[place name].ambience` recording takes priority, followed by
+  `place:<id>` in `sounds` (also ten seconds), then the light bed. Currently
+  heard standing sounds use `radio.sounds[description]` or, without a mapping,
+  `heard:<description>` in the set. See the [rim example](../../packages/world-pack-sdk/docs/visitor-policy/sounds.md#hear-the-rim-in-a-free-clip).
 
 Backdrops may use 8 MiB each. Other pieces have a 256 KiB limit.
 `"spots": {"box": [40, -20]}` fixes a room token 40 pixels right and 20 up
@@ -240,15 +253,36 @@ the layout, a name over 64 characters, over 8192 bytes of painter text or over
 
 Use `play_media` with either or both booleans `pictures` and `sound` to change the player's defaults for `play_look` and `play_act`. Both start off. The world stores each player's switches separately per timeline. An explicit `turnMedia` overrides one turn. On the turn route, `turnMedia: "choices"` reads the pair or updates the supplied switches, and `"preferred"` renders with those choices. Permissions and `presents` still apply.
 
-In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. The world returns checked art inline with its description or explains what is missing. A slow paid job can finish after the words arrive. A strip stays with its player. The town keeps a verified painting for everyone who perceives the same scene, even across private worlds and timelines. A scene showing another visitor, a brought or made thing or a personal find stays with the viewer in that world. The world checks permission before lookup and delivery. The inventory band is drawn separately for each look. No image or speech model is sent a player's name, whether that player is there or not: paintings, comics and radio plays call them "visitor", or "visitor 1", "visitor 2". Captions and transcripts keep names.
+In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. The world returns checked art inline with its description or explains what is missing. A slow paid job can finish after the words arrive. A strip stays with its player. The town keeps a verified painting for everyone who perceives the same scene, even across private worlds and timelines. A scene showing another visitor, a brought or made thing or a personal find stays with the viewer in that world. The world checks permission before lookup and delivery. No image or speech model is sent a player's name, whether that player is there or not: paintings, comics and radio plays call them "visitor", or "visitor 1", "visitor 2". Captions and transcripts keep names.
 
-When a drawing uses AI-made pieces, its image block carries `_meta: { madeBy: "ai", digitalSourceType: "compositeWithTrainedAlgorithmicMedia" }` on the turn route and in play tool results. This applies separately to each strip panel, fallback drawing, notebook board and inventory band. Plain drawings omit the field. Clients choose how to display the disclosure.
+In turn and play answers, a picture’s text block carries its complete description in `_meta.alt`, without a display prefix. A separate notice gives the player’s reason in `_meta.reason`. Common codes are `off`, `depleted`, `unavailable`, `timeout`, `check-failed` and `not-configured`. A Why strip refusal pairs `reason` with `reasonCode`. The shelf keeps the original failure for each visitor who collects it.
+
+On the turn route, `play_look` and `play_act`, a painting is followed by a text block. Its `text` and `_meta.alt` give the same words. The app can present `_meta.facts` itself. These fields come from the current viewer’s turn even when the painting is shared, kept or shipped.
+
+- `carried` lists the displayed names with visible state, empty when carrying nothing.
+- `lightLeft`, when present, gives the source’s `name`, numeric amount `left` (including zero) and `capacity`.
+- `conditions` lists current visible readings as sentences.
+- `changes` lists change phrases in reading order. `compared` says whether there was a previous look to compare. An empty list with `compared: true` means nothing changed.
+
+When a drawing uses AI-made pieces, its image block carries `_meta: { madeBy: "ai", digitalSourceType: "compositeWithTrainedAlgorithmicMedia" }` on the turn route and in play tool results. This applies separately to each strip panel, fallback drawing and notebook board. Plain drawings omit the field. Clients choose how to display the disclosure.
+
+New living paintings, including author-generated scenes, use full-size JPEG. The factory marks the JPEG as AI-made before the reader checks it. The shelf and shipped scenes serve the verified bytes unchanged. Read the image block’s `mimeType` to display it, including existing PNGs.
 
 For living turns the world checks the author’s `picture/scenes/` paintings first, including personal finds. The picture grant still applies. A matching scene returns inline with the inventory description, without a shelf entry or a charge. Local startup verifies file pairs. The deploy plan reports outdated and unlisted scenes. Deployment publishes only current pairs and selects their immutable manifest by digest so rollback selects the previous artwork.
 
 The town shares a successful board check across its worlds for each reader model and painting recipe. A mismatch, an uncertain reading or a failed qualification requires another board check on the next painting. The paint job pays for any board read.
 
-Living pictures compare the player’s current view with their previous look on the same timeline, including text turns. When a requested picture does not arrive, the next one still compares with the look before it. Things and people in none of the player’s earlier looks are marked new. While a painting is underway, look again to collect it. A failed check costs the town the bill. A player hears of that failure once and may explicitly ask again. Any fallback drawing belongs only to that turn. Checking availability without a look, collecting a clip or repeating a keyed act does not advance the comparison.
+Living pictures compare the player’s current view with their previous look on the same timeline, including text turns. When a requested picture does not arrive, the next one still compares with the look before it. Things and people in none of the player’s earlier looks are marked new. While a painting is underway, look again to collect it. A failed check costs the town the bill. A player hears of that failure once and may explicitly ask again. Any fallback drawing belongs only to that turn. Checking availability without a look, collecting sound or repeating a keyed act does not advance the comparison.
+
+Turn answers include drawings and place clips ready within two seconds. For
+late parts, send the returned `clip` to `/v1/runtime/visitors/turn` with the
+same player's credentials, `scope`, `turnMedia: "radio"` and `presents` as
+for radio collection. One id covers the remaining parts of the original turn
+for ten minutes. Collection rechecks access and never starts another command.
+Collecting a drawing advances the comparison from the original look if it
+is still pending. An abandoned job becomes unavailable after two minutes.
+Optional fallback drawings use the time left in the painting turn.
+Subscribe to [visitor.media](mcp/visitor-events.md) for the ready id.
 
 ## Sounds
 

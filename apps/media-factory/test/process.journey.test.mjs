@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 44
-// test-claim: The four media jobs exchange one frame with an isolated caller and enforce its spending limit.
+// test-claim: The four media jobs exchange one frame with an isolated caller and enforce its spending limit. The painting command sends the light rules and rejects misread scenes with safe diagnostics.
 // test-reason: Each case starts a fresh Node process and some load native codecs and mix audio.
 
 import assert from "node:assert/strict";
@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import sharp from "sharp";
 import { test } from "vitest";
 import wavefile from "wavefile";
-import { ambience, answer, command, file, files, ink } from "./fixture.mjs";
+import { ambience, answer, art, command, file, files, ink } from "./fixture.mjs";
 
 const making = {
   painter: { model: "openai/gpt-image-2.6-sunburst", maxMicrousd: 300000 },
@@ -40,7 +40,7 @@ const sound = {
   transcribe: "deepgram/nova-3",
   billing: { kind: "duration", microusdPerMinute: 1000 },
 };
-async function invoke(job, body, bytes = Buffer.alloc(0), recording) {
+async function invoke(job, body, bytes = Buffer.alloc(0), recording, readings) {
   const env = { PATH: process.env.PATH };
   if (recording === "isolated")
     env.NODE_OPTIONS =
@@ -49,6 +49,11 @@ async function invoke(job, body, bytes = Buffer.alloc(0), recording) {
   else if (recording) {
     env.NODE_OPTIONS = "--import=" + new URL("preload.mjs", import.meta.url).href;
     env.RECORDING = recording;
+    if (readings)
+      env.READINGS = JSON.stringify([
+        art.readings.board,
+        ...readings.map((value) => JSON.stringify(value)),
+      ]);
     env.AI_GATEWAY_API_KEY = randomUUID();
     if (body.kind === "photo")
       Object.assign(env, {
@@ -75,7 +80,7 @@ async function invoke(job, body, bytes = Buffer.alloc(0), recording) {
     .split("\n")
     .filter((line) => line.startsWith("CALL "))
     .map((line) => line.slice(5));
-  return { meta, bytes: stdout.subarray(end + 1), stdout, calls, ms };
+  return { meta, bytes: stdout.subarray(end + 1), stdout, stderr: stderr.toString(), calls, ms };
 }
 function fails(name) {
   return (error) => error.code !== 0 && error.stdout.length === 0 && error.stderr.includes(name);
@@ -100,6 +105,94 @@ test("framing, timing and repeatable drawing", async () => {
   assert.deepEqual((await invoke("draw", { answer }, undefined, "isolated")).stdout, draw.stdout);
   await assert.rejects(invoke("draw", { answer }, Buffer.from("extra")), fails("file"));
 });
+test.concurrent("reader distinguishes sky light from a lamp alone", async () => {
+  const rules = [
+    "daylight: Sky light seen directly or entering through a window or opening, even with lamps or fires.",
+    "illuminated: Lamp or fire light only.",
+    "dark: Neither source gives light.",
+    "Daylit window with a lit lantern: daylight.",
+    "Daylit window with an unlit lantern: daylight.",
+    "Lit lantern alone: illuminated.",
+  ];
+  const result = await invoke("paint", { answer, ...paid }, undefined, "prompts");
+  const prompts = result.stderr.split("\n").filter((line) => line.startsWith("PROMPT "));
+  assert.equal(prompts.length, 2);
+  for (const line of prompts) assert.ok(JSON.parse(line.slice(7)).includes(rules.join("\n")));
+});
+
+test.concurrent("dark and bright paintings cannot substitute for each other", async () => {
+  const cave = JSON.parse(art.readings.cave);
+  const dark = await invoke(
+    "paint",
+    { answer: { ...answer, light: "dark" }, ...paid },
+    undefined,
+    "clear",
+  );
+  assert.deepEqual([dark.meta.painted, dark.meta.why, dark.calls], [false, "dark", []]);
+  const bright = await invoke("paint", { answer, ...paid }, undefined, "clear", [
+    { ...cave, light: "dark" },
+  ]);
+  assert.deepEqual([bright.meta.painted, bright.meta.why], [false, "mismatch"]);
+});
+
+test.concurrent("refusal records identify changed facts when pieces move", async () => {
+  const cave = JSON.parse(art.readings.cave);
+  const way = cave.pieces.find((piece) => piece.kind === "way");
+  way.kind = "thing";
+  const holders = [
+    { id: "a", name: "Arch" },
+    { id: "b", name: "Box" },
+  ];
+  const lamps = holders.map((container, i) => ({
+    id: "lamp" + i,
+    name: "Lamp",
+    container,
+    lit: i === 0,
+  }));
+  const hut = {
+    ...answer,
+    turn: answer.turn + 1,
+    light: "daylight",
+    look: {
+      ...answer.look,
+      name: "Hut",
+      exits: [],
+      entities: [...holders, ...lamps].map((entity) => ({ ...entity, description: "A thing." })),
+    },
+  };
+  const bothOut = {
+    light: "daylight",
+    pieces: [
+      { kind: "place", words: "Hut" },
+      { kind: "thing", words: "Arch" },
+      { kind: "thing", words: "Box" },
+      { kind: "thing", words: "Lamp", holder: "Arch", lit: false },
+      { kind: "thing", words: "Lamp", holder: "Box", lit: false },
+    ],
+  };
+  const mislabelled = JSON.parse(art.readings.cave);
+  mislabelled.pieces.find((piece) => piece.kind === "way").words = "Private lettering";
+  const result = await invoke(
+    "paint",
+    { ...paid, limitMicrousd: 1080000, panels: [answer, hut, { ...answer, turn: hut.turn + 1 }] },
+    undefined,
+    "clear",
+    [cave, bothOut, mislabelled],
+  );
+  assert.deepEqual(
+    result.meta.panels.map((panel) => panel.painted),
+    [false, false, false],
+  );
+  assert.deepEqual(
+    result.stderr.split("\n").filter((line) => line.startsWith("clockgrove-media:")),
+    [
+      "clockgrove-media: painting refused fact=kind expected=way read=thing",
+      "clockgrove-media: painting refused fact=lit expected=true read=false",
+      "clockgrove-media: painting refused fact=words expected=present read=different",
+    ],
+  );
+});
+
 const cases = [
   [
     "style, strip and notebook",
@@ -174,6 +267,10 @@ const cases = [
       const wrong = await invoke("paint", { answer, ...paid }, undefined, "wrong");
       assert.equal(wrong.meta.painted, false);
       assert.ok(wrong.meta.why);
+      assert.deepEqual(
+        wrong.stderr.split("\n").filter((line) => line.startsWith("clockgrove-media:")),
+        ["clockgrove-media: painting refused fact=number expected=2 read=3"],
+      );
       assert.deepEqual(wrong.bytes, (await invoke("draw", { answer })).bytes);
     },
   ],

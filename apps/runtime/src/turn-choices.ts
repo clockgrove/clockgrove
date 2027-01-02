@@ -5,7 +5,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import type { TurnChoices } from "./turn-radio.js";
-import type { RuntimeScope } from "./types.js";
+import type { RuntimeScope, TurnLook } from "./types.js";
 import { worldAuthorization } from "./world-commands.js";
 
 export function turnChoices(
@@ -40,18 +40,6 @@ export function turnChoices(
     },
   );
 }
-
-export type TurnLook = {
-  /** PostgreSQL epoch seconds from the joined read, including fractional digits. */
-  observedAt?: string;
-  answer: { guestId: string; moves: number };
-  partitionId: string;
-  doorSequence: string;
-  /** The things and people the answer told of. */
-  ids?: readonly string[];
-  /** Whether a picture was asked for, or the look a delivered one was compared with. */
-  picture?: boolean | "shown" | { shownSince: object };
-};
 
 export type TurnAudio = "clip" | "radio" | undefined;
 
@@ -112,11 +100,15 @@ export async function rememberLook(
       client,
       authorization,
       caller,
-      [...key, JSON.stringify(answer), JSON.stringify(picture.shownSince)],
+      [...key, JSON.stringify(answer), JSON.stringify(picture.shownSince), JSON.stringify(ids)],
       (
         read,
       ) => `UPDATE clockgrove.turn_choices SET last_look=CASE WHEN last_look->'answer'=$5::jsonb
-         THEN last_look-'before'-'known' ELSE jsonb_set(last_look,'{before}',$5::jsonb) END
+         THEN last_look-'before'-'known'
+         ELSE last_look || jsonb_build_object('before',$5::jsonb,'known',greatest(
+           (last_look->>'known')::int,
+           (SELECT max(ord) FROM jsonb_array_elements_text(last_look->'seen')
+              WITH ORDINALITY sightings(id,ord) WHERE $7::jsonb ? id))) END
        WHERE (${read}) AND (tenant_id,world_id,timeline_id,principal_id)=($1,$2,$3,$4)
          AND (last_look->'answer'=$5::jsonb OR last_look->'before'=$6::jsonb)`,
     );

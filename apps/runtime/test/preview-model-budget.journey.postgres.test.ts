@@ -13,6 +13,7 @@ import {
 import { expect, it } from "vitest";
 import { TurnFibers } from "../src/actor-agent.js";
 import { admitSpend } from "../src/usage-admission.js";
+import { holdTalkInsert } from "./hold-talk-insert.js";
 import { connect } from "./world-fixture.js";
 import { forkAsFixtureMember } from "./world-owner/fork.js";
 import type { NativeWorldOwner } from "./world-owner/native-harness.js";
@@ -90,23 +91,7 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
       }),
     );
     const artifacts = new PostgreSqlArtifactStore(client, { keyring });
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const store = new PostgreSqlConversationStore(
-      {
-        async query(sql, values) {
-          if (
-            sql.includes("INSERT INTO clockgrove.conversation_turn_fibers") &&
-            values?.[2] === "stopped"
-          ) {
-            entered.resolve();
-            await release.promise;
-          }
-          return client.query(sql, values);
-        },
-      },
-      artifacts,
-    );
+    const store = new PostgreSqlConversationStore(client, artifacts);
     const calls: string[] = [];
     const reply = (id: string) => {
       calls.push(id);
@@ -171,7 +156,15 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
       { scope: "world", category: "model_call", quantity: "calls", period: "total", limit: 1 },
     );
     expect((await talk(empty, "empty-session", "empty")).serviceOutcome).toBe("model_unavailable");
-    const successful = await talk(funded, "funded-session", "paid");
+    // An ordinary turn can use the same message ID as a fixture, but keeps its origin.
+    const fixtureKey = "a".repeat(64);
+    const ordinary = {
+      scope: decodeBrowserScope({ ...live.scope, timelineId: funded }),
+      sessionId: "funded-session",
+      messageId: `preview-fixture:${fixtureKey}`,
+      text: "Hello",
+    };
+    const successful = await talk(funded, ordinary.sessionId, ordinary.messageId);
     expect(successful.serviceOutcome).toBeUndefined();
     const control = (commandId: string, stopped: boolean) =>
       owner.request("/v1/runtime/previews/activity", {
@@ -182,13 +175,18 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         stopped,
       });
     // Hold the final fiber insert after admission, inside its transaction.
+    const gate = await holdTalkInsert(
+      owner.fixture.environment,
+      (statement) => owner.sql(statement),
+      "conversation_turn_fibers",
+    );
     const accepting = store.acceptTurn(member, {
       scope: decodeBrowserScope({ ...live.scope, timelineId: funded }),
       sessionId: "funded-session",
       messageId: "stopped",
       text: "Hello",
     });
-    await entered.promise;
+    await gate.waiting();
     const stopping = control("stop-funded-model", true);
     try {
       await expect
@@ -199,7 +197,7 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         )
         .toBe("1");
     } finally {
-      release.resolve();
+      await gate.release();
     }
     const accepted = await accepting;
     expect((await stopping).status).toBe(200);
@@ -230,7 +228,7 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         "SELECT count(*) FROM clockgrove.artifact_references WHERE artifact_id LIKE '%fresh-after-stop%'",
       ),
     ).toBe("0");
-    expect(await talk(funded, "funded-session", "paid")).toEqual(successful);
+    expect(await talk(funded, ordinary.sessionId, ordinary.messageId)).toEqual(successful);
     const stopped = await talk(funded, "funded-session", "stopped");
     expect(stopped.serviceOutcome).toBe("usage_refused");
     expect(stopped.text).toContain("branch_stopped");
@@ -290,14 +288,13 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
     ).toBe("1");
     expect(calls).toEqual(["funded-session", "funded-session", "funded-session", live.sessionId]);
 
-    // Earlier transcript receipts can have messages and a turn, with no fiber or model reservation.
-    const historicalKey = "a".repeat(64);
-    const historical = {
-      scope: decodeBrowserScope({ ...live.scope, timelineId: funded }),
-      sessionId: "funded-session",
-      messageId: `preview-fixture:${historicalKey}`,
-      text: "Hello",
-    };
+    await expect(
+      store.acceptTurn(member, { ...ordinary, previewFixtureRunKey: fixtureKey }),
+    ).rejects.toMatchObject({ code: "message_id_reused" });
+    expect(await talk(funded, ordinary.sessionId, ordinary.messageId)).toEqual(successful);
+
+    // A transcript alone cannot establish the origin of a turn.
+    const orphan = { ...ordinary, messageId: "missing-fiber" };
     await owner.sql(`BEGIN;
       WITH saved AS (
         SELECT tenant_id,session_id,message_count FROM clockgrove.conversation_sessions WHERE session_id='funded-session'
@@ -305,10 +302,10 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         INSERT INTO clockgrove.conversation_messages
           (tenant_id,session_id,principal_id,sequence,message_id,role,author_id,voice_mode,content_artifact_id,grounding)
         SELECT m.tenant_id,m.session_id,m.principal_id,s.message_count+m.sequence,
-          '${historical.messageId}' || CASE m.role WHEN 'actor' THEN ':reply' ELSE '' END,
+          '${orphan.messageId}' || CASE m.role WHEN 'actor' THEN ':reply' ELSE '' END,
           m.role,m.author_id,m.voice_mode,m.content_artifact_id,m.grounding
         FROM clockgrove.conversation_messages m JOIN saved s USING (tenant_id,session_id)
-        WHERE m.message_id IN ('paid','paid:reply') RETURNING sequence
+        WHERE m.message_id IN ('${ordinary.messageId}','${ordinary.messageId}:reply') RETURNING sequence
       )
       INSERT INTO clockgrove.conversation_turns
         (tenant_id,session_id,principal_id,turn,input_sequence,output_sequence,model,state)
@@ -317,12 +314,9 @@ async function exercisePreviewModelBudget(owner: NativeWorldOwner, funded: strin
         FROM clockgrove.conversation_turns t JOIN saved s USING (tenant_id,session_id) WHERE t.turn=1;
       UPDATE clockgrove.conversation_sessions SET message_count=message_count+2 WHERE session_id='funded-session';
       COMMIT;`);
-    const original = (await store.acceptTurn(member, historical)).receipt;
-    expect(original?.reply.text).toBe(successful.text);
-    await expect(
-      store.acceptTurn(member, { ...historical, previewFixtureRunKey: historicalKey }),
-    ).rejects.toMatchObject({ code: "message_id_reused" });
-    expect((await store.acceptTurn(member, historical)).receipt).toEqual(original);
+    await expect(store.acceptTurn(member, orphan)).rejects.toThrow(
+      "conversation receipt has no turn fiber",
+    );
   } finally {
     await client.close();
   }

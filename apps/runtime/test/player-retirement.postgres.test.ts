@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 2
-// test-claim: Journal retirement refuses legacy worlds atomically and serializes key use with revocation.
+// test-claim: Journal retirement refuses unencrypted worlds atomically and serializes key use with revocation.
 // test-reason: Requires concurrent PostgreSQL transactions under different roles and real RLS.
 
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -62,9 +62,9 @@ it("rolls back a mixed-world request and drains writers before destroying the pl
       await db.truth(`DO $$ BEGIN
         PERFORM clockgrove.retire_player_journal('tenant-j-a','town','principal-j-a');
         PERFORM clockgrove.retire_player_journal('tenant-j-a','world-j-a','principal-j-a');
-        RAISE EXCEPTION 'legacy world accepted';
+        RAISE EXCEPTION 'unencrypted world accepted';
       EXCEPTION WHEN raise_exception THEN
-        IF SQLERRM <> 'This world predates player erasure. Its owner can recreate it to support erasure.' THEN RAISE; END IF;
+        IF SQLERRM <> 'This world does not encrypt player journals. Its owner can recreate it to support erasure.' THEN RAISE; END IF;
       END $$`);
       expect(await state()).toBe(initial);
       await admin.query(
@@ -83,6 +83,8 @@ it("rolls back a mixed-world request and drains writers before destroying the pl
         await runtime.query(insert);
         retiring = admin.query(retire);
         await blocked(eraser, writer);
+        // A command that just sealed next locks the world before it can commit.
+        await runtime.query("SELECT FROM clockgrove.worlds WHERE world_id='town' FOR SHARE NOWAIT");
       });
       expect((await retiring).rows).toEqual(done);
       const retired = "here,old\ntown/friend,world-j-a/principal-j-a";

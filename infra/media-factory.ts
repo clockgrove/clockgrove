@@ -21,16 +21,18 @@ export const readerBudgetError = { path: ["maxMicrousd"], message: readerMessage
 
 const making = z
   .strictObject({
-    painter: route.refine(painterBudget, { path: ["maxMicrousd"], message: painterMessage }),
+    painter: route.refine(painterBudget, { path: ["maxMicrousd"], message: painterMessage }).optional(),
     sound: route,
-    reader: route.partial({ model: true }).refine(readerBudget, readerBudgetError),
+    reader: route.partial({ model: true }).refine(readerBudget, readerBudgetError).optional(),
     speech: z.strictObject({ maxMicrousd: amount }).optional(),
     // The factory's MIN_CHECK_MICROUSD for a 30 second line.
     check: z.strictObject({ maxMicrousd: amount.min(20000) }).optional(),
   })
   .refine((m) => !!m.speech === !!m.check, "supply speech and check together")
   .refine(
-    (m) => m.painter.model !== (m.reader.model ?? "google/gemini-3-flash"),
+    (m) => !!m.painter === !!m.reader, "supply painter and reader together")
+  .refine(
+    (m) => !m.painter || m.painter.model !== (m.reader?.model ?? "google/gemini-3-flash"),
     "choose a reader different from the painter",
   );
 
@@ -42,7 +44,7 @@ export const factorySettings = z
     paid: z.strictObject({ allowanceMicrousd: amount, limitMicrousd: amount, making }).optional(),
   })
   .superRefine(({ set, files }, ctx) => {
-    for (const [name, file] of Object.entries(set ?? {})) {
+    for (const [index, [name, file]] of Object.entries(set ?? {}).entries()) {
       const path = posix.normalize(file);
       if (
         !file.trim() ||
@@ -55,7 +57,7 @@ export const factorySettings = z
         ctx.addIssue({
           code: "custom",
           path: ["set", name],
-          message: `Missing or invalid sound file: ${file}`,
+          message: `set.json entry[${index}]: cannot read sound file ${JSON.stringify(file)}`,
         });
       }
     }
@@ -179,7 +181,20 @@ export function pictureDigest(look: object | undefined, pieces: readonly (readon
   return sha256(picture);
 }
 
-export function localFactory(raw: string | undefined, key: string | undefined) {
+type LocalAssets = { look?: unknown; set?: unknown; files?: unknown };
+
+// Only checkout callers resolve source modules. The installed launcher uses its pinned command.
+export async function validateLocalAssets(input: LocalAssets) {
+  const modulePath = "../apps/media-factory/src/assets.ts";
+  const { validateAssets }: { validateAssets(input: LocalAssets): Promise<void> } = await import(modulePath);
+  await validateAssets(input);
+}
+
+export async function localFactory(
+  raw: string | undefined,
+  key: string | undefined,
+  validate = validateLocalAssets,
+) {
   if (!raw) return undefined;
   let settings;
   try {
@@ -199,6 +214,7 @@ export function localFactory(raw: string | undefined, key: string | undefined) {
   if (settings.paid && !key?.trim())
     throw new Error("Paid WORLD_MEDIA needs VERCEL_AI_GATEWAY_API_KEY");
   const { look, set, files, paid } = settings;
+  if (look || set) await validate({ look, set, files });
   return {
     ...pictureSettings(look, files),
     ...(look && { look }),

@@ -24,11 +24,13 @@ try {
 
 if (options && process.exitCode === undefined) {
   await import("../packages/simulator/cli/typescript-hooks.mjs");
-  const { checkExternalPack } = await import("../packages/simulator/test/conformance/external.ts");
+  const { checkExternalPackWithFindings } = await import(
+    "../packages/simulator/test/conformance/external.ts"
+  );
   const { ConformanceFailure } = await import("../packages/simulator/test/conformance/failure.ts");
   try {
-    const reports = await checkExternalPack(options.pack);
-    console.info(JSON.stringify({ status: "ok", reports }));
+    const result = await checkExternalPackWithFindings(options.pack);
+    console.info(JSON.stringify({ status: "ok", ...result }));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = error instanceof ConformanceFailure ? 1 : 70;

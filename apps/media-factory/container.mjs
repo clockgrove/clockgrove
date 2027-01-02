@@ -6,8 +6,8 @@ import { PassThrough } from "node:stream";
 import { FrameTooLarge, frameLimit, isJob, jobTimeout, runCheck, runMedia } from "./runner.mjs";
 
 // A separate process per form isolates native crashes and lets the other form finish.
-// Keep the runtime's ten second deadline even when the caller disappears.
-const freeTimeout = 10_000;
+// Give a delayed turn twice the 15 s hold in #3680, even after readiness.
+const freeTimeout = 30_000;
 function renderer() {
   let child;
   let digest;
@@ -118,7 +118,7 @@ export function mediaContainer(gatewayKey) {
       for (const lane of Object.values(lanes)) lane.start();
       return lanes[job].run(job, body, body.digest ? art : undefined, signal);
     },
-    true,
+    () => art?.digest,
   );
   server.on("close", () => {
     for (const lane of Object.values(lanes)) lane.stop();
@@ -144,17 +144,22 @@ export function checkContainer(credentials) {
   );
 }
 
-function host(accepts, run, warm = false) {
+function host(accepts, run, installed) {
   let active = 0;
   let busy = false;
   return createServer(async (request, response) => {
     response.setHeader("cache-control", "no-store");
     const finish = (status) => response.writeHead(status).end();
-    if (request.method === "GET" && request.url === "/ready") return finish(204);
+    if (request.method === "GET" && request.url === "/ready") {
+      const digest = installed?.();
+      if (digest) response.setHeader("digest", digest);
+      return finish(204);
+    }
     const job = request.url.slice(1);
-    const install = warm && request.method === "PUT" && job === "assets";
+    const install = installed && request.method === "PUT" && job === "assets";
     const free =
-      install || (warm && request.headers["x-free"] === "1" && (job === "draw" || job === "sound"));
+      install ||
+      (installed && request.headers["x-free"] === "1" && (job === "draw" || job === "sound"));
     if (!install && (request.method !== "POST" || !accepts(job))) return finish(404);
     // Two turns can each bring two forms. Keep paid and upload admission single-flight.
     if (free ? active >= 4 : busy) {

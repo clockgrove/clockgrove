@@ -20,7 +20,10 @@ import {
   buildBellWorldSource,
   buildVisitorWorldSource,
 } from "../../../packages/simulator/test/fixtures/visitor-world.js";
-import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/winnability.js";
+import {
+  chartsGame,
+  editVisitorPolicy,
+} from "../../../packages/simulator/test/fixtures/winnability.js";
 import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import type { GuestFixture } from "./guest-background.js";
 import { guestTool } from "./guest-world-probe.js";
@@ -135,7 +138,9 @@ export async function startWorld(
     recipes?: readonly object[];
     onRuntimeLog?: LocalWorldOptions["onRuntimeLog"];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
+    onGuestLookup?: () => void;
     guestNow?: () => number;
+    addressRequestsPerMinute?: number | undefined;
     requestsPerMinute?: number;
     modelsOff?: true;
     database?: LocalWorldOptions["database"];
@@ -147,11 +152,11 @@ export async function startWorld(
     playerMedia?: LocalWorldOptions["playerMedia"];
     outbound?: LocalWorldOptions["outbound"];
     testJudge?: boolean;
+    noTestIssuer?: true;
   } = {},
 ) {
   const pack = plain ?? join(work, "lighthouse");
   if (plain === undefined) {
-    const when = { kind: "moved", spaceId: "beacon.gallery" };
     const visitor = (tellDeeds?: boolean) =>
       extra.soundOnly ? visitorSource("sound") : buildVisitorWorldSource(tellDeeds);
     const source = extra.dog
@@ -235,9 +240,7 @@ export async function startWorld(
     // Cross-policy validation needs the final clock before it can check a game.
     await editVisitorPolicy(source, (policy) => ({
       ...policy,
-      ...(sharedGuests
-        ? { sharedGuests, narrator }
-        : { game: { points: [{ id: "charts", when }] } }),
+      ...(sharedGuests ? { sharedGuests, narrator } : { games: [chartsGame] }),
       ...(typeof extra.policy === "function" ? extra.policy(policy) : extra.policy),
     }));
     for (const [name, bytes] of Object.entries(resources)) {
@@ -270,11 +273,14 @@ export async function startWorld(
       reuseSessions: true,
       port: 0,
       requestsPerMinute: extra.requestsPerMinute,
+      addressRequestsPerMinute: extra.addressRequestsPerMinute,
       guestDirectory: state,
       ...(extra.onGuestAction && { onGuestAction: extra.onGuestAction }),
+      ...(extra.onGuestLookup && { onGuestLookup: extra.onGuestLookup }),
       ...(extra.guestNow && { guestNow: extra.guestNow }),
       ...(extra.clientOrigins && { clientOrigins: extra.clientOrigins }),
       ...(extra.outbound && { outbound: extra.outbound }),
+      ...(extra.noTestIssuer && { noTestIssuer: true }),
       ...(extra.testJudge && { testJudge: true }),
       sessionMs: 5 * 60_000,
       ...(sharedGuests &&

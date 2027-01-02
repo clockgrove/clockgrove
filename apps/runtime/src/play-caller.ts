@@ -1,8 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { TimelineClockPolicy, VerifiedToken } from "@clockgrove/application";
 import type { CallerTarget, CheckedCaller, VisitorQuestion } from "@clockgrove/persistence";
+import { observePlay } from "./engine-telemetry.js";
 import { withGuestCitations } from "./guest-citations.js";
-import { withPlayMetrics } from "./play-metrics.js";
+import { playWorld, withPlayMetrics } from "./play-metrics.js";
 import type { RuntimeScope } from "./types.js";
 
 function once<T>(keep: (value: T) => boolean = (value) => value !== undefined) {
@@ -36,7 +37,13 @@ export const APP_TURN = "/v1/runtime/play";
 
 // Admission precedes SDK dispatch. Hold only reader results, never an authorized
 // context: each inner route must still check its own grant and construct its own metadata.
+export const historyClient = new AsyncLocalStorage<
+  import("@clockgrove/persistence").PostgreSqlClient
+>();
 class PlayChecks {
+  historyRead?: <T>(project: () => Promise<T>) => Promise<T>;
+  returning?: boolean;
+  returned?: { away: unknown };
   app?: { token: string; act: boolean; member: boolean };
   request?: Request;
   prefix?: Uint8Array;
@@ -58,12 +65,20 @@ class PlayChecks {
   guestBytes?: number;
   door?: CheckedCaller;
   commandId?: string;
+  /** A paid choice can travel with the command it selects, within this admission only. */
+  settlement?: {
+    commandId: string;
+    values: readonly unknown[];
+    committed(): void;
+    finish(): Promise<import("@clockgrove/contracts").WorldModeState>;
+  };
   picked?: { commandId: string; revision?: bigint };
   /** The first talk attempt can still use admission for its answer. */
   answerFor?: string;
   used = false;
   install(caller: CheckedCaller) {
     this.door = caller;
+    playWorld(caller.scope?.worldId);
     const { scope, play } = caller;
     if (scope && this.entry) {
       const { issuer, subject } = this.entry;
@@ -99,7 +114,10 @@ class PlayChecks {
 export const visitorQuestion = new AsyncLocalStorage<VisitorQuestion>();
 const exchange = new AsyncLocalStorage<{ checks?: PlayChecks }>();
 export type PlayHints = Array<() => Promise<unknown>>;
-export const turnHints = new AsyncLocalStorage<{ pending?: PlayHints }>();
+export const turnHints = new AsyncLocalStorage<{
+  pending?: PlayHints;
+  flush: () => Promise<void>;
+}>();
 
 export function deferPlayHint(send: () => Promise<unknown>): boolean {
   const hints = turnHints.getStore()?.pending;
@@ -169,12 +187,14 @@ export function withPlayCalls<
       const call: { checks?: PlayChecks } = { checks: new PlayChecks() };
       return exchange.run(call, async () => {
         try {
-          const response = await withPlayMetrics(() =>
-            withPlayConnection(
-              env.HYPERDRIVE?.connectionString ?? "",
-              () => serve(request, env),
-              () => !!call.checks?.entering,
-            ),
+          const response = await withPlayMetrics(
+            () =>
+              withPlayConnection(
+                env.HYPERDRIVE?.connectionString ?? "",
+                () => serve(request, env),
+                () => !!call.checks?.entering,
+              ),
+            observePlay,
           );
           const gate = call.checks?.answered;
           if (!response.body || !gate) return response;
@@ -223,7 +243,16 @@ export async function withPlayAdmission<T>(
   for (const [, caller] of values.caller) if (caller?.play) checks.install(caller);
   const call: { checks?: PlayChecks } = { checks };
   try {
-    return await exchange.run(call, () => playRoute(work));
+    return await exchange.run(call, () =>
+      playRoute(async () => {
+        try {
+          return await work();
+        } finally {
+          // A refusal before submission or a failed batch still owes the provider its charge.
+          await checks.settlement?.finish();
+        }
+      }),
+    );
   } finally {
     delete call.checks;
   }

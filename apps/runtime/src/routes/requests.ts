@@ -7,6 +7,7 @@ import {
   InspectorRateLimitedError,
   type RuntimeAuthorizationResult,
   type RuntimeFailureClass,
+  type RuntimeLogFields,
   type RuntimeLogIds,
   type RuntimeLogOutcome,
   type RuntimeResponseCode,
@@ -40,6 +41,7 @@ export interface RequestNote {
   authorization: RuntimeAuthorizationResult;
   outcome?: RuntimeLogOutcome;
   code?: RuntimeResponseCode;
+  rejection?: RuntimeLogFields["code"];
   routingEpoch?: bigint;
   revision?: string;
   failureClass?: RuntimeFailureClass;
@@ -201,4 +203,18 @@ export function ownerInterrupted(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
   const marks = error as { readonly retryable?: unknown; readonly durableObjectReset?: unknown };
   return marks.retryable === true || marks.durableObjectReset === true;
+}
+
+export type SpeechReferral = Readonly<{ text: string; resource: string }>;
+
+export async function withSpeechReferral(
+  response: Response,
+  referral?: SpeechReferral,
+): Promise<Response> {
+  if (!referral) return response;
+  const body = (await response.json()) as object;
+  return new Response(JSON.stringify({ ...body, referral }), {
+    status: response.status,
+    headers: response.headers,
+  });
 }

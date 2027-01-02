@@ -106,7 +106,7 @@ function plotFact(record: unknown): VisitorPlotFact | undefined {
   const fields = fieldsOf(PLOT_FACT_FIELDS, action);
   // A harvest names the seed it yielded only when it yielded some.
   const seeds = action === "plot-harvest" && "seeds" in record;
-  const stand = action === "plot-release" && "offersStand" in record;
+  const stand = action === "plot-release";
   if (
     fields &&
     typeof record.personaId === "string" &&

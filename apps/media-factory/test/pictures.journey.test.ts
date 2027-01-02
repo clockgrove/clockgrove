@@ -398,7 +398,10 @@ describe("pictures of what a visitor perceives", () => {
       expect(scene.light).toBe("illuminated");
       const { prompt } = await paintRequest(scene, undefined);
       expect(prompt.split("\n")[0]).toBe(`Paint this one moment of a game, ${words}.`);
-      if (entities.length) expect(prompt).toContain('labelled "OpalFlame", with captions ["lit"]');
+      if (entities.length)
+        expect(prompt).toContain(
+          'labelled "OpalFlame", lit (show flame or glow), with captions ["lit"]',
+        );
       else expect(prompt).not.toContain("labelled");
     }
   });

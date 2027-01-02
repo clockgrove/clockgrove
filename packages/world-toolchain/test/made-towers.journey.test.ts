@@ -19,6 +19,7 @@ import {
   buildWorldPack,
   decodeResource,
   encodeResource,
+  lintWorldPack,
   parseVisitorPolicy,
   validateWorldPack,
 } from "../../world-pack-sdk/src/index.js";
@@ -43,7 +44,8 @@ async function play(source: MadeSource, walkthrough: readonly { exit: string }[]
   const world = seededPlayWorld(source, seeded.value);
   if (!world.ok) throw new Error(world.error.message);
   expect(world.policy).toMatchObject({ livingOnly: true, sharedGuests: true, maximumPlayers: 1 });
-  expect(world.policy.game).toBeUndefined();
+  expect(world.policy).not.toHaveProperty("game");
+  expect(world.policy.games).toMatchObject([{ id: "journey" }]);
   let step = await world.act(world.initial, 1, "visitor.join", {});
   for (const move of walkthrough) {
     if (!step.position) throw new Error("guest could not advance");
@@ -168,3 +170,46 @@ it("makes 100 small towers from seeds without a model, and every one offered is 
     });
   expect(fetch).not.toHaveBeenCalled();
 }, 120_000);
+
+it("keeps unmarked maker 2 names bare and copies only authored item readings", async () => {
+  const pack = readableSdkSource(await readPackDirectory(TOWER));
+  const tower = await validateWorldPack(pack, packPorts);
+  if (!tower.ok) throw new Error("tower must validate");
+  expect(lintWorldPack(tower.value)).toEqual([]);
+  const path = "policies/generator.json";
+  const generator = decodeResource(pack.resources[path]!, "generator") as {
+    items: Record<string, unknown>[];
+    things: { min: number; max: number };
+  };
+  generator.things = { min: 1, max: 1 };
+  const part = { ...generator.items[0] };
+  delete part.article;
+  for (const reading of [
+    { name: "Excalibur" },
+    { name: "Marta's key", proper: true },
+    { name: "pebbles", article: "some" },
+  ]) {
+    generator.items = [{ ...part, ...reading }];
+    const bytes = encodeResource(generator);
+    const input = { ...pack, resources: { ...pack.resources, [path]: bytes } };
+    const made = await makeWorld(input, 9, checkMadeGame);
+    if (!made.ok) throw new Error(made.refusal.message);
+    expect(made.record.maker).toBe(2);
+    const policy = decodeResource(
+      made.source.resources["policies/tower.maker.visitors.json"]!,
+      "visitors",
+    ) as {
+      entities: { id: string; description: string }[];
+    };
+    expect(policy.entities.length).toBeGreaterThan(0);
+    for (const { id, description, ...words } of policy.entities) expect(words).toEqual(reading);
+    expect((await replayMadeWorld(input, made.record)).ok).toBe(true);
+    const validated = await validateWorldPack(input, packPorts);
+    if (!validated.ok) throw new Error("generator must validate");
+    expect(lintWorldPack(validated.value).map(({ code, path }) => ({ code, path }))).toEqual(
+      reading.name === "Excalibur"
+        ? [{ code: "MISSING_ARTICLE", path: "policies/generator.json#items" }]
+        : [],
+    );
+  }
+});

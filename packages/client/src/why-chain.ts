@@ -20,11 +20,11 @@ export interface WhyPanel {
 const comic = fieldsAt("why");
 export const decodeWhyCaptions = comic(
   { steps: list(decodeNotebookChange), captions: list(string) },
-  { key: string, reason: string },
+  { key: string, reason: string, reasonCode: string },
 );
 
 export function decodeWhyStrip(value: unknown) {
   return "reason" in record(value, "strip")
-    ? comic({ reason: string })(value)
+    ? comic({ reason: string }, { reasonCode: string })(value)
     : comic({ madeBy: choice("ai"), alt: string, image })(value);
 }

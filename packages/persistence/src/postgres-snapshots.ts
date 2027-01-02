@@ -81,7 +81,6 @@ const COLUMNS = `tenant_id, world_id, timeline_id, partition_id, space_id, snaps
 interface SnapshotWrite {
   readonly covering: SnapshotRef;
   readonly cognition: EncodedPartitionCognition | undefined;
-  readonly acceptsPrevious?: (ref: SnapshotRef) => boolean;
 }
 
 function snapshotRow({ covering: ref }: SnapshotWrite) {
@@ -192,7 +191,7 @@ export function committedPartitionOf(
 }
 
 /**
- * PartitionSnapshotStore over `clockgrove.snapshots` (migration 0013). Each call is one short authorized
+ * PartitionSnapshotStore over `clockgrove.snapshots`. Each call is one short authorized
  * transaction under RLS, never inside a journal transaction; rows are only appended, and a snapshot's
  * cognition record only by the transaction that appends its row.
  */
@@ -298,13 +297,8 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
             refs.set(item.covering.scope.partitionId, item.covering);
             pending.delete(id);
           }
-          for (const { covering, acceptsPrevious } of pending.values()) {
-            if (!acceptsPrevious) throw new SnapshotConflictError(covering.snapshotId);
-            missing.push({
-              part: covering.scope.partitionId,
-              through: covering.coveredPartitionSequence.toString(),
-            });
-          }
+          const conflict = pending.keys().next().value;
+          if (conflict !== undefined) throw new SnapshotConflictError(conflict);
         }
       }
       if (missing.length) {
@@ -321,11 +315,6 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
         for (const row of latest.rows) {
           const ref = decodeRef(row as Row);
           refs.set(ref.scope.partitionId, ref);
-        }
-        for (const { covering, acceptsPrevious } of pending.values()) {
-          const kept = refs.get(covering.scope.partitionId);
-          if (!kept || !acceptsPrevious?.(kept))
-            throw new SnapshotConflictError(covering.snapshotId);
         }
       }
       return refs;
@@ -398,7 +387,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
   }
 
   /**
-   * Up to `limit` partitions due for a snapshot (migration 0030): no compatible one yet, or the head
+   * Up to `limit` partitions due for a snapshot: no compatible one yet, or the head
    * at least `interval` events past the latest compatible one; least recently attempted first, then
    * most behind. Listing them stamps each as attempted. Each comes with its world's system principal
    * and a `public_scene` ceiling, the class of snapshots and of the events they copy.
@@ -412,7 +401,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
       readonly scope: WorldPartitionScope;
     }[]
   > {
-    // The current compatibility set but the pack hash, which 0030 takes from each world's installation.
+    // snapshot_due_partitions adds the pack hash from each world's installation.
     const { packContentHash: _pack, ...current } = snapshotCompatibility("");
     return withClientTransaction(this.client, {}, async () => {
       const result = await this.client.query(
@@ -453,7 +442,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
 // is never part of a public guest's reconstruction. For a public bucket
 // checkpoint, let the same query select birth for batched replay instead.
 // Missing or invalid artifact rows still go through publicSnapshotBytes.
-export const listedSnapshotSql = `LEFT JOIN LATERAL (
+const checkpointSql = `LEFT JOIN LATERAL (
   SELECT to_jsonb(recent) AS ref, bytes.*
   FROM (
     SELECT ${REF_COLUMNS} FROM clockgrove.snapshots
@@ -469,7 +458,9 @@ export const listedSnapshotSql = `LEFT JOIN LATERAL (
   ) bytes ON true
   WHERE recent.compatibility @> c.compatible
   ORDER BY recent.covered_partition_sequence::bigint DESC LIMIT 1
-) checkpoint ON (checkpoint.in_bucket AND NOT checkpoint.tombstoned
+) checkpoint`;
+export const historySnapshotSql = `${checkpointSql} ON true`;
+export const listedSnapshotSql = `${checkpointSql} ON (checkpoint.in_bucket AND NOT checkpoint.tombstoned
   AND checkpoint.privacy_class='public_scene' AND checkpoint.encryption='none') IS NOT TRUE`;
 
 export async function listedSnapshot(row: Row, pack: string) {

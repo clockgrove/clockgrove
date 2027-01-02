@@ -45,6 +45,7 @@ import {
   ROUND_ALONE,
   readScenePerceptions,
 } from "./scene-perceptions.js";
+import { type SceneInputs, sceneInputs, stayHistory } from "./stay-history.js";
 import type { RuntimeScope } from "./types.js";
 import { behaviorPolicyOf, visitorPolicyOf } from "./visitors.js";
 import {
@@ -53,6 +54,7 @@ import {
   publicVisitor,
   worldAuthorization,
 } from "./world-commands.js";
+import { worldMediaStore } from "./world-media-store.js";
 
 interface GuestSpeech {
   readonly speaker:
@@ -79,7 +81,12 @@ const forOnePlayer = (kind: string) =>
     : {};
 
 type Perception = { category: string; private?: true } & (
-  | { text: string; personId?: string; placeId?: string }
+  | {
+      text: string;
+      personId?: string;
+      placeId?: string;
+      hearingCause?: Extract<ScenePerception, { detailLevel: "full" }>["hearingCause"];
+    }
   | { speech: GuestSpeech }
 );
 type PerceivedEvent = Perception & { eventId: string };
@@ -165,6 +172,7 @@ export type GuestPerceptionQuery =
   | { readonly eventIds: readonly string[] }
   | {
       readonly latest: number;
+      readonly cited?: (journalId: string) => Promise<boolean>;
       /** Internal review reads the same admitted items, before recap pagination. */
       report?(item: Perception, frame: ScenePerception, source: PerceivedSource): void;
       readonly attempts?: true;
@@ -207,8 +215,16 @@ export async function readGuestPerceptions(
   if (!personaId || !worldMembershipId || context.callerKind !== "person")
     throw new AuthorizationRefusedError("only a visitor reads their perceptions here");
   const authorization = worldAuthorization(context);
+  const page = again && "latest" in again ? again : undefined;
+  const current =
+    page && !scope.timelineId.startsWith("branch:")
+      ? (await reader.stayStates(authorization, scope, [scope.spaceId])).get(scope.spaceId)
+      : undefined;
   const stored =
-    claimed?.stored ?? subscription?.stored ?? (await reader.hydrate(authorization, scope));
+    claimed?.stored ??
+    subscription?.stored ??
+    current ??
+    (await reader.hydrate(authorization, scope));
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const head = stored.coveredHeadSequence;
   const acrossPlaces =
@@ -220,7 +236,6 @@ export async function readGuestPerceptions(
     : await guestScenePosition(client, authorization, place);
   let { consumed, watchedFrom } = position;
   let latestPosition = { partitionId: stored.partitionId as string, sequence: 0n };
-  const page = again && "latest" in again ? again : undefined;
   if (page?.at && isWorldWatcher(context))
     throw new AuthorizationRefusedError("only players may revisit a look");
   // A watcher never joins: they perceive from their first look on.
@@ -234,6 +249,7 @@ export async function readGuestPerceptions(
   // that event, so include it until the ordinary feed cursor has consumed it.
   let pageable = false;
   let partitioned = false;
+  let policies: import("@clockgrove/persistence").InstalledWorldResources | undefined;
   let entryPolicy: ReturnType<typeof visitorPolicyOf>;
   if (
     !isWorldWatcher(context) &&
@@ -246,9 +262,10 @@ export async function readGuestPerceptions(
   ) {
     const installed =
       claimed?.resources ?? (await reader.installedResources(authorization, scope, "policies"));
-    const policies = installed.resources.map(({ content, path }) => decodeResource(content, path));
-    entryPolicy = visitorPolicyOf(policies);
-    partitioned = !!behaviorPolicyOf(policies)?.places;
+    policies = installed;
+    const decoded = installed.resources.map(({ content, path }) => decodeResource(content, path));
+    entryPolicy = visitorPolicyOf(decoded);
+    partitioned = !!behaviorPolicyOf(decoded)?.places;
     if (page && !page.at && !page.report && entryPolicy)
       pageable = await keepsNotebook(client, authorization, scope, entryPolicy.notebook);
   }
@@ -281,7 +298,7 @@ export async function readGuestPerceptions(
   const own = new Map<string, OwnCause>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
-  const through = follow || page?.at === "last" ? head : consumed;
+  const through = follow || (page?.report && page.cited) || page?.at === "last" ? head : consumed;
   const read = async (
     scope: RuntimeScope,
     context: TrustedExecutionContext,
@@ -318,6 +335,9 @@ export async function readGuestPerceptions(
       },
       {
         after,
+        ...(inputs && { inputs }),
+        ...(policies && { policies }),
+        ...(replays && { stay: replays(stored.partitionId, after) }),
         stored,
         describe: false,
         cues: [],
@@ -325,6 +345,7 @@ export async function readGuestPerceptions(
         worldMedia,
         guestEvidence: {
           countRepeats: !!follow,
+          ...(page?.report && page.cited && { heardBeforeMute: page.cited }),
           ...(claimed && {
             claimed,
             lookResources: claimed.resources,
@@ -413,6 +434,7 @@ export async function readGuestPerceptions(
                           : category,
                     ...(seat ? { private: true as const } : forOnePlayer(category)),
                     text: frame.description,
+                    ...("hearingCause" in frame && { hearingCause: frame.hearingCause }),
                     ...heardDoor(frame),
                     ...(source.hearing && { change: source.hearing }),
                     ...subject,
@@ -491,9 +513,44 @@ export async function readGuestPerceptions(
     (mergePlaces && !seatsOnly) || ((page || eventIds) && partitioned)
       ? await playerStays(client, authorization, place)
       : [];
+  let inputs: SceneInputs | undefined;
+  let replays: Awaited<ReturnType<typeof stayHistory>> | undefined;
   if (stays.length) {
-    for (const stay of stays) {
-      if (full() || (past && page?.at !== "last")) break;
+    const states = await reader.stayStates(authorization, scope, [
+      ...new Set(stays.map((s) => s.spaceId).filter((id) => id !== scope.spaceId)),
+    ]);
+    const visited = stays.map((stay) => {
+      const state = stay.spaceId === scope.spaceId ? stored : states.get(stay.spaceId);
+      if (!state) throw new Error("Missing visited place");
+      return { stay, state };
+    });
+    if (policies)
+      inputs = await sceneInputs(
+        client,
+        context,
+        scope,
+        visited.map(({ stay, state }) => ({ ...scope, ...stay, partitionId: state.partitionId })),
+        await reader.installedFacts(authorization, scope, policies),
+      );
+    if (!stored.packContentHash) throw new Error("Missing stay pack");
+    replays = await stayHistory(
+      client,
+      authorization,
+      scope,
+      stored.packContentHash,
+      visited.map(({ stay, state }) => ({
+        partitionId: state.partitionId,
+        after: stay.from - 1n,
+        through: stay.through ?? through ?? state.coveredHeadSequence,
+      })),
+      undefined,
+      artifacts,
+    );
+    // A last look belongs to the latest stay with a visible scene. No
+    // earlier look can replace it, and no act or page is returned with it.
+    if (page?.at === "last") visited.reverse();
+    for (const { stay, state } of visited) {
+      if (full() || past) break;
       const there = { ...scope, spaceId: stay.spaceId };
       const visitor = {
         ...context,
@@ -504,17 +561,33 @@ export async function readGuestPerceptions(
       const local = stay.spaceId === scope.spaceId;
       const end = stay.through ?? (local ? through : null);
       if (end === null || end < stay.from) continue;
-      past =
-        (await read(
-          there,
-          visitor,
-          local ? stored : await reader.hydrate(authorization, there),
-          stay.from - 1n,
-          end,
-          true,
-        )) ?? past;
+      past = (await read(there, visitor, state, stay.from - 1n, end, true)) ?? past;
     }
   } else if (!seatsOnly && through !== null && after !== null) {
+    if (
+      page &&
+      !scope.timelineId.startsWith("branch:") &&
+      stored.packContentHash &&
+      after < through
+    ) {
+      replays = await stayHistory(
+        client,
+        authorization,
+        scope,
+        stored.packContentHash,
+        [{ partitionId: place.partitionId, after, through }],
+        undefined,
+        artifacts,
+      );
+      if (policies)
+        inputs = await sceneInputs(
+          client,
+          context,
+          scope,
+          [place],
+          await reader.installedFacts(authorization, scope, policies),
+        );
+    }
     past = await read(scope, context, stored, after, through);
   }
   // A crossing changes the membership that names the same player. Recheck the
@@ -663,6 +736,7 @@ export async function readVisitorPage(
     !personaId ||
     !worldMembershipId ||
     ![
+      "visitor.media",
       "visitor.perception",
       "visitor.outcome",
       "visitor.speech",
@@ -675,7 +749,8 @@ export async function readVisitorPage(
     maxEvents > 1000
   )
     throw new AuthorizationRefusedError("visitor events refused");
-  const personal = name === "visitor.perception" || name === "visitor.outcome";
+  const personal =
+    name === "visitor.perception" || name === "visitor.outcome" || name === "visitor.media";
   // Players keep their principal when a crossing changes their place membership.
   const subject = personal
     ? digest([name, scope.tenantId, scope.worldId, scope.timelineId, principalId])
@@ -705,6 +780,27 @@ export async function readVisitorPage(
     // The SDK attaches the new cursor only to the last occurrence of a batch.
     // Give each item its own checkpoint, including siblings of one journal event.
     const events: { eventId: string; timestamp: string; data: Record<string, unknown> }[] = [];
+    const page = async (scene: string, hasMore: boolean) => {
+      const next = await new SignJWT({ scene })
+        .setSubject(subject)
+        .setProtectedHeader({ alg: "HS256", typ: cursorType })
+        .sign(key);
+      return { events, cursor: next, truncated: false, hasMore };
+    };
+    if (name === "visitor.media") {
+      const { position, clip, hasMore } = await worldMediaStore(
+        (run) => run(client),
+        scope,
+        0,
+      ).readyTurn(scope.timelineId, JSON.stringify([principalId, personaId]), previous?.scene);
+      if (clip)
+        events.push({
+          eventId: digest([subject, clip]),
+          timestamp: nowDate().toISOString(),
+          data: { clip },
+        });
+      return page(position, hasMore);
+    }
     const after = Number(previous?.scene ?? 0);
     let receivedPosition: number | undefined;
     const read = await readGuestPerceptions(
@@ -732,11 +828,7 @@ export async function readVisitorPage(
       },
     );
     const scene = receivedPosition ?? read.next!;
-    const next = await new SignJWT({ scene: String(scene) })
-      .setSubject(subject)
-      .setProtectedHeader({ alg: "HS256", typ: cursorType })
-      .sign(key);
-    return { events, cursor: next, truncated: false, hasMore: scene < read.next! };
+    return page(String(scene), scene < read.next!);
   }
   const authorization = worldAuthorization(context);
   const attachment = {

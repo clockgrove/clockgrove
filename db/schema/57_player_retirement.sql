@@ -1,5 +1,4 @@
--- Old rows and births during the writer rollout are ineligible. Only the
--- table owner can provision an encrypted world, and only at birth.
+-- Only privileged provisioning can opt a world into encrypted journals at birth.
 ALTER TABLE clockgrove.worlds ADD COLUMN encrypted_player_journal boolean NOT NULL DEFAULT false;
 
 CREATE FUNCTION clockgrove.guard_player_journal_format() RETURNS trigger
@@ -31,6 +30,7 @@ DECLARE
   subjects text[];
   family text[];
   undo_key bigint;
+  busy_member tid;
   child record;
   evidence record;
   deferred boolean := false;
@@ -54,7 +54,7 @@ BEGIN
       PERFORM FROM clockgrove.worlds h WHERE h.tenant_id=t AND h.world_id=town
         AND h.encrypted_player_journal FOR NO KEY UPDATE;
       IF NOT FOUND THEN
-        RAISE EXCEPTION 'This world predates player erasure. Its owner can recreate it to support erasure.';
+        RAISE EXCEPTION 'This world does not encrypt player journals. Its owner can recreate it to support erasure.';
       END IF;
       IF EXISTS (SELECT FROM clockgrove_birth.kept_worlds k
                  WHERE k.tenant_id=t AND k.world_id=town) THEN
@@ -78,10 +78,28 @@ BEGIN
         ORDER BY h.world_id FOR NO KEY UPDATE OF h
       LOOP
         IF NOT child.encrypted_player_journal THEN
-          RAISE EXCEPTION 'A private world predates player erasure. Its owner can recreate it to support erasure.';
+          RAISE EXCEPTION 'A private world does not encrypt player journals. Its owner can recreate it to support erasure.';
         END IF;
         family := array_append(family,child.world_id);
       END LOOP;
+
+      -- A sealing writer holds its membership FOR SHARE before it takes the
+      -- world FOR SHARE. Probe without waiting while we hold the world. The
+      -- two scans share a snapshot, so only a locked tuple can be missing.
+      WITH members AS (
+        SELECT m.ctid AS id FROM clockgrove.world_memberships m
+        WHERE tenant_id=t AND world_id=ANY(family) AND principal_id=ANY(subjects)
+          AND clockgrove.membership_in_force(m)
+      ), acquired AS (
+        SELECT live.ctid AS id FROM clockgrove.world_memberships live JOIN members ON members.id=live.ctid
+        WHERE clockgrove.membership_in_force(live)
+        FOR NO KEY UPDATE OF live SKIP LOCKED
+      )
+      SELECT members.id INTO busy_member FROM members LEFT JOIN acquired USING (id)
+      WHERE acquired.id IS NULL LIMIT 1;
+      IF FOUND THEN
+        RAISE EXCEPTION 'Membership in use' USING ERRCODE='CG570';
+      END IF;
 
       -- Drain every membership before destroying any key. DELETE then sees
       -- first contributions that committed while the UPDATE was waiting.
@@ -106,7 +124,16 @@ BEGIN
         END IF;
       END LOOP;
       EXIT;
-    EXCEPTION WHEN SQLSTATE 'CG569' THEN
+    EXCEPTION WHEN SQLSTATE 'CG570' THEN
+      -- Family locks have rolled back. Wait for just this tuple, then
+      -- release it too before retrying in family order with a fresh snapshot.
+      BEGIN
+        PERFORM FROM clockgrove.world_memberships busy WHERE busy.ctid=busy_member
+          AND clockgrove.membership_in_force(busy) FOR NO KEY UPDATE;
+        RAISE EXCEPTION 'Retry family' USING ERRCODE='CG571';
+      EXCEPTION WHEN SQLSTATE 'CG571' THEN NULL;
+      END;
+    WHEN SQLSTATE 'CG569' THEN
       PERFORM pg_advisory_xact_lock_shared(undo_key);
     END;
   END LOOP;

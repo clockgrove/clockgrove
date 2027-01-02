@@ -309,8 +309,6 @@ export function decodeAuthorityDecision(
   );
 }
 
-export type CommandReceiptProvenance = "attributed" | "legacy-wave0";
-
 export type JsonValue =
   | null
   | boolean
@@ -321,14 +319,14 @@ export type JsonValue =
 
 export interface CommandReceipt {
   readonly version: 1;
-  readonly provenance: CommandReceiptProvenance;
+  readonly provenance: "attributed";
   readonly tenantId: TenantId;
   readonly commandId: CommandId;
   readonly requestHash: string;
   readonly status: CommandReceiptStatus;
   readonly target: ActorAddress;
-  readonly attribution?: AttributionIntent;
-  readonly actionId?: ActionId;
+  readonly attribution: AttributionIntent;
+  readonly actionId: ActionId;
   readonly correlationId: CorrelationId;
   readonly traceId: string;
   readonly causationId?: CausationId;
@@ -395,23 +393,14 @@ export function decodeCommandReceipt(
       "expected",
       "committedEventIds",
       "createdAt",
-    ],
-    [
       "attribution",
       "actionId",
-      "causationId",
-      "authorityDecisionId",
-      "result",
-      "committedAt",
-      "failedAt",
     ],
+    ["causationId", "authorityDecisionId", "result", "committedAt", "failedAt"],
     path,
   );
   literalVersion(input.version, 1, `${path}.version`);
-  const provenance = (["attributed", "legacy-wave0"] as const).find(
-    (candidate) => candidate === input.provenance,
-  );
-  if (provenance === undefined)
+  if (input.provenance !== "attributed")
     throw new ContractDecodeError(`${path}.provenance`, "unknown provenance");
   const status = COMMAND_RECEIPT_STATUSES.find((candidate) => candidate === input.status);
   if (status === undefined) throw new ContractDecodeError(`${path}.status`, "unknown status");
@@ -421,32 +410,17 @@ export function decodeCommandReceipt(
   if (target.tenantId !== tenantId) {
     throw new ContractDecodeError(`${path}.tenantId`, "must equal target tenant");
   }
-  const attribution = optional(input, "attribution", decodeAttributionIntent, path);
-  const actionId = optionalId(input, "actionId", "ActionId", path);
+  const attribution = decodeAttributionIntent(input.attribution, `${path}.attribution`);
+  const actionId = id(input, "actionId", "ActionId", path);
   const authorityDecisionId = optionalId(input, "authorityDecisionId", "AuthorityDecisionId", path);
-  if (provenance === "attributed") {
-    demand(attribution !== undefined, `${path}.attribution`, "required for attributed receipts");
-    demand(actionId !== undefined, `${path}.actionId`, "required for attributed receipts");
-    if (attribution?.causalRootActionId !== actionId) {
-      throw new ContractDecodeError(
-        `${path}.actionId`,
-        "must equal attribution.causalRootActionId",
-      );
-    }
-    demand(
-      (status === "pending") === (authorityDecisionId === undefined),
-      `${path}.authorityDecisionId`,
-      "required exactly when the receipt is not pending",
-    );
-  } else {
-    forbid(attribution !== undefined, `${path}.attribution`, "forbidden for legacy-wave0 receipts");
-    forbid(actionId !== undefined, `${path}.actionId`, "forbidden for legacy-wave0 receipts");
-    forbid(
-      authorityDecisionId !== undefined,
-      `${path}.authorityDecisionId`,
-      "forbidden for legacy-wave0 receipts",
-    );
+  if (attribution.causalRootActionId !== actionId) {
+    throw new ContractDecodeError(`${path}.actionId`, "must equal attribution.causalRootActionId");
   }
+  demand(
+    (status === "pending") === (authorityDecisionId === undefined),
+    `${path}.authorityDecisionId`,
+    "required exactly when the receipt is not pending",
+  );
 
   const committedEventIds = uniqueIds(
     input.committedEventIds,
@@ -483,7 +457,7 @@ export function decodeCommandReceipt(
   return freeze(
     withDefined({
       version: 1 as const,
-      provenance,
+      provenance: "attributed" as const,
       tenantId,
       commandId: id(input, "commandId", "CommandId", path),
       requestHash: string(input.requestHash, `${path}.requestHash`),

@@ -17,6 +17,8 @@ import {
   otlpExporter,
   RESOURCE,
 } from "./otlp-telemetry-sink.js";
+import { playWait } from "./play-metrics.js";
+import type { PlayObservation } from "./play-observation.js";
 
 export interface EngineEnvironment extends OtlpTelemetryEnvironment {
   readonly TELEMETRY_PSEUDONYM_KEY?: string;
@@ -80,6 +82,8 @@ function instruments(labels: Labels, startMs: number, endMs: number) {
     });
     // Window sums must include even a series with just one event and no counter baseline.
     if (
+      name === "clockgrove.visitor.reports" ||
+      name === "clockgrove.play.calls" ||
       name === "clockgrove.model.calls" ||
       name === "clockgrove.model.cost_microusd" ||
       name === "clockgrove.games.started"
@@ -127,6 +131,46 @@ async function send(post: Post, span: object | null, metrics: object[]) {
       }),
     );
   await Promise.all(requests.map(async (request) => (await request).body?.cancel()));
+}
+
+/** Signal a newly filed report without exposing visitors or review evidence. */
+export function observeVisitorReport(worldId: string): void {
+  background(async (post) => {
+    const time = now();
+    const { metrics, sum } = instruments({ "clockgrove.world.id": worldId }, time, time);
+    sum("clockgrove.visitor.reports", 1);
+    await send(post, null, metrics);
+  });
+}
+
+export function observePlay(event: PlayObservation): void {
+  background(async (post) => {
+    const { worldId, kind, outcome, startMs, endMs, modelMs } = event;
+    const labels = {
+      "clockgrove.world.id": worldId,
+      "clockgrove.play.kind": kind,
+      "clockgrove.play.outcome": outcome,
+    };
+    const { metrics, sum, histogram } = instruments(labels, startMs, endMs);
+    const elapsed = endMs - startMs;
+    sum("clockgrove.play.calls", 1);
+    histogram("clockgrove.play.duration", elapsed / 1000);
+    histogram("clockgrove.play.world.duration", (elapsed - modelMs) / 1000);
+    histogram("clockgrove.play.model.duration", modelMs / 1000);
+    metrics.push({
+      name: "clockgrove.play.duration.ms.event",
+      gauge: {
+        dataPoints: [
+          {
+            attributes: keyValues(labels),
+            timeUnixNano: nanos(endMs),
+            asDouble: elapsed,
+          },
+        ],
+      },
+    });
+    await send(post, null, metrics);
+  });
 }
 
 export function observeBudgets({
@@ -225,7 +269,7 @@ export async function observeAdapter<T extends { model: string; inputTokens?: nu
   const start = now();
   let result: T | undefined;
   try {
-    result = await invoke();
+    result = await playWait("modelMs", invoke);
     return result;
   } finally {
     modelCall(
@@ -378,26 +422,24 @@ export function observeGateway(feature: string, gateway: ModelGateway): ModelGat
 
   async function observe<T extends { status: string; record: Call }>(
     traceId: string | undefined,
-    pending: Promise<T>,
+    invoke: () => Promise<T>,
   ) {
-    const outcome = await pending;
+    const outcome = await playWait("modelMs", invoke);
     modelCall(feature, traceId, outcome.record, outcome.status === "failed");
     return outcome;
   }
   return {
     inspect: gateway.inspect,
     stream: (request, signal, onText) =>
-      observe(
-        request.attribution.traceId,
+      observe(request.attribution.traceId, () =>
         gateway.stream(observeAdmission(request), signal, onText),
       ),
     generateObject: (request, signal) =>
-      observe(
-        request.attribution.traceId,
+      observe(request.attribution.traceId, () =>
         gateway.generateObject(observeAdmission(request), signal),
       ),
     decide: (request, signal) =>
-      observe(request.attribution.traceId, gateway.decide(request, signal)),
+      observe(request.attribution.traceId, () => gateway.decide(request, signal)),
   };
 }
 

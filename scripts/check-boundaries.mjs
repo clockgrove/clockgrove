@@ -22,7 +22,6 @@ import {
 } from "./check-env-examples.mjs";
 import { checkFaultMatrix } from "./check-fault-matrix.mjs";
 import { checkFeatureModules } from "./check-feature-modules.mjs";
-import { checkGameSubjects } from "./check-game-subjects.mjs";
 import { checkRouteGroups } from "./check-route-groups.mjs";
 import { checkRuntimeClock } from "./check-runtime-clock.mjs";
 import { checkTestFileLimit } from "./check-test-file-limit.mjs";
@@ -1338,7 +1337,6 @@ const checks = {
     await checkTestTimeouts(repositoryRoot);
     await checkTestFileLimit(repositoryRoot);
     await checkWorldBoundaries(repositoryRoot);
-    await checkGameSubjects(repositoryRoot);
     await checkVisitorFamilies(repositoryRoot);
     await checkFeatureModules(repositoryRoot);
     await checkRouteGroups(repositoryRoot);

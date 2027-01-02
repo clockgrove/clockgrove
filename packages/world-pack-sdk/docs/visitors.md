@@ -32,7 +32,7 @@ Use these fields alongside `entrySpaceId`, `spaces` and `entities`. A path with
 | --- | --- |
 | `sharedGuests`, `privateGuests`, `livingOnly`, `maximumPlayers` | [Who may play and where](visitor-policy/guests.md) |
 | `commons` | [How guests share a world](visitor-policy/commons.md) |
-| `opening` | [Premise before the first look](visitor-policy/opening.md) |
+| `title`, `description`, `opening` | [Public world introduction and opening premise](visitor-policy/opening.md) |
 | `presentation` | [World presentation](visitor-policy/presentation.md) |
 | `narrator` | [Narrator voices](visitor-policy/narrator.md) |
 | `allowedMedia`, `guestMedia` | [Media kinds](visitor-policy/allowed-media.md) and the [guest subset](visitor-policy/guests.md) |
@@ -57,7 +57,6 @@ Use these fields alongside `entrySpaceId`, `spaces` and `entities`. A path with
 | `allowRestore` | Set to `false` to disable [restoration](../../kernel/docs/breakage.md). |
 | `games` | [Living games, points and endings](visitor-policy/games.md) |
 | `holdings`, `fixedPrivateSeed` | [Private pieces and repeatable deals](visitor-policy/holdings.md) |
-| `game` | [Single-player game](visitor-policy/single-player-game.md) |
 | `entities[].manner`, `entities[].unavailable` | [Character behaviour and fallback replies](visitor-policy/manner.md) |
 | `entities[].pursuitMs`, `entities[].cover`, `entities[].smell` | [Pursuit, hiding and scent](../../kernel/docs/pursuit.md) |
 | `entities[].discoverBy`, `entities[].group` | [How visitors find and distinguish things](visitor-policy/discovery.md) |

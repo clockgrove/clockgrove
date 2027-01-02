@@ -62,6 +62,10 @@ const EXPRESSION = 2;
 // exactly one read. A stale entry fails.
 export const ALLOWED = new Map([
   [
+    "clockgrove.request_player_erasure(text,text,jsonb):history",
+    "Check that the subject played in this family, including former players. Only the verified player can request erasure.",
+  ],
+  [
     "clockgrove.retire_player_journal(text,text,text):world_memberships",
     "Privileged player erasure revokes all memberships including future commitments and copies. It grants no access.",
   ],
@@ -142,6 +146,14 @@ export const BANS = new Map([
 // function's body cannot change without this list changing, under review. A failure prints the
 // statement's digest.
 export const PINNED = new Map([
+  [
+    "a72c8c7b22f63f131a968e056ad94400",
+    "clockgrove.forget_turn_media(): deletes delayed media for OLD's principal on that timeline and its branches only when no membership there remains in force after a crossing.",
+  ],
+  [
+    "fdd5bdb0ffe13c2631c35e1f587c0e56",
+    "The deferred constraint trigger membership_ends_turn_media: AFTER DELETE OR UPDATE, executing forget_turn_media at commit.",
+  ],
   [
     "8a3552ccd4ef92d09526336584b556fc",
     "guard_visitor_admission locks and checks the joining principal for active removal and pending family erasure.",
@@ -427,8 +439,8 @@ const BODY_STATEMENTS = new Set([
 // one of these names, so an unqualified call always reaches pg_catalog.
 const BUILTINS = new Set(
   `array_agg array_append array_fill array_ndims array_position array_remove bool_and bool_or btrim cardinality
-  char_length clock_timestamp convert_from convert_to count current_setting date_trunc decode encode extract
-  floor format gen_random_uuid generate_series hashtext hashtextextended isfinite json_to_recordset
+  char_length clock_timestamp convert_from convert_to count current_database current_setting date_trunc decode encode extract
+  floor format gen_random_uuid generate_series has_database_privilege has_function_privilege hashtext hashtextextended isfinite json_to_recordset
   json_typeof jsonb_agg
   jsonb_array_elements jsonb_array_elements_text jsonb_array_length jsonb_build_array
   jsonb_build_object jsonb_each jsonb_object_agg jsonb_object_keys jsonb_path_exists
@@ -437,7 +449,7 @@ const BUILTINS = new Set(
   pg_current_snapshot pg_current_xact_id pg_get_serial_sequence pg_get_userbyid pg_has_role
   pg_try_advisory_xact_lock pg_try_advisory_xact_lock_shared pg_visible_in_snapshot plainto_tsquery regexp_replace regexp_split_to_array
   repeat replace right round row_number set_config sha256 starts_with statement_timestamp string_agg
-  string_to_array strpos substr sum timezone to_char to_jsonb to_tsvector transaction_timestamp trunc ts_rank
+  string_to_array strpos substr sum timezone to_char to_jsonb to_regprocedure to_tsvector transaction_timestamp trunc ts_rank
   unnest`.split(/\s+/u),
 );
 // Functions that run a query given as text or read whole tables by name: never allowed.
@@ -480,7 +492,7 @@ const FROM_BUILTINS = {
 };
 // Catalog relations a FROM may read; the check does not list their columns.
 const CATALOG_RELATIONS = new Set(
-  "pg_class pg_constraint pg_namespace pg_settings pg_timezone_names"
+  "pg_class pg_constraint pg_namespace pg_roles pg_settings pg_timezone_names"
     .split(" ")
     .map((name) => `pg_catalog.${name}`),
 );

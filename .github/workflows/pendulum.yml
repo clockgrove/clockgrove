@@ -29,7 +29,7 @@ env:
   PENDULUM_REVIEWER_HARNESS: "" # the reviewer's harness; empty: codex on a ChatGPT login (local mode; never an API key), else PENDULUM_HARNESS
   PENDULUM_CREDENTIAL: plan # api; plan only for your own repository
   PENDULUM_MAX_CONCURRENT: 8 # the machine budget, not a process rule: work that overlaps is ordered by its blockers, not by this number (owner, 2026-12-02)
-  PENDULUM_MAX_PARTS: 8
+  PENDULUM_MAX_PARTS: 16
   PENDULUM_DAILY_USD: 2000
   PENDULUM_MAX_USD: 50
   PENDULUM_MAX_OBJECTIVE_USD: "" # one Objective's dollars across all its stages and parts; empty: no cap
