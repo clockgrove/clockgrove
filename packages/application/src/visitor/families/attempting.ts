@@ -1088,6 +1088,19 @@ function ask(
   const chosen = guidance
     ? directionTo(menu, named.action)
     : menu && direct?.(named.action, menu.acts, act, confirm);
+  if (chosen?.refusal)
+    return { ...refused(chosen.refusal), visitorDenial: "policy-denied" as const };
+  if (
+    !chosen &&
+    menu &&
+    direct &&
+    confirm === undefined &&
+    /^follow\s+/iu.test(named.action.trim())
+  )
+    return {
+      ...refused({ code: "no-effect", reason: "You can only follow another player who is here." }),
+      visitorDenial: "policy-denied" as const,
+    };
   if (guidance && !chosen)
     return { ...fitsNone(menu, act, true), visitorDenial: "policy-denied" as const };
   if (chosen)
