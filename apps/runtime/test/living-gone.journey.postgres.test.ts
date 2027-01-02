@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 15
 // test-claim: A guest whose private world no longer exists is told so on both doors, and no one else is told anything of it.
-// test-reason: Real expiry removes worlds and identities that signed guest tokens still name.
+// test-reason: Real expiry removes worlds and identities that guest tokens still name.
 import { expect, it, onTestFinished } from "vitest";
 import { adminSql } from "./admin-sql.js";
 import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
@@ -33,8 +33,9 @@ it("tells a player that their private world is gone", async () => {
   };
   const { tenantId, ...untenanted } = kept.world;
   const stranger = await mint(untenanted);
-  expect(await guestScope(world.origin, stranger)).toEqual(kept.world);
-  expect(JSON.parse(atob(stranger.split(".")[1]!)).world.tenantId).toBe(tenantId);
+  const destination = await guestScope(world.origin, stranger);
+  expect(destination).toEqual(kept.world);
+  expect(destination.tenantId).toBe(tenantId);
   const refused = await look(stranger, kept.world);
   expect(refused[0]).toBe(403);
   await sql(`UPDATE clockgrove_birth.kept_worlds SET surrendered = true
@@ -55,8 +56,7 @@ it("tells a player that their private world is gone", async () => {
       ]);
     }
   }
-  const [head, body, signature] = only.token.split(".");
-  const forged = `${head}.${body}.${signature!.split("").reverse().join("")}`;
+  const forged = only.token.slice(0, -1) + (only.token.endsWith("a") ? "b" : "a");
   expect(await look(forged, only.world)).toMatchObject([401, { error: "authentication_refused" }]);
   expect(await look(stranger, kept.world)).toEqual(refused);
   expect((await call("play_look", { token: kept.token })).error).toBe(false);

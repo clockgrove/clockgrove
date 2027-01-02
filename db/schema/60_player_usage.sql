@@ -96,5 +96,5 @@ BEGIN
   RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.retire_player_usage() FROM PUBLIC;
-CREATE TRIGGER retire_player_usage AFTER INSERT OR UPDATE ON clockgrove.pending_player_erasures
+CREATE TRIGGER retire_player_usage AFTER INSERT OR UPDATE OF deferred ON clockgrove.pending_player_erasures
   FOR EACH ROW EXECUTE FUNCTION clockgrove.retire_player_usage();

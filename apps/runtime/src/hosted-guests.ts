@@ -76,6 +76,7 @@ export function hostedGuests(
         const spaces = definition.policy.spaceDefinitions.map((space) => space.id);
         recordHome(query, { ...scope, spaceId: spaces[0]! });
         const authority = openGuestIssuer({
+          now,
           scope,
           spaces,
           policy: definition.policy,

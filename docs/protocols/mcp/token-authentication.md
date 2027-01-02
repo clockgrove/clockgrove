@@ -1,7 +1,9 @@
 # Token authentication
 
-`/mcp` and `/v1/*` verify `Authorization: Bearer <token>` issuer, audience, expiry and signature
-through `apps/runtime/src/trusted-issuers.ts`. Issuer and subject require an existing identity
+`/mcp` and `/v1/*` route `Authorization: Bearer <token>` through
+`apps/runtime/src/trusted-issuers.ts`. The installation checks [guest handles](guest-play.md#guest-credentials)
+against its ledger. For signed credentials it verifies issuer, audience, expiry and signature.
+A member’s issuer and subject require an existing identity
 link to a principal. MCP never enrolls, links or grants. Invalid or missing credentials outside
 [guest](../../world-and-play.md#player) [play](guest-play.md) return 401 with
 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"`.

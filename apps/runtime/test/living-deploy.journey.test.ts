@@ -119,7 +119,7 @@ it("claim 1 issues guests without opening a game database", async () => {
         db.close();
       }
     });
-  expect(tables).toContain("signing");
+  expect(tables).toContain("guest_tokens");
   expect(tables).not.toContain("games");
 });
 it("claim 2 keeps the same visitor and private scope after a definition change", async () => {
@@ -129,10 +129,15 @@ it("claim 2 keeps the same visitor and private scope after a definition change",
   const verify = () => ({ headers: { authorization: "Bearer " + token } });
   await deploy("resume", "Dawn", async (send) => {
     ({ token } = (await (await send({ method: "POST" })).json()) as { token: string });
+    expect(token.length).toBeLessThanOrEqual(60);
     ({ subject } = (await (await send(verify())).json()) as { subject: string });
     ({ token } = (await (
       await send({ ...verify(), method: "POST", body: JSON.stringify({ world }) })
     ).json()) as { token: string });
+  });
+  expect(token!.length).toBeLessThanOrEqual(60);
+  await deploy("other", "Dawn", async (send) => {
+    expect((await send(verify())).status).toBe(401);
   });
   await deploy("resume", "Dusk", async (send) => {
     const response = await send(verify());
