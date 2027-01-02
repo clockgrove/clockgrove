@@ -326,6 +326,7 @@ import {
 import {
   bindPlayMetrics,
   countPlay,
+  type ModelProgress,
   measuredOwner,
   placeRead,
   playStep,
@@ -5488,11 +5489,26 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
   }
 
   /** Guest play already waits for the terminal frame. Snapshot counters only after that work. */
-  async playTalk(...args: Parameters<ActorAgentDO["talk"]>) {
-    return measuredOwner(true, async () => {
-      const last = await lastTalkFrame(await this.talk(...args));
-      return { frame: last && encodeTalkFrame(last) };
-    });
+  async playTalk(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    participant: ConversationParticipant,
+    actorId: string,
+    request: OwnerTalkRequest,
+    traceId?: string,
+    spanId?: string,
+    notify?: ModelProgress,
+  ) {
+    return measuredOwner(
+      true,
+      async () => {
+        const last = await lastTalkFrame(
+          await this.talk(scope, context, participant, actorId, request, traceId, spanId),
+        );
+        return { frame: last && encodeTalkFrame(last) };
+      },
+      notify,
+    );
   }
 
   /** Talk: accepts the message as a turn and answers its NDJSON stream of `TalkStreamFrame`s. */

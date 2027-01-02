@@ -1,8 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { TimelineClockPolicy, VerifiedToken } from "@clockgrove/application";
 import type { CallerTarget, CheckedCaller, VisitorQuestion } from "@clockgrove/persistence";
+import { observePlay } from "./engine-telemetry.js";
 import { withGuestCitations } from "./guest-citations.js";
-import { withPlayMetrics } from "./play-metrics.js";
+import { playWorld, withPlayMetrics } from "./play-metrics.js";
 import type { RuntimeScope } from "./types.js";
 
 function once<T>(keep: (value: T) => boolean = (value) => value !== undefined) {
@@ -77,6 +78,7 @@ class PlayChecks {
   used = false;
   install(caller: CheckedCaller) {
     this.door = caller;
+    playWorld(caller.scope?.worldId);
     const { scope, play } = caller;
     if (scope && this.entry) {
       const { issuer, subject } = this.entry;
@@ -182,12 +184,14 @@ export function withPlayCalls<
       const call: { checks?: PlayChecks } = { checks: new PlayChecks() };
       return exchange.run(call, async () => {
         try {
-          const response = await withPlayMetrics(() =>
-            withPlayConnection(
-              env.HYPERDRIVE?.connectionString ?? "",
-              () => serve(request, env),
-              () => !!call.checks?.entering,
-            ),
+          const response = await withPlayMetrics(
+            () =>
+              withPlayConnection(
+                env.HYPERDRIVE?.connectionString ?? "",
+                () => serve(request, env),
+                () => !!call.checks?.entering,
+              ),
+            observePlay,
           );
           const gate = call.checks?.answered;
           if (!response.body || !gate) return response;

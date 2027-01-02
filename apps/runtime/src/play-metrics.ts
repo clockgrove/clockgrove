@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { now } from "./clock.js";
+import { SharedRefusal } from "./guest-tools/accepted.js";
+import { type PlayObservation, playKind, playOutcome, toolOutcome } from "./play-observation.js";
 
 function counters() {
   return {
@@ -13,6 +15,7 @@ function counters() {
     databaseMs: 0,
     placeMs: 0,
     modelMs: 0,
+    modelIntervals: [] as [number, number][],
     modelCalls: 0,
     usageHookMs: 0,
     retryMs: 0,
@@ -24,7 +27,39 @@ function counters() {
 }
 
 type Counters = ReturnType<typeof counters>;
-const current = new AsyncLocalStorage<(Counters & { tool?: string }) | undefined>();
+export type ModelProgress = (index: number, start: number, end?: number) => Promise<void>;
+const progress = new WeakMap<Counters, ModelProgress>();
+
+// A place deadline can win before the actor returns its counters. Keep a live
+// copy until the final RPC snapshot replaces it, without awaiting telemetry.
+export function actorModelProgress() {
+  const call = current.getStore();
+  const slots = new Map<number, number>();
+  let finished = false;
+  return {
+    finish() {
+      finished = true;
+      if (call) for (const slot of slots.values()) call.modelIntervals[slot] = [0, 0];
+    },
+    async update(index: number, start: number, end = Infinity) {
+      if (finished) return;
+      if (!call) return;
+      const slot = slots.get(index) ?? call.modelIntervals.length;
+      slots.set(index, slot);
+      call.modelIntervals[slot] = [start, end];
+    },
+  };
+}
+
+const current = new AsyncLocalStorage<
+  | (Counters & {
+      tool?: string;
+      kind?: PlayObservation["kind"];
+      outcome?: PlayObservation["outcome"];
+      worldId?: string;
+    })
+  | undefined
+>();
 
 /** Queues can invoke a callback from another call, even when this entry is unmeasured. */
 export function capturePlayMetrics() {
@@ -38,16 +73,41 @@ export function bindPlayMetrics<A extends unknown[], R>(work: (...args: A) => R)
 }
 
 /** Start before admission so that its database work is included once the SDK call is known. */
-export async function withPlayMetrics(work: () => Promise<Response>): Promise<Response> {
+export async function withPlayMetrics(
+  work: () => Promise<Response>,
+  report: (event: PlayObservation) => void,
+): Promise<Response> {
   if (current.getStore()) return work();
   const start = now();
   return current.run(counters(), async () => {
+    let response: Response | undefined;
     try {
-      return await work();
+      response = await work();
+      return response;
     } finally {
       const call = current.getStore();
-      if (call?.tool)
-        console.log(JSON.stringify({ event: "play_call", ...call, totalMs: now() - start }));
+      if (call?.tool && call.kind) {
+        const endMs = Math.max(start, now());
+        const { modelIntervals, kind, worldId, outcome, ...logged } = call;
+        // Parallel calls and nested gateway instrumentation can cover the same wait.
+        let through = start;
+        let modelMs = 0;
+        for (const [from, to] of modelIntervals.slice().sort(([a], [b]) => a - b)) {
+          modelMs += Math.max(0, Math.min(endMs, to) - Math.max(through, from));
+          through = Math.max(through, to);
+        }
+        console.log(JSON.stringify({ event: "play_call", ...logged, totalMs: endMs - start }));
+        report({
+          kind,
+          worldId: worldId ?? "unassigned",
+          startMs: start,
+          endMs,
+          modelMs,
+          outcome: response
+            ? (outcome ?? (response.ok ? "failed" : playOutcome(response.status)))
+            : "failed",
+        });
+      }
     }
   });
 }
@@ -57,9 +117,44 @@ export function recordDoor() {
   if (call) call.door = { connections: call.connections, statements: call.statements };
 }
 
-export function identifyPlayTool(tool: string): void {
+export function identifyPlayTool(tool: string, args: Record<string, unknown> = {}): void {
   const call = current.getStore();
-  if (call) call.tool = tool;
+  if (call) {
+    call.tool = tool;
+    call.kind = playKind(tool, args);
+  }
+}
+
+export function playWorld(worldId: unknown) {
+  const call = current.getStore();
+  if (call && typeof worldId === "string") call.worldId = worldId;
+}
+
+/** The SDK can refuse invalid arguments before dispatching the registered callback. */
+export function playInputRefused() {
+  const call = current.getStore();
+  if (call?.tool) call.outcome ??= "refused";
+}
+
+export function playRefusal(status: number, body: Record<string, unknown>) {
+  const call = current.getStore();
+  if (call?.tool) call.outcome = playOutcome(status, body);
+}
+
+export function playFailed(error: unknown): never {
+  if (error instanceof SharedRefusal) {
+    playRefusal(typeof error.body.status === "number" ? error.body.status : 400, error.body);
+    throw error;
+  }
+  const call = current.getStore();
+  if (call?.tool) call.outcome = "failed";
+  throw error;
+}
+
+export function playAnswer(result: Parameters<typeof toolOutcome>[0]) {
+  const call = current.getStore();
+  if (call?.tool) call.outcome = toolOutcome(result);
+  return result;
 }
 
 export function countPlay(kind: "placeVisits" | "runtimeRequests" | "looks") {
@@ -142,6 +237,14 @@ export async function unstalled<T>(ms: number, work: () => Promise<T>) {
   }
 }
 
+async function notifyModel(call: Counters, index: number, start: number, end?: number) {
+  try {
+    await progress.get(call)?.(index, start, end);
+  } catch {
+    // The place may have already answered and released its RPC callback.
+  }
+}
+
 export async function playWait<T>(
   kind: WaitKind,
   work: () => Promise<T>,
@@ -150,11 +253,21 @@ export async function playWait<T>(
   const call = current.getStore();
   if (!call) return playStep(step, work);
   const start = now();
-  if (kind === "modelMs") call.modelCalls++;
+  const index = call.modelIntervals.length;
+  if (kind === "modelMs") {
+    call.modelCalls++;
+    call.modelIntervals.push([start, Infinity]);
+    void notifyModel(call, index, start);
+  }
   try {
     return await playStep(step, work);
   } finally {
-    call[kind] += now() - start;
+    const end = now();
+    call[kind] += end - start;
+    if (kind === "modelMs") {
+      call.modelIntervals[index] = [start, end];
+      void notifyModel(call, index, start, end);
+    }
   }
 }
 
@@ -169,11 +282,20 @@ export type OwnerMetrics = { playMetrics?: Counters };
 export async function measuredOwner<T extends object>(
   enabled: boolean,
   work: () => Promise<T>,
+  notify?: ModelProgress,
 ): Promise<T & OwnerMetrics> {
   if (!enabled) return work();
   const metrics = counters();
+  if (notify) progress.set(metrics, notify);
   const reply = await current.run(metrics, work);
-  return { ...reply, playMetrics: metrics };
+  // Freeze unfinished waits at the owner deadline. Late completions can
+  // still update the live context after the answer has left.
+  const end = now();
+  const modelIntervals = metrics.modelIntervals.map(([from, to]): [number, number] => [
+    from,
+    Math.min(to, end),
+  ]);
+  return { ...reply, playMetrics: { ...metrics, modelIntervals } };
 }
 
 export function includeOwnerMetrics({ playMetrics }: OwnerMetrics): void {
@@ -187,6 +309,7 @@ export function includeOwnerMetrics({ playMetrics }: OwnerMetrics): void {
   call.roundTrips += playMetrics.roundTrips;
   call.databaseMs += playMetrics.databaseMs;
   call.modelMs += playMetrics.modelMs;
+  if (playMetrics.modelIntervals) call.modelIntervals.push(...playMetrics.modelIntervals);
   call.modelCalls += playMetrics.modelCalls;
   call.usageHookMs += playMetrics.usageHookMs;
   call.retryMs += playMetrics.retryMs;
