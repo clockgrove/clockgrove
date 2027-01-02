@@ -788,6 +788,32 @@ export class VisitorQuestion {
   }
 }
 
+/** The same ready route, either read alone or projected alongside the owner’s cold thread. */
+export function readyRuntimeSql(source: "standalone" | "talk") {
+  const [tenant, world, timeline, space] =
+    source === "talk" ? ["caller.tenant", "$1", "$2", "$3"] : ["$1", "$2", "$3", "$4"];
+  return `SELECT partition.partition_id, partition.routing_epoch::text, partition.head_sequence::text,
+                stream.stream_id, timeline.kind
+           FROM clockgrove.worlds AS world
+           JOIN clockgrove.timelines AS timeline
+             ON timeline.tenant_id = world.tenant_id AND timeline.world_id = world.world_id
+           JOIN clockgrove.timeline_partitions AS partition
+             ON partition.tenant_id = timeline.tenant_id
+            AND partition.world_id = timeline.world_id
+            AND partition.timeline_id = timeline.timeline_id
+           JOIN clockgrove.streams AS stream
+             ON stream.tenant_id = partition.tenant_id
+            AND stream.world_id = partition.world_id
+            AND stream.timeline_id = partition.timeline_id
+            AND stream.partition_id = partition.partition_id
+            AND stream.space_id = partition.space_id
+          WHERE world.tenant_id = ${tenant} AND world.world_id = ${world}
+            AND timeline.timeline_id = ${timeline} AND partition.space_id = ${space}
+            AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
+          ORDER BY stream.stream_id
+          LIMIT 1`;
+}
+
 /** Request-scoped reads of canonical placement, live state and immutable installed resources. */
 export class PostgreSqlWorldOwnerReader {
   constructor(

@@ -280,10 +280,15 @@ export async function readPlainLine(
   const installed = installation
     ? (await reader.actContent(authorization, world, installation)).installed
     : await reader.installedResources(authorization, world, "policies");
-  const policy = visitorPolicyOf(
+  return plainLineOf(
+    actorId,
     installed.resources
       .filter(({ kind }) => kind === "policies")
       .map((resource) => decodeResource(resource.content, resource.path)),
   );
+}
+
+export function plainLineOf(actorId: string, policies: readonly unknown[]) {
+  const policy = visitorPolicyOf(policies);
   return policy?.entities.find(({ id }) => id === actorId)?.unavailable ?? DEFAULT_PLAIN_LINE;
 }

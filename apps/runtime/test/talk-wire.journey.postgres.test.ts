@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 46
-// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, open the thread in one statement, accept sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and the recorded referral decision, publish the sealed prompt and run with first-step reservation and admission in one statement, and reserve wake evidence after model admission.
+// test-claim: First and later resident talks report all PostgreSQL executions and round trips through the actor owner, load the route, recovery list and policies in one statement alongside the guest save, accept the initial key, sealed inputs and lease in one statement, rank lexical memory in one statement beside a warm begin, reuse grants, recall, scene, declarations, history, heard claims and document candidates from begin and the recorded referral decision, publish the sealed prompt and run with first-step reservation and admission in one statement, and reserve wake evidence after model admission.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,6 +22,8 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
   const executions: RoundTrip[] = [];
   let roundTrips = 0;
   let measuring = false;
+  let saveReplied = false;
+  const startedBeforeSaveReply = new Set<number>();
   let beginReplied = false;
   const startedBeforeReply = new Set<number>();
   const logs: string[] = [];
@@ -38,10 +40,19 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
               () => roundTrips++,
               executions,
               (connection) => {
+                if (!saveReplied) startedBeforeSaveReply.add(connection);
                 if (!beginReplied) startedBeforeReply.add(connection);
               },
             ),
             beforeReply(send, connection) {
+              if (
+                executions.some(
+                  (trip) =>
+                    trip.connection === connection &&
+                    trip.statement.includes("clockgrove.commit_place_batch("),
+                )
+              )
+                saveReplied = true;
               if (
                 executions.some(
                   (trip) =>
@@ -74,7 +85,8 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
         await quietWire(trips);
         trips.length = executions.length = logs.length = roundTrips = 0;
         startedBeforeReply.clear();
-        beginReplied = false;
+        beginReplied = saveReplied = false;
+        startedBeforeSaveReply.clear();
         measuring = true;
         const { error, value } = await call("play_act", {
           token,
@@ -93,7 +105,7 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
           executions.filter(({ statement }) => statement.includes("clockgrove.talk_open(")),
         ).toHaveLength(0);
         // The local Worker can evict the actor between calls. A new incarnation
-        // independently identifies itself by recovering this participant's turns.
+        // loads this participant’s open turns alongside the binding.
         const cold = executions.some(
           ({ statement }) =>
             statement.includes("ORDER BY created_at, session_id") &&
@@ -162,11 +174,23 @@ it("counts the resident owner on first and later talks", async ({ onTestFinished
           executions.filter(({ statement }) => statement.includes("clockgrove.talk_ready(")),
         ).toHaveLength(1);
         expect(reserve).toBeGreaterThan(insert);
-        if (!cold) {
-          const sequential = executions
-            .slice(insert, reserve + 1)
-            .filter((trip) => trip !== ranking && !trip.statement.includes("claim_alarm("));
-          expect(sequential).toEqual([executions[insert], executions[reserve]]);
+        const preparationTrips = executions
+          .slice(position("commit_place_batch") + 1, reserve + 1)
+          .filter(
+            ({ statement }) =>
+              !statement.includes("clockgrove.talk_load(") && !statement.includes("claim_alarm("),
+          );
+        expect(
+          preparationTrips
+            .filter((trip) => trip !== ranking)
+            .map((trip) => executions.indexOf(trip)),
+        ).toEqual([insert, reserve]);
+        if (cold) {
+          const load = executions[position("talk_load")]!;
+          expect(startedBeforeSaveReply.has(load.connection)).toBe(true);
+          expect(load.statement).toContain("clockgrove_birth.pack_artifact_resources");
+          expect(load.statement).toContain("clockgrove.streams");
+          expect(load.statement).toContain("conversation_turn_fibers f");
         }
         expect(
           executions

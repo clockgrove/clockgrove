@@ -40,7 +40,12 @@ import { talkHistory } from "./talk-history.js";
 
 type Row = Readonly<Record<string, unknown>>;
 // The owner holds at most its current thread snapshot. A rotation rejects the sealed batch.
-const talkKeys = new WeakMap<Row, { key: WebCryptoKey; version: number }>();
+interface TalkKey {
+  readonly key: WebCryptoKey;
+  readonly version: number;
+  initial?: { kekId: string; wrapped: string };
+}
+const talkKeys = new WeakMap<Row, TalkKey>();
 
 /** The largest artifact stored inline in PostgreSQL (migration 0012 enforces it). */
 export const ARTIFACT_INLINE_LIMIT_BYTES = 131_072;
@@ -239,14 +244,28 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     const first = inputs[0];
     if (!this.keyring) throw new ArtifactKeyUnavailableError(first.artifactId);
     const scope = { ...first, privacyClass: "conversation" as const };
-    const key =
-      talkKeys.get(loaded) ??
-      (loaded.key_version != null
-        ? await this.unwrapDataKey(this.keyring, scope, first.artifactId, loaded)
-        : await this.currentDataKey(authorization, this.keyring, scope, first.artifactId, () =>
-            this.denied(authorization, first, "artifact_write"),
-          ));
-    talkKeys.set(loaded, key);
+    let key = talkKeys.get(loaded);
+    if (!key) {
+      let row = loaded;
+      let initial: TalkKey["initial"];
+      if (loaded.key_version == null) {
+        const keyring = this.keyring;
+        const kekId = keyring.currentKekId;
+        const wrapped = await keyed(first.artifactId, async () =>
+          keyring.wrap(
+            kekId,
+            await generateDataKey(),
+            dataKeyAad({ ...scope, keyVersion: 1, kekId }),
+          ),
+        );
+        row = { key_version: 1, kek_id: kekId, wrapped_key: wrapped };
+        initial = { kekId, wrapped: lowercaseHex(wrapped) };
+      }
+      const unwrapped = await this.unwrapDataKey(this.keyring, scope, first.artifactId, row);
+      // Another activation may have prepared a key on this snapshot during unwrap.
+      key = talkKeys.get(loaded) ?? { ...unwrapped, ...(initial && { initial }) };
+      talkKeys.set(loaded, key);
+    }
     const { tenantId, worldId } = first;
     talkHistory.set(loaded, async (row) => {
       const ref = decodeRef(row);
@@ -269,7 +288,7 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
         ),
       );
     });
-    return Promise.all(
+    const sealed = await Promise.all(
       inputs.map(async (input) => {
         if (
           input.privacyClass !== "conversation" ||
@@ -281,6 +300,7 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
         return this.sealTalkArtifact(authorization, input, loaded);
       }),
     );
+    return { sealed, initialKey: key.initial };
   }
 
   async sealTalkArtifact(
@@ -299,7 +319,10 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     const key = input.privacyClass === "conversation" ? talkKeys.get(loaded) : undefined;
     const { ref, content, storageKey, denied } = await this.preparePut(authorization, input, key);
     return {
-      inserted: () => this.recordInserted(ref, storageKey === null),
+      inserted: () => {
+        if (key) delete key.initial;
+        this.recordInserted(ref, storageKey === null);
+      },
       refused: (error: unknown): never => {
         const code = (error as { code?: unknown }).code;
         if (code === "CGA01" || code === "CGA02") throw writeRefusal(error, ref.artifactId, denied);
