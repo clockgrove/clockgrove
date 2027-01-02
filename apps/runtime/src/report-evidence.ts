@@ -4,7 +4,11 @@ import {
   VISITOR_WRITTEN,
 } from "@clockgrove/application";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import {
+  type PostgreSqlClient,
+  type PostgreSqlWorldOwnerReader,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { guestCitation } from "./guest-citations.js";
 import { readGuestPerceptions } from "./guest-perceptions.js";
 import { UnusableReportMoment } from "./moderation.js";
@@ -45,7 +49,22 @@ export async function reportEvidence(
   const before: Moment[] = [];
   await readGuestPerceptions(client, reader, artifacts, scope, context, {
     latest: preceding,
-    ...(eventId !== undefined && { cited: true as const }),
+    ...(eventId !== undefined && {
+      async cited(journalId: string) {
+        if (guestCitation(journalId) !== eventId) return false;
+        return withClientTransaction(
+          client,
+          { authorization: context, begin: "BEGIN READ ONLY" },
+          async () => {
+            const { rows } = await client.query(
+              "SELECT clockgrove.report_before_mute($1,$2,$3) AS heard",
+              [scope.tenantId, scope.worldId, journalId],
+            );
+            return (rows[0] as { heard: boolean }).heard;
+          },
+        );
+      },
+    }),
     report(item, frame, source) {
       if (
         selected &&
@@ -76,8 +95,7 @@ export async function reportEvidence(
       if (who === personId && source.attribution?.personaId === personId) {
         placeId = frame.spaceId;
         if (speaker) name = speaker.name;
-        // A bystander sees a gesture with the whisper's ID, never the cited words.
-        if (eventId === moment.eventId && item.category !== "gesture") {
+        if (eventId === moment.eventId) {
           selected = { eventId: source.eventId, moment };
           if (source.type === VISITOR_WRITTEN && frame.detailLevel === "full")
             writingOn = frame.targetId;
