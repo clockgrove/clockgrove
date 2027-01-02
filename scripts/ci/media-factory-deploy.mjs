@@ -68,7 +68,7 @@ export function bindPlayerMedia(wrangler, player, image) {
 }
 
 // The plan and publication consume the same container declaration. No second Worker or route.
-export function factoryDeployment(config, declarations, env) {
+export async function factoryDeployment(config, declarations, env) {
   const factory = config.mediaFactory;
   if (!factory) return;
   const { maxInstances, paid, look, set, files } = factory;
@@ -79,6 +79,17 @@ export function factoryDeployment(config, declarations, env) {
       ) && env.VERCEL_AI_GATEWAY_API_KEY?.trim(),
       "Paid mediaFactory needs VERCEL_AI_GATEWAY_API_KEY declared for runtime/model-gateway and supplied at deploy",
     );
+  }
+  if (look || set) {
+    await import("../../packages/simulator/cli/typescript-hooks.mjs");
+    const { ConfigError, validateAssets } = await import("../../apps/media-factory/src/assets.ts");
+    try {
+      await validateAssets(factory);
+    } catch (error) {
+      // Deployment exposes only assertions. Keep unexpected failures private.
+      if (error instanceof ConfigError) assert.fail(error.message);
+      throw error;
+    }
   }
   const assets = look || set || files ? JSON.stringify({ look, set, files }) : undefined;
   const digest = assets && createHash("sha256").update(assets).digest("hex");
@@ -110,7 +121,7 @@ export function factoryDeployment(config, declarations, env) {
 
 // Use the same catalog for the offline plan and the deployment that follows it.
 export async function planFactory(config, declarations, env, root, directory) {
-  const factory = factoryDeployment(config, declarations, env);
+  const factory = await factoryDeployment(config, declarations, env);
   const { sceneInputs, sceneAssets, reportPaintings } = await import(
     "../../packages/world-toolchain/src/shipped-scenes.mjs"
   );

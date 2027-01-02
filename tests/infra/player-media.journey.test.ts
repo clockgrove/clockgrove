@@ -162,7 +162,7 @@ it("publishes only the world with separate containers, checks, and authored medi
       maxInstances: 1,
       instanceType: "standard-1",
     });
-    const maker = factoryDeployment(config, declarations, env);
+    const maker = await factoryDeployment(config, declarations, env);
     const worker = await readJson(root, "worlds/fixture/deploy/wrangler/development.json");
     worker.vars = workerVariables(config, worker.vars);
     const image = "registry.cloudflare.com/account/world-media:content";

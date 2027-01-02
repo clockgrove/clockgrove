@@ -971,6 +971,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     holder: string,
     capabilityRevision: number,
     onModelInput?: ReceiveClaimedTurn,
+    rebuild = false,
   ): Promise<TurnFiber | undefined> {
     if (TERMINAL_TURN_PHASES.includes(activation.phase)) return undefined;
     // A redelivered activation may predate a checkpoint or even the completed turn.
@@ -979,6 +980,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
       this.client,
       participant,
       `SELECT ${FIBER_COLUMNS},
+          research_model_steps = num_nonnulls(stance_hearing, memory_selection)
+            AND research_artifact_id IS NULL AS before_reply,
           (SELECT row_to_json(snapshot) FROM (
              SELECT ${SESSION_COLUMNS},
                     clockgrove.actor_muted(tenant_id, world_id, timeline_id, actor_id, session_id) AS muted
@@ -993,6 +996,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const current = rows[0] as Row | undefined;
     if (current === undefined) return undefined;
     const fiber = fiberOf(current, scope);
+    if (
+      rebuild &&
+      (fiber.leaseEpoch !== activation.leaseEpoch ||
+        fiber.runId !== activation.runId ||
+        fiber.phase !== "model_running")
+    )
+      return undefined;
     const row = current.session_snapshot as Row | null;
     if (!row) throw new ConversationRefusedError("conversation_not_found");
     const stored = {
@@ -1008,6 +1018,9 @@ export class PostgreSqlConversationStore implements ConversationStore {
       throw new ConversationRefusedError("conversation_not_active");
     // Checked again under the fiber's lock below; this one stores no prompt for a muted turn.
     if (row.muted === true) throw new ConversationRefusedError("conversation_muted");
+    // A lost owner may have stopped after invalidation, even before asking for a rebuild.
+    // Hearing and selection count as steps but neither has reserved the reply.
+    const refresh = fiber.phase === "model_running" && current.before_reply === true;
     // A photo or recording deleted, or an act taken back, while the context was read may be in it: it is read again.
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const claimed = await this.claimPrepared(
@@ -1018,6 +1031,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
         holder,
         capabilityRevision,
         onModelInput,
+        rebuild,
+        refresh,
       );
       if (claimed !== "outdated") return claimed;
     }
@@ -1032,11 +1047,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
     needsRun: boolean,
     holder: string,
     capabilityRevision: number,
-    onModelInput?: ReceiveClaimedTurn,
+    onModelInput: ReceiveClaimedTurn | undefined,
+    rebuild: boolean,
+    refresh: boolean,
   ): Promise<TurnFiber | undefined | "outdated"> {
     let start: Awaited<ReturnType<PostgreSqlConversationStore["prepareRun"]>> | undefined;
     try {
-      start = needsRun ? await this.prepareRun(participant, stored, fiber) : undefined;
+      start = needsRun ? await this.prepareRun(participant, stored, fiber, refresh) : undefined;
     } catch (error) {
       if (
         error instanceof ConversationRefusedError &&
@@ -1070,7 +1087,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
         const current = await this.lockedFiber(fiber, start);
         if (current === undefined || TERMINAL_TURN_PHASES.includes(current.phase)) return undefined;
         // Never pair a context prepared before a competing claim or checkpoint with its reply.
-        if (current.runId !== fiber.runId || current.replyArtifactId !== fiber.replyArtifactId)
+        if (
+          (rebuild && current.leaseEpoch !== fiber.leaseEpoch) ||
+          current.runId !== fiber.runId ||
+          current.replyArtifactId !== fiber.replyArtifactId
+        )
           return undefined;
         // A turn accepted before a mute is not claimed while it holds; it stays open and resumes
         // once the actor or conversation is unmuted. Its previous attempt's run is left as it was.
@@ -1150,12 +1171,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
         const spoken = await this.lastHeard(stored, held, start.input);
         return {
           held,
-          checkpoint: { referral: this.referralOf(row) },
+          checkpoint: { referral: this.referralOf(row), promptEpoch: start.promptEpoch },
           initialModelAttempt:
             !start.run.deferModelAttempt &&
             !held.messageId.startsWith("activation:") &&
             row.research_artifact_id === null &&
-            held.attempt === 1,
+            (held.attempt === 1 || refresh),
           prepared: {
             spoken,
             research: row.research_artifact_id,
@@ -1963,13 +1984,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
     fiber: TurnFiber,
     limits: TurnModelStepLimits,
     previewProviderWithheld: boolean,
-  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | UsageAdmissionGrant> {
+    promptEpoch: string,
+  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | "outdated" | UsageAdmissionGrant> {
     if (!Object.values(limits).every((value) => Number.isSafeInteger(value) && value > 0))
       throw new Error("Invalid model step limits");
     const { rows } = await authorizedRead(
       this.client,
       participant,
-      `SELECT * FROM clockgrove.talk_ready(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      `SELECT * FROM clockgrove.talk_ready(caller.tenant,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [
         fiber.scope.worldId,
         fiber.scope.timelineId,
@@ -1982,10 +2004,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
         limits.reserveMicrousd,
         previewProviderWithheld,
         this.auditPairedProvider,
+        promptEpoch,
       ],
     );
     const row = rows[0] as Row;
     switch (row.reservation) {
+      case "outdated":
+        return "outdated";
       case "inactive":
         throw new ConversationRefusedError("conversation_not_active");
       case "fenced":
@@ -2654,10 +2679,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     text: string,
     count: number,
     personality: ReturnType<PostgreSqlConversationStore["personalityOf"]>,
+    refresh: boolean,
   ): Promise<{ context: AssembledContext; selectionSucceeded: boolean }> {
     const { tenantId } = request.scope;
     const { runId } = request;
-    if (runId !== null) {
+    if (runId !== null && !refresh) {
       const scope = { ...request.scope, spaceId: stored.spaceId };
       const previous = await this.transaction(participant, () =>
         this.manifests.find(scope, { runId }),
@@ -3139,6 +3165,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     participant: ConversationParticipant,
     stored: StoredSession,
     fiber: TurnFiber,
+    refresh: boolean,
   ): Promise<{
     readonly input: string;
     readonly prompt: string;
@@ -3166,13 +3193,21 @@ export class PostgreSqlConversationStore implements ConversationStore {
           fiber.previewFixtureRunKey === undefined,
         );
         const captured = await this.client.query(
-          `SELECT coalesce(s.revision,0) AS revision, clockgrove.prompt_epoch($1,$2)::text AS epoch
+          `SELECT coalesce(s.revision,0) AS revision, clockgrove.prompt_epoch($1,$2)::text AS epoch,
+               clockgrove.conversation_taken_back($1,$3,$5) AS taken_back
         FROM clockgrove.timeline_partitions p LEFT JOIN clockgrove.partition_states s
           USING (tenant_id,world_id,timeline_id,partition_id)
         WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.partition_id=$4`,
-          [fiber.scope.tenantId, fiber.scope.worldId, fiber.scope.timelineId, stored.partitionId],
+          [
+            fiber.scope.tenantId,
+            fiber.scope.worldId,
+            fiber.scope.timelineId,
+            stored.partitionId,
+            fiber.sessionId,
+          ],
         );
         const read = captured.rows[0] as Row | undefined;
+        if (read?.taken_back) throw new ConversationRefusedError("conversation_not_active");
         if (read?.revision === undefined)
           throw new Error("conversation context revision unavailable");
         // Only a person's own words raise a subject; the fixture's and an activation's are nobody's.
@@ -3218,7 +3253,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
               async () => input,
             ),
           }
-        : await this.assemble(participant, stored, fiber, input, count, personality);
+        : await this.assemble(participant, stored, fiber, input, count, personality, refresh);
     const authoredAnswer = Array.isArray(scriptedLines)
       ? scriptedLines.includes(input)
         ? input

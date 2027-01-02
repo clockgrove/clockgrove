@@ -143,6 +143,10 @@ export async function createSounds(
   let index = 0;
   for (const sound of sounds.values()) {
     const field = soundField(sound.key, index++);
+    const invalid = (problem: string) => {
+      const reason = `look.json ${field}: ${problem}`;
+      return new SoundError(`${reason} ${JSON.stringify(sound.path)}`, reason);
+    };
     const prior = measured.get(sound.path);
     const shared = prior?.bytes.equals(sound.bytes) ? prior : undefined;
     const seconds = shared
@@ -152,7 +156,7 @@ export async function createSounds(
             signal: AbortSignal.timeout(MIX_DEADLINE_MS),
           })
           .catch(() => {
-            throw new SoundError(`look.json ${field}: cannot read sound file`);
+            throw invalid(`cannot read sound file`);
           });
     // Reuse the same decoded PCM when multiple light keys name the same file.
     if (shared) sounds.set(sound.key, { ...sound, bytes: shared.file });
@@ -164,9 +168,9 @@ export async function createSounds(
       });
     const bed = (BED_SOUNDS as readonly string[]).includes(sound.key);
     if (bed && Math.abs(seconds - CLIP_SECONDS) > BED_TOLERANCE_S)
-      throw new SoundError(`look.json ${field}: must play for ${CLIP_SECONDS} seconds`);
+      throw invalid(`must play for ${CLIP_SECONDS} seconds`);
     if (!bed && seconds > EFFECT_MAX_S)
-      throw new SoundError(`look.json ${field}: must play for at most ${EFFECT_MAX_S} seconds`);
+      throw invalid(`must play for at most ${EFFECT_MAX_S} seconds`);
   }
   let mixing = 0;
   return {

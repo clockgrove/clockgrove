@@ -302,6 +302,8 @@ export interface ConversationStore {
     capabilityRevision: number,
     /** Owner-local handoff after commit, only when this claim enters the model. */
     onModelInput?: ReceiveClaimedTurn,
+    /** Rebuild only the still-owned attempt after prompt invalidation. */
+    rebuild?: boolean,
   ): Promise<TurnFiber | undefined>;
   /** The actor a session addresses: the owner its turns route to. */
   actorOf(
@@ -443,7 +445,8 @@ export interface ConversationStore {
     fiber: TurnFiber,
     limits: TurnModelStepLimits,
     previewProviderWithheld: boolean,
-  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | UsageAdmissionGrant>;
+    promptEpoch: string,
+  ): Promise<Exclude<TurnModelStepReservation, "reserved"> | "outdated" | UsageAdmissionGrant>;
   reserveModelStep?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -528,6 +531,7 @@ export interface TurnInput {
 
 /** Owner-local state returned by the lease update, separate from model-visible input. */
 export interface ClaimedTurnCheckpoint {
+  readonly promptEpoch: string;
   /** Undefined while undecided, null for a decision against referral. */
   readonly referral: ConversationReferral | null | undefined;
 }

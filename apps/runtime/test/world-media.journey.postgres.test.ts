@@ -150,10 +150,10 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       art: true,
       factory: {
         spendCapMicrousd: 300000,
-        mediaFactory: localFactory(
+        mediaFactory: (await localFactory(
           JSON.stringify({ paid: { allowanceMicrousd: 300000, limitMicrousd: 100000, making } }),
           "recording",
-        )!,
+        ))!,
         mediaCommand: async (verb, frame, options) => {
           if (JSON.parse(frame.toString()).layout === "band") {
             expect(verb).toBe("draw");
