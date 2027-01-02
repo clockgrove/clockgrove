@@ -20,6 +20,43 @@ REVOKE ALL ON FUNCTION clockgrove.guard_player_journal_format() FROM PUBLIC;
 CREATE TRIGGER player_journal_format BEFORE INSERT OR UPDATE OF encrypted_player_journal
 ON clockgrove.worlds FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_player_journal_format();
 
+-- Session keys are shared within a world and privacy class. Remove only the
+-- artifacts of the selected threads, including those already hidden by deletion.
+-- The existing erased-object sweep owns bucket retries.
+CREATE FUNCTION clockgrove.erase_player_conversations(t text, family text[], subjects text[]) RETURNS void
+LANGUAGE plpgsql SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+DECLARE threads text[];
+BEGIN
+  SELECT array_agg(locked.session_id) INTO threads FROM (
+    SELECT s.session_id FROM clockgrove.conversation_sessions s
+    WHERE s.tenant_id=t AND s.world_id=ANY(family)
+      AND EXISTS (SELECT FROM clockgrove.conversation_participants cp
+        WHERE cp.tenant_id=t AND cp.session_id=s.session_id AND cp.principal_id=ANY(subjects))
+    ORDER BY s.session_id FOR UPDATE
+  ) locked;
+  IF threads IS NULL THEN RETURN; END IF;
+
+  UPDATE clockgrove.conversation_sessions SET state='deleted', updated_at=statement_timestamp()
+    WHERE tenant_id=t AND session_id=ANY(threads) AND state<>'deleted';
+
+  WITH contents(artifact_id) AS (
+    SELECT title_artifact_id FROM clockgrove.conversation_sessions
+      WHERE tenant_id=t AND session_id=ANY(threads)
+    UNION ALL SELECT content_artifact_id FROM clockgrove.conversation_messages
+      WHERE tenant_id=t AND session_id=ANY(threads)
+    UNION ALL SELECT unnest(ARRAY[input_artifact_id,inbound_artifact_id,reply_artifact_id,
+                                  proposal_artifact_id,research_artifact_id])
+      FROM clockgrove.conversation_turn_fibers WHERE tenant_id=t AND session_id=ANY(threads)
+    UNION ALL SELECT content_artifact_id FROM clockgrove.deliveries
+      WHERE tenant_id=t AND session_id=ANY(threads)
+  )
+  UPDATE clockgrove.artifact_references a SET inline_content=NULL, erased_at=statement_timestamp()
+    WHERE a.tenant_id=t AND a.world_id=ANY(family) AND a.erased_at IS NULL
+      AND a.privacy_class IN ('conversation','private_cognition')
+      AND a.artifact_id IN (SELECT artifact_id FROM contents);
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.erase_player_conversations(text,text[],text[]) FROM PUBLIC;
+
 -- The caller authorizes one player in the town. Neither the list of worlds
 -- nor the player's other identity is supplied by the requester.
 CREATE FUNCTION clockgrove.retire_player_journal(t text, w text, p text) RETURNS boolean
@@ -185,6 +222,7 @@ BEGIN
       deferred := true;
     END IF;
   END LOOP;
+  PERFORM clockgrove.erase_player_conversations(t,family,subjects);
   RETURN deferred;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.retire_player_journal(text,text,text) FROM PUBLIC;

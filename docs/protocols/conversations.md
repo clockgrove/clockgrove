@@ -146,9 +146,13 @@ refusals that start no turn:
 Proactive wakes run in a wake session of their configured session. Wake sessions count toward
 neither a person's messages nor the 100 sessions; the list shows only the newest wake session per
 configured session ([proactive activation](conversation-fibers.md#proactive-activation)). Delete
-hides a session and its messages from every route and refuses new messages. Rows and ciphertext stay
-until the data key is crypto-shredded (`db/retention.json`); its moderation judgements are deleted at
-once, bar a case's [evidence](decision-shadow.md#retention).
+hides a session and its messages from every route and refuses new messages. Ordinary deletion keeps ciphertext and
+purges judgements except a case's [evidence](decision-shadow.md#retention).
+
+Player retirement also closes the participant's sessions across the family. It erases the
+referenced titles, messages, turn inputs, replies, proposals, research and delivery artifacts
+even for previously deleted sessions. World artifact keys also protect other participants,
+so retirement clears inline bytes and marks bucket objects for the existing removal sweep.
 
 ## Safety rules
 

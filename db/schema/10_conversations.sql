@@ -2625,7 +2625,7 @@ BEGIN
       SELECT s.at, s.who, s.id, NULL::text AS artifact, s.bytes FROM sealed s
       UNION ALL
       SELECT l.at, l.who, l.id, l.artifact, NULL::bytea FROM live l
-       WHERE NOT EXISTS (SELECT 1 FROM sealed o WHERE o.at=l.at)
+       WHERE NOT k.erasure_pending AND NOT EXISTS (SELECT 1 FROM sealed o WHERE o.at=l.at)
     )
     SELECT p.at, p.who, p.id, p.artifact, p.at=flagged_at, p.bytes
       FROM pos p
@@ -3422,7 +3422,7 @@ BEGIN
        > statement_timestamp() - interval '2 years'
     OR EXISTS (SELECT 1 FROM clockgrove.moderation_cases mc
       WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p
-        AND clockgrove.moderation_case_held(mc.tenant_id, mc.case_id))
+        AND (mc.erasure_pending OR clockgrove.moderation_case_held(mc.tenant_id, mc.case_id)))
     OR (SELECT count(*) FROM clockgrove.moderation_cases mc
       WHERE mc.tenant_id=t AND mc.world_id=w AND mc.principal_id=p AND mc.evidence_shredded_at IS NULL)
        > budget
@@ -3455,7 +3455,8 @@ END $$;
 
 REVOKE ALL ON FUNCTION clockgrove.retire_moderation_principal(text,text,text,integer) FROM PUBLIC;
 
--- Pending player erasure bypasses age thresholds once neither a hold nor a sanction applies.
+-- Only the case loop may retire pending erasures. Neither age threshold overrides
+-- a pending hold or sanction, and released cases drain within the same sweep budget.
 -- The scheduled sweep, on the database clock, at most 100 cases shredded and 100 principals a run;
 -- the next run takes the rest. Shreds (closing an open case as `expired`) each case without a hold
 -- in force, rechecked under the case's lock, that was dismissed while held, whose principal's
@@ -3476,7 +3477,7 @@ BEGIN
         SELECT mc.erasure_pending AND NOT clockgrove.moderation_case_sanctioned(mc.tenant_id, mc.case_id) AS erase_now
       ) action
      WHERE clockgrove.moderation_case_held(mc.tenant_id, mc.case_id) IS NOT TRUE
-       AND (action.erase_now OR (mc.evidence_shredded_at IS NULL AND (
+       AND (action.erase_now OR (NOT mc.erasure_pending AND mc.evidence_shredded_at IS NULL AND (
             mc.opened_at <= statement_timestamp() - interval '2 years'
          OR mc.closed_reason='dismissed'
          OR (SELECT r.decided_at FROM clockgrove.principal_sanction_journal r
@@ -3510,7 +3511,7 @@ BEGIN
            <= statement_timestamp() - interval '2 years'
        AND NOT EXISTS (SELECT 1 FROM clockgrove.moderation_cases held
          WHERE held.tenant_id=mc.tenant_id AND held.world_id=mc.world_id AND held.principal_id=mc.principal_id
-           AND clockgrove.moderation_case_held(held.tenant_id, held.case_id))
+           AND (held.erasure_pending OR clockgrove.moderation_case_held(held.tenant_id, held.case_id)))
      ORDER BY 1, 2, 3 LIMIT 100
   LOOP
     n := clockgrove.retire_moderation_principal(p.tenant_id, p.world_id, p.principal_id, 100 - shredded);

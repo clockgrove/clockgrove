@@ -4,7 +4,8 @@
 // test-claim: Retains moderation records in four tiers: judgements end with the conversation, case
 //   evidence sealed under its own key is shredded at dismissal, a year after the sanction is lifted
 //   or two years after opening, the contentless record is retired two years after the principal's
-//   life in the world, and a legal hold stops both. Player erasure waits only for active holds and sanctions.
+//   life in the world, and a legal hold stops both. Player erasure clears conversation artifacts
+//   and preserves only sealed positions through active holds and sanctions until release.
 import {
   MODERATION_CATEGORY_CODES,
   ModerationRetentionRefusedError,
@@ -363,6 +364,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
               OR NOT EXISTS (SELECT FROM clockgrove.moderation_cases WHERE case_id='other' AND NOT erasure_pending)
               OR NOT EXISTS (SELECT FROM clockgrove.moderation_cases WHERE case_id='${threat}' AND erasure_pending)
               THEN RAISE EXCEPTION 'incorrect erasure scope'; END IF;
+            PERFORM clockgrove.erase_player_conversations(t,ARRAY[w],ARRAY['other']);
+            IF NOT EXISTS (SELECT FROM clockgrove.conversation_sessions WHERE session_id='${second}' AND state='active')
+              THEN RAISE EXCEPTION 'unrelated conversation retired'; END IF;
+            PERFORM clockgrove.erase_player_conversations(t,ARRAY[w],ARRAY[p]);
+            PERFORM clockgrove.erase_player_conversations(t,ARRAY[w],ARRAY[p]);
+            IF EXISTS (SELECT FROM clockgrove.conversation_sessions WHERE session_id IN ('${first}','${second}') AND state<>'deleted')
+              OR NOT EXISTS (SELECT FROM clockgrove.conversation_messages m JOIN clockgrove.artifact_references a
+                ON a.tenant_id=m.tenant_id AND a.artifact_id=m.content_artifact_id
+                WHERE m.session_id='${second}' AND a.erased_at IS NOT NULL)
+              OR EXISTS (SELECT FROM clockgrove.conversation_messages m JOIN clockgrove.artifact_references a
+                ON a.tenant_id=m.tenant_id AND a.artifact_id=m.content_artifact_id
+                WHERE m.session_id IN ('${first}','${second}') AND (a.inline_content IS NOT NULL OR a.erased_at IS NULL))
+              THEN RAISE EXCEPTION 'retained conversation bytes'; END IF;
             PERFORM clockgrove.release_moderation_legal_hold(t,h);
             PERFORM clockgrove.retire_moderation_records();
             IF NOT EXISTS (SELECT FROM clockgrove.moderation_case_keys WHERE case_id='${threat}')
@@ -374,18 +388,23 @@ it.skipIf(!isNativeWorldOwnerChild())(
             UPDATE clockgrove.moderation_cases SET opened_at=now()-interval '3 years' WHERE case_id='${threat}';
             PERFORM clockgrove.retire_moderation_records();
             IF NOT EXISTS (SELECT FROM clockgrove.moderation_cases WHERE case_id='${threat}'
-                            AND erasure_pending AND evidence_shredded_at IS NOT NULL)
-              OR EXISTS (SELECT FROM clockgrove.moderation_case_keys WHERE case_id='${threat}')
-              OR EXISTS (SELECT FROM clockgrove.moderation_case_evidence WHERE case_id='${threat}')
+                            AND erasure_pending AND evidence_shredded_at IS NULL)
+              OR NOT EXISTS (SELECT FROM clockgrove.moderation_case_keys WHERE case_id='${threat}')
+              OR NOT EXISTS (SELECT FROM clockgrove.moderation_case_evidence WHERE case_id='${threat}' AND flagged)
               OR NOT EXISTS (SELECT FROM clockgrove.principal_sanctions WHERE principal_id='${PRINCIPAL}')
-              THEN RAISE EXCEPTION 'pending sanction changed evidence deadline'; END IF;
+              THEN RAISE EXCEPTION 'lost evidence during active sanction'; END IF;
             UPDATE clockgrove.world_memberships SET committed_at=now()-interval '3 years',
               revoked_at=now()-interval '731 days' WHERE principal_id='${PRINCIPAL}';
             PERFORM clockgrove.retire_moderation_records();
+            IF NOT EXISTS (SELECT FROM clockgrove.moderation_cases WHERE principal_id='${PRINCIPAL}')
+              OR NOT EXISTS (SELECT FROM clockgrove.principal_sanctions WHERE principal_id='${PRINCIPAL}')
+              OR NOT EXISTS (SELECT FROM clockgrove.principal_sanction_journal WHERE principal_id='${PRINCIPAL}')
+              THEN RAISE EXCEPTION 'retired active sanction'; END IF;
+            PERFORM clockgrove.lift_principal_sanction('${tenantId}','${worldId}','${PRINCIPAL}','Appeal upheld.');
+            PERFORM clockgrove.retire_moderation_records();
             IF EXISTS (SELECT FROM clockgrove.moderation_cases WHERE principal_id='${PRINCIPAL}')
-              OR EXISTS (SELECT FROM clockgrove.principal_sanctions WHERE principal_id='${PRINCIPAL}')
-              OR EXISTS (SELECT FROM clockgrove.principal_sanction_journal WHERE principal_id='${PRINCIPAL}')
-              THEN RAISE EXCEPTION 'pending sanction blocked principal retirement'; END IF;
+              OR EXISTS (SELECT FROM clockgrove.moderation_case_keys WHERE case_id='${threat}')
+              THEN RAISE EXCEPTION 'retained evidence after lift'; END IF;
           END $test$;
           ROLLBACK TO deadlines;
           DO $test$
@@ -451,6 +470,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
         // The runtime role neither reads keys or sealed messages nor deletes any record.
         for (const sql of [
+          "SELECT clockgrove.erase_player_conversations('t',ARRAY['w'],ARRAY['p'])",
           "SELECT clockgrove.erase_player_moderation('t','w','p')",
           "SELECT count(*) FROM clockgrove.moderation_case_keys",
           "SELECT count(*) FROM clockgrove.moderation_case_evidence",
