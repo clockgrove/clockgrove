@@ -17,6 +17,7 @@ export function lightCategory(light: Light) {
 export type PieceKind = "place" | "way" | "thing" | "person";
 /** One piece as it is painted: its words lettered on it, a count or amount, its captions. */
 export interface PaintPiece {
+  readonly lit?: boolean;
   readonly kind: PieceKind;
   readonly words: string;
   readonly states?: readonly string[];
@@ -47,12 +48,18 @@ export function words(text: string): string {
 }
 
 export function factsOf(scene: PaintingScene): Facts {
+  // The reader can only identify sources by their painted names. Ask about every
+  // namesake, including a non-burning log that has no flag in the look.
+  const sourceNames = new Set(
+    scene.things.filter((t) => t.lit !== undefined).map((t) => words(t.name)),
+  );
   const pieces: PaintPiece[] = [
     { kind: "place", words: words(scene.place), ...(scene.states && { states: scene.states }) },
     ...scene.ways.map((way) => ({ kind: "way" as const, words: words(way) })),
-    ...scene.things.map(({ name, holder, count, states }) => ({
+    ...scene.things.map(({ name, holder, count, states, lit }) => ({
       kind: "thing" as const,
       words: words(name),
+      ...(sourceNames.has(words(name)) && { lit: lit ?? false }),
       ...(states && { states }),
       ...(holder !== undefined && { holder: words(holder) }),
       ...(count !== undefined && { number: count }),
@@ -83,8 +90,14 @@ function line(piece: PaintPiece): string {
   const number =
     piece.number === undefined ? "" : `, painted once with the number ${piece.number} beside it`;
   const holder = piece.holder === undefined ? "" : `, in or on the piece "${piece.holder}"`;
+  const source =
+    piece.lit === undefined
+      ? ""
+      : piece.lit
+        ? ", lit (show flame or glow)"
+        : ", out (no flame or glow)";
   const details = piece.states ? `, with captions ${JSON.stringify(piece.states)}` : "";
-  return `- ${KIND_WORDS[piece.kind]} "${piece.words}"${holder}${number}${details}`;
+  return `- ${KIND_WORDS[piece.kind]} "${piece.words}"${source}${holder}${number}${details}`;
 }
 
 /** The prompt holds the facts and nothing of the style. */
@@ -106,6 +119,11 @@ export function factsPrompt(facts: Facts): string {
     "Where a piece has a number, paint the piece once and the number in digits.",
     "Paint a piece that is in or on another touching it, so what holds it is plain; paint no other piece in or on another.",
     "Keep the places of the layout reference, and draw each piece as its piece reference shows it.",
+    ...(facts.pieces.some((piece) => piece.lit !== undefined)
+      ? [
+          "Show whether each light source is lit or out visually, even if a reference differs. Never add lettering for it beyond the listed captions.",
+        ]
+      : []),
     "Pieces:",
     ...facts.pieces.map(line),
   ].join("\n");

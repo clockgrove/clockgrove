@@ -25,6 +25,7 @@ const sidecar = z.strictObject({
       things: z.array(
         z.strictObject({
           name,
+          lit: z.boolean().optional(),
           states: z.array(name).optional(),
           spot: point.optional(),
           holder: name.optional(),

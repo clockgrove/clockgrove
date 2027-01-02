@@ -42,6 +42,7 @@ interface States {
 }
 
 interface SceneThing extends States {
+  readonly lit?: boolean;
   readonly name: string;
   readonly spot?: readonly [number, number];
   readonly holder?: string;
@@ -229,7 +230,8 @@ export function paintingScene(
     const spot = spots && Object.hasOwn(spots, id) ? spots[id] : undefined;
     const thing = {
       name: clean(name),
-      ...captions(states),
+      ...(lit !== undefined && { lit }),
+      ...captions(lit === false ? states.filter((s) => s.fact !== "lit") : states),
       ...(spot && { spot }),
       ...(container && { holder: clean(container.name) }),
       piece: select("thing", id, states, families?.[id]),
