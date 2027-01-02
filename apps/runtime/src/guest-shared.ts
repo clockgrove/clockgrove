@@ -223,6 +223,7 @@ export interface GuestTransfers {
 }
 
 export function openGuestIssuer(options: {
+  media?: import("./world-media.js").WorldMediaSettings;
   guest: { issuer: string; audience: string };
   issuers: readonly TrustedIssuerSetting[];
   keys: Readonly<Record<string, string>>;
@@ -406,7 +407,14 @@ export function openGuestIssuer(options: {
           return json({
             narrator: narrator ?? null,
             ...worldIntroduction(options.policy),
-            sharedFeatures: options.policy.sharedFeatures ?? [],
+            sharedFeatures: [
+              ...(options.policy.sharedFeatures ?? []),
+              ...(options.media?.paid && "painter" in options.media.paid.making
+                ? ["painting", "strip"]
+                : options.media?.shipped
+                  ? ["painting"]
+                  : []),
+            ],
           });
         if (path === "/internal/program-guests") return programGuest(request, verifier);
         return sharedGuest(request, verifier);

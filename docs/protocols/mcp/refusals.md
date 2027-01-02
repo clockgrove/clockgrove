@@ -14,6 +14,7 @@ the original request and key. Never repeat completed steps with fresh keys.
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | `absent` | Target is absent | Look for it nearby |
+| `abuse` | Words held for the kind in the reason | Reword them or send the same request with the correction as `ticket` for moderator review only |
 | `action-running` | An act with this key is underway | Repeat the same key and action for its answer |
 | `action-unknown` | Act may have happened | Look first and follow the reason's same-key instructions |
 | `admit-full` | Room invitation list is full | Select fewer invitees |

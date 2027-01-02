@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { checkSpeech } from "@clockgrove/assetgrove-make";
 import { test, vi } from "vitest";
+import { deployedFactory } from "../../../infra/media-factory.ts";
 import { ambience, answer, command } from "./fixture.mjs";
 import { tone } from "./radio-fixtures.ts";
 
@@ -106,6 +107,33 @@ test("shipped routes send the audio check and cover January 2027 speech and rese
     [wall, "audio/wav", 32044],
     [next, "audio/wav", 32044],
   ]);
+});
+
+test("deployed sound and speech routes play without a painter or reader", async () => {
+  const { sound, speech, check } = routes.making;
+  const paid = {
+    making: { sound, speech, check },
+    limitMicrousd: routes.limitMicrousd,
+    allowanceMicrousd: routes.limitMicrousd,
+  };
+  const settings = deployedFactory.parse({ maxInstances: 1, paid });
+  for (const part of ["reader", "painter"]) {
+    assert.equal(
+      deployedFactory.safeParse({
+        maxInstances: 1,
+        paid: { ...paid, making: { ...paid.making, [part]: routes.making[part] } },
+      }).success,
+      false,
+    );
+  }
+  const play = await heard([pass], [], { making: settings.paid.making });
+  assert.equal(play.meta.sent, true);
+  assert.deepEqual(play.voices, [wall, next]);
+  assert.deepEqual(
+    play.checks.map(([words]) => words),
+    [wall, next],
+  );
+  assert.ok(play.audio.length > 0);
 });
 
 test("only the refused line is spoken and checked again, shifting the next line both ways", async () => {

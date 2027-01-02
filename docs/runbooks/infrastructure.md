@@ -127,6 +127,8 @@ A world's environment manifest may set `"modelGateway": "vercel"` or `"openroute
 
 A world may also set `"personalDetails"`: `"on"` (the default) or `"opt-out"`, published as `PERSONAL_DETAILS`, and a `moderationJudge` (`modelAlias`, `model`, optional `policyVersion`, `confidenceThreshold`, `maxCostMicrousd`), published as `MODERATION_SHADOW_CONFIG`. Without both `modelGateway` and `moderationJudge` the check's models are off, and the deploy refuses unless the world states `"opt-out"`; then passwords and government ids are caught only by the exact checks ([personal details](../protocols/personal-details.md)).
 
+Set `"allowSwearing": true` in `deploy/environments/<name>.json` to allow swearing between players. This leaves all other abuse rules in force. The deploy logs `allowSwearing` and publishes `ALLOW_SWEARING` as `"true"` or `"false"`. Omitting the setting restores `"false"` even when Wrangler keeps earlier variables.
+
 Enable [player files](player-media.md) with the world’s existing storage and a separate check container.
 
 An `mcpApps` list names the [MCP App packages](../protocols/mcp/apps.md) the world includes.
