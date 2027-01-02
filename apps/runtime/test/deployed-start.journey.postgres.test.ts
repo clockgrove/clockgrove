@@ -232,9 +232,8 @@ it("starts deployed private worlds within five database flights", async () => {
       expect(
         missingSettings(environmentSchema.toJSONSchema({ io: "input" }), settings).sort(),
       ).toEqual([
-        // Paid media shares one allowance. Guest admission no longer has its own role.
+        // Paid media shares the factory allowance.
         "playerMedia.allowanceMicrousd",
-        "resources.database.roles.guestAdmission",
       ]);
       const { ratelimits, vars } = requestLimits(settings, scope);
       await provisionHostedWorld(pack, admin.toString(), settings.authentication.testOwner);
