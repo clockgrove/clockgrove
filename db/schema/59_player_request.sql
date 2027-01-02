@@ -28,6 +28,22 @@ BEGIN
     RAISE EXCEPTION 'Player erasure refused' USING ERRCODE='42501';
   END IF;
 
+  -- Do not ask for irreversible consent on a family we cannot retire.
+  -- Retirement checks again under lock in case a private world was born.
+  IF EXISTS (SELECT FROM clockgrove_birth.kept_worlds k
+             WHERE k.tenant_id=t AND k.world_id=town) THEN
+    RAISE EXCEPTION 'Request player erasure in the town that started this world.'
+      USING ERRCODE='CG067';
+  END IF;
+  IF EXISTS (SELECT FROM clockgrove.worlds h
+             WHERE h.tenant_id=t AND NOT h.encrypted_player_journal
+               AND (h.world_id=town OR h.world_id IN (
+                 SELECT k.world_id FROM clockgrove_birth.kept_worlds k
+                 WHERE k.tenant_id=t AND k.town_world_id=town))) THEN
+    RAISE EXCEPTION 'This world or one of its private worlds predates player erasure. Its owner can recreate it to support erasure.'
+      USING ERRCODE='CG066';
+  END IF;
+
   -- Reject a stale prompt after an account switch. The binding is never
   -- persisted or used to select a principal.
   prompt := jsonb_build_object('worldId',town,

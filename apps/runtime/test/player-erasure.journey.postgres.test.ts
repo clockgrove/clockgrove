@@ -5,6 +5,9 @@
 
 import { withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
+import { createTestIssuer } from "../local/test-issuer.js";
+import { requestPlayerErasure } from "../src/player-erasure.js";
+import { composeTrustedIssuers } from "../src/trusted-issuers.js";
 import { openJournalDatabase } from "./journal-request.js";
 
 it("requires the signed-in player to confirm their own erasure in exactly one town", async () => {
@@ -14,21 +17,49 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
       INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES
         ('tenant-j-a','owner'),('tenant-j-a','friend'),('tenant-j-a','guest:one'),('tenant-j-a','resident');
       INSERT INTO clockgrove.worlds (tenant_id,world_id,encrypted_player_journal)
-        VALUES ('tenant-j-a','garden',true),('tenant-j-a','school',true),('tenant-j-a','farm',true);
+        VALUES ('tenant-j-a','garden',true),('tenant-j-a','school',true),('tenant-j-a','farm',true),
+          ('tenant-j-a','legacy',false),('tenant-j-a','mixed',true),('tenant-j-a','old-farm',false);
       INSERT INTO clockgrove_birth.kept_worlds (tenant_id,world_id,person_id,guest,town_world_id)
-        VALUES ('tenant-j-a','farm','friend',false,'garden');
+        VALUES ('tenant-j-a','farm','friend',false,'garden'),
+          ('tenant-j-a','old-farm','friend',false,'mixed');
       INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id)
-        SELECT tenant_id,world_id,world_id FROM clockgrove.worlds WHERE encrypted_player_journal;
+        SELECT tenant_id,world_id,world_id FROM clockgrove.worlds WHERE encrypted_player_journal OR world_id='legacy';
       INSERT INTO clockgrove.world_memberships
         (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
         SELECT 'tenant-j-a',w,w,'square',p,w||p,p,ARRAY[r],ARRAY['runtime:world-command'],
           '{"version":1,"allowedCategories":["public_scene"]}'::jsonb,now()
         FROM (VALUES ('garden','principal-j-a','world-member'),('garden','owner','owner'),
           ('garden','guest:one','world-member'),('garden','resident','actor'),('garden','friend','world-member'),
+          ('legacy','principal-j-a','world-member'),('mixed','principal-j-a','world-member'),
           ('school','principal-j-a','world-member'),('farm','friend','owner'),
           ('farm','principal-j-a','world-member')) members(w,p,r);
     `);
     const client = db.clients[0]!;
+    const issuer = await createTestIssuer();
+    await db.truth(`
+      INSERT INTO clockgrove_management.principals(principal_id) VALUES ('principal-j-a'),('owner');
+      INSERT INTO clockgrove_management.identity_links(issuer,subject,external_identity_id,principal_id)
+        VALUES ('https://issuer.clockgrove.test','one','identity-one','principal-j-a'),
+        ('https://issuer.clockgrove.test','two','identity-two','owner');
+    `);
+    const verifier = composeTrustedIssuers(
+      {
+        PROVIDER_ENVIRONMENT: "ci",
+        TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
+      },
+      async () => undefined,
+    );
+    const secret = crypto.randomUUID();
+    const signed = await issuer.mint("one");
+    const ask = (credential: string, confirmation?: unknown) =>
+      requestPlayerErasure(
+        client,
+        verifier,
+        secret,
+        { tenantId: "tenant-j-a", town: "garden" },
+        credential,
+        confirmation,
+      );
     const sql = "SELECT clockgrove.request_player_erasure('tenant-j-a',$1,$2) AS result";
     const player = "principal-j-a";
     const prompt = {
@@ -73,7 +104,20 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
       });
     }
     await expect(client.query(sql, ["garden", null])).rejects.toMatchObject({ code: "42501" });
+    for (const world of ["legacy", "mixed"]) {
+      await expect(request(player, null, world)).rejects.toMatchObject({ code: "CG066" });
+      await expect(request(player, prompt, world)).rejects.toMatchObject({ code: "CG066" });
+    }
+    await expect(request(player, null, "farm")).rejects.toMatchObject({ code: "CG067" });
+    await expect(request("friend", null, "legacy")).rejects.toMatchObject({ code: "42501" });
     expect(await request(player)).toEqual(prompt);
+    const question = await ask(signed);
+    expect(question).toEqual({ question: prompt.question, proof: expect.any(String) });
+    await expect(ask(issuer.mintUnsigned("one"), question)).rejects.toThrow(/Sign in/);
+    await expect(ask(await issuer.mint("two"), question)).rejects.toMatchObject({ code: "22023" });
+    await expect(ask(signed, { ...question, player: "friend" })).rejects.toThrow(/exact question/);
+    await expect(ask(signed, { ...question, question: "yes" })).rejects.toThrow(/exact question/);
+    await expect(ask(signed, { ...question, proof: "unsigned" })).rejects.toThrow(/exact question/);
     for (const [caller, method, kind] of [
       ["guest:one", "issuer-token", "person"],
       [player, "", "person"],
@@ -100,7 +144,7 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
     );
     expect(
       await db.truth(
-        "SELECT count(*) FROM clockgrove.world_memberships WHERE world_id IN ('garden','farm','school') AND revoked_at IS NOT NULL",
+        "SELECT count(*) FROM clockgrove.world_memberships WHERE world_id IN ('garden','farm','school','legacy','mixed') AND revoked_at IS NOT NULL",
       ),
     ).toBe("0");
     expect(await db.truth("SELECT count(*) FROM clockgrove.pending_player_erasures")).toBe("0");
@@ -133,7 +177,8 @@ it("requires the signed-in player to confirm their own erasure in exactly one to
     await expect(db.truth("UPDATE clockgrove.usage_events SET quantities='{}'")).rejects.toThrow(
       /immutable/,
     );
-    const pending = await request(player, prompt);
+    const pending = await ask(signed, question);
+    expect(await ask(signed, question)).toEqual(pending);
     expect(pending).toEqual({ pending: expect.any(String) });
     expect(await request(player, prompt)).toEqual(pending);
     expect(

@@ -10,6 +10,10 @@ The player erasure upgrade must leave existing worlds running with their origina
 
 For erasure support, encrypt player contributions with a key specific to the player and world before hashing the event. Receipts must refer to that event or reuse its ciphertext. Verify the original chain and replay the anonymous physical effects without opening the contribution. Never rewrite old events or start a replacement chain.
 
+The request checks participation before reporting eligibility. For `CG067`, ask in the town that started the private world. For `CG066`, explain that the town or one of its private worlds predates erasure and its owner can recreate it. Neither refusal asks for confirmation. Retirement checks eligibility again under lock in case a private world was created after the question.
+
+An offline export from a world with erasure must contain only anonymous physical consequences and encrypted contributions from birth. Verify hashes and replay without player keys. Never include keys or decrypted details, even for an export requested before erasure. Other worlds keep their existing export format. A readable copy already downloaded from such a world cannot be recalled.
+
 ### Player key storage
 
 Deploy the key table before enabling encrypted writers. Installing the table alone leaves worlds ineligible for erasure. The journal transaction must check membership and revocation before sealing, and serialize with revocation through commit. Use the player's own live command context with a category shared by their membership and caller ceiling (`public_scene` for guests or `conversation` for private contributions). Enforce the contribution's own privacy rules before opening it. Key reads and inserts lock the matching live membership for share through commit. Use a read-write transaction, even for opening a key.
