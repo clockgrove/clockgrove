@@ -36,7 +36,13 @@ export const APP_TURN = "/v1/runtime/play";
 
 // Admission precedes SDK dispatch. Hold only reader results, never an authorized
 // context: each inner route must still check its own grant and construct its own metadata.
+export const historyClient = new AsyncLocalStorage<
+  import("@clockgrove/persistence").PostgreSqlClient
+>();
 class PlayChecks {
+  historyRead?: <T>(project: () => Promise<T>) => Promise<T>;
+  returning?: boolean;
+  returned?: { away: unknown };
   app?: { token: string; act: boolean; member: boolean };
   request?: Request;
   prefix?: Uint8Array;

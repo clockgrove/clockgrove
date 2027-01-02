@@ -132,9 +132,30 @@ it("holds a private world's own calls to its town's mode, budget and hook", asyn
 
   // Those five settled calls are the whole of the town's budget.
   expect(await everyCall()).toEqual(refused("usage_budget_exhausted"));
+  const failure = () =>
+    last("SELECT media_failure FROM clockgrove.rerun_budgets WHERE purpose='media'");
+  expect(await failure()).toBe("usage_budget_exhausted");
+  const radio = {
+    holder: "player",
+    medium: "sound",
+    moment: "hall",
+    automatic: true,
+    limitMicrousd: 100,
+    allowed: async () => true,
+  } as const;
+  expect(await store(radio, paint)).toEqual({
+    status: "withheld",
+    cause: "usage_budget_exhausted",
+  });
+  expect(await store({ ...radio, collect: true }, paint)).toEqual({
+    status: "failed",
+    cause: "usage_budget_exhausted",
+  });
   // Two calls left can't finish a picture, so none is begun. With four left it may make three.
   await sql("UPDATE clockgrove.usage_budgets SET max_quantity = 7");
   expect(await picture()).toBe("usage_budget_exhausted");
+  expect(await picture(shelf)).toBe("usage_budget_exhausted");
+  expect(await failure()).toBe("usage_budget_exhausted");
   await sql("UPDATE clockgrove.usage_budgets SET max_quantity = 9");
   expect(await picture()).toBe("made");
   expect(paint.mock.calls.map(([, , , limitCalls]) => limitCalls)).toEqual([5, 3]);
@@ -170,6 +191,7 @@ it("holds a private world's own calls to its town's mode, budget and hook", asyn
     .mockImplementation(async () => Response.json({ admit: false, reason: "plan_lapsed" }));
   onTestFinished(() => hook.mockRestore());
   expect(await everyCall()).toEqual(refused("usage_admission_refused:plan_lapsed"));
+  expect(await failure()).toBe("usage_admission_refused");
   expect(
     hook.mock.calls.map(([, sent]) => {
       const { source, calls } = JSON.parse(String(sent?.body)).admission;
@@ -187,6 +209,12 @@ it("holds a private world's own calls to its town's mode, budget and hook", asyn
     "held 0",
   ]);
 
+  expect(await picture(shelf)).toBe("usage_admission_refused:plan_lapsed");
+  expect(await failure()).toBe("usage_admission_refused");
+  expect(await store(radio, paint)).toEqual({
+    status: "withheld",
+    cause: "usage_admission_refused:plan_lapsed",
+  });
   // Nine calls are spent, and a painting that tries its reader first makes it twelve. Two left can't
   // finish another such, but can one whose reader has passed.
   await sql(`UPDATE clockgrove.usage_admission_hooks SET url = NULL;

@@ -364,6 +364,36 @@ export class PostgreSqlArtifactStore implements ArtifactStore, ArtifactEraser {
     );
   }
 
+  /** Resolve bucket keys only from RLS-visible public rows in the same
+   * transaction as the history scan. The snapshot reader verifies the bytes. */
+  async snapshotBlobs(authorization: RuntimeAuthorizationContext, ids: readonly string[]) {
+    const blobs = new Map<string, Uint8Array>();
+    if (!ids.length) return blobs;
+    const rows = await this.transaction(
+      authorization,
+      async () =>
+        (
+          await this.client.query(
+            `SELECT ${REF_COLUMNS},storage_key,${TOMBSTONED}
+        FROM clockgrove.artifact_references artifact
+        WHERE tenant_id=$1 AND artifact_id=ANY($2::text[]) AND privacy_class='public_scene'
+          AND encryption='none' AND storage_key IS NOT NULL`,
+            [authorization.tenantId, ids],
+          )
+        ).rows as Row[],
+    );
+    await Promise.all(
+      rows.map(async (row) => {
+        const ref = decodeRef(row);
+        if (row.tombstoned) throw new ArtifactIntegrityError(ref.artifactId, "missing");
+        const bytes = await this.storedBytes(row, ref);
+        await verifyBytes(ref, bytes);
+        blobs.set(ref.artifactId, bytes);
+      }),
+    );
+    return blobs;
+  }
+
   async get(
     authorization: RuntimeAuthorizationContext,
     locator: ArtifactLocator,

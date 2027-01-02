@@ -142,17 +142,27 @@ it("paints the visitor's look and only their recent perceptions through the budg
       const other = await direct(di.token);
       expect(inputs.length).toBeGreaterThan(made);
       expect(other.content).toEqual([
-        { type: "text", text: expect.stringContaining("Comic strip unavailable.") },
+        {
+          type: "text",
+          _meta: { reason: "unavailable" },
+          text: expect.stringContaining("Comic strip unavailable."),
+        },
       ]);
       for (const ask of [painting, { ...strip, token: di.token }]) {
         await tool("play_look", ask);
         expect(content()).toEqual([
-          { type: "text", text: expect.stringContaining("used up its media budget") },
+          {
+            type: "text",
+            _meta: { reason: "depleted" },
+            text: expect.stringContaining("none left for now"),
+          },
         ]);
       }
       expect(inputs.length).toBe(made + 1);
       await tool("play_act", { ...painting, action: { kind: "go", exit: "north" } });
-      expect(content()).toEqual([{ type: "text", text: "Painting unavailable. It is dark." }]);
+      expect(content()).toEqual([
+        { type: "text", _meta: { reason: "dark" }, text: "Painting unavailable. It is dark." },
+      ]);
     },
     { factory, art: true },
   );

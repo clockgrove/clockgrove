@@ -53,22 +53,26 @@ export async function whyComic(
     "missed" in moment ? "Something happened that you didn't see." : moment.caption,
   );
   const words = { steps, captions };
-  const reason = moments.every((moment) => "missed" in moment)
+  const unseen = moments.every((moment) => "missed" in moment);
+  const reason = unseen
     ? "You didn't see any changes."
     : page.partial
       ? "The history is incomplete."
       : !factory
         ? "This world has pictures off."
         : undefined;
-  if (reason || !factory) return why === true ? { ...words, reason } : { reason };
+  if (reason || !factory) {
+    const reasonCode = unseen ? "nothing" : page.partial ? "incomplete" : "off";
+    return { ...(why === true && words), reason, reasonCode };
+  }
   const key = Buffer.from(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(moments))),
   ).toString("hex");
   if (why === true) return { ...words, key };
-  if (why !== key) return { reason: "The causes changed. Ask again." };
+  if (why !== key) return { reasonCode: "superseded", reason: "The causes changed. Ask again." };
   try {
     return await paintWhy(factory, visitor, moments);
   } catch {
-    return { reason: "The strip could not be made." };
+    return { reasonCode: "unavailable", reason: "The strip could not be made." };
   }
 }

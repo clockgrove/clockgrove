@@ -1132,13 +1132,22 @@ export const compositeDisclosure = fields({
   digitalSourceType: choice("compositeWithTrainedAlgorithmicMedia"),
 });
 
-const contentBlock = fields({
+export const mediaTextMetadata = (value: unknown, path: string) =>
+  "alt" in record(value, path)
+    ? fields({ alt: string })(value, path)
+    : fields({ reason: string })(value, path);
+
+const contentFields = {
   type: string,
   text: maybe(string),
   data: maybe(string),
   mimeType: maybe(string),
-  _meta: maybe(compositeDisclosure),
-});
+};
+const wordsBlock = fields({ ...contentFields, _meta: maybe(mediaTextMetadata) });
+const fileBlock = fields({ ...contentFields, _meta: maybe(compositeDisclosure) });
+function contentBlock(value: unknown, path: string) {
+  return record(value, path).type === "text" ? wordsBlock(value, path) : fileBlock(value, path);
+}
 /** Pictures, sound and longer words that follow an answer's own JSON. */
 export const livingContent = list(contentBlock);
 
@@ -1198,6 +1207,7 @@ export const livingAnswers = {
     key: maybe(string),
     alt: maybe(string),
     reason: maybe(string),
+    reasonCode: maybe(string),
     score: maybe(nullable(score)),
   }),
   play_hint(value: unknown, path: string) {

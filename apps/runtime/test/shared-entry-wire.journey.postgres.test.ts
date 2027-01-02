@@ -10,6 +10,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { adminSql } from "./admin-sql.js";
 import { guestScope, poster, startWorld } from "./guest-shared-world.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
@@ -38,7 +39,12 @@ it("measures shared joins and returns", async ({ onTestFinished }) => {
         }, options);
       },
     };
-    const { world, call, close } = await startWorld(work, worker, true, undefined, {
+    const {
+      world,
+      call,
+      close,
+      fixture: guest,
+    } = await startWorld(work, worker, true, undefined, {
       database: { fixture, mode: "provision", manualReactions: true },
       time: "play",
     });
@@ -78,9 +84,43 @@ it("measures shared joins and returns", async ({ onTestFinished }) => {
         warm.syncs + syncs,
         warm.statements + executions.length,
       );
+      // A mutation between the joining view and the report cannot move
+      // the report forward. Both statements must share one database snapshot.
+      const reportRead = executions.find((row) =>
+        row.statement.includes("SELECT stay.part, act.*"),
+      );
+      expect(reportRead).toBeDefined();
+      const connection = executions.filter((row) => row.connection === reportRead?.connection);
+      const cut = connection.findLastIndex((row) =>
+        row.statement.startsWith("BEGIN ISOLATION LEVEL REPEATABLE READ"),
+      );
+      expect(cut).toBeGreaterThanOrEqual(0);
+      const reads = connection.slice(cut + 1, connection.indexOf(reportRead!));
+      expect(reads.some((row) => row.statement.includes("clockgrove.look_replay("))).toBe(true);
+      expect(reads.some((row) => /^(COMMIT|ROLLBACK)/.test(row.statement))).toBe(false);
       expect(back.personaId).toBe(first.personaId);
       expect(back.look.people).toMatchObject([{ name: "Fern" }]);
       expect(back.away ?? null).toEqual(report.away);
+
+      // Fail only the optional query, after a successful news claim. A
+      // COMMIT that silently rolled back would leave the old cursor time.
+      const sql = (query: string) => adminSql(guest!.environment, query);
+      const seen = "SELECT max(guest_seen_at) FROM clockgrove.member_feed_cursors";
+      const prior = await sql(seen);
+      await sql(`CREATE FUNCTION public.interrupt_report() RETURNS boolean LANGUAGE plpgsql AS $$
+        BEGIN
+          IF current_query() LIKE '%SELECT stay.part, act.*%' THEN RAISE SQLSTATE '57014'; END IF;
+          RETURN true;
+        END $$;
+        CREATE POLICY interrupt_report ON clockgrove.journal_events AS RESTRICTIVE
+          FOR SELECT USING (public.interrupt_report())`);
+      const returned = await call("play_join", { token: first.token });
+      expect(returned.error).toBe(false);
+      expect(returned.value.look.place.id).toBe("beacon.hall");
+      expect(executions.some((row) => row.statement.startsWith("ROLLBACK TO SAVEPOINT"))).toBe(
+        true,
+      );
+      expect(await sql(seen)).not.toBe(prior);
     } finally {
       await close();
     }

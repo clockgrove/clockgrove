@@ -1,6 +1,6 @@
 import { PERCEPTIONS } from "../guest-shared.js";
 import { ending } from "./game-goals.js";
-import { definePlayTool, refuse } from "./play.js";
+import { definePlayTool, lookForPlay, refuse } from "./play.js";
 import { FILE_WORDS, list, message, text } from "./schema.js";
 
 /** How much of the past a recap tells: enough to pick up a scene, in one short answer. */
@@ -25,7 +25,7 @@ definePlayTool({
       if (!message(past)) throw refuse("No such look in your recap.");
       return { historical: true, look: past, games: [], latest: [] };
     }
-    const look = await shared.lookAt(token!, scope);
+    const look = await lookForPlay(shared, token!, scope);
     const {
       opening,
       items: latest,

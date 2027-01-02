@@ -4037,80 +4037,94 @@ export class SpaceDO extends OwnerAdapter {
           let news: LookNews | undefined;
           let turn: import("./visitor-turn.js").JoinedTurn | undefined;
           const read = (checkDeadline: boolean) =>
-            this.withOwner((owner) => {
-              // A claim and the decision to deliver it must use the same readiness.
-              const ready =
-                this.played !== undefined ? "none" : this.mayHaveRested ? "town" : "all";
-              const checks = playChecks();
-              const history =
-                checks && playDestination(scope, context.principalId) && checks.history;
-              const checkpoint = remember ? owner.lookCheckpoint(scope, context) : undefined;
-              const canObserve =
-                context.callerKind === "person" &&
-                context.grants.some((grant) => grant === "runtime:world-observe") &&
-                context.privacyCeiling.allowedCategories.includes("public_scene");
-              const collect = request !== undefined && canObserve;
-              return owner.look<"due" | "rested">(
-                scope,
-                context,
-                this.looks,
-                hasMemberPlay(this.environment),
-                checkpoint,
-                ({ unattended, sealedDeadline, inTransit }) => {
-                  // Let the bounded play read wait for arrival outside the owner's lane.
-                  if (canObserve && inTransit) throw new WorldCatchingUpError();
-                  if (checkDeadline && sealedDeadline !== undefined && sealedDeadline <= through)
-                    return "due";
-                  if (ready === "none") return "rested";
-                  // Even a recently attended private world may have missed a wake on restart.
-                  if (unattended === null) this.readWithoutCatchUpUntil = Number.POSITIVE_INFINITY;
-                  if (ready === "town" && unattended !== null) return "rested";
-                  return undefined;
-                },
-                undefined,
-                includeWorld
-                  ? (value, turnChoices) => {
-                      world = {
-                        ...value,
-                        ...(turnChoices && { turnChoices }),
-                        ...(turn && { turn }),
-                      };
-                    }
-                  : undefined,
-                (value) => {
-                  leader = value;
-                },
-                checkpoint || collect
-                  ? {
-                      ...(history &&
-                        checks && {
-                          history: {
-                            ...history,
-                            recorded() {
-                              checks.recorded = history.id;
-                              delete checks.history;
+            this.withOwner(async (source) => {
+              let receipt: (() => void) | undefined;
+              const look = (owner: PostgreSqlCommandOwner) => {
+                receipt = undefined;
+                world = leader = news = turn = undefined;
+                // A claim and the decision to deliver it must use the same readiness.
+                const ready =
+                  this.played !== undefined ? "none" : this.mayHaveRested ? "town" : "all";
+                const checks = playChecks();
+                const history =
+                  checks && playDestination(scope, context.principalId) && checks.history;
+                const checkpoint = remember ? owner.lookCheckpoint(scope, context) : undefined;
+                const canObserve =
+                  context.callerKind === "person" &&
+                  context.grants.some((grant) => grant === "runtime:world-observe") &&
+                  context.privacyCeiling.allowedCategories.includes("public_scene");
+                const collect = request !== undefined && canObserve;
+                return owner.look<"due" | "rested">(
+                  scope,
+                  context,
+                  this.looks,
+                  hasMemberPlay(this.environment),
+                  checkpoint,
+                  ({ unattended, sealedDeadline, inTransit }) => {
+                    // Let the bounded play read wait for arrival outside the owner's lane.
+                    if (canObserve && inTransit) throw new WorldCatchingUpError();
+                    if (checkDeadline && sealedDeadline !== undefined && sealedDeadline <= through)
+                      return "due";
+                    if (ready === "none") return "rested";
+                    // Even a recently attended private world may have missed a wake on restart.
+                    if (unattended === null)
+                      this.readWithoutCatchUpUntil = Number.POSITIVE_INFINITY;
+                    if (ready === "town" && unattended !== null) return "rested";
+                    return undefined;
+                  },
+                  undefined,
+                  includeWorld
+                    ? (value, turnChoices) => {
+                        world = {
+                          ...value,
+                          ...(turnChoices && { turnChoices }),
+                          ...(turn && { turn }),
+                        };
+                      }
+                    : undefined,
+                  (value) => {
+                    leader = value;
+                  },
+                  checkpoint || collect
+                    ? {
+                        ...(history &&
+                          checks && {
+                            history: {
+                              ...history,
+                              recorded() {
+                                const recorded = () => {
+                                  checks.recorded = history.id;
+                                  delete checks.history;
+                                };
+                                if (checks.returning) receipt = recorded;
+                                else recorded();
+                              },
+                            },
+                          }),
+                        ready,
+                        through: checkDeadline ? through : -1n,
+                        ...(collect && {
+                          news: {
+                            ...request,
+                            ...(this.environment.WORLD_MEDIA !== undefined && {
+                              worldMedia: this.environment.WORLD_MEDIA,
+                              present(value) {
+                                turn = value;
+                              },
+                            }),
+                            receive(value: LookNews) {
+                              news = value;
                             },
                           },
                         }),
-                      ready,
-                      through: checkDeadline ? through : -1n,
-                      ...(collect && {
-                        news: {
-                          ...request,
-                          ...(this.environment.WORLD_MEDIA !== undefined && {
-                            worldMedia: this.environment.WORLD_MEDIA,
-                            present(value) {
-                              turn = value;
-                            },
-                          }),
-                          receive(value: LookNews) {
-                            news = value;
-                          },
-                        },
-                      }),
-                    }
-                  : undefined,
-              );
+                      }
+                    : undefined,
+                );
+              };
+              if (!playChecks()?.returning) return look(source);
+              const result = await source.returningLook(scope, context, look);
+              receipt?.();
+              return result;
             });
           let look = await read(true);
           if (look === "due") {

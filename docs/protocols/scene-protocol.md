@@ -381,6 +381,8 @@ and request to `/v1/runtime/visitors/turn` with the visitor's bearer token.
 Discover forms with `{turnMedia: "available"}`. Choose `pictures`, `sound`, `both`,
 `painting`, `strip` or `radio`. The SDK defaults `presents` to `both`. Turns return
 `answer` and ordered `content` (descriptions, transcripts, inline files or notices).
+Use the description block’s `_meta.alt` for picture alt text and the notice block’s
+`_meta.reason` for the [player-facing failure code](player-media.md).
 The SDK decodes `answer` as a `TurnAnswer`. Use `decodeTurnAnswer` to read the same
 visitor view from a recorded response.
 Collect pending radio with `{turnMedia: "radio", clip}` for content alone.
@@ -397,7 +399,7 @@ Silent windows return empty content.
 
 [`WorldClient.readWhyComic(access, thing, { draw: true })`](notebook.md#firsthand-comic)
 returns firsthand steps and captions immediately. Await `strip` for the AI image
-or a reason. Omit `draw` for words alone.
+or a refusal with `reason` and `reasonCode`. Omit `draw` for words alone.
 
 ### Recovery and disconnect
 
