@@ -297,7 +297,8 @@ function compose(base: Base, seed: number) {
     })),
     entities: things.map(({ id, part }) => ({
       id,
-      article: "the",
+      ...(part.article !== undefined && { article: part.article }),
+      ...(part.proper && { proper: part.proper }),
       name: part.name,
       description: part.description,
     })),

@@ -2,7 +2,7 @@ import { worldEventVersion } from "@clockgrove/domain";
 import { unsortedMaterials } from "../elements.js";
 import type { WorldPackIssue } from "../errors.js";
 import type { ValidatedWorldPack } from "../manifest/types.js";
-import type { VisitorPolicy } from "../visitor-policy.js";
+import type { NameReading } from "../visitor-policy.js";
 
 /**
  * Advisory findings on a validated pack; none refuses it or changes its artifact.
@@ -41,14 +41,17 @@ export function lintWorldPack(
   return [...rules, ...unsorted, ...(pack.nameFinding ? [pack.nameFinding] : [])];
 }
 
-export function lintEntityNames(policy: VisitorPolicy, path: string): WorldPackIssue | undefined {
-  const bare = policy.entities.filter(({ proper, article }) => !proper && article === undefined);
+export function lintEntityNames(
+  entities: readonly (NameReading & { readonly name: string })[],
+  path: string,
+): WorldPackIssue | undefined {
+  const bare = entities.filter(({ proper, article }) => !proper && article === undefined);
   const [first, ...others] = new Set(bare.map(({ name }) => name));
   if (first === undefined) return;
   const list = [`“You lit ${first}.”`, ...others].join(", ");
   return {
     code: "MISSING_ARTICLE",
-    path: `${path}#entities`,
+    path,
     message: `Check these names for a missing article: ${list} — add article, or set proper to true if the name stands alone.`,
   };
 }
