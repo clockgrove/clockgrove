@@ -5,9 +5,7 @@ import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 type Shops = NonNullable<WorldBehaviorPolicy["shops"]>;
 type Person = { personaId: string } | { actorId: string };
 type Target =
-  | { stockId: string }
-  | { offerId: string }
-  | { stall: NonNullable<WorldState["stalls"]>[number] };
+  { stockId: string } | { offerId: string } | { stall: NonNullable<WorldState["stalls"]>[number] };
 
 export const chargeSchema = z
   .strictObject({

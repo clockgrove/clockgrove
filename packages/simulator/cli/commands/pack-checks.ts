@@ -10,10 +10,7 @@ import { packPorts, ports } from "../ports.js";
 import { compareWithReference } from "../reference.js";
 
 export type CheckName =
-  | "artifact-integrity"
-  | "seed-genesis"
-  | "scenario-assertions"
-  | "golden-match";
+  "artifact-integrity" | "seed-genesis" | "scenario-assertions" | "golden-match";
 
 export interface CheckResult {
   readonly name: CheckName;

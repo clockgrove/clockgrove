@@ -51,8 +51,7 @@ export interface CatchUpRegistry {
 }
 
 export type CatchUpRegistrationResult =
-  | Readonly<{ ok: true; registry: CatchUpRegistry }>
-  | Readonly<{ ok: false; error: Refusal }>;
+  Readonly<{ ok: true; registry: CatchUpRegistry }> | Readonly<{ ok: false; error: Refusal }>;
 
 export interface CatchUpSystemState {
   readonly systemId: string;
@@ -113,8 +112,7 @@ export interface CatchUpResult {
 }
 
 export type CatchUpOutcome =
-  | Readonly<{ ok: true; result: CatchUpResult }>
-  | Readonly<{ ok: false; error: Refusal }>;
+  Readonly<{ ok: true; result: CatchUpResult }> | Readonly<{ ok: false; error: Refusal }>;
 
 type Loose = Record<string, unknown>;
 

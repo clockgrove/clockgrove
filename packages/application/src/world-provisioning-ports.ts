@@ -52,13 +52,7 @@ export interface ProvisioningArtifact {
 }
 
 export type ProvisioningResourceKind =
-  | "archetypes"
-  | "traits"
-  | "actors"
-  | "policies"
-  | "cognitiveSeeds"
-  | "spaces"
-  | "rules";
+  "archetypes" | "traits" | "actors" | "policies" | "cognitiveSeeds" | "spaces" | "rules";
 
 /** One immutable resource of the stored artifact, with its exact bytes. */
 export interface ProvisioningResource {

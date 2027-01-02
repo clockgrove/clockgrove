@@ -11,8 +11,7 @@ export type FasteningKind = (typeof FASTENING_KINDS)[number];
 
 /** Where a fastening sits: on an exit (with its return), or on a thing. */
 export type FasteningPlace =
-  | { readonly spaceId: string; readonly exit: string }
-  | { readonly entityId: string };
+  { readonly spaceId: string; readonly exit: string } | { readonly entityId: string };
 
 export interface Fastening {
   readonly id: string;

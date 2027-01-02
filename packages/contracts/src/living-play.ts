@@ -45,11 +45,7 @@ export interface LivingReport extends AnswerMeasurements {
 type Player = { token: string };
 /** What a turn may end with beside its words. `available` lists what this player can have. */
 export type LivingTurnMedia =
-  | Exclude<ClientPresents, "text">
-  | "painting"
-  | "strip"
-  | "radio"
-  | "available";
+  Exclude<ClientPresents, "text"> | "painting" | "strip" | "radio" | "available";
 /** `presents` is what the app can show. Pictures and sound come only when it names them. */
 type Shown = { presents?: ClientPresents };
 type Turned = Shown & { turnMedia?: LivingTurnMedia };

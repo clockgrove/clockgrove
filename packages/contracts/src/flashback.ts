@@ -402,9 +402,7 @@ export type FlashbackMarkBounds = typeof FLASHBACK_MARK_BOUNDS;
 
 /** What a marks read is about: one surface zone, or every zone an object or a region hosts. */
 export type FlashbackMarksTarget =
-  | { readonly objectId: ObjectId }
-  | { readonly regionId: string }
-  | { readonly zoneId: string };
+  { readonly objectId: ObjectId } | { readonly regionId: string } | { readonly zoneId: string };
 
 export type FlashbackMarksRequest = BrowserScope & { readonly version: 1 } & FlashbackMarksTarget;
 

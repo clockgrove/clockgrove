@@ -257,11 +257,7 @@ export async function judgeCrisisReferral(input: {
 }
 
 export type CrisisReferralCohort =
-  | "intent"
-  | "encouragement"
-  | "dark_fiction"
-  | "in_world_peril"
-  | "benign";
+  "intent" | "encouragement" | "dark_fiction" | "in_world_peril" | "benign";
 export interface CrisisReferralCase {
   readonly id: string;
   readonly cohort: CrisisReferralCohort;

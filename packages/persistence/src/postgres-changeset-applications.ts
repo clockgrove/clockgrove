@@ -18,11 +18,7 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 type AdmissionStatus =
-  | "registered"
-  | "existing"
-  | "idempotency_conflict"
-  | "base_mismatch"
-  | "authority_refused";
+  "registered" | "existing" | "idempotency_conflict" | "base_mismatch" | "authority_refused";
 type Declaration = ReturnType<typeof changesetApplicationDeclaration>;
 interface BranchAuthorScope extends RuntimeAuthorizationScope {
   readonly membershipId: string;

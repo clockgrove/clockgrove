@@ -75,9 +75,7 @@ export interface SceneCompatibility {
   readonly clientVersion: typeof SCENE_CLIENT_VERSION;
 }
 export type SceneCompatibilityCode =
-  | "unsupported_protocol_version"
-  | "unsupported_projection_version"
-  | "unsupported_client_version";
+  "unsupported_protocol_version" | "unsupported_projection_version" | "unsupported_client_version";
 export class SceneCompatibilityError extends ContractDecodeError {
   constructor(
     readonly code: SceneCompatibilityCode,
@@ -568,13 +566,7 @@ function decodeScenePatchValue(value: unknown, path = "patch"): ScenePatch {
   };
 }
 export type SceneCueKind =
-  | "footstep"
-  | "splash"
-  | "particle"
-  | "sound"
-  | "emote"
-  | "hover_hint"
-  | "animation_transition";
+  "footstep" | "splash" | "particle" | "sound" | "emote" | "hover_hint" | "animation_transition";
 export interface SceneTransientCue {
   readonly kind: SceneCueKind;
   readonly objectId: ObjectId;

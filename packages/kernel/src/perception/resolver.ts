@@ -160,8 +160,7 @@ export interface AudienceResolution {
   readonly reasons: readonly AudienceReason[];
 }
 export type AudienceOutcome =
-  | Readonly<{ ok: true; value: AudienceResolution }>
-  | Readonly<{ ok: false; error: Refusal }>;
+  Readonly<{ ok: true; value: AudienceResolution }> | Readonly<{ ok: false; error: Refusal }>;
 
 /** Optional, never hashed and never part of the canonical input (like `spatialIndexFactory`). */
 export interface ResolveAudienceOptions {

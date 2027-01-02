@@ -65,8 +65,7 @@ export const MEDIA_REFUSAL_SENTENCES: Readonly<Record<MediaDenialReason, string>
 });
 
 export type MediaEntitlement =
-  | { readonly allowed: true }
-  | { readonly allowed: false; readonly reason: MediaDenialReason };
+  { readonly allowed: true } | { readonly allowed: false; readonly reason: MediaDenialReason };
 export type MediaEntitlements = Readonly<Record<MediaKind, MediaEntitlement>>;
 
 /** What decides a visitor's media besides the world's list and the token's grant. */

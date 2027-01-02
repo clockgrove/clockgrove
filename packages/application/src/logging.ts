@@ -86,10 +86,7 @@ export type RuntimeLogEnvironment = string;
 
 /** How a request's authorization ended. `not_evaluated`: answered before authorization. */
 export type RuntimeAuthorizationResult =
-  | "authorized"
-  | "denied"
-  | "unauthenticated"
-  | "not_evaluated";
+  "authorized" | "denied" | "unauthenticated" | "not_evaluated";
 
 /**
  * What became of a request, delivery or adapter call. `committed`: a new receipt; `rejected`: a
@@ -240,12 +237,7 @@ export const RUNTIME_FAILURE_RETRYABLE: Readonly<Record<RuntimeFailureClass, boo
  * (`snapshot`, also an incompatible one), its artifact bytes (`artifact`) or an event read (`journal`).
  */
 export type PartitionIntegrityCheck =
-  | "full-vs-live"
-  | "snapshot-vs-live"
-  | "replay"
-  | "snapshot"
-  | "artifact"
-  | "journal";
+  "full-vs-live" | "snapshot-vs-live" | "replay" | "snapshot" | "artifact" | "journal";
 
 /**
  * The step of a `WorldDO` request that threw a server failure: its route check, the placement read

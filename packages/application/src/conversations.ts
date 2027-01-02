@@ -210,10 +210,7 @@ export interface TurnModelStepLimits {
   readonly reserveMicrousd: number;
 }
 export type TurnModelStepReservation =
-  | "reserved"
-  | "model_steps_exhausted"
-  | "cost_budget_exhausted"
-  | "fenced";
+  "reserved" | "model_steps_exhausted" | "cost_budget_exhausted" | "fenced";
 
 /**
  * Canonical private conversations. Every call is scoped to the participant: a session of another

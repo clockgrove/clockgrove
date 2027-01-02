@@ -41,8 +41,7 @@ export interface AdvanceStep {
 export type SessionStep = CommandStep | AdvanceStep;
 
 export type SessionRun =
-  | { readonly ok: true; readonly run: RunView }
-  | { readonly ok: false; readonly refusal: Refusal };
+  { readonly ok: true; readonly run: RunView } | { readonly ok: false; readonly refusal: Refusal };
 
 function mainRun(bundle: ScenarioBundle): RunView {
   const [main] = bundle.runs;
