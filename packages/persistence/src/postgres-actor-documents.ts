@@ -715,10 +715,20 @@ export class PostgreSqlActorDocuments {
     // Plan questions consult belief grounds first. Vector routes need begin's recall allowance.
     if (this.embedQuery || planQuestion(text) || disclosure?.retrievalScopes?.length === 0)
       return undefined;
-    const deadline = this.now() + WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
-    return read((client) =>
+    // The driver bounds connect and query separately. Share one wait budget across both
+    // and observe failures even when begin discards this speculative read.
+    const timeout = WORLD_COMMAND_TIMEOUTS.statementTimeoutMs;
+    const deadline = this.now() + timeout;
+    let timer: ReturnType<typeof setTimeout>;
+    const expired = new Promise<"unavailable">((resolve) => {
+      timer = setTimeout(() => resolve("unavailable"), timeout);
+    });
+    const ranking = read((client) =>
       guestRanking(client, participant, worldId, sessionId, text, deadline, disclosure),
-    ).catch(() => "unavailable" as const);
+    );
+    return Promise.race([ranking, expired])
+      .catch(() => "unavailable" as const)
+      .finally(() => clearTimeout(timer));
   }
 
   /**

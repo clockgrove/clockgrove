@@ -227,7 +227,10 @@ const SESSION_SCOPE = "tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND
 interface GuestContext {
   readonly loaded: Row;
   readonly epoch: string;
-  readonly ranking?: { disclosure?: ActorDisclosure; result: GuestRanking | "unavailable" };
+  readonly ranking?: {
+    disclosure?: ActorDisclosure;
+    result: Promise<GuestRanking | "unavailable">;
+  };
   readonly revoked: readonly string[];
   readonly recall: { readonly available: boolean; readonly selection: null };
   readonly quiet: readonly CanonicalNode[];
@@ -941,7 +944,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
       previous && holder && request.guestThread
         ? this.rankGuest(participant, scope.worldId, sessionId, request.text, previous.disclosure)
         : undefined;
-    const begin = authorizedRead(
+    // Refusals and replays never consume the speculative read.
+    const result = await authorizedRead(
       this.client,
       participant,
       `WITH hearing AS MATERIALIZED (
@@ -994,7 +998,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
         throw new ArtifactAccessDeniedError(inputArtifact);
       return sealed[0]!.refused(error);
     });
-    const [result, ranked] = await Promise.all([begin, ranking]);
     const started = (result.rows[0] as Row).started as Row;
     // A rotation needs a fresh seal. A concurrent delivery needs the authenticated replay path.
     if (started.stale_thread) throw new StaleTalkThreadError();
@@ -1025,7 +1028,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
                 ...(started.context as GuestContext),
                 loaded: row,
                 epoch: String(started.epoch),
-                ...(ranked && previous ? { ranking: { ...previous, result: ranked } } : {}),
+                ...(ranking && previous ? { ranking: { ...previous, result: ranking } } : {}),
                 openHistory: talkHistory.get(row),
               },
             }
@@ -2895,7 +2898,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         const cached = guest.ranking;
         ranking =
           cached && JSON.stringify(cached.disclosure) === JSON.stringify(disclosure)
-            ? cached.result
+            ? await cached.result
             : await this.rankGuest(
                 participant,
                 request.scope.worldId,
