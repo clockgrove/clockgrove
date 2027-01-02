@@ -27,8 +27,7 @@ import {
 import { readCapped } from "./player-media.js";
 import { type Recordings, sendWithSounds, splitSounds } from "./sound-shelf.js";
 import { BOARD_CALLS, type JobCalls } from "./space-spend.js";
-import type { TurnLook } from "./turn-choices.js";
-import type { RuntimeScope } from "./types.js";
+import type { RuntimeScope, TurnLook } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
 /** Trusted settings only. Files are the relative assets referenced by the author's look and sound set. */

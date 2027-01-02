@@ -13,15 +13,10 @@ import { guestTurns } from "../../guest-tools/turn-content.js";
 import { notice } from "../../media-failure.js";
 import { placeRead } from "../../play-metrics.js";
 import { comicPlayers, story } from "../../turn-art.js";
-import {
-  comparison,
-  type rememberLook,
-  type TurnAudio,
-  type TurnLook,
-} from "../../turn-choices.js";
+import { comparison, type rememberLook, type TurnAudio } from "../../turn-choices.js";
 import type { TurnChoices } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
-import type { RuntimeScope } from "../../types.js";
+import type { RuntimeScope, TurnLook } from "../../types.js";
 import { assertWorldCommandContext, type PostgreSqlCommandOwner } from "../../world-commands.js";
 import {
   availableMedia,

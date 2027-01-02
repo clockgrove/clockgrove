@@ -5,7 +5,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import type { TurnChoices } from "./turn-radio.js";
-import type { RuntimeScope } from "./types.js";
+import type { RuntimeScope, TurnLook } from "./types.js";
 import { worldAuthorization } from "./world-commands.js";
 
 export function turnChoices(
@@ -40,18 +40,6 @@ export function turnChoices(
     },
   );
 }
-
-export type TurnLook = {
-  /** PostgreSQL epoch seconds from the joined read, including fractional digits. */
-  observedAt?: string;
-  answer: { guestId: string; moves: number };
-  partitionId: string;
-  doorSequence: string;
-  /** The things and people the answer told of. */
-  ids?: readonly string[];
-  /** Whether a picture was asked for, or the look a delivered one was compared with. */
-  picture?: boolean | "shown" | { shownSince: object };
-};
 
 export type TurnAudio = "clip" | "radio" | undefined;
 
