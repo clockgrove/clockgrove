@@ -6,11 +6,13 @@ import {
   type ExaminationSense,
   examineThing,
   examiningWitnesses,
+  knownWays,
   perceiveVisitorSpeech,
   type SpeechSource,
   validSpeechText,
   visitorActHidden,
   visitorRoomSight,
+  visitorSpace,
 } from "@clockgrove/kernel";
 import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
@@ -100,7 +102,12 @@ export const examiningFamily: VisitorFamily<"examining"> = {
   },
   offers: offersFrom(
     ({ perceived: things, people, personaId, place, policy, state, spaceId, act }) => {
-      const visible = visitorRoomSight(policy, spaceId, state, act.senses).visible;
+      const { visible } = visitorRoomSight(policy, spaceId, state, act.senses);
+      const room = visitorSpace(policy, spaceId);
+      const ways = (room ? knownWays(policy, room, undefined, visible) : []).map(({ name }) => ({
+        id: `way:${name}`,
+        name,
+      }));
       const targets = [
         ...things,
         { id: "here", name: place.name },
@@ -137,8 +144,8 @@ export const examiningFamily: VisitorFamily<"examining"> = {
               target: {
                 kind: "one",
                 needed: true,
-                says: "the place, person or thing they look closely at",
-                of: targets.map(({ id, name }) => ({
+                says: "the place, person, way or thing they look closely at",
+                of: [...targets, ...ways].map(({ id, name }) => ({
                   value: id,
                   says: name,
                   tells: `at ${name}`,
@@ -147,7 +154,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
               },
             },
           ),
-          hint: "to inspect or read a specific place, person or thing",
+          hint: "to inspect a way, place, person or thing, or read it",
           everywhere: true,
         },
         {
@@ -158,6 +165,12 @@ export const examiningFamily: VisitorFamily<"examining"> = {
           everywhere: true,
         },
         ...choices,
+        ...ways.map(({ id: target, name }) =>
+          offer({ kind: "examine", target, sense: "look" }, `look along ${name}`, VISITOR_EXAMINE, {
+            target,
+            sense: "look",
+          }),
+        ),
       ];
     },
   ),

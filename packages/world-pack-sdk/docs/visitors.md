@@ -6,6 +6,8 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
 - `spaces` lists records with `id`, `name`, `description`, `exits` and optional `denyEntry`.
   Each exit has a local `name` and a `to` ID in this list. Names match exactly and must be
   unique within the space. A return journey needs its own exit.
+  An optional `description` on each exit gives the words for looking along it.
+  Describe only what is visible from this side, even when shut. The engine adds its current state.
 - `entrySpaceId` names a listed space open to visitors. A space with a `denyEntry` message
   remains visible as a destination, but visitors cannot enter it. Write the reason for them.
 - `entities` lists public `id`, `name` and `description` records. Use current [world](../../../docs/world-and-play.md#world) placement

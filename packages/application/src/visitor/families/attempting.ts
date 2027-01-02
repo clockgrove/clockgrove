@@ -38,6 +38,7 @@ import {
   visitorInventory,
   visitorItem,
   visitorItemById,
+  visitorMatches,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
   type WorldSemanticEvent,
@@ -424,16 +425,45 @@ interface Unfit {
   readonly operands: Exclude<VisitorOperands, { given: unknown }>;
 }
 
-// An omitted operand can also mean an unrecognised name. Only a complete
-// place enquiry can recover the offered examination in that case.
-function placeEnquiry(menu: VisitorWordsMenu, action: string) {
+// Resolve only a unique, visible way. Travel offers can include remembered exits.
+function wayEnquiry(menu: VisitorWordsMenu, action: string) {
+  const name = /^look\s+(?:along|down|up|through)\s+(.+?)[?.!]*$/iu.exec(action.trim())?.[1];
+  if (!name) return;
+  const ways = menu.acts.flatMap((offer) => {
+    const { kind, target } = offer.act;
+    return kind === "examine" &&
+      offer.act.sense === "look" &&
+      typeof target === "string" &&
+      target.startsWith("way:")
+      ? [{ id: target, name: target.slice(4), offer }]
+      : [];
+  });
+  const matches = visitorMatches(ways, name);
+  return matches.length === 1 ? matches[0]?.offer : undefined;
+}
+
+function lookEnquiry(menu: VisitorWordsMenu, action: string, offer?: VisitorOffer) {
   if (
-    !/^(?:(?:look|listen|feel)(?: around| here| around here)?|where am i|what(?: is|['’]s) here)[?.!]*$/iu.test(
+    /^(?:(?:look|listen|feel)(?: around| here| around here)?|where am i|what(?: is|['’]s) here)[?.!]*$/iu.test(
       action.trim(),
     )
   )
-    return undefined;
-  return menu.acts.find(({ act }) => act.kind === "examine" && act.target === "here" && !act.sense);
+    return menu.acts.find(
+      ({ act }) => act.kind === "examine" && act.target === "here" && !act.sense,
+    );
+  if (
+    /^(?:examine|inspect|look(?: closely)?(?: at| down| through| up| along)?)[?.!]*$/iu.test(
+      action.trim(),
+    )
+  )
+    return;
+  if (!offer && /^(?:look|inspect|examine)\s+/iu.test(action.trim()))
+    offer = menu.acts.find(({ act }) => act.kind === "examine" && !act.target);
+  if (offer)
+    return {
+      ...offer,
+      refusal: { code: "no-effect", reason: "You cannot look closely at that here." },
+    };
 }
 
 function asksForDirection(action: string) {
@@ -464,7 +494,9 @@ function chosenOf(
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
   if (proposal.kind === "guidance" || asksForDirection(request.action))
     return directionTo(menu, request.action) ?? "guidance";
-  if (proposal.kind === "none") return placeEnquiry(menu, request.action) ?? "none";
+  const way = wayEnquiry(menu, request.action);
+  if (way) return way;
+  if (proposal.kind === "none") return lookEnquiry(menu, request.action) ?? "none";
   if (proposal.kind === "which" && "offers" in proposal && Array.isArray(proposal.offers)) {
     const names = new Set<string>();
     for (const index of proposal.offers.slice(0, SUGGESTED)) {
@@ -499,7 +531,7 @@ function chosenOf(
   if (!operands) return undefined;
   if (!("given" in operands)) {
     if (offer.act.kind === "examine" && "missing" in operands)
-      return placeEnquiry(menu, action) ?? { offer, operands };
+      return lookEnquiry(menu, action, offer) ?? { offer, operands };
     return { offer, operands };
   }
   if (offer.act.speech === "excerpt") {

@@ -121,6 +121,19 @@ export function meetsExitRequirement(
     : inventory.includes(entityId) && (needed === "held" || burning.includes(entityId));
 }
 
+/** Only a physical closure obscures the view. A requirement to carry something does not. */
+export function wayShut(
+  policy: CarryingMap,
+  state: WorldState,
+  spaceId: SpaceId,
+  exit: CarryingMap["spaces"][number]["exits"][number],
+) {
+  return (
+    passageHeld(policy, state, spaceId, exit.name) ||
+    (exit.requires?.state === "opened" && !meetsExitRequirement(state, [], [], exit.requires))
+  );
+}
+
 /** Resolve an authorized action against the latest anchor. Resuming emits no transition. */
 export function decideVisitorAction(
   policy: CarryingMap,
