@@ -66,8 +66,7 @@ export type AmbiguityDeclaration = Readonly<{
  * within `maxMargin`; `declared-ambiguity` on any request the ambiguity declaration raised.
  */
 export type DecisionTrigger =
-  | Readonly<{ kind: "score-margin"; maxMargin: bigint }>
-  | Readonly<{ kind: "declared-ambiguity" }>;
+  Readonly<{ kind: "score-margin"; maxMargin: bigint }> | Readonly<{ kind: "declared-ambiguity" }>;
 
 /**
  * One decision-model decision point (the decision ladder's fourth tier). It runs in shadow mode

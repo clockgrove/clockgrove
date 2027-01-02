@@ -17,8 +17,7 @@ import {
 import { type Refusal, refusal } from "../execute/refusal.js";
 
 export type BoundaryResult<T> =
-  | Readonly<{ ok: true; value: T }>
-  | Readonly<{ ok: false; error: Refusal }>;
+  Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; error: Refusal }>;
 
 const SAFE_PATH = /^[A-Za-z0-9_$]+(?:\.[A-Za-z0-9_$]+|\[\d+\])*$/u;
 

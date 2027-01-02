@@ -90,13 +90,7 @@ export interface AskStep {
   readonly from?: string;
 }
 export type ScenarioStep =
-  | CommandStep
-  | BatchStep
-  | SequenceStep
-  | AdvanceStep
-  | RetryStep
-  | RestartStep
-  | AskStep;
+  CommandStep | BatchStep | SequenceStep | AdvanceStep | RetryStep | RestartStep | AskStep;
 
 export interface ScenarioVariant {
   readonly name: string;

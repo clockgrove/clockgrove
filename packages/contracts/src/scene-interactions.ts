@@ -50,11 +50,7 @@ export interface FeedSummary {
 }
 
 export type InteractionMode =
-  | "inspectable"
-  | "reactive"
-  | "cognitive"
-  | "interpreted"
-  | "canonical";
+  "inspectable" | "reactive" | "cognitive" | "interpreted" | "canonical";
 
 /**
  * The mode disclosures; a card renders the one its summary's mode names, never its own.

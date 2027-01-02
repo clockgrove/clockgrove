@@ -1363,9 +1363,7 @@ export function decodeFieldGuideShareRevoked(
 }
 
 export type CognitiveEventProblem =
-  | "cognitive-privacy-class"
-  | "cognitive-schema-version"
-  | "cognitive-provenance-missing";
+  "cognitive-privacy-class" | "cognitive-schema-version" | "cognitive-provenance-missing";
 
 /**
  * The first contract rule a cognitive event breaks, or `undefined`: its class must be

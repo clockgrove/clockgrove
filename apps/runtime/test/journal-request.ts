@@ -18,11 +18,7 @@ import {
 // one event and one `world-reactions` dispatch, `dispatch-<name>-j-<side>`, of the given privacy class.
 
 export type Category =
-  | "public_scene"
-  | "private_cognition"
-  | "conversation"
-  | "credential"
-  | "operator_evidence";
+  "public_scene" | "private_cognition" | "conversation" | "credential" | "operator_evidence";
 export type Side = "a" | "b";
 
 export function authorization(side: Side, ceiling: Category[]): TestRequest["authorization"] {

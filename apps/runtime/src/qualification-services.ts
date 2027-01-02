@@ -36,8 +36,7 @@ export function isServiceMessage(body: unknown): body is ProbeMessage {
 }
 
 export type ProbeAction =
-  | { kind: "start" | "status" | "sent" }
-  | { kind: "delivery"; id: string; attempt: number };
+  { kind: "start" | "status" | "sent" } | { kind: "delivery"; id: string; attempt: number };
 
 export type ProbeRecord = {
   message: ProbeMessage;

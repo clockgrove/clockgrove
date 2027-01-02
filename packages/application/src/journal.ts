@@ -183,12 +183,7 @@ export interface UnshownCommit {
 }
 
 export type JournalRevisionConflictKind =
-  | "stream"
-  | "partition"
-  | "routing-epoch"
-  | "clock-policy"
-  | "undo-line"
-  | "owner-generation";
+  "stream" | "partition" | "routing-epoch" | "clock-policy" | "undo-line" | "owner-generation";
 
 export class JournalRevisionConflictError extends Error {
   constructor(

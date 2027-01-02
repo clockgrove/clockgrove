@@ -449,12 +449,7 @@ export function nativeBirthStore(
 }
 
 type CatchUpFault =
-  | "none"
-  | "after-commit-once"
-  | "outage"
-  | "hold-result"
-  | "hold-error"
-  | "hold-failure";
+  "none" | "after-commit-once" | "outage" | "hold-result" | "hold-error" | "hold-failure";
 
 interface AlarmTestControl {
   readonly wallTime: string;

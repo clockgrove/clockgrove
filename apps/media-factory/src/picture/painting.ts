@@ -71,10 +71,7 @@ export type Shown =
 /** `invalid`: not answers of one visitor; `nothing`: no place to show; `superseded`: a newer one came. */
 export type PaintingResult = Shown | "invalid" | "nothing" | "superseded";
 export type StripResult =
-  | { readonly panels: readonly Shown[] }
-  | "invalid"
-  | "nothing"
-  | "superseded";
+  { readonly panels: readonly Shown[] } | "invalid" | "nothing" | "superseded";
 
 export interface Paintings {
   paint(

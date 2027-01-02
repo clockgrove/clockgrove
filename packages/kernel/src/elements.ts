@@ -220,13 +220,7 @@ export type ElementAct =
     };
 
 export type ElementRefusal =
-  | "no-effect"
-  | "not-a-holder"
-  | "empty"
-  | "mixed"
-  | "invalid-action"
-  | "sealed"
-  | "upholds";
+  "no-effect" | "not-a-holder" | "empty" | "mixed" | "invalid-action" | "sealed" | "upholds";
 
 /** The world a turn's act left, as the elements find it. */
 export interface ElementWorld {

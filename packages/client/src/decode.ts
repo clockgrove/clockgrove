@@ -59,8 +59,7 @@ export function yes(value: unknown, path: string): true {
  * marked `unknownCode: true`. Narrow on `unknownCode` before an exhaustive switch over the known codes.
  */
 export type Coded<D extends { readonly code: string }, T extends string> =
-  | (D & { readonly code: T; readonly unknownCode?: never })
-  | (D & { readonly unknownCode: true });
+  (D & { readonly code: T; readonly unknownCode?: never }) | (D & { readonly unknownCode: true });
 
 /** Decodes with `decode`, then marks a `code` outside `codes` unknown instead of refusing it. */
 export function coded<D extends { readonly code: string }, T extends string>(
