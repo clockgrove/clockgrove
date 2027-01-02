@@ -70,13 +70,19 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(started).toEqual([]);
       expect(inputs).toEqual([]);
 
+      const collect = async (clip: string, presents = "text") => {
+        await expect
+          .poll(async () => (await tool("play_look", { token, clip, presents })).clip)
+          .toBeUndefined();
+        return turn();
+      };
       const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });
       expect(started.toSorted()).toEqual(["draw", "sound"]);
       expect(plain.look.heard).toEqual([
         { sound: "A low hum", text: "A low hum from the north.", exit: "north", distanceM: 2 },
       ]);
       expect(seen).toMatchObject({ look: plain.look, may: plain.may });
-      expect(turn()).toEqual([
+      const pair = [
         {
           type: "text",
           _meta: { alt: expect.stringContaining("You are in Lighthouse hall") },
@@ -85,7 +91,16 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
         IMAGE,
         { type: "text", text: expect.stringContaining("You are in Lighthouse hall") },
         { type: "audio", mimeType: "audio/mpeg", data: expect.any(String) },
-      ]);
+      ];
+      if (seen.clip) {
+        const inline = turn().slice(0, -1);
+        const late = await collect(seen.clip, "both");
+        expect(inline[1]?.type === "audio" ? [...late, ...inline] : [...inline, ...late]).toEqual(
+          pair,
+        );
+        await tool("play_look", { token, turnMedia: "both", presents: "both" });
+      }
+      expect(turn()).toEqual(pair);
       const route = "/v1/runtime/visitors/turn";
       const scope = { version: 1, ...live.scope };
       const http = await post(route, { scope, turnMedia: "sound", presents: "sound" }, token);
@@ -95,12 +110,6 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(turn()).toEqual([
         { type: "text", text: expect.stringContaining("Radio play pending.") },
       ]);
-      const collect = async (clip: string, presents = "text") => {
-        await expect
-          .poll(async () => (await tool("play_look", { token, clip, presents })).clip)
-          .toBeUndefined();
-        return turn();
-      };
       const denied = async () => {
         await tool("play_look", { token: friend.token, clip: pending.clip, presents: "sound" });
         expect(turn()).toEqual([
